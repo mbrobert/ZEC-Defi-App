@@ -1366,3 +1366,37 @@ bridge and not Zcash's market value.
 took it from whichever RPC it was talking to at the time, so a lying RPC chose the spender
 (`AUDIT-2026-11-22.md` RT-6); with the address here it can be pinned and the runtime read kept only
 as a cross-check that refuses on a mismatch.
+
+## Addendum 20 — 2026-11-22: the cbZEC Morpho market's oracle, read for decision D18 (`MASTER-PLAN.md`)
+
+Read-only `cast call` against `https://base-rpc.publicnode.com`, all at block **60,856,431** (timestamp
+1795361661, 2026-11-22 ~15:34 UTC), plus Sourcify and Morpho's public API. This answers the "not
+established" item in Addendum 18 §4. Nothing in code depends on it yet; cbZEC is still disabled.
+
+| Subject | What was read |
+|---|---|
+| Market `0xe458a501…1327` on Morpho Blue | `idToMarketParams` unchanged from Addendum 18: USDC loan, cbZEC collateral, oracle `0xa3CB2d72…A272`, irm `0x46415998…2687`, lltv 62.5 %. `market()`: 3,516,395.88 USDC supplied, 2,927,466.00 borrowed, fee 0 |
+| The oracle `0xa3CB2d7204F47a468B82C6fAb1CA9675e9F7A272` | Sourcify **exact match**: `MorphoChainlinkOracleV2`, solc 0.8.21. No `owner()` (the call reverts); every parameter is an immutable. `BASE_FEED_1` = `0xC4a16165…4890`; `BASE_FEED_2`, `QUOTE_FEED_1`, `QUOTE_FEED_2`, `BASE_VAULT`, `QUOTE_VAULT` = zero; both conversion samples 1; `SCALE_FACTOR` 1e16 |
+| **The oracle does not check staleness** | Its source reads `(, int256 answer,,,) = feed.latestRoundData()` and requires only `answer >= 0`. `updatedAt` is ignored. A stalled feed is trusted at its last price |
+| `BASE_FEED_1` `0xC4a161651546983083AeDDDEc5878A2eAf604890` | Sourcify: `EACAggregatorProxy` (solc 0.6.6), 9,571 bytes. `description()` "ZEC / USD", `decimals()` 18, `phaseId()` 2, `aggregator()` = `0xb00e68fb3754EE8CC7B5F61348a2f09d53fB2e0e` |
+| Same aggregator as Addendum 16's proxy | `0x69e5BC49…6ec0` (Addendum 16) also returns `aggregator()` = `0xb00e68fb…2e0e`, the same answer (797.9534 USD) and the same `updatedAt` (1795361015, 646 s before the block). They are two proxies onto one aggregator; the round ids differ only in the phase prefix |
+| The aggregator | `typeAndVersion()` "DualAggregator 1.0.0", `description()` "ZEC / USD". Not verified on Sourcify |
+| Who can repoint the feed | Both proxies and the aggregator have `owner()` = `0xf0Db7318A51a21C413CaDd4AbDC1E8a500fE5B1b`, a 171-byte proxy answering `getOwners()` with 9 addresses and `getThreshold()` = 4. `proposedAggregator()` on the feed is zero |
+| `price()` | 7.979534e36 = 797.9534 × 1e16 × 1e18: the feed's ZEC/USD answer scaled for 8-decimal collateral and 6-decimal USDC, nothing else |
+| Who supplies the market | Morpho API (`markets(where:{uniqueKey_in, chainId_in})`): `listed: true`, no warnings, utilisation 83.3 %, borrow APY 6.50 %, one supplying vault: "Steakhouse High Yield USDC v1.1" `0xBEEFA7B88064FeEF0cEe02AAeBBd95D30df3878F` |
+
+**What this means for D18, as engineering.**
+
+1. The market prices **ZEC, not cbZEC**. There is no cbZEC leg and no peg check: if cbZEC traded below
+   ZEC, or Coinbase paused it, the market would still value it at the ZEC price. Addendum 16's peg
+   note applies in full.
+2. The market's own oracle has **no staleness guard**. Addendum 17 found this feed publishes on a
+   0.5 % deviation with no observed heartbeat. Oilskin's keeper and `ChainlinkOracleAdapter` can apply
+   their own age bound to what they act on, but they cannot change what Morpho liquidates against.
+3. The oracle is immutable; the feed behind it can be repointed by a 4-of-9 owner.
+4. One vault supplies the market. If it withdraws, borrow liquidity goes with it (the "pool cannot
+   fund" refusal covers the open; it does not cover a rate spike on an open loan).
+
+**Not established:** who the nine feed owners are; whether `DualAggregator` changes how or when the
+answer is published compared with the feeds in Addendum 17; the vault's allocation cap for this market;
+the two small 77 % cbZEC markets of Addendum 18 were not re-read.
