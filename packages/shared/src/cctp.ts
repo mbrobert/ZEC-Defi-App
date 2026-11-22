@@ -521,7 +521,9 @@ export type CctpAttestationOutcome =
   | { kind: "mismatch"; why: string };
 
 const isHex = (v: unknown, bytes?: number): v is `0x${string}` =>
-  typeof v === "string" && (bytes === undefined ? /^0x([0-9a-fA-F]{2})*$/.test(v) : new RegExp(`^0x[0-9a-fA-F]{${bytes * 2}}$`).test(v));
+  // No repeated capture group (red team 2026-11-21): the old pattern with a repeated two-digit group overflowed
+  // V8's regex stack on a multi-MB answer and threw out of the parser instead of returning a verdict.
+  typeof v === "string" && /^0x[0-9a-fA-F]*$/.test(v) && v.length % 2 === 0 && (bytes === undefined || v.length === 2 + bytes * 2);
 
 function hexToBytes(h: string): Uint8Array {
   const out = new Uint8Array((h.length - 2) / 2);

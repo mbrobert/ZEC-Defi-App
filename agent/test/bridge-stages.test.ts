@@ -13,7 +13,7 @@ import { Logger, memorySink } from "../src/log.js";
 import type { AttestationResult } from "../src/solana/attestation.js";
 import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
 import { PK, ata, OILSKIN_ERRORS } from "../src/solana/layouts.js";
-import { feeRecipientTokenAccount, ixReceiveMessage, usedNoncePda } from "../src/solana/delivery.js";
+import { CCTP, feeRecipientTokenAccount, ixReceiveMessage, usedNoncePda } from "../src/solana/delivery.js";
 import { AddressLookupTableAccount } from "@solana/web3.js";
 
 const OWNER = Keypair.generate().publicKey;
@@ -72,7 +72,8 @@ function record(stage: NonNullable<SolanaDispatchRecord["bridge"]>["stage"], ove
 function connection(usedNonceExists: boolean) {
   return {
     getAccountInfo: async (key: PublicKey) => {
-      if (key.equals(usedNoncePda(NONCE))) return usedNonceExists ? { data: Buffer.alloc(9), owner: PK.tokenProgram, lamports: 1, executable: false } : null;
+      // A recorded nonce is an account the TRANSMITTER owns (red team 2026-11-21: a system-owned one is not a delivery).
+      if (key.equals(usedNoncePda(NONCE))) return usedNonceExists ? { data: Buffer.alloc(9), owner: CCTP.messageTransmitter, lamports: 1, executable: false } : null;
       return { data: Buffer.alloc(177), owner: PK.tokenProgram, lamports: 1, executable: false };
     },
   } as never;

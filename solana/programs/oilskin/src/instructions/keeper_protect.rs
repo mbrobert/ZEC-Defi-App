@@ -81,11 +81,24 @@ fn sale_floor_usdc(zec_amount: u64, price_value: u64, price_exp: u64, slippage_b
         .and_then(|x| x.checked_mul(1_000_000))
         .and_then(|x| x.checked_mul(10_000u128 - slippage_bps as u128))
         .ok_or(OilskinError::HealthOverflow)?;
+    // `price_exp as u32` truncated (2^32 + 8 read as 8) and `pow` panicked past 10^38: both now refuse by name.
+    let scale = u32::try_from(price_exp).ok().and_then(|e| 10u128.checked_pow(e)).ok_or(OilskinError::HealthOverflow)?;
     let den = 100_000_000u128
-        .checked_mul(10u128.pow(price_exp as u32))
+        .checked_mul(scale)
         .and_then(|x| x.checked_mul(10_000))
         .ok_or(OilskinError::HealthOverflow)?;
     Ok(u64::try_from(num / den).map_err(|_| OilskinError::HealthOverflow)?)
+}
+
+/// cToken units to withdraw for `sell_zec` ZEC base units at the reserve's exchange rate (liquidity_total ÷
+/// collateral supply), rounded UP. Pure; the handler's conversion, unchanged, lifted out so it can be tested.
+fn ctokens_for(sell_zec: u64, liquidity_available: u64, liquidity_borrowed_sf: u128, collateral_total_supply: u64) -> Result<u64> {
+    let liquidity_total = (liquidity_available as u128) + liquidity_borrowed_sf / health::SF_ONE;
+    if liquidity_total == 0 || collateral_total_supply == 0 {
+        return Ok(sell_zec);
+    }
+    let n = (sell_zec as u128) * (collateral_total_supply as u128);
+    u64::try_from((n + liquidity_total - 1) / liquidity_total).map_err(|_| OilskinError::HealthOverflow.into())
 }
 
 pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
@@ -166,13 +179,7 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     if sell_zec > 0 {
         // Collateral is denominated in cTokens; convert at the reserve's exchange rate, rounding up so the
         // keeper's delegation (sized by the ZEC actually received) never exceeds the budget it was charged.
-        let liquidity_total = (zec_reserve.liquidity_available as u128) + zec_reserve.liquidity_borrowed_sf / health::SF_ONE;
-        let ctokens: u64 = if liquidity_total == 0 || zec_reserve.collateral_total_supply == 0 {
-            sell_zec
-        } else {
-            let n = (sell_zec as u128) * (zec_reserve.collateral_total_supply as u128);
-            u64::try_from((n + liquidity_total - 1) / liquidity_total).map_err(|_| OilskinError::HealthOverflow)?
-        };
+        let ctokens = ctokens_for(sell_zec, zec_reserve.liquidity_available, zec_reserve.liquidity_borrowed_sf, zec_reserve.collateral_total_supply)?;
         let zec_before = ctx.accounts.account_zec.amount;
         kamino::withdraw(k, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), ctokens, seeds)?;
         ctx.accounts.account_zec.reload()?;
@@ -264,5 +271,98 @@ mod tests {
         assert_eq!(sale_floor_usdc(50_000_000, 80_000_000_000, 8, 0).unwrap(), 400_000_000);
         // exp 6 works too
         assert_eq!(sale_floor_usdc(100_000_000, 800_000_000, 6, 0).unwrap(), 800_000_000);
+    }
+
+    // ---------------------------------------------------------------- red team 2026-11-21
+
+    #[test]
+    fn redteam_an_absurd_scope_exponent_is_refused_not_truncated_or_panicking() {
+        // 2^32 + 8 used to be read as 8 by `as u32` (a floor 10^(2^32) times too high read as plausible).
+        assert!(sale_floor_usdc(100_000_000, 115_712_500_000, (1u64 << 32) + 8, 200).is_err());
+        // 10^39 overflows u128: `pow` panicked (overflow-checks = true); now a named refusal.
+        assert!(sale_floor_usdc(100_000_000, 115_712_500_000, 39, 200).is_err());
+        assert!(sale_floor_usdc(100_000_000, 115_712_500_000, u64::MAX, 200).is_err());
+        // 10^8 × 10^exp × 10^4 must fit u128 (≈ 3.4 × 10^38): exp 27 already refuses; at 26 the floor rounds to
+        // zero, which is why the exponent the reserve uses must be pinned elsewhere (red-team report, price chain).
+        assert!(sale_floor_usdc(100_000_000, 115_712_500_000, 27, 200).is_err());
+        assert_eq!(sale_floor_usdc(100_000_000, 115_712_500_000, 26, 200).unwrap(), 0);
+    }
+
+    #[test]
+    fn redteam_a_zero_scope_price_gives_a_zero_floor_so_the_price_must_be_checked_before_the_floor() {
+        // The floor reads Scope index 430 directly. At a zero (or absent) price it asks for nothing: the only
+        // guard is klend's PRICE_STATUS_ALL_CHECKS on the reserve, which covers index 430 only while the
+        // reserve's price chain is exactly [430]. Pinned here so a refactor that drops the status check is loud.
+        assert_eq!(sale_floor_usdc(500_000_000, 0, 8, 0).unwrap(), 0);
+    }
+
+    #[test]
+    fn redteam_a_one_unit_sale_still_has_a_positive_floor_at_market_prices() {
+        // 1 base unit of ZEC (10^-8) at $1,000 with the 5 % cap is 9.5 USDC base units → floor 9: no free dust.
+        assert_eq!(sale_floor_usdc(1, 100_000_000_000, 8, MAX_SELL_SLIPPAGE_BPS_TEST).unwrap(), 9);
+        // Rounding down loses strictly less than one USDC base unit per call.
+        let exact_num = 123_456_789u128 * 100_000_000_000 * 1_000_000 * (10_000 - 200);
+        let den = 100_000_000u128 * 100_000_000 * 10_000;
+        let f = sale_floor_usdc(123_456_789, 100_000_000_000, 8, 200).unwrap() as u128;
+        assert!(f * den <= exact_num && exact_num < (f + 1) * den);
+    }
+    const MAX_SELL_SLIPPAGE_BPS_TEST: u16 = crate::state::MAX_SELL_SLIPPAGE_BPS;
+
+    #[test]
+    fn redteam_the_floor_is_monotone_in_the_amount_and_the_price() {
+        let mut last = 0u64;
+        for zec in [1u64, 10, 1_000, 100_000_000, 500_000_000, 5_000_000_000] {
+            let f = sale_floor_usdc(zec, 100_000_000_000, 8, 200).unwrap();
+            assert!(f >= last);
+            last = f;
+        }
+        assert!(sale_floor_usdc(100_000_000, 90_000_000_000, 8, 200).unwrap() < sale_floor_usdc(100_000_000, 100_000_000_000, 8, 200).unwrap());
+        // more allowance never raises the floor
+        assert!(sale_floor_usdc(100_000_000, 100_000_000_000, 8, 500).unwrap() < sale_floor_usdc(100_000_000, 100_000_000_000, 8, 0).unwrap());
+    }
+
+    #[test]
+    fn redteam_rung_masks_with_stray_bits_or_only_warn_never_name_an_acting_rung() {
+        // bits above the ladder are ignored by expected_rung (and refused by `grant`)
+        assert_eq!(expected_rung(10_000, 0b1111_0000, &LADDER), None);
+        // only warn allowed: expected = warn, which the handler refuses (RungIsNotifyOnly) before any CPI
+        assert_eq!(expected_rung(10_000, 0b0001, &LADDER), Some(0));
+        // exactly at a threshold is NOT crossed (strict <)
+        assert_eq!(expected_rung(LADDER[1].hf_bps, 0b0010, &LADDER), None);
+        assert_eq!(expected_rung(LADDER[1].hf_bps - 1, 0b0010, &LADDER), Some(1));
+        // HF_NO_DEBT never crosses anything
+        assert_eq!(expected_rung(crate::health::HF_NO_DEBT, 0b1111, &LADDER), None);
+    }
+
+    /// klend's collateral → liquidity conversion as the program models it: floor(ctokens × L ÷ S).
+    fn liquidity_for(ctokens: u64, liquidity_total: u128, supply: u64) -> u64 {
+        ((ctokens as u128) * liquidity_total / (supply as u128)) as u64
+    }
+
+    #[test]
+    fn redteam_ctokens_for_matches_the_old_inline_conversion() {
+        assert_eq!(ctokens_for(100_000_000, 0, 0, 0).unwrap(), 100_000_000); // empty reserve: 1:1
+        assert_eq!(ctokens_for(100, 1_000, 0, 1_000).unwrap(), 100); // rate 1
+        assert_eq!(ctokens_for(100, 1_050, 0, 1_000).unwrap(), 96); // ceil(95.24)
+        // borrowed liquidity counts, scaled down from 2^60
+        assert_eq!(ctokens_for(100, 1_000, 50u128 << 60, 1_000).unwrap(), 96);
+    }
+
+    #[test]
+    fn exploit_rounding_ctokens_up_can_release_more_zec_than_sell_zec_and_refuse_a_valid_sale() {
+        // LOW, keeper liveness, not owner loss. The comment in the handler says rounding up keeps the
+        // delegation inside the budget; it does the opposite once a cToken is worth more than one ZEC base
+        // unit (it always is after interest accrues). Rate 1.05, sell 20: ctokens = ceil(19.05) = 20, and klend
+        // pays floor(20 × 1.05) = 21 > 20 → `require!(sold_zec <= sell_zec)` → SellBudgetExceeded on a sale the
+        // grant allows. Rounding DOWN (floor) can never over-deliver: floor(floor(x·S/L)·L/S) ≤ x.
+        let (l, s) = (1_050u128, 1_000u64);
+        let c = ctokens_for(20, 1_050, 0, s).unwrap();
+        assert_eq!(c, 20);
+        assert_eq!(liquidity_for(c, l, s), 21, "one unit more than the 20 the keeper was charged for");
+        // the floor alternative, over a sweep: never more than asked
+        for sell in 1u64..5_000 {
+            let down = ((sell as u128) * (s as u128) / l) as u64;
+            assert!(liquidity_for(down, l, s) <= sell);
+        }
     }
 }

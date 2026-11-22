@@ -10,6 +10,11 @@ on:
     - cron: "17 3 * * *" # 03:17 UTC daily
   workflow_dispatch:
 
+# Red team 2026-11-21: the workflow token is read-only. No job pushes, comments or releases, so nothing here
+# needs write, and a compromised action or dependency should not inherit it.
+permissions:
+  contents: read
+
 env:
   OZ_TAG: v5.7.0
   FORGE_STD_TAG: v1.16.2

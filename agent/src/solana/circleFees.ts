@@ -104,6 +104,9 @@ export class CircleFeeClient {
     const timer = setTimeout(() => ctl.abort(new Error(`Circle GET ${path}: deadline ${this.d.deadlineMs} ms`)), this.d.deadlineMs);
     const onAbort = () => ctl.abort(signal?.reason);
     signal?.addEventListener("abort", onAbort, { once: true });
+    // The deadline and the tick's abort cover the BODY as well as the headers (red team 2026-11-21): a server
+    // that sends headers and then trickles the body used to hold the read open past both.
+    try {
     let res: Response;
     try {
       res = await this.fetchImpl(url, { signal: ctl.signal, headers: { accept: "application/json" } });
@@ -111,17 +114,19 @@ export class CircleFeeClient {
       // A tick that was told to stop must unwind, never be reported as a service fault.
       if (signal?.aborted) throw new AbortedError(`Circle GET ${path}`, signal.reason);
       return { kind: "unavailable", why: `Circle's fee service unreachable: ${errMsg(e)}` };
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
     }
     if (!res.ok) return { kind: "unavailable", why: `Circle's fee service answered ${res.status} on ${path}` };
     let body: unknown;
     try {
       body = await res.json();
     } catch (e) {
+      if (signal?.aborted) throw new AbortedError(`GET ${path} body`, signal.reason);
       return { kind: "unavailable", why: `Circle's fee service answered unreadable JSON on ${path}: ${errMsg(e)}` };
     }
     return { kind: "ok", body, readAtMs: this.now() };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 }

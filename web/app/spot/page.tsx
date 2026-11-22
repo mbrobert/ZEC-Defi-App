@@ -10,7 +10,7 @@ import { useAccountRead, useMarket, useSession } from "@/lib/hooks";
 import { useMode } from "@/lib/mode";
 import { fromAtomic } from "@/lib/math";
 import { ERC20_ABI } from "@/lib/abi/aave";
-import { SPOT_TOKENS, getSpotQuote, makeTradingSdk, readAllowance, readOrderStatus, readVaultRelayer, type SpotOrderStatus, type SpotQuote, type SpotToken } from "@/lib/cow";
+import { SPOT_TOKENS, getSpotQuote, makeTradingSdk, readAllowance, readOrderStatus, readVaultRelayer, spotOrderRefusal, spotSlippageRefusal, type SpotOrderStatus, type SpotQuote, type SpotToken } from "@/lib/cow";
 import { toAtomic } from "@/lib/math";
 import { fmtAmount, fmtUsd } from "@/lib/format";
 import { DEMO_CBZEC_PRICE_USDC } from "@/lib/demo";
@@ -159,6 +159,13 @@ export default function SpotPage() {
 
   async function sign() {
     if (!post) return;
+    // RT-3: the order the wallet signs must be the one on screen.
+    const refusal = quote ? spotOrderRefusal(quote, s.address, sellAtomic) : "There is no current quote. Fetch one first.";
+    if (refusal) {
+      setError(refusal);
+      setPhase("error");
+      return;
+    }
     setPhase("signing");
     try {
       const r = await post();
@@ -175,7 +182,7 @@ export default function SpotPage() {
   const shown = s.mode === "demo" ? demoQuote : quote;
   const walletBal = account?.walletBalances[sell];
   const overBalance = walletBal !== undefined && sellAtomic > walletBal;
-  const slippageTooHigh = slippageBps !== null && slippageBps > SLIPPAGE_MAX_BPS;
+  const slippageTooHigh = slippageBps !== null && (slippageBps > SLIPPAGE_MAX_BPS || spotSlippageRefusal(slippageBps) !== null);
   const slippageTooLow = slippageBps !== null && slippageBps < SLIPPAGE_MIN_BPS;
 
   if (mode === "simple") {
@@ -251,7 +258,7 @@ export default function SpotPage() {
           <label className="label" htmlFor="slippage">
             Slippage tolerance (%) — leave empty for CoW&rsquo;s suggestion
           </label>
-          <input id="slippage" className="input num max-w-[160px]" inputMode="decimal" value={slippageBps === null ? "" : (slippageBps / 100).toString()} placeholder={shown ? (shown.slippageBps / 100).toString() : "auto"} onChange={(e) => { const v = e.target.value.replace(/[^0-9.]/g, ""); setSlippageBps(v === "" ? null : Math.round(Number(v) * 100)); }} data-testid="slippage" />
+          <input id="slippage" className="input num max-w-[160px]" inputMode="decimal" value={slippageBps === null ? "" : (slippageBps / 100).toString()} placeholder={shown ? (shown.slippageBps / 100).toString() : "auto"} onChange={(e) => { const v = e.target.value.replace(/[^0-9.]/g, ""); setSlippageBps(v === "" ? null : Math.round(Number(v) * 100)); setPhase("idle"); setQuote(null); setPost(null); }} data-testid="slippage" />
           <p className={`mt-1 text-[12px] ${slippageTooHigh || slippageTooLow ? "text-status-crit" : slippageBps !== null && slippageBps > SLIPPAGE_WARN_BPS ? "text-status-warn" : "text-oil-ink3"}`} data-testid="slippage-note">
             {slippageTooHigh
               ? `Above ${SLIPPAGE_MAX_BPS / 100}% is refused — that much room lets a solver or sandwich take the difference.`

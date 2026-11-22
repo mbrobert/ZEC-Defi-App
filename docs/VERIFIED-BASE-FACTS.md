@@ -120,7 +120,7 @@ ZEC, not cbZEC.**
 - **Aerodrome Slipstream SwapRouter** — address not read; `contracts/script/Deploy.s.sol` requires it from `AERODROME_SWAP_ROUTER` and refuses mainnet without it; `exactInputSingle` shape unprobed.
 - **Multicall3** `0xcA11bde05977b3631167028862bE2a173976CA11` — not read; the web uses viem's `base` chain definition with a per-call fallback; the keeper does one `eth_call` per read.
 - **Morpho Blue market ids** for cbBTC/USDC and WETH/USDC — ~~not discovered~~ **discovered and chain-verified 2026-09-07, re-read the same day at block 51,003,524 (see the Morpho addendum below)**; `MorphoBlueVenue` is built over them and re-derives each id from `idToMarketParams` at construction.
-- **CoW GPv2VaultRelayer** — not read; the web reads `settlement.vaultRelayer()` at runtime.
+- ~~**CoW GPv2VaultRelayer** — not read; the web reads `settlement.vaultRelayer()` at runtime.~~ **Read 2026-11-22 (Addendum 19 §6): `0xC92E8bdf79f0507f65a392b0ab4667716BFE0110`.**
 - ~~**The engine's live end-of-list revert shape** for `userPositions(address,uint256)`~~ — **recorded 2026-09-10 at block 51,127,409 (Addendum 3): empty `0x`, at index 0 and at the canary index 2^256 − 1.** It is not `Panic(0x32)`, which is what `SnuggleLpVenue.positionsOf` pinned until slice A (2026-09-10) redesigned it for the measured shape — Addendum 4 and `RISKS.md` §12.
 - **cbZEC B20 policy state** (blocklist, pause) — `owner()` / `paused()` revert on the precompile; only `multiplier()` was read (1e18).
 - ~~**Gauge emissions** for the curated pools other than cbZEC/USDC — the yield model's inputs are the 2026-08-31 words (block 50675328), not this read.~~ **Read live 2026-09-12 at block 51,226,072 (Addendum 12) — the same block as this top ledger.**
@@ -1356,3 +1356,13 @@ The reserve addresses Kamino's API returns for this market (ZEC `6e8X…ezbH`, U
 the ones pinned in `packages/shared/src/solana.ts`. What limits a ZEC holder's borrow today is the
 USDC other people have supplied to these two ZEC markets — about 690,000 USDC across both — not the
 bridge and not Zcash's market value.
+
+### 6 · CoW's vault relayer, read so that it can be pinned
+
+`GPv2Settlement(0x9008D19f58AAbD9eD0D60971565AA8510560ab41).vaultRelayer()` =
+**`0xC92E8bdf79f0507f65a392b0ab4667716BFE0110`** (code 4,590 B), the same answer from
+`https://mainnet.base.org` at block 60,635,432 and `https://base-rpc.publicnode.com` at block
+60,635,438 (2026-11-22 03:17 UTC). This is the spender of the spot page's approve. Until now the web
+took it from whichever RPC it was talking to at the time, so a lying RPC chose the spender
+(`AUDIT-2026-11-22.md` RT-6); with the address here it can be pinned and the runtime read kept only
+as a cross-check that refuses on a mismatch.

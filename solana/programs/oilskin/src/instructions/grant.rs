@@ -44,6 +44,7 @@ pub fn grant_handler(ctx: Context<GrantIx>, keeper: Pubkey, p: GrantParams) -> R
             && keeper != ctx.accounts.owner.key()
             && p.expiry_ts > now
             && p.period_secs > 0
+            && p.period_secs <= i64::MAX as u64
             && p.repay_usdc_per_period > 0
             && p.allowed_rungs != 0
             && p.allowed_rungs & !all_rungs_mask == 0

@@ -66,7 +66,8 @@ export function toSpotQuote(sell: SpotToken, buy: SpotToken, sellAmount: number,
     expectedBuy: fromAtomic(BigInt(a.afterPartnerFees.buyAmount), buyDec),
     minBuy: fromAtomic(BigInt(a.afterSlippage.buyAmount), buyDec),
     networkCostSell: fromAtomic(BigInt(a.costs.networkFee.amountInSellCurrency), sellDec),
-    slippageBps: q.suggestedSlippageBps,
+    // What the order carries, not what CoW suggested (they differ once a slippage is typed): RT-3.
+    slippageBps: Number.isFinite(effectiveSlippageBps(q)) ? effectiveSlippageBps(q) : q.suggestedSlippageBps,
     validForSeconds: Math.max(0, Number(q.orderToSign.validTo) - Math.floor(Date.now() / 1000)),
     quotedAt: new Date().toISOString(),
     raw: q,
@@ -105,4 +106,70 @@ export type SpotOrderStatus = "open" | "fulfilled" | "cancelled" | "expired" | "
 export async function readOrderStatus(sdk: TradingSdk, orderUid: string): Promise<{ status: SpotOrderStatus; executedBuy?: string }> {
   const o = await sdk.getOrder({ orderUid });
   return { status: (o.status as SpotOrderStatus) ?? "unknown", executedBuy: o.executedBuyAmount };
+}
+
+/**
+ * The slippage the user typed, judged before it reaches the SDK (red-team 2026-11-21, RT-3). `null` = CoW's own
+ * suggestion, judged on the quote instead (`spotOrderRefusal`). Anything that is not a finite whole number of
+ * basis points inside [MIN, MAX] is refused — "1.2.3" used to become NaN, and NaN passed both bounds.
+ */
+export function spotSlippageRefusal(userBps: number | null): string | null {
+  if (userBps === null) return null;
+  if (!Number.isFinite(userBps) || !Number.isInteger(userBps)) return "That slippage is not a number this page can use. Type a percentage such as 0.5.";
+  if (userBps < SLIPPAGE_MIN_BPS) return `Slippage under ${SLIPPAGE_MIN_BPS / 100}% will usually leave the order unfilled.`;
+  if (userBps > SLIPPAGE_MAX_BPS) return `Slippage above ${SLIPPAGE_MAX_BPS / 100}% is refused here.`;
+  return null;
+}
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+/**
+ * The order the wallet is about to sign, checked against what the page shows (red-team 2026-11-21, RT-3). The
+ * quote comes from a third party (the CoW API through its SDK); the page re-derives nothing from it without
+ * checking: the tokens are the pinned ones, the proceeds go to the signer, the order sells no more than was
+ * typed, its minimum is not below the minimum shown, the slippage CoW suggested is inside the same ceiling a
+ * typed one is held to, and balances move as plain ERC-20 (not through Balancer vault allowances). Returns
+ * the reason to refuse, or null.
+ */
+export function spotOrderRefusal(q: SpotQuote, owner: string, sellAtomic: bigint): string | null {
+  const o = (q.raw as { orderToSign?: Record<string, unknown> } | undefined)?.orderToSign;
+  if (!o) return "The quote carries no order to sign.";
+  const eq = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+  if (!eq(o.sellToken, BASE_TOKENS[q.sell].address)) return `The order sells a token that is not the pinned ${q.sell}. Nothing was signed.`;
+  if (!eq(o.buyToken, BASE_TOKENS[q.buy].address)) return `The order buys a token that is not the pinned ${q.buy}. Nothing was signed.`;
+  if (!(o.receiver === undefined || o.receiver === null || eq(o.receiver, owner) || eq(o.receiver, ZERO_ADDRESS))) return "The order would send the proceeds to an address that is not your wallet. Nothing was signed.";
+  if (o.kind !== undefined && o.kind !== "sell") return "The order is not a sell order. Nothing was signed.";
+  for (const k of ["sellTokenBalance", "buyTokenBalance"] as const) {
+    if (o[k] !== undefined && o[k] !== "erc20") return "The order would move balances through the Balancer vault rather than your wallet's own balance. Nothing was signed.";
+  }
+  let sell: bigint, fee: bigint, buy: bigint, shownMin: bigint;
+  try {
+    sell = BigInt(String(o.sellAmount));
+    fee = o.feeAmount === undefined ? 0n : BigInt(String(o.feeAmount));
+    buy = BigInt(String(o.buyAmount));
+    shownMin = BigInt(String(q.raw.amountsAndCosts.afterSlippage.buyAmount));
+  } catch {
+    return "The order's amounts cannot be read. Nothing was signed.";
+  }
+  if (sell <= 0n || fee < 0n || sell + fee > sellAtomic) return "The order would sell more than the amount you typed. Nothing was signed.";
+  if (buy < shownMin) return "The order's minimum is below the minimum shown. Nothing was signed.";
+  const slip = effectiveSlippageBps(q.raw);
+  if (!Number.isFinite(slip) || slip > SLIPPAGE_MAX_BPS) return `The order's slippage is above ${SLIPPAGE_MAX_BPS / 100}%, which this page refuses. Set one yourself in Advanced mode.`;
+  return null;
+}
+
+/**
+ * The slippage the order actually carries, read off its own amounts (expected buy after fees against the
+ * signed minimum), rounded up. The SDK's `suggestedSlippageBps` is CoW's suggestion, not necessarily what was
+ * applied — a typed slippage replaces it — so the label and the check both use this. NaN when unreadable.
+ */
+export function effectiveSlippageBps(raw: QuoteResults): number {
+  try {
+    const before = BigInt(String(raw.amountsAndCosts.afterPartnerFees.buyAmount));
+    const after = BigInt(String(raw.amountsAndCosts.afterSlippage.buyAmount));
+    if (before <= 0n || after < 0n || after > before) return NaN;
+    return Number(((before - after) * 10_000n + before - 1n) / before);
+  } catch {
+    return NaN;
+  }
 }

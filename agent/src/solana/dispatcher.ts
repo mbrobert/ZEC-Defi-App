@@ -15,7 +15,7 @@
  * Without a keeper key the observe-only dispatcher delivers `notify` rungs and REFUSES every action by name.
  */
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionMessage, VersionedTransaction, sendAndConfirmRawTransaction, type AddressLookupTableAccount, type Commitment } from "@solana/web3.js";
-import { CCTP_DOMAINS } from "@zyo/shared";
+import { CCTP_DOMAINS, decodeCctpBurnMessageV2 } from "@zyo/shared";
 import type { DispatchRecord } from "../store/keeperStore.js";
 import type { Logger } from "../log.js";
 import { eventNow, type Notifier } from "../notify/notifier.js";
@@ -24,7 +24,7 @@ import type { BridgeInfo, BurnResult } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
 import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixKeeperProtect, ixSplTransfer, obligationPda } from "./layouts.js";
 import type { CircleAttestationClient } from "./attestation.js";
-import { decodeFeeRecipient, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda } from "./delivery.js";
+import { CCTP, decodeFeeRecipient, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda } from "./delivery.js";
 import { bridgeDecision, unreadPair, type PairReader, type PairView } from "./pair.js";
 import { planProtect, usdcNeededFor, type ProtectPlan, type RungTarget } from "./policy.js";
 import type { SolanaReader } from "./reader.js";
@@ -370,15 +370,31 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     if (b.recipient && b.recipient.toLowerCase() !== `0x${Buffer.from(recipient.toBytes()).toString("hex")}`) {
       return { status: "REFUSED", permanent: true, reason: `the burn paid ${b.recipient}, which is not this Account's USDC token account` };
     }
+    // The bytes about to be delivered must be the burn this record is about (red team 2026-11-21): the
+    // used-nonce check below reads the RECORD's nonce, so a message carrying another nonce, amount or
+    // recipient would be judged by one account and delivered against another.
+    try {
+      const m = decodeCctpBurnMessageV2(message);
+      const hex = (u: Uint8Array) => `0x${Buffer.from(u).toString("hex")}`;
+      if (!b.nonce || hex(m.nonce) !== b.nonce.toLowerCase()) return { status: "REFUSED", permanent: true, reason: `the attested message carries nonce ${hex(m.nonce)}, not the record's ${b.nonce ?? "(none)"}` };
+      if (m.body.amount.toString() !== b.amountUsdc) return { status: "REFUSED", permanent: true, reason: `the attested message moves ${m.body.amount}, not the record's ${b.amountUsdc}` };
+      if (b.recipient && hex(m.body.mintRecipient) !== b.recipient.toLowerCase()) return { status: "REFUSED", permanent: true, reason: `the attested message pays ${hex(m.body.mintRecipient)}, not the record's ${b.recipient}` };
+    } catch (e) {
+      return { status: "REFUSED", permanent: true, reason: `the record's message is not a CCTP V2 burn message: ${errMsg(e)}` };
+    }
 
-    // Already delivered? The used-nonce account exists only because a delivery created it.
+    // Already delivered? The used-nonce account exists only because a delivery created it — and only an
+    // account the TRANSMITTER owns says so: anyone can fund the PDA's address with lamports (a system-owned,
+    // empty account) for the price of rent, which used to read as "delivered" and skip the delivery.
     let nonceKey: PublicKey;
     try {
       nonceKey = usedNoncePda(Uint8Array.from(Buffer.from((b.nonce ?? "").replace(/^0x/, ""), "hex")));
     } catch (e) {
       return { status: "FAILED", error: `the record's nonce is not 32 bytes: ${errMsg(e)}` };
     }
-    const already = await withDeadline("getAccountInfo(used_nonce)", this.d.confirmTimeoutMs, signal, () => this.d.connection.getAccountInfo(nonceKey, "confirmed"));
+    const nonceInfo = await withDeadline("getAccountInfo(used_nonce)", this.d.confirmTimeoutMs, signal, () => this.d.connection.getAccountInfo(nonceKey, "confirmed"));
+    const already = nonceInfo !== null && nonceInfo.owner.equals(CCTP.messageTransmitter) && nonceInfo.data.length > 0;
+    if (nonceInfo && !already) log.warn("an account sits at the used-nonce address but the transmitter does not own it — not a delivery; delivering", { nonce: b.nonce, owner: nonceInfo.owner.toBase58() });
     if (already) {
       log.info("the message was already delivered (its nonce is recorded) — nothing to send", { nonce: b.nonce });
       return { status: "CONFIRMED", signature: b.burnTxHash, note: `already delivered: Circle's nonce ${b.nonce} is recorded on chain`, bridge: { ...b, stage: "delivered" } };

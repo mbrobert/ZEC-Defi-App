@@ -168,9 +168,13 @@ export function dustKeptNote(s: Pick<UnwindSummary, "dustKept">): string | null 
  * the wrong book (RISKS §8 residual (a)).
  */
 export function summarizeUnwinds(
-  logs: readonly { address: `0x${string}`; data: `0x${string}`; topics: readonly `0x${string}`[] }[],
-  account: Address
+  allLogs: readonly { address: `0x${string}`; data: `0x${string}`; topics: readonly `0x${string}`[] }[],
+  account: Address,
+  router?: Address
 ): UnwindSummary {
+  // Only the router's own events count (red team 2026-11-21): parseEventLogs matches on topics, not on the
+  // emitter, so any contract in the call tree could log a `LeveragedLpUnwound` that "repaid" for this account.
+  const logs = router ? allLogs.filter((l) => l.address.toLowerCase() === router.toLowerCase()) : allLogs;
   const out: UnwindSummary = { events: 0, closed: 0n, failed: 0n, usdcFromLp: 0n, repaid: 0n, withdrawn: 0n, byVenue: new Map(), withdrawnByVenue: new Map(), dustKept: new Map() };
   type Unwound = { account?: string; closedCount?: bigint; failedCount?: bigint; usdcFromLp?: bigint; repaid?: bigint; withdrawn?: bigint };
   let parsed: { args: Unwound }[];
@@ -322,13 +326,16 @@ export interface BurnSummary {
  */
 export function summarizeBurns(
   logs: readonly { address: `0x${string}`; data: `0x${string}`; topics: readonly `0x${string}`[] }[],
-  account: Address
+  account: Address,
+  router?: Address
 ): BurnSummary {
+  // The router's own word is only the router's (red team 2026-11-21): a `BurnedToSolana` from any other emitter is ignored.
+  const routerLogs = router ? logs.filter((l) => l.address.toLowerCase() === router.toLowerCase()) : logs;
   const out: BurnSummary = { events: 0, burned: 0n, closed: 0n, failed: 0n, usdcFromLp: 0n, recipient: null, cctp: null, message: null };
   type Burned = { account?: string; amount?: bigint; recipient?: `0x${string}`; closed?: bigint; failedCount?: bigint; usdcFromLp?: bigint };
   let ours: { args: Burned }[] = [];
   try {
-    ours = parseEventLogs({ abi: strategyRouterAbi, logs: logs as never, eventName: "BurnedToSolana" }) as unknown as { args: Burned }[];
+    ours = parseEventLogs({ abi: strategyRouterAbi, logs: routerLogs as never, eventName: "BurnedToSolana" }) as unknown as { args: Burned }[];
   } catch {
     ours = [];
   }
@@ -820,7 +827,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     if (!receipt) return { status: "SENT", txHash: hash };
     if (receipt.status !== "success") return { status: "FAILED", error: "burn transaction reverted on chain" };
-    const s = summarizeBurns(receipt.logs, record.account);
+    const s = summarizeBurns(receipt.logs, record.account, this.d.router);
     if (s.events === 0 || s.burned === 0n) return { status: "FAILED", error: "receipt succeeded but carries no BurnedToSolana for this account with a positive amount — not a burn" };
     if (!s.cctp || s.cctp.amount !== s.burned) return { status: "FAILED", error: `Circle's DepositForBurn (${s.cctp?.amount ?? "none"}) does not match the router's burn (${s.burned})` };
     if (!s.recipient || s.cctp.mintRecipient.toLowerCase() !== s.recipient.toLowerCase()) return { status: "FAILED", error: "the messenger's mint recipient is not the router's recorded recipient" };
@@ -856,7 +863,7 @@ export class KeeperDispatcher implements Dispatcher {
       // and this method called it CONFIRMED while the Aave debt rode to
       // liquidation (audit wave 2, M-HIGH-1). Read what the unwind DID from
       // its own event and refuse to confirm a repay that repaid nothing.
-      const moved = summarizeUnwinds(receipt.logs, record.account);
+      const moved = summarizeUnwinds(receipt.logs, record.account, this.d.router);
       if (moved.events === 0) {
         return {
           status: "FAILED",

@@ -15,6 +15,11 @@ on:
 # longer print SKIP and stay green); the fork job says "NOT VERIFIED" — and fails — when the RPC
 # secret is absent, instead of showing a green check over skipped tests. The nightly invariant run
 # lives in nightly-invariants.yml. Counts for every suite: docs/TESTING.md.
+# Red team 2026-11-21: the workflow token is read-only. No job pushes, comments or releases, so nothing here
+# needs write, and a compromised action or dependency should not inherit it.
+permissions:
+  contents: read
+
 env:
   # The block EVERY fork read is pinned to — the forge fork suite and scripts/check-cbzec-b20.sh
   # alike. Read on 2026-09-12 17:34 UTC from https://mainnet.base.org (docs/TESTING.md "Contracts,

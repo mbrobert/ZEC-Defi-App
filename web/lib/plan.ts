@@ -236,6 +236,10 @@ export interface OpenPlanInput {
 export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
   const asset = COLLATERAL_ASSETS[i.collateral];
   const collateralAtomic = toAtomic(i.collateralAmount, asset.decimals);
+  // RT-4: every sentence names the amount the chain will move, in the token's own precision. Typed digits past
+  // the token's decimals are dropped by toAtomic; the screen used to repeat them ("exactly 0.123456789 cbBTC")
+  // over a permit for 0.12345678.
+  const amountText = human(collateralAtomic, asset.decimals, asset.decimals);
   const borrowAtomic = toAtomic(i.borrowUsdc.toFixed(BASE_TOKENS.USDC.decimals), BASE_TOKENS.USDC.decimals);
   const chainLp = lpParamsToChain(i.lpParams);
   if (i.strategy === "lp" && !i.enginePoolId) throw new RangeError("lp strategy needs an engine pool id");
@@ -272,14 +276,14 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
     step: step++,
     kind: "permit-signature",
     wallet: "signature",
-    title: `Sign for exactly ${i.collateralAmount} ${asset.symbol} to enter your Oilskin account`,
-    plain: `This is a signature, not a transaction — it costs nothing and lets your own Oilskin account pull exactly ${i.collateralAmount} ${asset.symbol} from your wallet, once, before ${deadlineIso}.`,
+    title: `Sign for exactly ${amountText} ${asset.symbol} to enter your Oilskin account`,
+    plain: `This is a signature, not a transaction — it costs nothing and lets your own Oilskin account pull exactly ${amountText} ${asset.symbol} from your wallet, once, before ${deadlineIso}.`,
     to: PERMIT2,
     toLabel: "Permit2 (signature only, no transaction)",
     functionName: "PermitTransferFrom (EIP-712)",
     args: [
       { name: "token", value: `${asset.symbol} (${short(asset.address)})` },
-      { name: "amount", value: `${i.collateralAmount} ${asset.symbol} (${collateralAtomic} base units)` },
+      { name: "amount", value: `${amountText} ${asset.symbol} (${collateralAtomic} base units)` },
       { name: "spender", value: account ? `your Oilskin account (${short(account)})` : "your Oilskin account (address known once the factory is configured)" },
       { name: "deadline", value: deadlineIso },
     ],
@@ -290,7 +294,7 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
 
   const sharedArgs = [
     { name: "collateralAsset", value: `${asset.symbol} (${short(asset.address)})` },
-    { name: "collateralAmount", value: `${i.collateralAmount} ${asset.symbol} (${collateralAtomic} base units)` },
+    { name: "collateralAmount", value: `${amountText} ${asset.symbol} (${collateralAtomic} base units)` },
     { name: "permit", value: "the signature from the previous step (nonce, deadline, signature)" },
     { name: "borrowAmount", value: `${usdcText} (${borrowAtomic} base units)` },
   ];
@@ -330,8 +334,8 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
         ? "Move the collateral in, supply it and borrow — one transaction"
         : "Open the position — one transaction",
     plain: viaFactory
-      ? `One transaction that creates your Oilskin account, moves ${i.collateralAmount} ${asset.symbol} into it, supplies it to Aave, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`
-      : `One transaction that moves ${i.collateralAmount} ${asset.symbol} into your Oilskin account, supplies it to Aave, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`,
+      ? `One transaction that creates your Oilskin account, moves ${amountText} ${asset.symbol} into it, supplies it to Aave, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`
+      : `One transaction that moves ${amountText} ${asset.symbol} into your Oilskin account, supplies it to Aave, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`,
     to: viaFactory ? (d?.factory ?? null) : account,
     toLabel: viaFactory ? "Oilskin account factory" : `your Oilskin account (${account ? short(account) : "…"})`,
     functionName: viaFactory ? "createAccountAndExec" : "execWithCallback",

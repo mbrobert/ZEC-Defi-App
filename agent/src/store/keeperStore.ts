@@ -448,6 +448,16 @@ export function validateState<Id extends string = Address, Tx extends string = H
       if (b.baseAccount !== undefined && !(typeof b.baseAccount === "string" && /^0x[0-9a-fA-F]{40}$/.test(b.baseAccount))) throw new StoreError(`dispatch ${d.key}: bridge.baseAccount malformed`);
       if (b.minFinalityThreshold !== undefined && !(b.minFinalityThreshold === 1000 || b.minFinalityThreshold === 2000)) throw new StoreError(`dispatch ${d.key}: bridge.minFinalityThreshold malformed`);
       if (b.maxFeeBps !== undefined && !isNonNegInt(b.maxFeeBps)) throw new StoreError(`dispatch ${d.key}: bridge.maxFeeBps malformed`);
+      // Red team 2026-11-21: every field the stage machine hands to a URL, a receipt read or a delivery is held
+      // to the shape the keeper itself writes, so an edited store fails at load rather than mid-crossing.
+      const hex32 = (x: unknown) => typeof x === "string" && /^0x[0-9a-fA-F]{64}$/.test(x);
+      const hexAny = (x: unknown) => typeof x === "string" && /^0x[0-9a-fA-F]*$/.test(x) && x.length % 2 === 0;
+      if (!hex32(b.burnTxHash)) throw new StoreError(`dispatch ${d.key}: bridge.burnTxHash malformed`);
+      if (b.nonce !== undefined && !hex32(b.nonce)) throw new StoreError(`dispatch ${d.key}: bridge.nonce malformed`);
+      if (b.recipient !== undefined && !hex32(b.recipient)) throw new StoreError(`dispatch ${d.key}: bridge.recipient malformed`);
+      if (b.messageHex !== undefined && !hexAny(b.messageHex)) throw new StoreError(`dispatch ${d.key}: bridge.messageHex malformed`);
+      if (b.attestationHex !== undefined && !hexAny(b.attestationHex)) throw new StoreError(`dispatch ${d.key}: bridge.attestationHex malformed`);
+      if (b.deliveredAmountUsdc !== undefined && !/^\d+$/.test(String(b.deliveredAmountUsdc))) throw new StoreError(`dispatch ${d.key}: bridge.deliveredAmountUsdc malformed`);
     }
     if (d.txHash !== undefined && !(typeof d.txHash === "string" && codec.isTxHash(d.txHash))) {
       throw new StoreError(`dispatch ${d.key}: txHash malformed`);

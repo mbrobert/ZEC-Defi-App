@@ -15,7 +15,7 @@ import { ENV, contractsConfigured } from "./env";
 import { fetchForecast, type ForecastQuery, type ForecastView } from "./forecast";
 import { fetchGate, type GateView } from "./gate";
 import { fetchIndexedAccount, type IndexedAccount } from "./indexer";
-import { readAccount, readDeployment, readKeeperGrant, readMarket, readPendingVenues, type AccountRead, type MarketRead, type PendingVenueRead } from "./reads";
+import { readAccount, readDeployment, verifyAccountAddress, readKeeperGrant, readMarket, readPendingVenues, type AccountRead, type MarketRead, type PendingVenueRead } from "./reads";
 import type { KeeperGrantRead } from "./keeper";
 import { DEMO_DEPLOYMENT, type Deployment } from "./plan";
 
@@ -181,7 +181,10 @@ export function useAccountRead(market: MarketRead) {
     queryFn: async () => {
       if (!client) return null;
       try {
-        return await readAccount(client, s.address, market, opts);
+        const r = await readAccount(client, s.address, market, opts);
+        // RT-1: the account address is the permit spender and the call target — never the RPC's word alone.
+        if (r.account && opts.factory && !(await verifyAccountAddress(client as never, opts.factory, s.address, r.account))) return null;
+        return r;
       } catch {
         return null;
       }

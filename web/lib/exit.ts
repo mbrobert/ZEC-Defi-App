@@ -72,7 +72,17 @@ export async function fetchExitQuote(
     };
   }
   if (isRefusal(body)) return { ok: false, refusal: body };
-  if (isQuote(body)) return { ok: true, quote: body };
+  if (isQuote(body)) {
+    // RT-5: a quote for another destination or another amount is not a quote for this request — the service
+    // (or anything between it and the page) does not get to swap the address the user typed.
+    if (body.destination !== input.destination || body.usdcInAtomic !== input.usdcInAtomic) {
+      return {
+        ok: false,
+        refusal: { error: "zec_exit_unavailable", blockedBy: "facts-missing", reason: "The quote service answered for a different address or amount than the one you entered. Nothing has been sent." },
+      };
+    }
+    return { ok: true, quote: body };
+  }
   return {
     ok: false,
     refusal: { error: "zec_exit_unavailable", blockedBy: "facts-missing", reason: "The quote service answered with something this build cannot read. Nothing has been sent." },

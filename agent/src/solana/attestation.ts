@@ -64,6 +64,9 @@ export class CircleAttestationClient {
     const timer = setTimeout(() => ctl.abort(new Error(`attestation GET ${path}: deadline ${this.d.deadlineMs} ms`)), this.d.deadlineMs);
     const onAbort = () => ctl.abort(signal?.reason);
     signal?.addEventListener("abort", onAbort, { once: true });
+    // The deadline and the tick's abort cover the BODY as well as the headers (red team 2026-11-21): a server
+    // that sends headers and then trickles the body used to hold the read open past both.
+    try {
     let res: Response;
     try {
       res = await this.fetchImpl(url, { signal: ctl.signal, headers: { accept: "application/json" } });
@@ -71,9 +74,6 @@ export class CircleAttestationClient {
       // A tick that was told to stop must unwind, never be reported as a service fault.
       if (signal?.aborted) throw new AbortedError(`attestation GET ${path}`, signal.reason);
       return { kind: "unavailable", why: `attestation service unreachable: ${errMsg(e)}` };
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
     }
     // Circle answers 404 while it has not indexed the burn yet — a normal early state, not a fault.
     if (res.status === 404) return { kind: "not-found" };
@@ -82,6 +82,7 @@ export class CircleAttestationClient {
     try {
       body = await res.json();
     } catch (e) {
+      if (signal?.aborted) throw new AbortedError(`GET ${path} body`, signal.reason);
       return { kind: "unavailable", why: `attestation service answered unreadable JSON: ${errMsg(e)}` };
     }
     const out = parseAttestationResponse(body, expect);
@@ -92,6 +93,10 @@ export class CircleAttestationClient {
       });
     }
     return out;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 }
 

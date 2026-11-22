@@ -15,7 +15,7 @@
  * chain definition) and fall back to one eth_call per item if the batch
  * itself fails, so a missing/reverting multicall never blanks the page.
  */
-import { BaseError, ContractFunctionRevertedError, type Address, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, concatHex, encodeAbiParameters, getContractAddress, keccak256, type Address, type Hex } from "viem";
 import { COLLATERAL_SYMBOLS, describeLpEnumerationFault, hfFromWad, isLoanDust, isZeroAddress, type CollateralSymbol } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS, COLLATERAL_ASSETS } from "./chain";
 import { AAVE_ORACLE_ABI, ERC20_ABI, POOL_ABI, POOL_DATA_PROVIDER_ABI } from "./abi/aave";
@@ -773,6 +773,31 @@ export async function readDirectPositions(client: ReadClient, venue: Address, ac
     });
   });
   return out;
+}
+
+/**
+ * The owner's account address computed HERE, never taken from the RPC alone (red-team 2026-11-21, RT-1).
+ * `factory.accountOf(owner)` is `Clones.predictDeterministicAddress(IMPLEMENTATION, keccak256(abi.encode(owner)),
+ * factory)`: CREATE2 over the 55-byte EIP-1167 init code. The page uses that address as the Permit2 spender and
+ * as the target of every account call, so an RPC that answered `accountOf` with an address of its choosing would
+ * have had the wallet sign a permit an attacker could spend. The factory is pinned by the build; whatever
+ * implementation the RPC names, the result is an address only that factory can deploy to, for this owner.
+ */
+export function predictAccountAddress(factory: Address, owner: Address, implementation: Address): Address {
+  const initCode = concatHex(["0x3d602d80600a3d3981f3363d3d373d3d3d363d73", implementation.toLowerCase() as Hex, "0x5af43d82803e903d91602b57fd5bf3"]);
+  const salt = keccak256(encodeAbiParameters([{ type: "address" }], [owner]));
+  return getContractAddress({ opcode: "CREATE2", from: factory, salt, bytecode: initCode });
+}
+
+/** True only when `claimed` is the CREATE2 address of `owner`'s account under the pinned factory. Unreadable = false. */
+export async function verifyAccountAddress(client: ReadClient, factory: Address, owner: Address, claimed: Address): Promise<boolean> {
+  try {
+    const impl = await client.readContract({ address: factory, abi: FACTORY_ABI, functionName: "IMPLEMENTATION" });
+    if (typeof impl !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(impl) || isZeroAddress(impl)) return false;
+    return predictAccountAddress(factory, owner, impl as Address).toLowerCase() === claimed.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 export async function readAccount(

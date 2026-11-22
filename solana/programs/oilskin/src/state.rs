@@ -79,7 +79,11 @@ impl Grant {
 
     /// Whether the period window has rolled over at `now_ts` (spend counters would reset).
     pub fn period_rolled(&self, now_ts: i64) -> bool {
-        now_ts >= self.period_start_ts.saturating_add(self.period_secs as i64)
+        // `period_secs as i64` wrapped a period of 2^63 s or more to a NEGATIVE length, so every call rolled
+        // the period and reset both spend counters — a grant whose budget bound nothing (AUDIT red-team
+        // 2026-11-21). A period that long now simply never rolls; `grant` refuses one anyway.
+        let len = i64::try_from(self.period_secs).unwrap_or(i64::MAX);
+        now_ts >= self.period_start_ts.saturating_add(len)
     }
 
     /// Apply the period roll if due. The view a client renders must apply the same rule.
@@ -89,5 +93,67 @@ impl Grant {
             self.repay_usdc_spent = 0;
             self.sell_zec_spent = 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grant(period_secs: u64, start: i64) -> Grant {
+        Grant {
+            account: Pubkey::default(),
+            keeper: Pubkey::default(),
+            bump: 0,
+            version: GRANT_VERSION,
+            epoch: 0,
+            expiry_ts: 2_000_000_000,
+            period_secs,
+            period_start_ts: start,
+            repay_usdc_per_period: 1_000,
+            repay_usdc_spent: 1_000,
+            sell_zec_per_period: 10,
+            sell_zec_spent: 10,
+            max_sell_slippage_bps: 200,
+            allowed_rungs: 0b1110,
+            _reserved: [0; 32],
+        }
+    }
+
+    #[test]
+    fn redteam_a_period_of_2_pow_63_or_more_never_resets_the_budget() {
+        // Before 2026-11-21 `period_secs as i64` made these negative: every call rolled the period and zeroed
+        // both spend counters, so a grant signed with an absurd period bound nothing per call.
+        for p in [u64::MAX, 1u64 << 63, (1u64 << 63) + 1] {
+            let mut g = grant(p, 1_700_000_000);
+            assert!(!g.period_rolled(1_700_000_001), "period {p}");
+            g.roll_period(1_700_000_001);
+            assert_eq!((g.repay_usdc_spent, g.sell_zec_spent), (1_000, 10), "spend kept at period {p}");
+        }
+        // i64::MAX itself saturates and never rolls either
+        assert!(!grant(i64::MAX as u64, 1).period_rolled(i64::MAX - 1));
+    }
+
+    #[test]
+    fn redteam_the_period_boundary_is_inclusive_and_restarts_at_the_call() {
+        // Documents the boundary double-spend every rolling budget has: a full budget at start+P−1 and another
+        // at start+P. The roll restarts the window at the CALL time, so the third budget is a full P later.
+        let mut g = grant(86_400, 1_000);
+        assert!(!g.period_rolled(1_000 + 86_399));
+        assert!(g.period_rolled(1_000 + 86_400));
+        g.roll_period(1_000 + 86_400);
+        assert_eq!((g.period_start_ts, g.repay_usdc_spent, g.sell_zec_spent), (87_400, 0, 0));
+        assert!(!g.period_rolled(87_400 + 86_399));
+    }
+
+    #[test]
+    fn redteam_liveness_needs_epoch_expiry_and_no_revoke() {
+        let g = grant(86_400, 0);
+        assert!(g.is_live(0, 1));
+        assert!(!g.is_live(1, 1), "revoke_all's epoch bump kills it");
+        assert!(!g.is_live(0, g.expiry_ts), "expiry is exclusive");
+        let mut r = g.clone();
+        r.expiry_ts = 0;
+        assert!(!r.is_live(0, -1), "revoked (expiry 0) is dead even at a negative clock");
     }
 }

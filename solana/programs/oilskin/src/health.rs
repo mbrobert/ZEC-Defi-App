@@ -273,6 +273,51 @@ mod tests {
     }
 
     #[test]
+    fn redteam_attacker_sized_obligation_values_refuse_or_saturate_never_wrap() {
+        // unhealthy value near u128::MAX: × 10_000 overflows → named refusal, not a wrapped (small) HF
+        let mut v = view(10_000, 4_000, 65, 4_000_000_000);
+        v.unhealthy_borrow_value_sf = u128::MAX / 100;
+        assert!(hf_bps(&v).is_err());
+        // a huge but representable ratio saturates to "healthy", never wraps low
+        v.unhealthy_borrow_value_sf = u128::MAX / 10_000;
+        v.borrow_factor_adjusted_debt_value_sf = 1;
+        assert_eq!(hf_bps(&v).unwrap(), u64::MAX);
+        // debt with no collateral: LTV saturates
+        let mut d = view(0, 4_000, 65, 4_000_000_000);
+        d.deposited_value_sf = 0;
+        assert_eq!(ltv_bps(&d).unwrap(), u64::MAX);
+        // under-water: HF < 1 reads as below every rung, it does not wrap
+        let u = view(1_000, 4_000, 65, 4_000_000_000);
+        assert_eq!(hf_bps(&u).unwrap(), 1_625);
+    }
+
+    #[test]
+    fn redteam_ladder_for_recorded_never_panics_on_any_recordable_entry() {
+        // `ladder_for` subtracts 10_000 and adds hysteresis unchecked; `ladder_for_recorded` is the only caller
+        // the program uses and must fence both ends. Under the minimum and the no-debt sentinel → floor ladder.
+        for e in [0u64, 1, 9_999, 10_000, MIN_LADDER_ENTRY_HF_BPS - 1, HF_NO_DEBT] {
+            assert_eq!(ladder_for_recorded(e), LADDER, "{e}");
+        }
+        // The largest HF a borrow can actually record: $10^12 of collateral at LT 100 % over a debt one unit
+        // above dust (101 base units) is ~10^14 × 10^4 bps — far below where the u64 arithmetic would wrap.
+        for e in [MIN_LADDER_ENTRY_HF_BPS, 20_000, 1_000_000_000, 1_000_000_000_000_000, 100_000_000_000_000_000] {
+            let l = ladder_for_recorded(e);
+            assert!(l[0].hf_bps < e && l[3].hf_bps >= EMERGENCY_HF_MIN_BPS, "{e}");
+            if e >= MAX_LADDER_ENTRY_HF_BPS {
+                assert_eq!(l[1..], ladder_for(MAX_LADDER_ENTRY_HF_BPS)[1..], "acting rungs capped at {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn redteam_the_reserve_rounds_up_and_refuses_overflow() {
+        assert!(reserve_units_for(u64::MAX, 16_250).is_ok(), "u64 × a bps spread fits u128");
+        assert!(reserve_units_for(u64::MAX, 16_250).unwrap() < u64::MAX);
+        // one unit of debt always reserves at least one unit
+        assert_eq!(reserve_units_for(1, 0).unwrap(), 1);
+    }
+
+    #[test]
     fn the_offered_ltv_is_the_venues_own() {
         assert_eq!(offered_ltv_cap_bps(40), 4_000);
         assert_eq!(offered_ltv_cap_bps(60), 6_000);
