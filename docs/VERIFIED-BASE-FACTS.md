@@ -1272,3 +1272,87 @@ the peg caveat there applies); the size a borrow can take before the 86.9 % util
 One now does. Enabling cbZEC is still a registry decision for the founder and needs the oracle question
 above answered first; the statement "no Morpho Blue market exists for it" is no longer true and the
 product must stop saying it.
+
+## Addendum 19 — 2026-11-22: how Aero's gauges pay, what they cost to leave, and how much the lending venues can lend today
+
+Read-only. Source: Sourcify's verified sources for CLGauge `0x89E9…14E0` (exact match), CLPool
+`0x1642…89f8`, NonfungiblePositionManager `0x4857…C60b` and SwapRouter `0x9Ee3…D418` (fetched
+2026-11-22), and `cast call` at "latest" against `https://mainnet.base.org`, blocks
+**60,630,835 → 60,632,701** (2026-11-22 03:02–03:08 UTC).
+
+### 1 · Aero's concentrated-liquidity gauge, from its source
+
+- **Licence.** Every Aero source file read is headed `LicenseRef-Dromos-Restricted-Use-1.0`, not an
+  open licence. Calling the contracts is one thing; copying their source or interface files into this
+  repository is another. Nothing was copied. Whether hand-written interfaces derived from the public
+  ABI are within that licence is a question for the lawyer, not answered here.
+- **Staking.** `deposit(tokenId)` (caller must own the NFT and have approved the gauge; the stake is
+  credited to the caller) and `depositFor(tokenId, owner)`. The gauge takes the NFT, collects the
+  position's fees to the owner, and calls `pool.stake`.
+- **Leaving.** `withdraw(tokenId)` — collects, claims or defers the position's emissions, unstakes
+  and returns the NFT to the caller. `emergencyWithdraw(tokenId)` exists and is gated by the factory's
+  `emergencyWithdrawEnabled()`, which reads **false**.
+- **Emissions are minted on claim, not streamed from a balance.** `claimEmissions(account, recipient)`
+  and `claimEmissions(account, recipient, tokenIds[])`; the gauge settles the pool, computes each
+  position's share from `rewardGrowthInside`, and asks the LeafVoter to mint. There is no
+  `rewardRate()`, `periodFinish()`, `rewardToken()`, `getReward(uint256)`, `earned(address,uint256)`,
+  `depositTimestamp()` — the six gauge calls `contracts/src/interfaces/ISlipstream.sol` declares and
+  `SlipstreamLpVenue` uses. `earned(address)` and `earned(address, uint256[])` replace the last.
+- **Early-exit penalty, in blocks.** A claim or withdrawal within `minStakeBlocks` of the position's
+  `depositBlock` forfeits `penaltyRate / 1,000,000` of the pending emissions. Read from the
+  CLGaugeFactory `0xf437f62053ACB121665b8fDBfeA8F214FB8E589d`: `effectivePenaltyConfig(gauge)` =
+  **(70 blocks, 1,000,000)** on all four gauges below — the whole pending amount, for about 140 s
+  after each stake. `penaltyConfig()` = (75, 1,000,000); `maxMinStakeBlocks()` = 90,000. Every
+  re-stake resets the clock, so a strategy that rebalances often forfeits what accrued in each window.
+- **Referral cut.** `referralConfig(gauge)` = (zero address, 0) on all four: none today; it is an
+  admin-settable share of every claim.
+- **Emission cap.** `emissionCap(gauge)` is a per-gauge ceiling; a gauge whose cap is 0 also collects
+  no fees for voters.
+
+### 2 · The four pools, and how fast each is emitting
+
+`gauge.voter()` = LeafVoter `0x382409fad8503FbCdbB27A4211551fa03e884078` on each;
+`isActivated(gauge)` = true; `isGauge` = true. Pace measured as the change in
+`LeafVoter.projectedCumulativeRewardShare(gauge)` over 65–107 s of wall clock:
+
+| Pool (spacing) | Gauge | `emissionCap` (wei/s) | Measured pace (wei/s) | `fee()` / `unstakedFee()` (pips) | `stakedLiquidity` ÷ `liquidity` |
+|---|---|---|---|---|---|
+| WETH/USDC (100) `0x2A43…bC24` | `0x1401…7c91` | 244,472,104,361,815,674 | 244,472 e12 | 928 / 50,000 | 78 % |
+| USDC/cbBTC (100) `0x784E…f1ba` | `0x4262…8539` | 269,665,049,324,978,899 | 228,453 e12 | 628 / 50,000 | 99.9 % |
+| WETH/cbBTC (10) `0xbB55…6BAc` | `0x5b14…f8B5` | 463,509,138,202,568,067 | 463,509 e12 | 823 / 50,000 | 99.3 % |
+| USDC/cbZEC (200) `0xE703…BD3C` | `0xCBa7…8c56` | 87,991,451,886,830,879 | 87,991 e12 | 2,084 / 50,000 | 99.9 % |
+
+Three of four sit exactly at their cap; the cbBTC pool is under it. So a pool's emission rate can be
+read on chain two ways — the cap, as an upper bound, and two reads of the projected cumulative share
+a known time apart, as the measurement. **Inferred, not established:** that the share is denominated
+in AERO wei (it is what `mintEmissions` is later asked to mint, and the caps read as plausible
+per-second AERO amounts — 0.24 AERO/s ≈ 21,100 a day on WETH/USDC); and how the rate moves at an
+epoch boundary under Aero's "Predictive Allocation". `fee()` is dynamic (928 pips = 0.0928 % at the
+read), unlike Aerodrome's fixed per-pool fee.
+
+### 3 · Call shapes that did not change
+
+`NonfungiblePositionManager.mint` takes the same twelve-field tuple `ISlipstream.MintParams` declares
+(`tickSpacing`, trailing `sqrtPriceX96`), `positions(tokenId)` returns the same twelve fields in the
+same order, and `SwapRouter.exactInputSingle` takes the same eight-field tuple
+`IAerodromeSwapRouter` declares. Only the addresses differ.
+
+### 4 · The engine, again
+
+`poolIdsCount()` = **251** (230 on 2026-11-16). Entries 230–250 pair USDC, WETH or cbBTC with further
+`0xb2000…` tokens and all use the engine's two Uniswap position adapters (`0xCCBf…CED2`,
+`0xca4c…Babd`) with no reward adapter; their pools' `factory()` was not read. Still nothing on Aero.
+Aerodrome's WETH/USDC gauge still reads `isAlive = false`.
+
+### 5 · How much the lending venues can lend, right now
+
+| Venue | Collateral | Supplied | Borrowed | **Left to borrow** | Borrow rate | Read |
+|---|---|---|---|---|---|---|
+| Kamino ZCASH market (Solana) | bridged ZEC, 3,116.06 ZEC ≈ $2.37 M, max LTV 40 % | 942,300 USDC | 879,412 USDC | **≈ 62,900 USDC** | 14.89 % | Kamino API `/kamino-market/GBJ3…Eowd/reserves/metrics`, 03:08 UTC |
+| Morpho Blue cbZEC/USDC (Base) | cbZEC, LLTV 62.5 % | 3,551,185 USDC | 2,925,173 USDC | **≈ 626,000 USDC** | not re-read | `market(id)`, block 60,632,701 |
+| Aave v3 USDC (Base) | cbBTC, WETH | 179,783,059 USDC | — | **≈ 13,208,000 USDC** held by the aToken | not re-read | `getReserveData`, `balanceOf(aToken)`, same block |
+
+The reserve addresses Kamino's API returns for this market (ZEC `6e8X…ezbH`, USDC `EW9v…wUZd`) are
+the ones pinned in `packages/shared/src/solana.ts`. What limits a ZEC holder's borrow today is the
+USDC other people have supplied to these two ZEC markets — about 690,000 USDC across both — not the
+bridge and not Zcash's market value.
