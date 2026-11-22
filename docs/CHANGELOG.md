@@ -3,6 +3,16 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-22 — The keeper knows the venue's price guard by name, and waits for it
+
+RC-2's guard (`KeeperTwapGuard`) holds a keeper's LP close while the pool's live price is far from its
+300 s average. The keeper met that as an unnamed failure and gave up after five attempts — 150 s at the
+default poll. `SpotFarFromTwap` is now a refusal marked `waiting` (retried each tick, not an attempt,
+escalated past twice the window); `TwapUnavailable` is permanent and escalates at once.
+`AUDIT-2026-11-22.md`, "Fixed on 2026-11-22, second session".
+
+- **Proof:** keeper **486** with its ABI seam and IDL seam.
+
 ## 2026-11-22 — Ten open findings closed outside the contracts: the forecast, the ladder seam, the keeper's replays and recovery, two Solana program fixes
 
 From `AUDIT-2026-11-16.md` and `AUDIT-2026-11-22.md`; each has a regression test and each record is updated

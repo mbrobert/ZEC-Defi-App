@@ -1,5 +1,5 @@
 import { ladderFor, MIN_LADDER_ENTRY_HF } from "@zyo/shared";
-import type { Dispatcher, DispatchResult } from "../dispatch/types.js";
+import { KEEPER_TWAP_WINDOW_S, type Dispatcher, type DispatchResult } from "../dispatch/types.js";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import { UNTRACKED_COLLATERAL, type Valuation } from "../engine/valuation.js";
 import type { Logger } from "../log.js";
@@ -841,7 +841,9 @@ export class HealthMonitor {
       l.warn("bookkeeping skipped: tick was abandoned by the watchdog", { key: record.key, result: result.status });
       return;
     }
-    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: record.attempts + 1 };
+    // A refusal that only time clears is retried but is not an attempt (types.ts, `waiting`).
+    const waiting = result.status === "REFUSED" && result.waiting === true && !result.permanent;
+    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting ? record.attempts : record.attempts + 1 };
     switch (result.status) {
       case "NOTIFIED":
         patch.status = "NOTIFIED";
@@ -912,6 +914,15 @@ export class HealthMonitor {
     }
     if (result.status === "REFUSED" && result.permanent) {
       await this.escalate(record.account, [`dispatch ${record.key} refused permanently: ${result.reason}`], record.attempts + 1, "grant-misconfigured");
+    }
+    if (waiting) {
+      // Not counted, so not capped — which is why it must not be silent. A move that holds clears the venue's
+      // guard within its window; a wait that outlasts twice that is a market still running, and a person is told
+      // on every tick it goes on (the owner can close without the guard).
+      const waitedS = Math.floor((this.now().getTime() - Date.parse(record.createdAt)) / 1000);
+      if (waitedS >= 2 * KEEPER_TWAP_WINDOW_S) {
+        await this.escalate(record.account, [`dispatch ${record.key} has waited ${waitedS} s on the venue's price guard: ${result.reason}`], record.attempts);
+      }
     }
     try {
       await this.d.store.updateDispatch(record.key, patch, this.now());

@@ -26,6 +26,13 @@ export interface DispatchIntent {
   onGrantRead?: (g: GrantSnapshot) => void;
 }
 
+/**
+ * `KeeperTwapGuard.WINDOW` (contracts/src/libraries/KeeperTwapGuard.sol), seconds: the longest a price move
+ * that HOLDS can keep a keeper's LP close refused `SpotFarFromTwap`. Mirrored here and pinned to the Solidity
+ * source by test (agent/test/twap-guard.test.ts); the monitor escalates a wait that outlasts twice this.
+ */
+export const KEEPER_TWAP_WINDOW_S = 300;
+
 export type DispatchResult =
   | { status: "NOTIFIED" }
   /**
@@ -45,7 +52,13 @@ export type DispatchResult =
    * without `allowCallback`, a budget spent. Retrying it is noise; the monitor
    * escalates it once and stops.
    */
-  | { status: "REFUSED"; reason: string; permanent?: boolean }
+  /**
+   * `waiting` marks a refusal that TIME clears and nothing else can (2026-11-22): the venue's own guard holds a
+   * keeper's LP close until the pool's average price catches up with the live one. It is retried every tick
+   * like any refusal, but it is not an attempt — the attempt cap exists to stop retrying what will not work,
+   * and this will. The monitor escalates it instead once it has waited longer than the guard can explain.
+   */
+  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean }
   | { status: "SUPERSEDED"; reason: string }
   | { status: "FAILED"; error: string };
 

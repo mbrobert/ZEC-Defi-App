@@ -36,7 +36,7 @@ import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import { planAction, planBurn, type KeeperCall, type PlannedPosition, type PoolInfo } from "./policy.js";
 import { quoteForPool, NO_SWAP, type SwapQuote } from "./quote.js";
-import type { BridgeInfo, BurnIntent, BurnResult, DispatchIntent, DispatchResult, Dispatcher, OkValuation } from "./types.js";
+import { KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation } from "./types.js";
 
 /**
  * The only component that signs anything. Every dispatch:
@@ -118,6 +118,25 @@ const CONFIG_ERRORS = new Set(["NotActivePeripheral", "CallbackNotPermitted", "U
  * adapter revert data untouched), so a revert decodes to its real name.
  */
 export const keeperExecAbi = [...oilskinAccountAbi, ...lpVenueAbi, ...directLpVenueAbi, ...strategyRouterAbi, ...swapAdapterAbi, ...poolSwapAdapterAbi] as const;
+
+/**
+ * The venue's keeper-path guard, by name (AUDIT-2026-11-22 RC-2). Before these were named a simulation that hit
+ * the guard was an anonymous FAILED, and five of those at a 30 s poll abandoned the rung in 150 s — half the
+ * window the guard may need, in exactly the market the rung exists for.
+ *   SpotFarFromTwap   the live price has run ahead of the pool's average: wait, do not count the attempt.
+ *   TwapUnavailable   the pool cannot answer `observe` for the window: no amount of retrying fixes that.
+ */
+function twapGuardRefusal(rv: { name: string; args: readonly unknown[] } | null): DispatchResult | null {
+  if (!rv) return null;
+  if (rv.name === "SpotFarFromTwap") {
+    const [pool, spot, twap, max] = rv.args as [string, number, number, number];
+    return { status: "REFUSED", waiting: true, reason: `the venue is holding the keeper's LP close: pool ${pool} trades at tick ${spot}, its ${KEEPER_TWAP_WINDOW_S} s average is ${twap}, and the venue allows ${max} ticks between them (SpotFarFromTwap) — waiting for the average to catch up` };
+  }
+  if (rv.name === "TwapUnavailable") {
+    return { status: "REFUSED", permanent: true, reason: `pool ${String(rv.args[0])} cannot answer its ${KEEPER_TWAP_WINDOW_S} s average (TwapUnavailable): a keeper cannot close liquidity there until the pool has that much observation history — the owner can still close` };
+  }
+  return null;
+}
 
 function revertName(e: unknown): { name: string; args: readonly unknown[] } | null {
   if (!(e instanceof BaseError)) return null;
@@ -620,6 +639,8 @@ export class KeeperDispatcher implements Dispatcher {
       if (rv && CONFIG_ERRORS.has(rv.name)) {
         return { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}(${rv.args.join(",")}) — mis-issued grant` };
       }
+      const held = twapGuardRefusal(rv);
+      if (held) return held;
       return { status: "FAILED", error: `simulation failed: ${rv ? `${rv.name}(${rv.args.join(",")})` : errMsg(e)}` };
     }
 
@@ -775,6 +796,8 @@ export class KeeperDispatcher implements Dispatcher {
       if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `simulation reverted ${rv.name}(${rv.args.join(",")})` };
       if (rv && CONFIG_ERRORS.has(rv.name)) return { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}(${rv.args.join(",")}) — mis-issued grant` };
       if (rv && (rv.name === "CrossChainDisabled" || rv.name === "NoSolanaRecipient")) return { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}: the deployment or the account cannot burn` };
+      const held = twapGuardRefusal(rv);
+      if (held) return held;
       return { status: "FAILED", error: `simulation failed: ${rv ? `${rv.name}(${rv.args.join(",")})` : errMsg(e)}` };
     }
     let nonce: number;

@@ -480,6 +480,31 @@ describe("health monitor — idempotency across crash-restart", () => {
     await r2.store.close();
   });
 
+  it("a WAITING refusal (the venue's price guard) is retried every tick and never spends an attempt — it is not abandoned, and it escalates once it outlasts twice the guard's window", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.default = () => ({ status: "REFUSED", waiting: true, reason: "the venue is holding the keeper's LP close (SpotFarFromTwap)" });
+    // CONFIG.maxDispatchAttempts is 3: six refusals would have abandoned the rung twice over.
+    for (let i = 0; i < 6; i++) await r.tick();
+    const key = keyOf(r, 0);
+    assert.equal(r.dispatcher.calls.length, 6, "retried on every tick");
+    assert.equal(r.store.getDispatch(key)?.status, "REFUSED");
+    assert.equal(r.store.getDispatch(key)?.attempts, 0, "waiting is not an attempt");
+    assert.equal(r.escalations.length, 0, "inside the window nobody is paged");
+    // …but a wait is not allowed to be silent for ever: past 2 × 300 s every further tick escalates.
+    r.chain.nowS += 601n;
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.status, "REFUSED");
+    assert.ok(r.escalations.some((e) => /has waited \d+ s on the venue's price guard/.test(e.reasons[0]!)), JSON.stringify(r.escalations));
+    // the guard lets go: the same record is dispatched and confirmed, its first counted attempt
+    r.dispatcher.default = () => ({ status: "CONFIRMED", txHash: ("0x" + "11".repeat(32)) as `0x${string}` });
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.status, "CONFIRMED");
+    assert.equal(r.store.getDispatch(key)?.attempts, 1);
+    await r.store.close();
+  });
+
   it("FAILED dispatch is retried with the same key while the episode is open, then ABANDONED and escalated", async () => {
     const r = await rig();
     r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);

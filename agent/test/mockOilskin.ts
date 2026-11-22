@@ -99,6 +99,8 @@ export class MockOilskin {
   grants = new Map<string, MockGrant>();
   positions = new Map<string, { id: bigint; poolId: Hex }[]>();
   positionsFault = new Map<string, { code: number; index: bigint }>();
+  /** When set, a keeper unwind that closes positions reverts with the venue's KeeperTwapGuard error (RC-2). */
+  twapGuard: { kind: "far"; pool: Address; spotTick: number; twapTick: number } | { kind: "unavailable"; pool: Address } | null = null;
   poolPrices = new Map<Hex, bigint>();
   /** poolId → (token0, token1, pool). Defaults to (USDC, OTHER_TOKEN, POOL_ADDR). */
   poolTokens = new Map<Hex, { token0: Address; token1: Address; pool: Address }>();
@@ -627,6 +629,11 @@ export class MockOilskin {
     ];
     if (p.deadline < this.chain.nowS) throw revertWith(encodeErrorResult({ abi: strategyRouterAbi, errorName: "Expired", args: [p.deadline] }));
     if (p.withdrawAmount !== 0n) throw revert("mock router: keeper must not withdraw");
+    // KeeperTwapGuard (RC-2): the venue refuses a keeper's close while the pool's live tick is far from its average.
+    if (this.twapGuard && p.positionIds.length > 0) {
+      const g = this.twapGuard;
+      throw revertWith(g.kind === "far" ? encodeErrorResult({ abi: lpVenueAbi, errorName: "SpotFarFromTwap", args: [g.pool, g.spotTick, g.twapTick, 500] }) : encodeErrorResult({ abi: lpVenueAbi, errorName: "TwapUnavailable", args: [g.pool] }));
+    }
 
     let usdcFromLp = 0n;
     let closedCount = 0;

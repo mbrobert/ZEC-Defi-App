@@ -417,6 +417,10 @@ export const lpVenueAbi = [
     outputs: [{ name: "", type: "uint256" }],
   },
   { type: "function", name: "MAX_BAND_BPS", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "uint256" }] },
+  // KeeperTwapGuard (AUDIT-2026-11-22 RC-2): on the keeper path the venue acts only while the pool's live tick is
+  // within MAX_DEVIATION_TICKS of its WINDOW-second average, and fails closed when the pool cannot answer `observe`.
+  { type: "error", name: "SpotFarFromTwap", inputs: [{ name: "pool", type: "address" }, { name: "spotTick", type: "int24" }, { name: "twapTick", type: "int24" }, { name: "maxDeviationTicks", type: "int24" }] },
+  { type: "error", name: "TwapUnavailable", inputs: [{ name: "pool", type: "address" }] },
   { type: "error", name: "PriceOutOfBand", inputs: [{ name: "sqrtPriceX96", type: "uint256" }, { name: "min", type: "uint160" }, { name: "max", type: "uint160" }] },
   { type: "error", name: "BandRequired", inputs: [] },
   { type: "error", name: "BandTooWide", inputs: [{ name: "min", type: "uint160" }, { name: "max", type: "uint160" }, { name: "maxBps", type: "uint256" }] },
