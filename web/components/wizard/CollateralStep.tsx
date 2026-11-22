@@ -6,6 +6,7 @@ import type { MarketRead } from "@/lib/reads";
 import { fmtAmount, fmtPct, fmtUsd } from "@/lib/format";
 import { amountNumber } from "@/lib/wizard";
 import { TokenMark } from "@/components/TokenMark";
+import { BorderBeam } from "../magicui/BorderBeam";
 import Chip from "@/components/Chip";
 
 export default function CollateralStep({
@@ -57,6 +58,8 @@ export default function CollateralStep({
               onClick={() => usable && onCollateral(sym)}
               data-testid={`collateral-${sym}`}
             >
+              {/* The chosen asset carries the brass light the home hero uses; none when reduced motion is asked for. */}
+              {sel && <BorderBeam size={70} duration={7} />}
               <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                 <TokenMark symbol={sym} size={28} />
                 <span className="font-semibold">{sym}</span>

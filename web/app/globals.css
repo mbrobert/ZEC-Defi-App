@@ -117,7 +117,7 @@ p {
 
 /* Option cards (wizard) */
 .opt {
-  @apply cursor-pointer rounded-xl border-[1.5px] border-oil-line bg-oil-bg2 p-4 text-left transition;
+  @apply relative cursor-pointer rounded-xl border-[1.5px] border-oil-line bg-oil-bg2 p-4 text-left transition;
 }
 .opt:hover:not(:disabled) {
   @apply border-oil-ink3;
@@ -149,12 +149,21 @@ p {
 }
 .step .n {
   @apply grid h-[22px] w-[22px] place-items-center rounded-full border-[1.5px] border-oil-line bg-oil-surface text-[11.5px];
+  transition:
+    background-color 0.3s,
+    border-color 0.3s,
+    color 0.3s,
+    box-shadow 0.3s;
 }
 .step.on {
   @apply text-oil-ink;
 }
 .step.on .n {
   @apply border-brass text-brass;
+  /* A soft brass halo marks where you are. */
+  box-shadow:
+    0 0 0 4px rgba(205, 163, 85, 0.14),
+    0 0 14px rgba(205, 163, 85, 0.22);
 }
 .step.done {
   @apply text-oil-ink2;
@@ -163,7 +172,20 @@ p {
   @apply border-brass bg-brass text-brass-on;
 }
 .step-bar {
-  @apply h-px min-w-[18px] flex-1 bg-oil-line;
+  @apply relative h-px min-w-[18px] flex-1 overflow-hidden bg-oil-line;
+}
+/* A finished step's connector fills with brass from the left. */
+.step-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #b0863a, #ddb56a);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.step-bar.done::after {
+  transform: scaleX(1);
 }
 
 /* Health band gauge */

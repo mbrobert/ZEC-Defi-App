@@ -17,6 +17,7 @@ import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsF
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { fmtUsd } from "@/lib/format";
 import Steps from "@/components/Steps";
+import { BlurFade } from "@/components/magicui/BlurFade";
 import CollateralStep from "@/components/wizard/CollateralStep";
 import SettingStep from "@/components/wizard/SettingStep";
 import StrategyStep from "@/components/wizard/StrategyStep";
@@ -226,6 +227,9 @@ function Wizard() {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="card min-w-0 p-5 sm:p-6">
+          {/* Keyed by step: each step's panel arrives with a short Blur Fade, so Continue reads as
+              moving forward rather than a cut. The steps were already mounted one at a time. */}
+          <BlurFade key={step} duration={0.35} offset={6}>
           {step === 0 && (
             <CollateralStep
               market={market}
@@ -257,6 +261,7 @@ function Wizard() {
           {step === 4 && review && planInput && (
             <SignStep calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} />
           )}
+          </BlurFade>
 
           {!marketOk && step === 3 && (
             <p className="mt-4 text-[13px] text-oil-crit" data-testid="market-stale">{BASE_STALE_MARKET_WORDS}</p>
