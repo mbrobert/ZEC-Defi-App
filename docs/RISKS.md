@@ -525,8 +525,17 @@ collateral (`withdrawAmount: 0` in `policy.ts`) — but the **permission** does
 allow an `unwind` with a withdraw, bounded by the router's exit health-factor
 floor and always into the account, and the pre-sign copy says so; a token mover
 the budget cannot parse is refused, not passed; the swap quote it sends must
-imply a pool price inside the close's own price band, so a keeper-chosen quote
-cannot drive the swap floor below the market (wave-2 G-MED-1). Its whole surface is **one root
+imply a pool price inside the close's own price band (wave-2 G-MED-1) — and,
+because a keeper names that band itself and could move the pool's live price
+inside its own transaction, the LP venues also refuse a keeper's action when
+the live tick is more than 500 ticks (about 5.1 %) from the pool's own
+300-second average (`KeeperTwapGuard`, AUDIT-2026-11-22 RC-2; before that fix
+this paragraph claimed more than the code did). What that leaves: a keeper
+willing to hold a pool away from its price for minutes, at its own cost, and
+the wait of up to five minutes that a genuinely fast market imposes on a
+keeper's LP close — a repay from idle USDC is unaffected, and the owner's own
+calls are never checked. Both numbers are design choices awaiting the
+founder's confirmation. Its whole surface is **one root
 `StrategyRouter.unwind` per pool**, which is exactly the one `Permission` the
 web asks the user to sign, and `agent/scripts/verify-abi.mjs` fails the build
 if the plan ever contains anything else. Valuation is fail-closed

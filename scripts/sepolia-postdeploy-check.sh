@@ -106,6 +106,8 @@ else
   fail=$((fail + 1)); echo "FAIL  registry.owner() = $owner, pendingOwner = $pending (expected registryOwner $REGISTRY_OWNER as owner or pending)"
 fi
 check "registry.TIMELOCK_DELAY()" "$(call "$REGISTRY" 'TIMELOCK_DELAY()(uint256)')" 172800
+# AUDIT-2026-11-22 RC-1: after the hand-over a new registration must be timelocked; a registry still in its launch window registers instantly.
+check "registry.bootstrapClosed()" "$(call "$REGISTRY" 'bootstrapClosed()(bool)')" true
 floor=$(call "$REGISTRY" 'entryHfFloorWad()(uint256)')
 check "registry.entryHfFloorWad()" "$floor" "$EXPECT_FLOOR_WAD"
 check "isEnabled(WBTC stand-in)" "$(call "$REGISTRY" 'isEnabled(address)(bool)' "$WBTC")" true

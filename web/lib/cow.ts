@@ -5,8 +5,9 @@
  * settled by a solver against the user's own balance through the
  * GPv2VaultRelayer allowance.
  *
- * The vault-relayer address is READ from settlement.vaultRelayer() — it is not
- * in VERIFIED-BASE-FACTS and must not be typed.
+ * The vault-relayer address is PINNED (VERIFIED-BASE-FACTS Addendum 19 §6, shared
+ * `COW_PROTOCOL.vaultRelayer`) and cross-checked against settlement.vaultRelayer()
+ * before every use; see `readVaultRelayer`.
  */
 import type { Address } from "viem";
 import { OrderKind, SupportedChainId, TradingSdk, type QuoteResults } from "@cowprotocol/cow-sdk";
@@ -88,10 +89,15 @@ export async function getSpotQuote(sdk: TradingSdk, owner: Address, sell: SpotTo
   return { quote: toSpotQuote(sell, buy, fromAtomic(sellAmountAtomic, BASE_TOKENS[sell].decimals), quoteResults), post: postSwapOrderFromQuote };
 }
 
-/** The spender CoW orders need an allowance for. Read live; null if unreadable. */
+/**
+ * The spender CoW orders need an allowance for: the PINNED relayer, and only when the chain agrees with it.
+ * The live read is a cross-check, not the source — a spender taken from the RPC is a spender the RPC chooses
+ * (AUDIT-2026-11-22 RT-6). Null when the read fails or names anything else, and the page then offers no approve.
+ */
 export async function readVaultRelayer(client: ReadClient): Promise<Address | null> {
   try {
-    return (await client.readContract({ address: COW_PROTOCOL.settlement, abi: COW_SETTLEMENT_ABI, functionName: "vaultRelayer" })) as Address;
+    const live = (await client.readContract({ address: COW_PROTOCOL.settlement, abi: COW_SETTLEMENT_ABI, functionName: "vaultRelayer" })) as Address;
+    return typeof live === "string" && live.toLowerCase() === COW_PROTOCOL.vaultRelayer.toLowerCase() ? (COW_PROTOCOL.vaultRelayer as Address) : null;
   } catch {
     return null;
   }

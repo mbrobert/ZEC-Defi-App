@@ -3023,8 +3023,14 @@
         "PriceUnreadable(address)": {
           "selector": "0x7fdeb21f"
         },
+        "SpotFarFromTwap(address,int24,int24,int24)": {
+          "selector": "0x7d6a1abb"
+        },
         "TooManyPositions(uint256)": {
           "selector": "0x3ff29beb"
+        },
+        "TwapUnavailable(address)": {
+          "selector": "0x102eec16"
         },
         "ZeroAddress()": {
           "selector": "0xd92e233d"
@@ -4107,12 +4113,49 @@
         },
         {
           "type": "error",
+          "name": "SpotFarFromTwap",
+          "inputs": [
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "spotTick",
+              "type": "int24",
+              "internalType": "int24"
+            },
+            {
+              "name": "twapTick",
+              "type": "int24",
+              "internalType": "int24"
+            },
+            {
+              "name": "maxDeviationTicks",
+              "type": "int24",
+              "internalType": "int24"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "TooManyPositions",
           "inputs": [
             {
               "name": "cap",
               "type": "uint256",
               "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "TwapUnavailable",
+          "inputs": [
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
             }
           ]
         },
@@ -4166,13 +4209,38 @@
           "stateMutability": "nonpayable",
           "outputs": ""
         },
+        "activeConfig(address)": {
+          "selector": "0x47446107",
+          "stateMutability": "view",
+          "outputs": "(address,uint8,address,bool,string)"
+        },
+        "activeFrom(address)": {
+          "selector": "0x9fe61aa1",
+          "stateMutability": "view",
+          "outputs": "uint40"
+        },
         "assets()": {
           "selector": "0x71a97305",
           "stateMutability": "view",
           "outputs": "address[]"
         },
+        "bootstrapClosed()": {
+          "selector": "0x10ce1da3",
+          "stateMutability": "view",
+          "outputs": "bool"
+        },
+        "cancelRegistration(address)": {
+          "selector": "0x6bdc06f5",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        },
         "cancelVenueChange(address)": {
           "selector": "0x06ad4a24",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        },
+        "closeBootstrap()": {
+          "selector": "0xca8a1312",
           "stateMutability": "nonpayable",
           "outputs": ""
         },
@@ -4258,6 +4326,14 @@
         }
       },
       "events": {
+        "AssetActivationScheduled(address,address,uint40)": {
+          "topic0": "0xa1beeb84e96f710d5ad0af4f7f4bbaa165566d077100e90cb7ff5728a811c196",
+          "indexed": [
+            true,
+            true,
+            false
+          ]
+        },
         "AssetEnabled(address,bool,string)": {
           "topic0": "0x42a6f4a969023f4f2b2492faee4faefba07b60cf61fc473401f1fdf8eed3fb37",
           "indexed": [
@@ -4275,6 +4351,17 @@
             false,
             false
           ]
+        },
+        "AssetRegistrationCancelled(address,address)": {
+          "topic0": "0xc0aa83b5bda0b57ca8d86e49eb237ed34ddb4a7157c1ba6e406fa1680a80ad15",
+          "indexed": [
+            true,
+            true
+          ]
+        },
+        "BootstrapClosed()": {
+          "topic0": "0x99766612511d80ca6705a61958f5fdb8f498578f47afe01edbe05bdf67f2d74e",
+          "indexed": []
         },
         "EntryHfFloorSet(uint256)": {
           "topic0": "0x98b6d9d90ed0aab4cd025fb677f8e7af1c24b775dac4a17e3a5894a2f1cf97a2",
@@ -4326,6 +4413,9 @@
         "AssetAlreadyRegistered(address)": {
           "selector": "0x9690e53c"
         },
+        "AssetNotActive(address,uint40)": {
+          "selector": "0xf12095c4"
+        },
         "AssetNotEnabled(address)": {
           "selector": "0xf6f24b83"
         },
@@ -4343,6 +4433,9 @@
         },
         "OwnableUnauthorizedAccount(address)": {
           "selector": "0x118cdaa7"
+        },
+        "RegistrationNotPending(address)": {
+          "selector": "0x71200f0a"
         },
         "TimelockNotElapsed(uint40)": {
           "selector": "0x4b1b3dcf"
@@ -4469,6 +4562,71 @@
         },
         {
           "type": "function",
+          "name": "activeConfig",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "tuple",
+              "internalType": "struct CollateralRegistry.AssetConfig",
+              "components": [
+                {
+                  "name": "venue",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "decimals",
+                  "type": "uint8",
+                  "internalType": "uint8"
+                },
+                {
+                  "name": "priceFeed",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "enabled",
+                  "type": "bool",
+                  "internalType": "bool"
+                },
+                {
+                  "name": "note",
+                  "type": "string",
+                  "internalType": "string"
+                }
+              ]
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "activeFrom",
+          "inputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint40",
+              "internalType": "uint40"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
           "name": "assets",
           "inputs": [],
           "outputs": [
@@ -4482,6 +4640,32 @@
         },
         {
           "type": "function",
+          "name": "bootstrapClosed",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "cancelRegistration",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
           "name": "cancelVenueChange",
           "inputs": [
             {
@@ -4490,6 +4674,13 @@
               "internalType": "address"
             }
           ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "closeBootstrap",
+          "inputs": [],
           "outputs": [],
           "stateMutability": "nonpayable"
         },
@@ -4828,6 +5019,31 @@
         },
         {
           "type": "event",
+          "name": "AssetActivationScheduled",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "eta",
+              "type": "uint40",
+              "indexed": false,
+              "internalType": "uint40"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
           "name": "AssetEnabled",
           "inputs": [
             {
@@ -4886,6 +5102,31 @@
               "internalType": "bool"
             }
           ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "AssetRegistrationCancelled",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "BootstrapClosed",
+          "inputs": [],
           "anonymous": false
         },
         {
@@ -5033,6 +5274,22 @@
         },
         {
           "type": "error",
+          "name": "AssetNotActive",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "activeFrom",
+              "type": "uint40",
+              "internalType": "uint40"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "AssetNotEnabled",
           "inputs": [
             {
@@ -5092,6 +5349,17 @@
           "inputs": [
             {
               "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "RegistrationNotPending",
+          "inputs": [
+            {
+              "name": "asset",
               "type": "address",
               "internalType": "address"
             }
@@ -5778,11 +6046,17 @@
         "RangeExcludesPrice(int24,int24,int24)": {
           "selector": "0x3168591b"
         },
+        "SpotFarFromTwap(address,int24,int24,int24)": {
+          "selector": "0x7d6a1abb"
+        },
         "TickOutOfRange(int24)": {
           "selector": "0xdd455374"
         },
         "TooManyPositions(uint256)": {
           "selector": "0x3ff29beb"
+        },
+        "TwapUnavailable(address)": {
+          "selector": "0x102eec16"
         },
         "ZeroAddress()": {
           "selector": "0xd92e233d"
@@ -7159,6 +7433,32 @@
         },
         {
           "type": "error",
+          "name": "SpotFarFromTwap",
+          "inputs": [
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "spotTick",
+              "type": "int24",
+              "internalType": "int24"
+            },
+            {
+              "name": "twapTick",
+              "type": "int24",
+              "internalType": "int24"
+            },
+            {
+              "name": "maxDeviationTicks",
+              "type": "int24",
+              "internalType": "int24"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "TickOutOfRange",
           "inputs": [
             {
@@ -7176,6 +7476,17 @@
               "name": "cap",
               "type": "uint256",
               "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "TwapUnavailable",
+          "inputs": [
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
             }
           ]
         },

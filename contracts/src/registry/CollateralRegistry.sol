@@ -73,10 +73,26 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     mapping(address => address[]) internal _previousVenues;
     address[] internal _assets;
 
+    /// @notice One-way. While false the deployer may register the launch assets with immediate
+    ///         effect; once true every new registration waits out `TIMELOCK_DELAY` like a venue
+    ///         change does. Closed by `closeBootstrap()` and, so that it cannot be forgotten, by the
+    ///         first `transferOwnership` (the hand-over to the real owner).
+    /// @dev    AUDIT-2026-11-22 RC-1. Registering an asset names the venue the router will run as
+    ///         the account's peripheral for that asset, on exits too — so an instant registration
+    ///         was an instant way to point accounts at new code, which is exactly what the venue
+    ///         timelock exists to prevent.
+    bool public bootstrapClosed;
+    /// @notice Earliest second a post-bootstrap registration takes effect; 0 for a launch asset.
+    mapping(address => uint40) public activeFrom;
+
     event AssetRegistered(
         address indexed asset, address indexed venue, uint8 decimals, address priceFeed, bool enabled
     );
     event AssetEnabled(address indexed asset, bool enabled, string note);
+    event BootstrapClosed();
+    /// @notice A registration made after bootstrap. `eta` is the first second the asset is usable.
+    event AssetActivationScheduled(address indexed asset, address indexed venue, uint40 eta);
+    event AssetRegistrationCancelled(address indexed asset, address indexed venue);
     event EntryHfFloorSet(uint256 wad);
     /// @notice A venue replacement was proposed. `eta` is the earliest second it may be accepted.
     event VenueChangeProposed(
@@ -92,6 +108,8 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     );
 
     error ZeroAddress();
+    error AssetNotActive(address asset, uint40 activeFrom);
+    error RegistrationNotPending(address asset);
     error VenueDisabled(address venue);
     error UnknownAsset(address asset);
     error AssetNotEnabled(address asset);
@@ -135,6 +153,43 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         });
         emit AssetRegistered(asset, venue, decimals, priceFeed, enabled);
         emit AssetEnabled(asset, enabled, note);
+        if (bootstrapClosed) {
+            uint40 eta = uint40(block.timestamp + TIMELOCK_DELAY);
+            activeFrom[asset] = eta;
+            emit AssetActivationScheduled(asset, venue, eta);
+        }
+    }
+
+    /// @notice End the launch window: from here every registration is timelocked. One-way.
+    function closeBootstrap() external onlyOwner {
+        _closeBootstrap();
+    }
+
+    /// @notice Withdraw a registration that has not yet taken effect. Owner-only, immediate —
+    ///         cancelling is always safe, and an asset that never became active holds no position.
+    function cancelRegistration(address asset) external onlyOwner {
+        uint40 eta = activeFrom[asset];
+        if (eta == 0 || block.timestamp >= eta) revert RegistrationNotPending(asset);
+        address venue = _configs[asset].venue;
+        delete _configs[asset];
+        delete _pending[asset];
+        delete activeFrom[asset];
+        uint256 n = _assets.length;
+        for (uint256 i = 0; i < n; i++) {
+            if (_assets[i] == asset) {
+                _assets[i] = _assets[n - 1];
+                _assets.pop();
+                break;
+            }
+        }
+        emit AssetRegistrationCancelled(asset, venue);
+    }
+
+    /// @dev The hand-over to the real owner ends the launch window, whether or not the deployer
+    ///      remembered to call `closeBootstrap()`.
+    function transferOwnership(address newOwner) public override onlyOwner {
+        _closeBootstrap();
+        super.transferOwnership(newOwner);
     }
 
     /// @notice Start the clock on pointing `asset` at a different venue (or at a new price feed).
@@ -237,8 +292,19 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         return _pending[asset];
     }
 
+    /// @notice The asset's configuration, for code that is about to ACT on it: reverts while a
+    ///         post-bootstrap registration is still waiting out its delay. `config()` stays the raw
+    ///         read for displays.
+    function activeConfig(address asset) external view returns (AssetConfig memory) {
+        uint40 eta = activeFrom[asset];
+        if (eta != 0 && block.timestamp < eta) revert AssetNotActive(asset, eta);
+        return _configs[asset];
+    }
+
+    /// @dev Zero while a post-bootstrap registration is waiting: a venue asking "am I this asset's
+    ///      venue" must hear no.
     function venueOf(address asset) external view override returns (address) {
-        return _configs[asset].venue;
+        return _isActive(asset) ? _configs[asset].venue : address(0);
     }
 
     /// @notice Every venue `asset` was pointed at before the current one, most recent last. The
@@ -249,7 +315,7 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     }
 
     function isEnabled(address asset) external view override returns (bool) {
-        return _configs[asset].enabled;
+        return _isActive(asset) && _configs[asset].enabled;
     }
 
     function assets() external view returns (address[] memory) {
@@ -257,6 +323,17 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     }
 
     // ------------------------------------------------------------- internal
+
+    function _isActive(address asset) internal view returns (bool) {
+        uint40 eta = activeFrom[asset];
+        return eta == 0 || block.timestamp >= eta;
+    }
+
+    function _closeBootstrap() internal {
+        if (bootstrapClosed) return;
+        bootstrapClosed = true;
+        emit BootstrapClosed();
+    }
 
     function _requireListed(address asset, address venue) internal view {
         if (!ICollateralVenue(venue).enabled()) revert VenueDisabled(venue);

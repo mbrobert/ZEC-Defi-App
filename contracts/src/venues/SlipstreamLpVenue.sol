@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import {KeeperTwapGuard} from "../libraries/KeeperTwapGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Peripheral} from "../account/Peripheral.sol";
@@ -874,6 +875,9 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         if (sqrtP < band.minSqrtPriceX96 || sqrtP > band.maxSqrtPriceX96) {
             revert PriceOutOfBand(sqrtP, band.minSqrtPriceX96, band.maxSqrtPriceX96);
         }
+        // A keeper names its own band, so for a keeper the band alone bounds nothing a same-transaction
+        // price move cannot follow (AUDIT-2026-11-22 RC-2): tie its action to the pool's own average.
+        if (KeeperTwapGuard.onKeeperPath(msg.sender)) KeeperTwapGuard.requireSpotNearTwap(address(POOL));
     }
 
     /// @dev slot0().sqrtPriceX96 and tick, failing closed on any read problem.

@@ -3,6 +3,23 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-22 — An attacker's-view pass: two ways through the contracts, closed
+
+`docs/AUDIT-2026-11-22.md`. Four passes wrote 247 attacks as tests across the contracts, the keeper, the Solana
+program and the web.
+
+- **RC-1, High.** A new asset could be registered with no delay, and the router runs an asset's venue as the
+  account's peripheral — so a compromised registry owner and a compromised keeper together could take collateral at
+  once. Registrations after the launch window now wait out the registry's timelock, are announced, and can be
+  withdrawn; the window closes itself at the ownership hand-over.
+- **RC-2, Medium.** A keeper names its own price band and could move the pool's live price inside its transaction.
+  Both LP venues now also hold a keeper's action to the pool's 300-second average (500 ticks). `RISKS.md` §10 said
+  this could not happen; it says what the code does now.
+- **Earlier the same day:** the web derives the account address locally where it trusted the RPC for it, checks the
+  CoW order against the screen, and sends security headers; the keeper cannot be told a crossing was delivered by
+  rent sent to an address; a Solana grant period that wrapped is refused; CI workflows are read-only.
+- **Also:** `docs/AERO-MIGRATION-2026-11-22.md` and `VERIFIED-BASE-FACTS.md` Addendum 19.
+
 ## 2026-11-16 — A collateral sale on Solana is paid for inside the instruction (AUDIT-2026-11-16 S-PA, High)
 
 `keeper_protect` gained `keeper_usdc_in` and a `keeper_usdc` account: the program pulls the keeper's payment

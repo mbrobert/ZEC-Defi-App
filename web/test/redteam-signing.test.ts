@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { concatHex, decodeFunctionData, encodeAbiParameters, keccak256, type Address, type Hex } from "viem";
-import { BASE_TOKENS, CHAIN_ID, PERMIT2 } from "@zyo/shared";
+import { BASE_TOKENS, CHAIN_ID, COW_PROTOCOL, PERMIT2 } from "@zyo/shared";
 import { buildOpenPlan, DEMO_DEPLOYMENT, encodeGrantWrite, encodeOpenWrite, encodeUnwindWrite, permitTypedData, UNWIND_SELECTOR, type Deployment, type OpenPlanInput, type WriteSpec } from "../lib/plan";
 import { grantPoolTokenPricing, runOpen, type RunContext, type StepEvent } from "../lib/execute";
 import { predictAccountAddress, readDeployment, verifyAccountAddress, type ReadClient } from "../lib/reads";
@@ -267,9 +267,13 @@ test("RT-1: the local prediction is OpenZeppelin's Clones.predictDeterministicAd
   assert.notEqual(predictAccountAddress(FACTORY, OWNER, IMPL), predictAccountAddress(FACTORY, ATTACKER, IMPL));
 });
 
-test("EXPLOIT: the CoW vault relayer (the spot approve's spender) is whatever the RPC says settlement.vaultRelayer() returns", { todo: "RT-6 open: pin the relayer once read into VERIFIED-BASE-FACTS; until then a lying RPC picks the approve's spender (bounded to the typed amount)" }, async () => {
-  const client = { ...implClient(IMPL), async readContract() { return ATTACKER; } } as ReadClient;
-  assert.equal(await readVaultRelayer(client), null, "an unpinned relayer from the RPC should be refused");
+test("attack (RT-6): a lying RPC names its own address as the CoW vault relayer, the spot approve's spender → refused; only the pinned relayer is ever returned", async () => {
+  const lying = { ...implClient(IMPL), async readContract() { return ATTACKER; } } as ReadClient;
+  assert.equal(await readVaultRelayer(lying), null, "a relayer the RPC made up is refused");
+  const honest = { ...implClient(IMPL), async readContract() { return COW_PROTOCOL.vaultRelayer.toLowerCase(); } } as ReadClient;
+  assert.equal(await readVaultRelayer(honest), COW_PROTOCOL.vaultRelayer, "the pinned address, when the chain agrees");
+  const down = { ...implClient(IMPL), async readContract() { throw new Error("rpc down"); } } as ReadClient;
+  assert.equal(await readVaultRelayer(down), null, "no cross-check, no spender");
 });
 
 test("attack: build an unwind with no swap quote (the old minOut-of-1 path) → refused at encode time", () => {

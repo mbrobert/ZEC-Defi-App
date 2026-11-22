@@ -280,6 +280,17 @@ bounded `[1 hour, 30 days]`, and the deploy script defaults it to 2 days
   only** (`AssetAlreadyRegistered`). Decimals are read from the token. An
   enabled asset's venue must itself be enabled and must report a non-zero LT
   **and** a non-zero max LTV for the asset (`VenueDoesNotKnowAsset`).
+  **It is immediate only during the launch window.** The window ends at
+  `closeBootstrap()` or at the first `transferOwnership` — the deploy script's
+  hand-over — whichever comes first, and never reopens. After it, a
+  registration takes effect `TIMELOCK_DELAY` later (`activeFrom(asset)`,
+  event `AssetActivationScheduled`): until then `venueOf` answers zero,
+  `isEnabled` answers false, `activeConfig` — the read the router acts on —
+  reverts `AssetNotActive`, and the owner can withdraw it with
+  `cancelRegistration`. Registering an asset names the code the router runs as
+  an account's peripheral for that asset, exits included, so an instant
+  registration was an instant way around the venue timelock
+  (`AUDIT-2026-11-22.md` RC-1).
 - Pointing an existing asset at a different venue is **timelocked**:
   `proposeVenue(asset, venue, priceFeed)` → `TIMELOCK_DELAY` →
   `acceptVenue(asset)`, with `cancelVenueChange` and the view

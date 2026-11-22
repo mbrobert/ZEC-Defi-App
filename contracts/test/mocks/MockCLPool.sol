@@ -28,6 +28,9 @@ contract MockCLPool {
 
     /// @dev TWAP tick returned by observe() for any window.
     int24 public twapTick;
+    /// @dev Until a test sets a TWAP, the average follows the live tick — a quiet pool — so suites
+    ///      that never think about the average are not tripped by the keeper guard (RC-2).
+    bool public twapSet;
 
     address public gauge;
     address public nft;
@@ -77,6 +80,7 @@ contract MockCLPool {
 
     function setTwapTick(int24 t) external {
         twapTick = t;
+        twapSet = true;
     }
 
     function setMode(Mode m) external {
@@ -140,7 +144,7 @@ contract MockCLPool {
         int56 base = int56(int256(uint256(block.timestamp))) * 1;
         for (uint256 i = 0; i < secondsAgos.length; i++) {
             int56 t = base - int56(uint56(secondsAgos[i]));
-            tickCumulatives[i] = int56(twapTick) * t;
+            tickCumulatives[i] = int56(twapSet ? twapTick : tick) * t;
         }
     }
 

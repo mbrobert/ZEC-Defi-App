@@ -388,7 +388,10 @@ Constructor: `(address initialOwner, uint256 entryHfFloorWad, uint256 timelockDe
 | `0xe2baeb4e` | `entryHfFloorWad() → uint256` |
 | `0x0e68ec95` | `config(address asset) → (address venue,uint8 decimals,address priceFeed,bool enabled,string note)` |
 | `0x9015d371` | `isEnabled(address) → bool` · `0xe1441a56` `venueOf(address) → address` · `0x71a97305` `assets() → address[]` |
-| `0x7c9189e7` | `register(address asset,address venue,address priceFeed,bool enabled,string note)` (owner) — **first registration only** |
+| `0x7c9189e7` | `register(address asset,address venue,address priceFeed,bool enabled,string note)` (owner) — **first registration only**; immediate during the launch window, effective `TIMELOCK_DELAY` later after it (AUDIT-2026-11-22 RC-1) |
+| `0xca8a1312` | `closeBootstrap()` (owner) — ends the launch window, one-way; the first `transferOwnership` does the same · `0x10ce1da3` `bootstrapClosed() → bool` |
+| `0x9fe61aa1` | `activeFrom(address asset) → uint40` — 0 for a launch asset · `0x47446107` `activeConfig(address asset) → AssetConfig` — reverts `AssetNotActive(asset, activeFrom)` while a registration waits; the router acts on this, not on `config` |
+| `0x6bdc06f5` | `cancelRegistration(address asset)` (owner) — only while the registration is still waiting |
 | `0xbf31b757` | `proposeVenue(address asset,address venue,address priceFeed)` (owner) — starts the clock |
 | `0xb61826b2` | `acceptVenue(address asset)` (owner) — after `eta` |
 | `0x06ad4a24` | `cancelVenueChange(address asset)` (owner) |

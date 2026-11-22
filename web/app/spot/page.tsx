@@ -54,7 +54,7 @@ export default function SpotPage() {
     if (!COW_SUPPORTED) setError(`Spot trading through CoW Protocol is available on Base mainnet only — this build is pointed at chain ${CHAIN_ID}.`);
   }, []);
 
-  // Read the vault relayer (the spender) from settlement — never typed.
+  // The spender is the pinned vault relayer, returned only when settlement.vaultRelayer() on chain agrees (RT-6).
   useEffect(() => {
     if (s.mode !== "live" || !publicClient) return;
     let on = true;
@@ -336,7 +336,7 @@ export default function SpotPage() {
         {s.mode === "live" && (phase === "quoted" || phase === "approving" || phase === "signing") && (
           <div className="note mt-4" data-testid="spot-plain">
             {needsApprove
-              ? `Step 1 is a transaction that lets CoW's settlement contract (the spender read from chain above) take exactly ${amount} ${sell} from your wallet when — and only when — your order fills. Step 2 is a free signature: your order. It fills only at your price or better before it expires; otherwise nothing is spent.`
+              ? `Step 1 is a transaction that lets CoW's settlement contract (the spender shown above, pinned and checked against the chain) take exactly ${amount} ${sell} from your wallet when — and only when — your order fills. Step 2 is a free signature: your order. It fills only at your price or better before it expires; otherwise nothing is spent.`
               : `This is a free signature, not a transaction: your order. It fills only at ${fmtAmount(shown?.minBuy ?? 0, 6)} ${buy} or better before it expires (${Math.round((shown?.validForSeconds ?? 0) / 60)} min); otherwise nothing is spent. Tokens arrive in this same wallet — there is no address to type.`}
           </div>
         )}

@@ -97,13 +97,14 @@ test("Chainlink feeds, Pyth, Aerodrome, Morpho, Compound, Permit2, CoW", () => {
   assert.equal(COMPOUND_V3.usdcComet, "0xb125E6687d4313864e53df431d5425969c15Eb2F");
   assert.equal(PERMIT2, "0x000000000022D473030F116dDEE9F6B43aC78BA3");
   assert.equal(COW_PROTOCOL.settlement, "0x9008D19f58AAbD9eD0D60971565AA8510560ab41");
-  assert.equal(COW_PROTOCOL.vaultRelayer, null, "relayer is not in VERIFIED-BASE-FACTS");
+  // Read into VERIFIED-BASE-FACTS Addendum 19 §6 on 2026-11-22 and pinned (AUDIT-2026-11-22 RT-6); null before that.
+  assert.equal(COW_PROTOCOL.vaultRelayer, "0xC92E8bdf79f0507f65a392b0ab4667716BFE0110");
 });
 
 test("every address constant is EIP-55 checksummed and unique", () => {
   const all = allVerifiedAddresses();
   // 24 until 2026-09-13; the Chainlink ZEC/USD feed on Base is the 25th (Addendum 16).
-  assert.equal(Object.keys(all).length, 25);
+  assert.equal(Object.keys(all).length, 26); // 25 + cow.vaultRelayer (2026-11-22)
   const seen = new Set<string>();
   for (const [key, addr] of Object.entries(all)) {
     assert.equal(isChecksumAddress(addr), true, `${key} = ${addr} is not checksummed`);

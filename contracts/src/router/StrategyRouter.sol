@@ -924,7 +924,9 @@ contract StrategyRouter is Peripheral {
     /// @dev Opens resolve the registry's CURRENT venue and require both the venue's and the asset's
     ///      flag. Exits follow the POSITION (audit wave 2, M-HIGH-1), see `_exitVenues`.
     function _entryVenueFor(address asset) internal view returns (ICollateralVenue) {
-        CollateralRegistry.AssetConfig memory cfg = REGISTRY.config(asset);
+        // `activeConfig`, not `config`: an asset registered after launch is not usable until its
+        // delay has run (AUDIT-2026-11-22 RC-1) — the registry reverts `AssetNotActive` by name.
+        CollateralRegistry.AssetConfig memory cfg = REGISTRY.activeConfig(asset);
         if (cfg.venue == address(0)) revert AssetNotRegistered(asset);
         if (!ICollateralVenue(cfg.venue).enabled()) revert VenueDisabled(cfg.venue);
         if (!cfg.enabled) revert AssetDisabled(asset, cfg.note);
@@ -936,7 +938,9 @@ contract StrategyRouter is Peripheral {
     ///      before it). The registry keeps that list free of the current venue and of duplicates;
     ///      both are skipped here regardless, so no venue is ever visited twice.
     function _exitVenues(address asset) internal view returns (address[] memory list) {
-        CollateralRegistry.AssetConfig memory cfg = REGISTRY.config(asset);
+        // `activeConfig` here too: the exit path runs the venue as the account's peripheral, and a
+        // keeper may name the asset. An asset still waiting out its delay has no position to exit.
+        CollateralRegistry.AssetConfig memory cfg = REGISTRY.activeConfig(asset);
         if (cfg.venue == address(0)) revert AssetNotRegistered(asset);
         address[] memory previous = REGISTRY.previousVenues(asset);
         list = new address[](previous.length + 1);

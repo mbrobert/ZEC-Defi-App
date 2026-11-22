@@ -237,9 +237,14 @@ export const PERMIT2: Address = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 
 export const COW_PROTOCOL = {
   settlement: "0x9008D19f58AAbD9eD0D60971565AA8510560ab41",
-  /** GPv2VaultRelayer — the address orders approve. NOT in VERIFIED-BASE-FACTS; web must read it from settlement.vaultRelayer() before use. */
-  vaultRelayer: null,
-} as const;
+  /**
+   * GPv2VaultRelayer — the spender a spot order approves. Read from `settlement.vaultRelayer()` on two RPCs on
+   * 2026-11-22 (VERIFIED-BASE-FACTS Addendum 19 §6) and pinned, because an address taken from whichever RPC the
+   * page is talking to lets a lying RPC choose the spender (AUDIT-2026-11-22 RT-6). The web still reads it live
+   * and refuses when the two disagree.
+   */
+  vaultRelayer: "0xC92E8bdf79f0507f65a392b0ab4667716BFE0110",
+} as const satisfies Record<string, Address>;
 
 /** The pinned cbZEC address. Every counterfeit check compares against this. */
 export const CBZEC_ADDRESS: Address = BASE_TOKENS.cbZEC.address;
@@ -302,5 +307,6 @@ export function allVerifiedAddresses(): Readonly<Record<string, Address>> {
   out["compound.usdcComet"] = COMPOUND_V3.usdcComet;
   out["permit2"] = PERMIT2;
   out["cow.settlement"] = COW_PROTOCOL.settlement;
+  out["cow.vaultRelayer"] = COW_PROTOCOL.vaultRelayer;
   return out;
 }
