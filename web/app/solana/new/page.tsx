@@ -76,7 +76,7 @@ function SolanaWizard() {
     setAckLoop(false);
   };
   // In a live session nothing is sized or signed from the offline snapshot or a stale read (both views: the plan is sized from the pool view).
-  const viewOk = canSignWithView(poolView, s.mode) && canSignWithView(view, s.mode);
+  const viewOk = canSignWithView(poolView, s.mode, Date.now()) && canSignWithView(view, s.mode, Date.now());
   const canContinue =
     step === 0 ? ackBridged
     : step === 1 ? collateralZec > 0 && !!plan

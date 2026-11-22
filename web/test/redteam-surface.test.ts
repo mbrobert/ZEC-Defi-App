@@ -89,10 +89,10 @@ test("attack: switch on the mock wallet or demo mode in production with a query 
   assert.equal(ENV.mockWallet, false);
   assert.equal(ENV.forceDemo, false);
   const env = read(join(WEB, "lib/env.ts"));
-  assert.match(env, /mockWallet: process\.env\.NEXT_PUBLIC_E2E_MOCK_WALLET === "1"/);
+  assert.match(env, /mockWallet: mockWalletEnabled\(\{ flag: process\.env\.NEXT_PUBLIC_E2E_MOCK_WALLET, nodeEnv: process\.env\.NODE_ENV \}\)/);
   assert.match(env, /forceDemo: process\.env\.NEXT_PUBLIC_FORCE_DEMO === "1"/);
   const wagmi = read(join(WEB, "lib/wagmi.ts"));
-  assert.match(wagmi, /connectors: ENV\.mockWallet \? \[\.\.\.connectors, e2eMockConnector\] : connectors/);
+  assert.match(wagmi, /connectors: e2eMockConnector \? \[\.\.\.connectors, e2eMockConnector\] : connectors/);
   assert.match(read(join(WEB, "components/Providers.tsx")), /\{ENV\.mockWallet && \(/);
   for (const f of SRC) assert.doesNotMatch(read(f), /e2eMockWallet["']?\)?\s*===?\s*["']1["']\s*\)\s*\|\|/, rel(f));
 });
@@ -123,7 +123,12 @@ test("attack: a plaintext http endpoint shipped in the bundle → only loopback 
 });
 
 test("attack: a third-party script or font host the attacker could swap → no external <script>, fonts self-hosted by next/font", () => {
-  for (const f of SRC) assert.doesNotMatch(read(f), /<script[^>]+src=|<Script\b|fonts\.googleapis\.com|googletagmanager|segment\.(io|com)|sentry/i, rel(f));
+  // lib/csp.mjs is the one file allowed to NAME a font host: it is the policy's allowlist for the stylesheet
+  // WalletConnect's modal loads, not a loader. Everything else in the app's own source must stay free of them.
+  for (const f of SRC) {
+    if (rel(f) === "lib/csp.mjs") continue;
+    assert.doesNotMatch(read(f), /<script[^>]+src=|<Script\b|fonts\.googleapis\.com|googletagmanager|segment\.(io|com)|sentry/i, rel(f));
+  }
 });
 
 test("attack: the wallet address leaks to analytics or a third party in a query string → the only address-bearing fetch is to the project's own service, in the path", () => {

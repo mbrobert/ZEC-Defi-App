@@ -20,14 +20,14 @@ const attacker = Keypair.generate().publicKey;
 test("attack (W-A): the service's JSON says source 'live' while the page fell back to the snapshot → the source is the caller's, not the payload's", () => {
   const v = normalizeSolanaBorrow({ source: "live", stale: false, configured: true }, "demo");
   assert.equal(v.source, "demo");
-  assert.equal(canSignWithView(v, "live"), false);
+  assert.equal(canSignWithView(v, "live", Date.now()), false);
 });
 
 test("attack (W-A): a payload that omits `stale`, or sends it as a string, to pass as fresh → stale unless exactly false", () => {
   assert.equal(normalizeSolanaBorrow({}, "live").stale, true);
   assert.equal(normalizeSolanaBorrow({ stale: "false" }, "live").stale, true);
   assert.equal(normalizeSolanaBorrow({ stale: 0 }, "live").stale, true);
-  assert.equal(canSignWithView(normalizeSolanaBorrow({ stale: "false" }, "live"), "live"), false);
+  assert.equal(canSignWithView(normalizeSolanaBorrow({ stale: "false" }, "live"), "live", Date.now()), false);
 });
 
 test("attack (W-A): the Base page signs a loan sized from the bundled snapshot while live → refused", () => {

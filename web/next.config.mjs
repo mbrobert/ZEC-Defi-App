@@ -1,14 +1,14 @@
+import { buildCsp } from "./lib/csp.mjs";
+
 /**
  * Response headers on every route (red-team 2026-11-21, RT-2). The page leads to wallet signatures, so it
  * must not be framable (clickjacking a "Continue to sign" or a revoke), must not leak its paths to the
- * sites it links to, and must not be sniffed into another content type. The Content-Security-Policy here
- * is deliberately the part that cannot break a wallet kit: framing, <base>, plugins and form targets. A
- * script-src policy needs the connector kits' origins listed and a nonce from middleware; that is the
- * next step and is not done here. No Cross-Origin-Opener-Policy: Coinbase Wallet's popup talks to its
+ * sites it links to, and must not be sniffed into another content type. The Content-Security-Policy comes
+ * from lib/csp.mjs, which says what is permissive and why (inline scripts stay allowed; a nonce is the next step). No Cross-Origin-Opener-Policy: Coinbase Wallet's popup talks to its
  * opener, and `same-origin` would cut it.
  */
 export const SECURITY_HEADERS = [
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'" },
+  { key: "Content-Security-Policy", value: buildCsp({ nodeEnv: process.env.NODE_ENV }) },
   { key: "X-Frame-Options", value: "DENY" },
   { key: "X-Content-Type-Options", value: "nosniff" },
   { key: "Referrer-Policy", value: "no-referrer" },

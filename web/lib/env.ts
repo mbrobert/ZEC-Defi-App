@@ -5,9 +5,52 @@
  */
 
 import { chainTable, isSupportedChainId } from "@zyo/shared";
+import { mockWalletEnabled } from "./mock-wallet-flag";
 
 const CHAIN_ID_RAW = process.env.NEXT_PUBLIC_CHAIN_ID ?? "8453";
 const CHAIN_ID_NUM = /^\d+$/.test(CHAIN_ID_RAW.trim()) ? Number(CHAIN_ID_RAW) : NaN;
+
+/**
+ * Why a service URL may not be used in a production build, in plain words, or null when it may. Outside
+ * production anything goes (the default is the local yield service). In production the URL must be https,
+ * must not name this machine or an internal network address, and must not carry a username or password.
+ */
+export function serviceUrlProblem(url: string, nodeEnv: string | undefined): string | null {
+  if (nodeEnv !== "production") return null;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "The service address is not a valid web address.";
+  }
+  if (u.protocol !== "https:") return "The service address must start with https://.";
+  if (u.username || u.password) return "The service address must not contain a username or password.";
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "[::]" || host === "0.0.0.0") return "The service address points at this machine, not a hosted service.";
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 127 || a === 10 || a === 0 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return "The service address points at an internal network, not a hosted service.";
+  }
+  if (host.startsWith("[")) {
+    // IPv6 literal: refuse loopback, unique-local (fc00::/7), link-local (fe80::/10) and IPv4-mapped forms.
+    if (/^\[(::1?|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|::ffff:)/.test(host)) return "The service address points at an internal network, not a hosted service.";
+  }
+  return null;
+}
+
+/**
+ * A service URL that is safe to fetch in this build. A bad one in production becomes the reserved `.invalid`
+ * address (RFC 2606: it never resolves), so every read fails and takes the same path as an unreachable service:
+ * the hooks fall back to the demo numbers, and the sign gates refuse to sign in a live session on those.
+ * Nothing throws at import time.
+ */
+const SERVICE_UNCONFIGURED = "https://service-not-configured.invalid";
+function usableServiceUrl(url: string): string {
+  return serviceUrlProblem(url, process.env.NODE_ENV) === null ? url : SERVICE_UNCONFIGURED;
+}
+const YIELD_URL_RAW = process.env.NEXT_PUBLIC_YIELD_URL ?? "http://localhost:8787";
+const INDEXER_URL_RAW = process.env.NEXT_PUBLIC_INDEXER_URL ?? process.env.NEXT_PUBLIC_YIELD_URL ?? "http://localhost:8787";
 
 export const ENV = {
   /**
@@ -25,9 +68,12 @@ export const ENV = {
   cbzecAddress: process.env.NEXT_PUBLIC_CBZEC_ADDRESS ?? "",
   aeroAddress: process.env.NEXT_PUBLIC_AERO_ADDRESS ?? "",
   /** Yield service (services/yield): /v1/gate, /v1/rates, /v1/pools. */
-  yieldUrl: process.env.NEXT_PUBLIC_YIELD_URL ?? "http://localhost:8787",
+  yieldUrl: usableServiceUrl(YIELD_URL_RAW),
+  /** Set when the yield service URL was refused in this build (production only); null otherwise. */
+  yieldUrlProblem: serviceUrlProblem(YIELD_URL_RAW, process.env.NODE_ENV),
   /** Indexer cache for the dashboard (the yield service's account view). Chain is the authority. */
-  indexerUrl: process.env.NEXT_PUBLIC_INDEXER_URL ?? process.env.NEXT_PUBLIC_YIELD_URL ?? "http://localhost:8787",
+  indexerUrl: usableServiceUrl(INDEXER_URL_RAW),
+  indexerUrlProblem: serviceUrlProblem(INDEXER_URL_RAW, process.env.NODE_ENV),
   /**
    * WalletConnect Cloud project id. Required by WalletConnect-based wallets
    * only; injected (EIP-6963) and Coinbase Wallet work without it. The
@@ -52,8 +98,8 @@ export const ENV = {
   zecExitEnabled: process.env.NEXT_PUBLIC_ZEC_EXIT_ENABLED === "1",
   /** Force demo mode regardless of wallet state (used by e2e). */
   forceDemo: process.env.NEXT_PUBLIC_FORCE_DEMO === "1",
-  /** Registers wagmi's test-only mock connector (used by e2e to exercise the connected wallet pill). Never on in production. */
-  mockWallet: process.env.NEXT_PUBLIC_E2E_MOCK_WALLET === "1",
+  /** Registers wagmi's test-only mock connector (used by e2e to exercise the connected wallet pill). Exactly "1" and never in a production build (lib/mock-wallet-flag.ts). */
+  mockWallet: mockWalletEnabled({ flag: process.env.NEXT_PUBLIC_E2E_MOCK_WALLET, nodeEnv: process.env.NODE_ENV }),
 } as const;
 
 export function contractsConfigured(): boolean {

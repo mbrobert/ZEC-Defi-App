@@ -25,6 +25,7 @@ export default function E2EMockWalletConnector() {
   useEffect(() => {
     if (attempted.current) return;
     if (isConnected) return;
+    if (!e2eMockConnector) return;
     if (params.get("e2eMockWallet") !== "1") return;
     attempted.current = true;
     connect({ connector: e2eMockConnector });

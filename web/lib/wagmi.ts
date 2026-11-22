@@ -19,7 +19,6 @@
 import { connectorsForWallets } from "@rainbow-me/rainbowkit";
 import { coinbaseWallet, injectedWallet, metaMaskWallet, rainbowWallet, walletConnectWallet } from "@rainbow-me/rainbowkit/wallets";
 import { createConfig, http } from "wagmi";
-import { mock } from "wagmi/connectors";
 import { base, baseSepolia } from "wagmi/chains";
 import { CHAINS } from "@zyo/shared";
 import { CHAIN_ID, VIEM_CHAIN } from "./chain";
@@ -50,22 +49,22 @@ export const connectors = connectorsForWallets(walletGroups, {
 });
 
 /**
- * Test-only wallet (wagmi's own `mock` connector — no real chain interaction,
- * no signing capability tied to real assets). Address matches web/lib/demo.ts's
- * DEMO_ACCOUNT ("obviously synthetic; not anyone's address"), kept as its own
- * constant here rather than importing demo.ts into this foundational config
- * module. Deliberately NOT passed through connectorsForWallets, so it never
- * appears in RainbowKit's real connect modal — only reachable by calling
- * wagmi's connect() with this instance directly (see
- * components/E2EMockWalletConnector.tsx). Only added to the connector list at
- * all when ENV.mockWallet is on; never present in a normal/production build.
+ * Test-only mock wallet (see lib/e2e-mock-connector.ts). Deliberately NOT passed through connectorsForWallets,
+ * so it never appears in RainbowKit's connect modal; only reachable by calling wagmi's connect() with this
+ * instance (components/E2EMockWalletConnector.tsx). The module is required inside a branch whose condition
+ * Next replaces with a constant at build time, so a production bundle drops the branch and never includes the
+ * mock. The flag must be exactly "1" and the build not production (lib/mock-wallet-flag.ts has the same rule
+ * for tests; the condition is written out here so the bundler can see it).
  */
-export const E2E_MOCK_ACCOUNT = "0x2222222222222222222222222222222222222222" as const;
-export const e2eMockConnector = mock({ accounts: [E2E_MOCK_ACCOUNT], features: { defaultConnected: false } });
+export const e2eMockConnector: typeof import("./e2e-mock-connector").e2eMockConnector | null =
+  process.env.NODE_ENV !== "production" && process.env.NEXT_PUBLIC_E2E_MOCK_WALLET === "1"
+    ? // eslint-disable-next-line @typescript-eslint/no-require-imports
+      (require("./e2e-mock-connector") as typeof import("./e2e-mock-connector")).e2eMockConnector
+    : null;
 
 export const wagmiConfig = createConfig({
   chains: [VIEM_CHAIN],
-  connectors: ENV.mockWallet ? [...connectors, e2eMockConnector] : connectors,
+  connectors: e2eMockConnector ? [...connectors, e2eMockConnector] : connectors,
   // One transport per table wagmi's types know about; only VIEM_CHAIN is in `chains`, so only its
   // transport is ever used. The active chain gets ENV.baseRpcUrl, the other its public default.
   transports: {
