@@ -101,13 +101,13 @@ export default function HealthBand({
         </Chip>
       </div>
       <div className="band">
-        <div className="band-track">
+        <div className="band-track band-reveal">
           {segs.map((s, i) => (
             <div key={i} className={`h-full ${s.cls}`} style={{ width: `${X(s.to) - X(s.from)}%` }} />
           ))}
         </div>
         <Tick x={X(liquidationPriceUsd)} label="Liquidation" value={fmtUsd0(liquidationPriceUsd)} color="#F06D80" />
-        <Tick x={X(priceUsd)} label={`${symbol} now`} value={fmtUsd0(priceUsd)} color="#ECEADF" />
+        <Tick x={X(priceUsd)} label={`${symbol} now`} value={fmtUsd0(priceUsd)} color="#ECEADF" beacon={BEACON[band.kind] ?? BEACON.good} />
         {!compact &&
           rungs.map((r, i) => (
             <span
@@ -139,9 +139,14 @@ export default function HealthBand({
   );
 }
 
-function Tick({ x, label, value, color }: { x: number; label: string; value: string; color: string }) {
+/** Zone colours for the "now" beacon (tailwind.config.ts status.*). The chip beside the band carries
+ *  the zone in words too, so the colour is never the only signal. */
+const BEACON: Record<string, string> = { good: "#52C98A", warn: "#E3B84A", crit: "#F06D80" };
+
+function Tick({ x, label, value, color, beacon }: { x: number; label: string; value: string; color: string; beacon?: string }) {
   return (
     <div className="band-tick" style={{ left: `${x}%`, background: color }}>
+      {beacon && <span aria-hidden className="band-beacon" style={{ ["--beacon" as string]: beacon }} />}
       <span className="tk-lbl" style={{ color }}>
         {label}
       </span>

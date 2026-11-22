@@ -19,6 +19,7 @@ import HealthBand from "@/components/HealthBand";
 import NotifyBanner from "@/components/NotifyBanner";
 import PositionCard from "@/components/PositionCard";
 import ActivityRail from "@/components/ActivityRail";
+import { BlurFade } from "@/components/magicui/BlurFade";
 import Disclosures from "@/components/Disclosures";
 import Chip from "@/components/Chip";
 import SignStep from "@/components/wizard/SignStep";
@@ -289,7 +290,8 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* One staged arrival — header, then the four tiles — the same Blur Fade the home hero uses. */}
+      <BlurFade className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[22px]">{s.mode === "demo" ? "Demo dashboard" : "Your positions"}</h1>
           <div className="mono mt-1 flex flex-wrap items-center gap-2 text-oil-ink3">
@@ -312,7 +314,7 @@ export default function DashboardPage() {
         <Link href="/new" className="btn-brass">
           New position
         </Link>
-      </div>
+      </BlurFade>
 
       {unsupportedVenues.length > 0 && (
         <div className="note note-crit" role="alert" data-testid="unsupported-venue">
@@ -342,12 +344,12 @@ export default function DashboardPage() {
         <>
           <NotifyBanner hf={view.hf} collateral={primary?.symbol ?? "your collateral"} ladder={ladder} />
 
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
+          <BlurFade delay={0.12} className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
             <StatTile label="Net value" value={fmtUsd0(netValue)} sub={`collateral ${fmtUsd0(view.collateralUsd)} + LP ${fmtUsd0(lpValue)}${view.accountUsdc > 0 ? ` + USDC ${fmtUsd0(view.accountUsdc)}` : ""} − debt ${fmtUsd0(view.debtUsd)}`} hint="Collateral + LP value + USDC held − debt. What a full unwind returns before exit costs." testId="tile-net" />
             <StatTile label="Health factor" value={fmtHf(view.hf)} sub={band.label} tone={band.kind} hint="Read from every lending venue Oilskin's registry names for your collateral; the worst one is shown. Liquidation at 1.0." testId="tile-hf" />
             <StatTile label="Borrowed" value={`${fmtUsd0(view.debtUsd)}`} sub={view.hasDebt ? `USDC · ${fmtPct(ltvBps / 100, 1)} LTV · ${fmtPct(market.usdcBorrowAprPct)} variable` : "no debt"} testId="tile-debt" />
             <StatTile label="Claimable rewards" value={fmtUsd(claimable.net)} sub={`${fmtUsd(claimable.gross)} accrued − ${fmtUsd(claimable.performanceFee)} fee`} hint="AERO emissions accrued by your engine positions, net of the performance fee. Claimed to your wallet." testId="tile-claim" />
-          </div>
+          </BlurFade>
 
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
             <div className="min-w-0 space-y-4">
