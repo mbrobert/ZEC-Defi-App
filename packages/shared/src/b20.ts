@@ -20,6 +20,12 @@ export interface B20ProbeInput {
   detail?: string;
   /** Whether a wallet address was available to simulate from. */
   fromKnown: boolean;
+  /**
+   * Whose address the simulation ran from, as the sentence names it. Default "your address" (the
+   * wallet, on the spot page); "your Oilskin account" when the address is the user's smart account,
+   * which is what holds and pays cbZEC on a position (item 9 of AUDIT-2026-09-06 §4).
+   */
+  subject?: string;
 }
 
 export interface B20ProbeVerdict {
@@ -41,31 +47,32 @@ export function describeB20Probe(p: B20ProbeInput): B20ProbeVerdict {
       : ratio === 1
         ? "the rebase multiplier reads 1.0 (no rebase applied)"
         : `the rebase multiplier reads ${ratio.toFixed(6)} (balances are scaled by it)`;
+  const who = p.subject ?? "your address";
   const cannot = "Oilskin cannot see the issuer's policy beyond that, and it can change after this read";
   if (!p.fromKnown) {
     return {
       multiplierRatio: ratio,
       status: "unknown",
-      sentence: `Read just now: ${mult}. No wallet address to simulate a transfer from, so whether transfers from you are blocked or paused was not checked; ${cannot}.`,
+      sentence: `Read just now: ${mult}. No wallet address to simulate a transfer from, so whether transfers from ${who} are blocked or paused was not checked; ${cannot}.`,
     };
   }
   if (p.transfer === "ok" && ratio !== null) {
     return {
       multiplierRatio: ratio,
       status: "clear",
-      sentence: `Read just now: ${mult}, and a zero-amount transfer from your address to itself succeeded, so your address is not blocked and the token is not paused at this moment; ${cannot}.`,
+      sentence: `Read just now: ${mult}, and a zero-amount transfer from ${who} to itself succeeded, so ${who} is not blocked and the token is not paused at this moment; ${cannot}.`,
     };
   }
   if (p.transfer === "reverted") {
     return {
       multiplierRatio: ratio,
       status: "blocked",
-      sentence: `Read just now: ${mult}, and a zero-amount transfer from your address to itself was refused (${p.detail ?? "no reason given"}) — your address may be blocked or the token paused; do not send cbZEC here until you know why. ${cannot}.`,
+      sentence: `Read just now: ${mult}, and a zero-amount transfer from ${who} to itself was refused (${p.detail ?? "no reason given"}) — ${who} may be blocked or the token paused; do not send cbZEC here until you know why. ${cannot}.`,
     };
   }
   return {
     multiplierRatio: ratio,
     status: "unknown",
-    sentence: `Read just now: ${mult}; the transfer simulation did not come back${p.detail ? ` (${p.detail})` : ""}, so whether transfers from you are blocked or paused is not known; ${cannot}.`,
+    sentence: `Read just now: ${mult}; the transfer simulation did not come back${p.detail ? ` (${p.detail})` : ""}, so whether transfers from ${who} are blocked or paused is not known; ${cannot}.`,
   };
 }

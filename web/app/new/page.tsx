@@ -15,6 +15,9 @@ import { buildOpenPlan, deadlineFromNow, type OpenPlanInput } from "@/lib/plan";
 import { grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, runOpen, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
+import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
+import Chip from "@/components/Chip";
+import type { B20ProbeVerdict } from "@zyo/shared";
 import { fmtUsd } from "@/lib/format";
 import Steps from "@/components/Steps";
 import { BlurFade } from "@/components/magicui/BlurFade";
@@ -112,6 +115,32 @@ function Wizard() {
   }, [account, state.collateral]);
 
   const predictedAccount: Address | null = s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null);
+
+  // AUDIT-2026-09-06 §4 item 9: the B20 probe runs before an open that moves cbZEC (the USDC/cbZEC
+  // pool, or cbZEC as collateral once enabled), not only on the spot page — the copy says it does.
+  const b20Subjects = useMemo(
+    () => cbZecProbeSubjects({ collateral: state.collateral, strategy: state.strategy, wallet: s.connected ? s.address : null, account: s.mode === "demo" ? null : predictedAccount }),
+    [state.collateral, state.strategy, s.connected, s.address, s.mode, predictedAccount],
+  );
+  const b20Key = b20Subjects.map((x) => `${x.who}:${x.address ?? "-"}`).join(",");
+  const [b20Probes, setB20Probes] = useState<{ key: string; verdicts: B20ProbeVerdict[] } | null>(null);
+  useEffect(() => {
+    if (b20Subjects.length === 0 || !publicClient || s.mode === "demo") {
+      setB20Probes(null);
+      return;
+    }
+    let cancelled = false;
+    setB20Probes(null);
+    Promise.all(b20Subjects.map((x) => probeB20Policy(publicClient as never, BASE_TOKENS.cbZEC.address, x.address, x.label)))
+      .then((verdicts) => {
+        if (!cancelled) setB20Probes({ key: b20Key, verdicts });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // b20Key carries every input b20Subjects is built from.
+  }, [b20Key, publicClient, s.mode]);
 
   const planInput = useMemo<OpenPlanInput | null>(() => {
     if (!review) return null;
@@ -260,6 +289,26 @@ function Wizard() {
             <StrategyStep forecast={forecast} state={state} ltvBps={review?.loan.ltvBps ?? 0} borrowAprPct={market.usdcBorrowAprPct} onChange={patch} unsupportedVenues={deployment?.unsupportedVenues ?? []} />
           )}
           {step === 3 && review && <ReviewStep state={state} d={review} calls={calls} marketSource={source} onAcknowledge={acknowledge} />}
+          {step === 3 && b20Subjects.length > 0 && (
+            <div className="note note-brass mt-4 text-[12.5px] text-oil-ink2" data-testid="b20-probe">
+              {s.mode === "demo" ? (
+                <>
+                  <Chip kind="mute">Demo</Chip> This position moves cbZEC. The B20 policy probe (live multiplier, a simulated zero-amount transfer from your Oilskin account) runs only with a wallet connected.
+                </>
+              ) : b20Probes === null || b20Probes.key !== b20Key ? (
+                "This position moves cbZEC. Reading the B20 multiplier and simulating a zero-amount transfer from your Oilskin account…"
+              ) : (
+                b20Probes.verdicts.map((v, i) => (
+                  <p key={i} className={i > 0 ? "mt-2" : undefined}>
+                    <Chip kind={v.status === "clear" ? "good" : v.status === "blocked" ? "crit" : "warn"}>
+                      {v.status === "clear" ? "Not blocked now" : v.status === "blocked" ? "Transfer refused" : "Not checked"}
+                    </Chip>{" "}
+                    {v.sentence}
+                  </p>
+                ))
+              )}
+            </div>
+          )}
           {step === 4 && review && planInput && (
             <SignStep calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} />
           )}

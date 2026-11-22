@@ -114,7 +114,7 @@ export const RISKS: readonly RiskItem[] = [
   {
     id: "b20",
     title: "cbZEC issuer powers (B20)",
-    body: "cbZEC is a Base B20 precompile, not a plain ERC-20. The issuer can block transfers, burn blocked balances (seize, not merely freeze), pause, and rebase every balance through a live multiplier. Before you touch cbZEC here, Oilskin reads the live multiplier and simulates a zero-amount transfer from your address to itself, which tells you whether your address is blocked or the token is paused at that moment and nothing more: the issuer's policy itself is not readable, and it can change after the read. Contracts never cache a cbZEC balance.",
+    body: "cbZEC is a Base B20 precompile, not a plain ERC-20. The issuer can block transfers, burn blocked balances (seize, not merely freeze), pause, and rebase every balance through a live multiplier. Before you touch cbZEC here (a swap on the spot page, or a new position that holds it), Oilskin reads the live multiplier and simulates a zero-amount transfer to itself from the address that would move it (your wallet for a swap, your Oilskin account for a position), which tells you whether that address is blocked or the token is paused at that moment and nothing more: the issuer's policy itself is not readable, and it can change after the read. Contracts never cache a cbZEC balance.",
     scope: ["onboard", "review", "spot"],
   },
   {

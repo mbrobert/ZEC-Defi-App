@@ -94,8 +94,12 @@ exactly two things and says so:** the live `multiplier()`, and whether an
 `eth_call` of `transfer(from, 0)` FROM the user's own address is refused — a
 zero-amount self-transfer needs no balance and fails when that address is
 blocked or the token is paused. It runs on the spot page whenever cbZEC is on
-either side of the order and a wallet is connected (demo mode says it did not
-run), and the disclosure (`web/lib/copy.ts` "b20") now claims that and nothing
+either side of the order and a wallet is connected, and on the new-position
+review step whenever the open moves cbZEC (the USDC/cbZEC pool, or cbZEC as
+collateral once D18 switches it on), simulated from the user's Oilskin account,
+which is the address that receives and pays cbZEC there (and from the wallet
+too when cbZEC is the collateral). `cbZecProbeSubjects` in `web/lib/b20.ts`
+decides which addresses; demo mode says it did not run. The disclosure (`web/lib/copy.ts` "b20") now claims that and nothing
 more. What it cannot see, and says: the issuer's policy itself (`owner()` and
 `paused()` revert on the precompile), the blocklist as a whole, and anything
 that changes after the read. Tests: `web/test/b20.test.ts`,

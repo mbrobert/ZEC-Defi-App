@@ -33,7 +33,7 @@ function revertDetail(e: unknown): string {
 }
 
 /** Run both reads. Never throws; every failure is a named part of the verdict. */
-export async function probeB20Policy(client: B20ProbeClient, token: Address, from: Address | null): Promise<B20ProbeVerdict> {
+export async function probeB20Policy(client: B20ProbeClient, token: Address, from: Address | null, subject?: string): Promise<B20ProbeVerdict> {
   let multiplier: bigint | null = null;
   try {
     const m = await client.readContract({ address: token, abi: MULTIPLIER_ABI, functionName: "multiplier" });
@@ -41,7 +41,7 @@ export async function probeB20Policy(client: B20ProbeClient, token: Address, fro
   } catch {
     multiplier = null;
   }
-  const input: B20ProbeInput = { multiplier, transfer: "unavailable", fromKnown: from !== null };
+  const input: B20ProbeInput = { multiplier, transfer: "unavailable", fromKnown: from !== null, ...(subject ? { subject } : {}) };
   if (from !== null) {
     try {
       await client.call({ account: from, to: token, data: encodeFunctionData({ abi: TRANSFER_ABI, functionName: "transfer", args: [from, 0n] }) });
@@ -60,4 +60,33 @@ export async function probeB20Policy(client: B20ProbeClient, token: Address, fro
     }
   }
   return describeB20Probe(input);
+}
+
+/** One address the open must probe, and how the sentence names it. */
+export type B20ProbeSubject = { who: "wallet" | "account"; label: string; address: Address | null };
+
+/**
+ * AUDIT-2026-09-06 §4 item 9: the copy says the probe runs before a user touches cbZEC anywhere in
+ * the app, so the new-position wizard runs it too, not only the spot page. Which addresses an open
+ * moves cbZEC through:
+ *   - cbZEC as collateral (D18, while the registry keeps it disabled this never fires): the wallet
+ *     sends it to the account, and the account supplies it — both are probed;
+ *   - an LP strategy on a pool with cbZEC as a side (the direct venue's USDC/cbZEC pool, D19): the
+ *     account receives cbZEC from the pool swap and pays it to the pool on mint — the account.
+ * Returns [] when the open does not touch cbZEC. `account` is the predicted account (an undeployed
+ * clone address can still be simulated from); null when it is not known yet.
+ */
+export function cbZecProbeSubjects(i: {
+  collateral: string;
+  strategy: { kind: string; entry?: { pool: { token0: string; token1: string } } } | null;
+  wallet: Address | null;
+  account: Address | null;
+}): B20ProbeSubject[] {
+  const asCollateral = i.collateral === "cbZEC";
+  const pool = i.strategy?.kind === "lp" ? i.strategy.entry?.pool : undefined;
+  const inPool = !!pool && (pool.token0 === "cbZEC" || pool.token1 === "cbZEC");
+  const out: B20ProbeSubject[] = [];
+  if (asCollateral) out.push({ who: "wallet", label: "your address", address: i.wallet });
+  if (asCollateral || inPool) out.push({ who: "account", label: "your Oilskin account", address: i.account });
+  return out;
 }

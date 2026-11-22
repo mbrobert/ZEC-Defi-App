@@ -53,3 +53,47 @@ test("probe: a reverting simulation is 'blocked' with the reason; an RPC failure
   assert.equal(noMult.status, "unknown", "a transfer that succeeds without a multiplier read is not clear");
   assert.match(noMult.sentence, /multiplier could not be read/);
 });
+
+// AUDIT-2026-09-06 §4 item 9: copy.ts says the probe runs "before you touch cbZEC here"; the spot
+// page was the only caller, while the new-position wizard can open the USDC/cbZEC pool (D19).
+import { readFileSync } from "node:fs";
+import { CURATED_POOLS } from "@zyo/shared";
+import { cbZecProbeSubjects } from "../lib/b20";
+
+const ACCT = "0x2222222222222222222222222222222222222222" as const;
+
+test("item 9: an open on the USDC/cbZEC pool probes the Oilskin account; a cbBTC/WETH open on a pool without cbZEC probes nothing", () => {
+  const cbzecPool = CURATED_POOLS.find((p) => p.token0 === "cbZEC" || p.token1 === "cbZEC");
+  assert.ok(cbzecPool, "the curated list carries the USDC/cbZEC pool");
+  const lp = cbZecProbeSubjects({ collateral: "cbBTC", strategy: { kind: "lp", entry: { pool: cbzecPool } }, wallet: ME, account: ACCT });
+  assert.deepEqual(lp, [{ who: "account", label: "your Oilskin account", address: ACCT }]);
+
+  const other = CURATED_POOLS.find((p) => p.token0 !== "cbZEC" && p.token1 !== "cbZEC");
+  assert.ok(other);
+  assert.deepEqual(cbZecProbeSubjects({ collateral: "WETH", strategy: { kind: "lp", entry: { pool: other } }, wallet: ME, account: ACCT }), []);
+  assert.deepEqual(cbZecProbeSubjects({ collateral: "cbBTC", strategy: { kind: "hold" }, wallet: ME, account: ACCT }), []);
+
+  // cbZEC as collateral (D18, not yet switched on): the wallet sends it, the account holds it.
+  assert.deepEqual(
+    cbZecProbeSubjects({ collateral: "cbZEC", strategy: { kind: "hold" }, wallet: ME, account: ACCT }).map((x) => x.who),
+    ["wallet", "account"],
+  );
+});
+
+test("item 9: the account probe simulates FROM the account and its sentence names the account", async () => {
+  const c = client({});
+  const v = await probeB20Policy(c, CBZEC, ACCT, "your Oilskin account");
+  assert.equal(v.status, "clear");
+  assert.match(c.calls[1], new RegExp(`^call:${ACCT}→${CBZEC}:0xa9059cbb$`));
+  assert.match(v.sentence, /from your Oilskin account to itself succeeded/);
+});
+
+test("item 9: every page that can move cbZEC runs the probe before it signs (spot and the new-position wizard)", () => {
+  for (const page of ["app/spot/page.tsx", "app/new/page.tsx"]) {
+    const src = readFileSync(new URL(`../${page}`, import.meta.url), "utf8");
+    assert.match(src, /probeB20Policy\(/, `${page} calls probeB20Policy`);
+    assert.match(src, /data-testid="b20-probe"/, `${page} shows the verdict`);
+  }
+  const wizard = readFileSync(new URL("../app/new/page.tsx", import.meta.url), "utf8");
+  assert.match(wizard, /cbZecProbeSubjects\(/, "the wizard decides what to probe from the chosen collateral and pool");
+});

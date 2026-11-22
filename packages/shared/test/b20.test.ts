@@ -38,3 +38,13 @@ test("a rebased multiplier is shown as a ratio, never hidden", () => {
   assert.equal(v.multiplierRatio, 1.05);
   assert.match(v.sentence, /reads 1\.050000 \(balances are scaled by it\)/);
 });
+
+test("subject: a probe run from the user's Oilskin account names the account, not 'your address' (AUDIT-2026-09-06 §4 item 9)", () => {
+  const v = describeB20Probe({ multiplier: WAD, transfer: "ok", fromKnown: true, subject: "your Oilskin account" });
+  assert.match(v.sentence, /transfer from your Oilskin account to itself succeeded, so your Oilskin account is not blocked/);
+  assert.doesNotMatch(v.sentence, /your address/);
+  const blocked = describeB20Probe({ multiplier: WAD, transfer: "reverted", detail: "AccountBlocked", fromKnown: true, subject: "your Oilskin account" });
+  assert.match(blocked.sentence, /your Oilskin account may be blocked/);
+  // the default wording is unchanged for the spot page
+  assert.match(describeB20Probe({ multiplier: WAD, transfer: "ok", fromKnown: true }).sentence, /from your address to itself/);
+});
