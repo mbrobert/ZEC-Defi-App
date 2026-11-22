@@ -355,10 +355,30 @@ jobs:
         run: |
           python3 -m pip install --quiet slither-analyzer==0.11.6 # pinned 2026-11-22 (PyPI's latest then); move deliberately
           slither . --filter-paths "lib/|test/|script/" --exclude-dependencies --fail-high --sarif slither.sarif || exit 1
+      # Aderyn 0.6.8, built from its release's source tarball, verified against a pinned SHA-256 (2026-11-22).
+      # Cyfrin retired Aderyn: the repository is archived, the 0.6.8 installer now only prints a notice and exits 1,
+      # the prebuilt binaries were withdrawn from the release and the crates.io versions are yanked. The release's
+      # source.tar.gz is still attached; its digest below was computed from the download on 2026-11-22 and equals
+      # both the release's own sha256.sum line and GitHub's asset digest. The pinned nightly is the one the
+      # tarball's rust-toolchain.toml names; `--locked` builds its Cargo.lock exactly.
+      - name: Restore the Aderyn 0.6.8 build
+        id: aderyn-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/aderyn
+          key: aderyn-0.6.8-src-2d4afdb52bae30f8488e5d9470a281d284c0b286455b61b474e6c2e7dafe343a-${{ runner.os }}
+      - name: Build Aderyn 0.6.8 from its verified source tarball
+        if: steps.aderyn-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSfL -o aderyn-0.6.8-source.tar.gz https://github.com/Cyfrin/aderyn/releases/download/aderyn-v0.6.8/source.tar.gz
+          echo "2d4afdb52bae30f8488e5d9470a281d284c0b286455b61b474e6c2e7dafe343a  aderyn-0.6.8-source.tar.gz" | sha256sum -c -
+          tar xzf aderyn-0.6.8-source.tar.gz
+          rustup toolchain install nightly-2025-09-20 --profile minimal
+          cargo +nightly-2025-09-20 install --locked --path aderyn-0.6.8/aderyn
       - name: Aderyn (fails on High)
         run: |
-          curl --proto '=https' --tlsv1.2 -LsSf https://github.com/cyfrin/aderyn/releases/download/aderyn-v0.6.8/aderyn-installer.sh | bash
-          export PATH="$HOME/.local/bin:$HOME/.cyfrin/bin:$PATH"
+          aderyn --version
           aderyn . --src src/ -o aderyn.json
           HIGHS=$(python3 -c 'import json;d=json.load(open("aderyn.json"));print(len((d.get("high_issues") or {}).get("issues") or []))')
           echo "Aderyn high issues: $HIGHS"
@@ -405,7 +425,7 @@ jobs:
         run: npm test -w @zyo/solana
 
   # The Solana program with the real toolchain (2026-09-13): Rust 1.98.1 (the version the program was first
-  # built with, solana/SETUP.md), Agave 4.2.2 from release.anza.xyz, anchor-cli 1.2.0 from crates.io (the
+  # built with, solana/SETUP.md), Agave 4.2.2's prebuilt release from release.anza.xyz (digest-pinned), anchor-cli 1.2.0 from crates.io (the
   # `solana-foundation/anchor` GitHub repository redirects today, so the crate is the stable source). Proves:
   # the generated constants equal packages/shared, `anchor build` compiles both programs, the host unit tests
   # pass, and the COMMITTED IDL (solana/idl, which the keeper's 77-check seam is pinned to) equals the build.
@@ -434,10 +454,20 @@ jobs:
         with:
           workspaces: solana -> target
           cache-on-failure: true
+      # Agave 4.2.2's prebuilt release for the runner, verified against a pinned SHA-256 before it is unpacked
+      # (2026-11-22). The digest was computed from the tarball downloaded that day from both release.anza.xyz and
+      # the anza-xyz/agave GitHub release (identical bytes) and equals GitHub's asset digest. It is unpacked where
+      # agave-install would put it (releases/<version>/solana-release, active_release a link to it).
       - name: Solana CLI (Agave 4.2.2)
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/v4.2.2/install)"
-          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          cd "$RUNNER_TEMP"
+          curl --proto '=https' --tlsv1.2 -sSfL -o solana-release-x86_64-unknown-linux-gnu.tar.bz2 https://release.anza.xyz/v4.2.2/solana-release-x86_64-unknown-linux-gnu.tar.bz2
+          echo "5fc8684f7430038105fde953d4308ed56addf627f658daa61709f345448247ee  solana-release-x86_64-unknown-linux-gnu.tar.bz2" | sha256sum -c -
+          INSTALL="$HOME/.local/share/solana/install"
+          mkdir -p "$INSTALL/releases/4.2.2"
+          tar xjf solana-release-x86_64-unknown-linux-gnu.tar.bz2 -C "$INSTALL/releases/4.2.2"
+          ln -sfn "$INSTALL/releases/4.2.2/solana-release" "$INSTALL/active_release"
+          echo "$INSTALL/active_release/bin" >> "$GITHUB_PATH"
       - name: Cache anchor-cli 1.2.0
         id: anchor-cache
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

@@ -18,6 +18,31 @@ import { planProtect, type PlanInput } from "../src/solana/policy.js";
 import { BASE58_ID_CODEC, KeeperStore, StoreError, StoreLockedError, StoreTamperedError, emptyState, parseStore, validateState } from "../src/store/keeperStore.js";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+/**
+ * RT-C8: what a workflow's downloads must look like. A download piped or substituted into a shell runs whatever the
+ * server sent; anything else fetched by curl or wget must land in a named file (`-o FILE`) that a later
+ * `echo "<64-hex digest>  FILE" | sha256sum -c -` checks before any other line touches it.
+ */
+function downloadProblems(yaml: string): string[] {
+  const out: string[] = [];
+  const lines = yaml.split("\n").map((l) => l.replace(/\s+#.*$/, ""));
+  lines.forEach((line, i) => {
+    if (/\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b/.test(line)) out.push(`line ${i + 1} pipes a download into a shell: ${line.trim()}`);
+    if (/\b(ba|z|da)?sh\s+-c\s+["']?\$\(\s*(curl|wget)\b/.test(line)) out.push(`line ${i + 1} runs a download through sh -c: ${line.trim()}`);
+    if (/<\(\s*(curl|wget)\b/.test(line)) out.push(`line ${i + 1} runs a download through process substitution: ${line.trim()}`);
+    if (!/\b(curl|wget)\b/.test(line)) return;
+    const file = /\s-o\s+("?)([^\s"]+)\1/.exec(line)?.[2];
+    if (!file) { out.push(`line ${i + 1} downloads without naming the file to verify (-o FILE): ${line.trim()}`); return; }
+    const base = file.split("/").pop()!;
+    const rest = lines.slice(i + 1);
+    const check = rest.findIndex((l) => /sha256sum\s+-c/.test(l) && new RegExp(`\\b[0-9a-f]{64}\\s+\\*?\\S*${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(l));
+    if (check < 0) { out.push(`line ${i + 1} downloads ${file} with no pinned sha256sum -c after it`); return; }
+    const touch = rest.slice(0, check).findIndex((l) => l.includes(base));
+    if (touch >= 0) out.push(`line ${i + 2 + touch} uses ${file} before its sha256sum -c`);
+  });
+  return out;
+}
 const ACC = "0x" + "a1".repeat(20);
 const OWNER = "0x" + "b2".repeat(20);
 const H32 = "0x" + "cd".repeat(32);
@@ -280,6 +305,29 @@ describe("red team: the supply chain and CI", () => {
       for (const m of y.matchAll(/pip install[^\n]*/g)) for (const pkg of m[0].replace(/#.*$/, "").trim().split(/\s+/).slice(2).filter((w) => w && !w.startsWith("-"))) assert.match(pkg, /==\d/, `${f}: ${m[0].trim()}`);
     }
     assert.ok(seen >= 30, `expected the workflows' actions to be found, saw ${seen}`);
+  });
+  it("RT-C8 (fixed 2026-11-22): no workflow pipes a download into a shell, and every downloaded installer or binary is checked against a pinned SHA-256 before use", () => {
+    // The checker first proves it catches the shapes it exists for, so a regex that drifted to match nothing fails here.
+    const bad = [
+      "run: curl -LsSf https://x.example/i.sh | bash",
+      "run: curl -sSfL https://x.example/i.sh | sh -s -- -y",
+      "run: wget -qO- https://x.example/i.sh | sh",
+      'run: sh -c "$(curl -sSfL https://x.example/install)"',
+      "run: bash <(curl -sSfL https://x.example/install)",
+      "run: curl -sSfL -o tool.tgz https://x.example/tool.tgz\n  tar xzf tool.tgz",
+      "run: curl -sSfL -o tool.tgz https://x.example/tool.tgz\n  echo \"deadbeef  tool.tgz\" | sha256sum -c -",
+      "run: curl -sSfL -O https://x.example/tool.tgz",
+      "run: |\n  curl -sSfL -o tool.tgz https://x.example/tool.tgz\n  tar xzf tool.tgz\n  echo \"" + "a".repeat(64) + "  tool.tgz\" | sha256sum -c -",
+    ];
+    for (const y of bad) assert.ok(downloadProblems(y).length > 0, `the checker missed: ${y}`);
+    assert.deepEqual(downloadProblems("run: |\n  curl -sSfL -o tool.tgz https://x.example/tool.tgz\n  echo \"" + "a".repeat(64) + "  tool.tgz\" | sha256sum -c -\n  tar xzf tool.tgz"), []);
+    let downloads = 0;
+    for (const f of readdirSync(join(ROOT, ".github/workflows"))) {
+      const y = readFileSync(join(ROOT, ".github/workflows", f), "utf8");
+      assert.deepEqual(downloadProblems(y), [], f);
+      downloads += [...y.matchAll(/\b(curl|wget)\b/g)].length;
+    }
+    assert.ok(downloads >= 2, `expected the Aderyn and Agave downloads to be found, saw ${downloads}`);
   });
   it("RT-C5: Foundry's ffi is off, so PR-authored Solidity in the fork job (which sees secrets.BASE_RPC_URL) cannot run a shell", () => {
     const toml = readFileSync(join(ROOT, "contracts/foundry.toml"), "utf8");
