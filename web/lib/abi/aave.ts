@@ -160,7 +160,7 @@ export const CHAINLINK_AGGREGATOR_ABI = [
   },
 ] as const;
 
-/** GPv2Settlement.vaultRelayer() — the spender CoW orders approve (read, never typed). */
+/** GPv2Settlement.vaultRelayer() — the live cross-check on the pinned spender CoW orders approve (lib/cow.ts readVaultRelayer). */
 export const COW_SETTLEMENT_ABI = [
   {
     type: "function",

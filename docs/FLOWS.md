@@ -260,7 +260,9 @@ an HTTP endpoint; there is no mailer and no per-user routing yet
    slippageBps})` (`web/lib/cow.ts`).
 2. If `allowance(sellToken, owner → vaultRelayer) < amount`:
    `sellToken.approve(vaultRelayer, amount)` [transaction], with
-   `vaultRelayer` read from `GPv2Settlement.vaultRelayer()` — not typed.
+   `vaultRelayer` the pinned address (`COW_PROTOCOL.vaultRelayer`, `VERIFIED-BASE-FACTS.md`
+   Addendum 19 §6), used only when `GPv2Settlement.vaultRelayer()` on chain returns the same
+   address; on a mismatch or a failed read the page offers no approve (AUDIT-2026-11-22 RT-6).
 3. The wallet signs the EIP-712 order (`postSwapOrderFromQuote`); the order is
    posted to the CoW order book.
 4. `getOrder(orderUid)` polled: `open → fulfilled | expired | cancelled`. An
