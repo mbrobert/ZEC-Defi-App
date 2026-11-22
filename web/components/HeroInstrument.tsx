@@ -7,6 +7,7 @@ import type { MarketRead } from "@/lib/reads";
 import { bindingPlain, hfBoundsFor } from "@/lib/wizard";
 import { fmtPct, fmtUsd0 } from "@/lib/format";
 import { TokenMark } from "./TokenMark";
+import { BorderBeam } from "./magicui/BorderBeam";
 
 /** The cautious end of the home-page slider. The wizard's own slider goes further; this is a preview. */
 const HF_CAUTIOUS = 3;
@@ -46,7 +47,8 @@ export default function HeroInstrument({ market, source }: { market: MarketRead;
   const price = market.reserves[asset]?.priceUsd;
 
   return (
-    <div className="instrument p-5 sm:p-6" data-testid="hero-instrument">
+    <div className="instrument relative p-5 sm:p-6" data-testid="hero-instrument">
+      <BorderBeam />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-[16px]">Try the one decision</h2>
         <div className="seg" role="radiogroup" aria-label="Collateral">

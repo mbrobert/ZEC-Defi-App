@@ -9,6 +9,9 @@ import { TokenMark } from "@/components/TokenMark";
 import Chip from "@/components/Chip";
 import HeroInstrument from "@/components/HeroInstrument";
 import Spotlight from "@/components/Spotlight";
+import { BlurFade } from "@/components/magicui/BlurFade";
+import { DotPattern } from "@/components/magicui/DotPattern";
+import { MagicCard } from "@/components/magicui/MagicCard";
 
 /** Three starting points, by what the visitor holds. A list, because the three are alternatives, not steps. */
 const PATHS = [
@@ -57,12 +60,19 @@ export default function Home() {
 
   return (
     <div className="space-y-14 pb-4">
-      <section className="grid items-center gap-x-12 gap-y-9 pt-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:pt-8">
+      <section className="relative grid items-center gap-x-12 gap-y-9 pt-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:pt-8">
+        {/* A brass dot field behind the hero only, fading out from the top left so it never sits under body text at full strength. */}
+        <DotPattern className="-z-10 -mx-4 text-brass/30 sm:-mx-6" style={{ maskImage: "radial-gradient(ellipse 70% 80% at 25% 30%, #000 20%, transparent 75%)", WebkitMaskImage: "radial-gradient(ellipse 70% 80% at 25% 30%, #000 20%, transparent 75%)" }} />
         <div>
+          <BlurFade>
           <h1 className="max-w-[18ch] text-[38px] leading-[1.04] sm:text-[52px]">Borrow against cbBTC or WETH on Base and put the USDC to work</h1>
+          </BlurFade>
+          <BlurFade delay={0.12}>
           <p className="mt-6 max-w-[54ch] text-[17px] leading-relaxed text-oil-ink2">
             One transaction from your wallet: supply, borrow, deploy. The position sits in an account your wallet owns, and you choose one number — how far the price can fall before anything has to happen.
           </p>
+          </BlurFade>
+          <BlurFade delay={0.24}>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link href="/new" className="btn-brass btn-lg">
               Open a position
@@ -74,8 +84,11 @@ export default function Home() {
           <p className="mt-6 max-w-[54ch] text-[13px] leading-relaxed text-oil-ink3">
             Holding ZEC rather than cbBTC or WETH? <Link href="/onboard" className="font-semibold text-oil-ink2 underline decoration-oil-line underline-offset-4 hover:text-brass">Start from where your ZEC is</Link>.
           </p>
+          </BlurFade>
         </div>
-        <HeroInstrument market={market} source={source} />
+        <BlurFade delay={0.18}>
+          <HeroInstrument market={market} source={source} />
+        </BlurFade>
       </section>
 
       <section aria-labelledby="start-h">
@@ -113,7 +126,7 @@ export default function Home() {
             const bounds = r ? offeredLtvBounds(r.liquidationThresholdBps, Number.isFinite(r.ltvBps) ? r.ltvBps : 0, ENTRY_HF_FLOOR) : null;
             const top = bounds && bounds.maxLtvBps > 0 ? bounds : null;
             return (
-              <div key={sym} className="rounded-xl border border-oil-line bg-oil-bg2 p-4">
+              <MagicCard key={sym} className="p-4">
                 <div className="flex items-center gap-2.5">
                   <TokenMark symbol={sym} size={26} />
                   <span className="font-semibold">{sym}</span>
@@ -135,7 +148,7 @@ export default function Home() {
                 ) : (
                   <p className="mt-3 text-[12.5px] leading-relaxed text-oil-ink2">{asset.disabledReason}</p>
                 )}
-              </div>
+              </MagicCard>
             );
           })}
         </div>
