@@ -6,9 +6,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
-import { CCTP_FINALITY_POLICY_DEFAULTS } from "@zyo/shared";
+import { CCTP_FINALITY_POLICY_DEFAULTS, SOLANA_CLUSTER } from "@zyo/shared";
 import { ConfigError } from "../src/config.js";
-import { describeSolanaConfig, loadSolanaConfig } from "../src/solana/config.js";
+import { clusterRefusal, describeSolanaConfig, loadSolanaConfig } from "../src/solana/config.js";
 
 const BASE_ENV = {
   OILSKIN_SOLANA_PROGRAM_ID: Keypair.generate().publicKey.toBase58(),
@@ -36,5 +36,43 @@ describe("the Solana keeper config — the CCTP finality policy", () => {
     bad({ CCTP_ALLOWANCE_HEADROOM_PCT: "100" }, /CCTP_ALLOWANCE_HEADROOM_PCT.*≤ 99/);
     bad({ CCTP_ALLOWANCE_MAX_AGE_S: "0" }, /CCTP_ALLOWANCE_MAX_AGE_S.*≥ 1/);
     bad({ CCTP_ALLOWANCE_MAX_AGE_S: "abc" }, /CCTP_ALLOWANCE_MAX_AGE_S.*number/);
+  });
+});
+
+describe("the Solana keeper pins the cluster it runs on (AUDIT-2026-11-22 hardening: no genesis-hash pin)", () => {
+  const MAINNET = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+  const DEVNET = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+  const LOCAL = Keypair.generate().publicKey.toBase58(); // a localnet's hash is new with every ledger
+
+  it("the pinned hash is mainnet-beta's, and it is what the description names by default", () => {
+    assert.equal(SOLANA_CLUSTER.genesisHash, MAINNET);
+    const c = loadSolanaConfig({ ...BASE_ENV });
+    assert.equal(c.priceSource, "jupiter");
+    assert.equal(c.expectedGenesisHash, undefined);
+    assert.equal(describeSolanaConfig(c).expectedGenesisHash, MAINNET);
+  });
+
+  it("a mainnet configuration runs on mainnet-beta and nowhere else — a devnet, a fork or a lying RPC is refused by name", () => {
+    const c = loadSolanaConfig({ ...BASE_ENV });
+    assert.equal(clusterRefusal(MAINNET, c), null);
+    assert.match(clusterRefusal(DEVNET, c)!, /genesis hash is EtWTRABZ.*not mainnet-beta's 5eykt4Us.*refusing to run a mainnet configuration on another cluster/);
+    assert.match(clusterRefusal(LOCAL, c)!, /refusing to run a mainnet configuration/);
+  });
+
+  it("scope-only (no independent price) never runs on mainnet-beta, even when the operator names mainnet's hash", () => {
+    const c = loadSolanaConfig({ ...BASE_ENV, SOLANA_PRICE_SOURCE: "scope-only" });
+    assert.equal(clusterRefusal(LOCAL, c), null, "a localnet, unpinned");
+    assert.match(clusterRefusal(MAINNET, c)!, /"scope-only" \(no independent price — localnet only\) and the RPC is mainnet-beta: refusing to run/);
+    const forced = loadSolanaConfig({ ...BASE_ENV, SOLANA_PRICE_SOURCE: "scope-only", SOLANA_EXPECTED_GENESIS_HASH: MAINNET });
+    assert.match(clusterRefusal(MAINNET, forced)!, /refusing to run/);
+  });
+
+  it("a cluster the operator named must be the one answered: devnet on purpose runs on devnet only", () => {
+    const c = loadSolanaConfig({ ...BASE_ENV, SOLANA_EXPECTED_GENESIS_HASH: DEVNET });
+    assert.equal(c.expectedGenesisHash, DEVNET);
+    assert.equal(clusterRefusal(DEVNET, c), null);
+    assert.match(clusterRefusal(MAINNET, c)!, /not the SOLANA_EXPECTED_GENESIS_HASH EtWTRABZ/);
+    assert.match(clusterRefusal(LOCAL, c)!, /not the cluster the keeper was configured for/);
+    assert.throws(() => loadSolanaConfig({ ...BASE_ENV, SOLANA_EXPECTED_GENESIS_HASH: "not-base58!" }), (e: unknown) => e instanceof ConfigError && /SOLANA_EXPECTED_GENESIS_HASH/.test(String(e)));
   });
 });

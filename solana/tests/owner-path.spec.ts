@@ -357,4 +357,28 @@ describe("owner path (localnet)", () => {
     expect(usdcLeft).to.be.greaterThan(Number(9n * ONE_USDC));
     expect(usdcLeft, "interest may round to zero within a few slots").to.be.at.most(Number(10n * ONE_USDC));
   });
+
+  it("S-PB (AUDIT-2026-11-16): a position whose debt is DUST closes in one instruction — the dust is repaid, not skipped", async () => {
+    await stamp();
+    await ownerCall(program.methods.deposit(new BN((5n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
+    await stamp();
+    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    // Repay all but 50 base units (0.00005 USDC): under the shared LOAN_DUST_UNITS of 100, so the health
+    // factor reads "no debt" — but the obligation still owes it, and klend will not release the collateral
+    // against it. Before the fix close_position skipped the repay here and went straight to the withdraw.
+    await stamp();
+    await ownerCall(program.methods.repay(new BN((1000n * ONE_USDC - 50n).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    const dust = await readObligation();
+    expect(dust.usdcDebt > 0n, `debt ${dust.usdcDebt}`).to.equal(true);
+    expect(dust.usdcDebt <= 100n, `debt ${dust.usdcDebt} is dust`).to.equal(true);
+    const usdcBefore = (await getAccount(conn, accountUsdc)).amount;
+    const zecBefore = (await getAccount(conn, accountZec)).amount;
+    await stamp();
+    await ownerCall(program.methods.closePosition().accounts({ owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any));
+    expect(await conn.getAccountInfo(obligation), "closed by klend once emptied").to.equal(null);
+    const paid = usdcBefore - (await getAccount(conn, accountUsdc)).amount;
+    expect(paid >= dust.usdcDebt && paid <= dust.usdcDebt + 2n, `the close repaid the dust (${paid} for a debt of ${dust.usdcDebt})`).to.equal(true);
+    expect(Number((await getAccount(conn, accountZec)).amount - zecBefore)).to.be.closeTo(Number(5n * ONE_ZEC), 1000);
+    expect(Number((await program.account.userAccount.fetch(account)).entryHfBps)).to.equal(0);
+  });
 });

@@ -91,14 +91,18 @@ fn sale_floor_usdc(zec_amount: u64, price_value: u64, price_exp: u64, slippage_b
 }
 
 /// cToken units to withdraw for `sell_zec` ZEC base units at the reserve's exchange rate (liquidity_total ÷
-/// collateral supply), rounded UP. Pure; the handler's conversion, unchanged, lifted out so it can be tested.
+/// collateral supply), rounded DOWN. klend pays floor(ctokens × L ÷ S) for them, and
+/// floor(floor(x × S ÷ L) × L ÷ S) ≤ x, so the ZEC released can never exceed the `sell_zec` the grant was
+/// charged for. Rounding up did the opposite once a cToken was worth more than one base unit — it always is
+/// after interest accrues — and the handler's own `sold_zec <= sell_zec` check then refused a sale the grant
+/// allowed (AUDIT-2026-11-22 RS-2). Pure, so it can be tested.
 fn ctokens_for(sell_zec: u64, liquidity_available: u64, liquidity_borrowed_sf: u128, collateral_total_supply: u64) -> Result<u64> {
     let liquidity_total = (liquidity_available as u128) + liquidity_borrowed_sf / health::SF_ONE;
     if liquidity_total == 0 || collateral_total_supply == 0 {
         return Ok(sell_zec);
     }
     let n = (sell_zec as u128) * (collateral_total_supply as u128);
-    u64::try_from((n + liquidity_total - 1) / liquidity_total).map_err(|_| OilskinError::HealthOverflow.into())
+    u64::try_from(n / liquidity_total).map_err(|_| OilskinError::HealthOverflow.into())
 }
 
 pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
@@ -177,9 +181,12 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     // 5. Then withdraw what that payment earned, and delegate exactly that to the keeper.
     let mut sold_zec = 0u64;
     if sell_zec > 0 {
-        // Collateral is denominated in cTokens; convert at the reserve's exchange rate, rounding up so the
-        // keeper's delegation (sized by the ZEC actually received) never exceeds the budget it was charged.
+        // Collateral is denominated in cTokens; convert at the reserve's exchange rate, rounding DOWN so the
+        // ZEC released — and the keeper's delegation, sized by what actually arrived — never exceeds the
+        // budget it was charged (RS-2). A sale too small to redeem one cToken is refused by name here rather
+        // than sent to klend as a withdrawal of nothing.
         let ctokens = ctokens_for(sell_zec, zec_reserve.liquidity_available, zec_reserve.liquidity_borrowed_sf, zec_reserve.collateral_total_supply)?;
+        require!(ctokens > 0, OilskinError::ZeroAmount);
         let zec_before = ctx.accounts.account_zec.amount;
         kamino::withdraw(k, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), ctokens, seeds)?;
         ctx.accounts.account_zec.reload()?;
@@ -340,29 +347,34 @@ mod tests {
     }
 
     #[test]
-    fn redteam_ctokens_for_matches_the_old_inline_conversion() {
+    fn ctokens_for_converts_at_the_reserve_rate_rounding_down() {
         assert_eq!(ctokens_for(100_000_000, 0, 0, 0).unwrap(), 100_000_000); // empty reserve: 1:1
         assert_eq!(ctokens_for(100, 1_000, 0, 1_000).unwrap(), 100); // rate 1
-        assert_eq!(ctokens_for(100, 1_050, 0, 1_000).unwrap(), 96); // ceil(95.24)
+        assert_eq!(ctokens_for(100, 1_050, 0, 1_000).unwrap(), 95); // floor(95.24)
         // borrowed liquidity counts, scaled down from 2^60
-        assert_eq!(ctokens_for(100, 1_000, 50u128 << 60, 1_000).unwrap(), 96);
+        assert_eq!(ctokens_for(100, 1_000, 50u128 << 60, 1_000).unwrap(), 95);
+        // a sale smaller than one cToken converts to nothing (the handler refuses it as ZeroAmount)
+        assert_eq!(ctokens_for(1, 1_050, 0, 1_000).unwrap(), 0);
     }
 
     #[test]
-    fn exploit_rounding_ctokens_up_can_release_more_zec_than_sell_zec_and_refuse_a_valid_sale() {
-        // LOW, keeper liveness, not owner loss. The comment in the handler says rounding up keeps the
-        // delegation inside the budget; it does the opposite once a cToken is worth more than one ZEC base
-        // unit (it always is after interest accrues). Rate 1.05, sell 20: ctokens = ceil(19.05) = 20, and klend
-        // pays floor(20 × 1.05) = 21 > 20 → `require!(sold_zec <= sell_zec)` → SellBudgetExceeded on a sale the
-        // grant allows. Rounding DOWN (floor) can never over-deliver: floor(floor(x·S/L)·L/S) ≤ x.
+    fn rs2_the_zec_released_never_exceeds_the_sell_zec_the_grant_was_charged() {
+        // AUDIT-2026-11-22 RS-2. Rate 1.05, sell 20: rounding UP asked for ceil(19.05) = 20 cTokens and klend
+        // paid floor(20 × 1.05) = 21 > 20, so `require!(sold_zec <= sell_zec)` refused a sale the grant allowed.
         let (l, s) = (1_050u128, 1_000u64);
+        let up = (20u128 * (s as u128) + l - 1) / l;
+        assert_eq!(liquidity_for(up as u64, l, s), 21, "the old rounding over-delivered by one unit");
         let c = ctokens_for(20, 1_050, 0, s).unwrap();
-        assert_eq!(c, 20);
-        assert_eq!(liquidity_for(c, l, s), 21, "one unit more than the 20 the keeper was charged for");
-        // the floor alternative, over a sweep: never more than asked
-        for sell in 1u64..5_000 {
-            let down = ((sell as u128) * (s as u128) / l) as u64;
-            assert!(liquidity_for(down, l, s) <= sell);
+        assert_eq!(c, 19);
+        assert!(liquidity_for(c, l, s) <= 20);
+        // Over a sweep of amounts and exchange rates: never more than asked, and short by less than one cToken's worth.
+        for (liq, supply) in [(1_050u64, 1_000u64), (1_000, 1_000), (1_337_000, 1_000_000), (3, 2), (10_000_019, 9_999_991)] {
+            for sell in 1u64..5_000 {
+                let c = ctokens_for(sell, liq, 0, supply).unwrap();
+                let out = liquidity_for(c, liq as u128, supply);
+                assert!(out <= sell, "sell {sell} at {liq}/{supply}: released {out}");
+                assert!(sell - out <= liq / supply + 1, "sell {sell} at {liq}/{supply}: short by {}", sell - out);
+            }
         }
     }
 }

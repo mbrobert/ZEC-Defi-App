@@ -22,6 +22,20 @@ pub fn debt_is_dust(view: &ObligationView) -> bool {
     view.usdc_borrowed_amount_sf / SF_ONE <= LOAN_DUST_UNITS as u128
 }
 
+/// What a close must repay before it may withdraw everything: the whole debt in base units, rounded UP, or
+/// `None` when the obligation owes exactly nothing.
+///
+/// Dust is not nothing (AUDIT-2026-11-16 S-PB). `debt_is_dust` exists so that a health factor is not computed
+/// from a few leftover units; `close_position` used it to SKIP the repay, and then asked klend to release all
+/// the collateral against a debt of 1–100 units — which klend refuses, so a position with dust debt could not
+/// be closed through the program at all without an explicit `repay` first. A close repays whatever is owed.
+pub fn owed_to_close(view: &ObligationView) -> Option<u128> {
+    if view.usdc_borrowed_amount_sf == 0 {
+        return None;
+    }
+    Some((view.usdc_borrowed_amount_sf + SF_ONE - 1) / SF_ONE)
+}
+
 /// Health factor in basis points. `u64::MAX` when there is no (non-dust) debt.
 pub fn hf_bps(view: &ObligationView) -> Result<u64> {
     if view.borrow_factor_adjusted_debt_value_sf == 0 || debt_is_dust(view) {
@@ -200,6 +214,24 @@ mod tests {
         assert_eq!(hf_bps(&dust).unwrap(), HF_NO_DEBT);
         let not_dust = view(10_000, 1, 65, LOAN_DUST_UNITS as u128 + 1);
         assert!(!debt_is_dust(&not_dust));
+    }
+
+    #[test]
+    fn spb_a_close_repays_dust_debt_and_skips_the_repay_only_when_nothing_is_owed() {
+        // nothing owed: no repay
+        assert_eq!(owed_to_close(&view(10_000, 0, 65, 0)), None);
+        // one base unit, the dust threshold, and one past it: all owed, in whole units
+        assert_eq!(owed_to_close(&view(10_000, 1, 65, 1)), Some(1));
+        let dust = view(10_000, 1, 65, LOAN_DUST_UNITS as u128);
+        assert!(debt_is_dust(&dust), "the health factor still treats it as no debt");
+        assert_eq!(owed_to_close(&dust), Some(LOAN_DUST_UNITS as u128), "the close does not");
+        assert_eq!(owed_to_close(&view(10_000, 1, 65, LOAN_DUST_UNITS as u128 + 1)), Some(LOAN_DUST_UNITS as u128 + 1));
+        // a fraction of a unit (interest accrued since the last whole unit) rounds UP: the account must hold it
+        let mut frac = view(10_000, 1, 65, 0);
+        frac.usdc_borrowed_amount_sf = 1;
+        assert_eq!(owed_to_close(&frac), Some(1));
+        frac.usdc_borrowed_amount_sf = 7 * SF_ONE + 1;
+        assert_eq!(owed_to_close(&frac), Some(8));
     }
 
     #[test]

@@ -607,3 +607,21 @@ Oilskin routes read 0 today). `docs/research/cctp-fees-2026-09-25.json` carries 
 2. Whether either Oilskin route ever turns its Standard fee switch on — the schedule is re-read at every send, so a
    non-zero Standard minimum is handled, but it has not been seen.
 3. Circle's Fast Transfer wall-clock time (Addendum 1's open item stands; nothing has crossed a chain for real).
+
+## Addendum 6 (2026-11-22 14:23 UTC) · The cluster's genesis hash, read so the keeper can pin it
+
+Read with `curl` (JSON-RPC `getGenesisHash`, unauthenticated) from the founder's Mac. RPC = remote
+procedure call.
+
+| Cluster | Endpoint | `getGenesisHash` |
+|---|---|---|
+| mainnet-beta | `https://api.mainnet-beta.solana.com` | **`5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d`** |
+| mainnet-beta | `https://solana-rpc.publicnode.com` | `5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d` (the same) |
+| devnet | `https://api.devnet.solana.com` | `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` |
+
+The mainnet-beta hash is pinned as `SOLANA_CLUSTER.genesisHash` in `packages/shared/src/solana.ts`; the
+keeper reads the RPC's answer at startup and refuses any other cluster unless the operator names one
+(`SOLANA_EXPECTED_GENESIS_HASH`), and refuses `scope-only` on mainnet-beta outright
+(`agent/src/solana/config.ts` `clusterRefusal`; `AUDIT-2026-11-22.md`, hardening). The devnet hash is
+recorded for the devnet ↔ Sepolia run and is not in code. A local validator's hash is new with every
+ledger and is never pinned.

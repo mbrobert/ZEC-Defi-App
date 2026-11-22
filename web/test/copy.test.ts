@@ -75,6 +75,20 @@ test("the disclosure list covers every BASE-PIVOT item-19 topic", () => {
   assert.ok(RISKS.every((r) => r.title.length > 3 && r.body.length > 40 && r.scope.length > 0));
 });
 
+test("C-L2 (AUDIT-2026-11-16): the operator-powers disclosure names every power the registry owner holds, the untimelocked ones as immediate", () => {
+  const d = RISKS.find((r) => r.id === "operator-powers");
+  assert.ok(d, "the operator-powers disclosure exists");
+  // The three powers CollateralRegistry gives its owner. `setEntryHfFloor` has no timelock: the copy must say
+  // "immediately" of it and what a changed floor does to a position that already exists.
+  assert.match(d!.body, /disable an asset immediately/);
+  assert.match(d!.body, /change the entry health-factor floor immediately/);
+  assert.match(d!.body, /a higher floor refuses new borrows, and withdrawals that would leave a position under it/);
+  assert.match(d!.body, /cannot move funds or force a repayment/);
+  assert.match(d!.body, /replace the lending contract an asset points at after a fixed on-chain delay/);
+  assert.match(d!.body, /a warning, not a prohibition/);
+  assert.ok(risksFor("review").some((r) => r.id === "operator-powers"), "shown on the review screen, before the button");
+});
+
 test("review shows the full list; every surface has at least the demo + contract notes it needs", () => {
   const review = risksFor("review").map((r) => r.id);
   for (const id of ["custodial-entry", "kyc", "jurisdiction", "b20", "peg", "own-market", "liquidation", "il", "keeper", "engine", "contracts", "demo"]) assert.ok(review.includes(id), id);

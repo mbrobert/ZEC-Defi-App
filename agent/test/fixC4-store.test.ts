@@ -104,9 +104,33 @@ describe("FIX C-4: a short write is loud, and never corrupts the store", () => {
     const s2 = new KeeperStore(p);
     await s2.open();
     assert.equal(s2.recoveredFromBackup, true);
-    assert.ok(s2.listAccounts().length >= 1, "the backup carried the fleet forward");
+    assert.equal(s2.listAccounts().length, 2, "the backup carried the WHOLE fleet forward — the last write included (K-L3)");
     JSON.parse(await readFile(p, "utf8")); // the primary was rewritten from it
     await s2.close();
+  });
+
+  it("K-L3 (AUDIT-2026-11-16): the last-good copy is the write that just succeeded, not the one before it", async () => {
+    const p = fresh();
+    const s = new KeeperStore(p);
+    await s.open();
+    await s.registerAccount({ account: ACCOUNT_A, owner: OWNER_A, discoveredAtBlock: 1n }, NOW);
+    assert.equal(await readFile(`${p}.bak`, "utf8"), await readFile(p, "utf8"), "after a write, .bak is byte-equal to the primary");
+    // The record a recovery most needs is the newest one: a pre-send nonce written a moment before a broadcast.
+    await s.mutate((st) => {
+      st.accounts[0]!.owner = OWNER_B;
+    });
+    assert.equal(await readFile(`${p}.bak`, "utf8"), await readFile(p, "utf8"));
+    await s.close();
+    await writeFile(p, "{truncated");
+    const s2 = new KeeperStore(p);
+    await s2.open();
+    assert.equal(s2.recoveredFromBackup, true);
+    assert.equal(s2.listAccounts()[0]!.owner.toLowerCase(), OWNER_B.toLowerCase(), "the mutation made last survived the recovery");
+    await s2.close();
+    // no temp files left beside the store
+    const { readdir } = await import("node:fs/promises");
+    const { dirname } = await import("node:path");
+    assert.deepEqual((await readdir(dirname(p))).filter((f) => f.includes(".tmp.")), []);
   });
 
   it("FIX C-4: with no usable backup the store still refuses to start on garbage — it never invents state", async () => {

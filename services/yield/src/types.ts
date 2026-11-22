@@ -561,7 +561,10 @@ export interface ForecastCell {
   sigma: number | null;
   breakEvenSigma: number | null;
   breakEvenEmissionsMultiple: number | null;
-  /** supply + LTV × (lpNet − borrow) at the chosen LTV, closed form / Monte-Carlo form. */
+  /**
+   * supply + LTV × ((1 − R) × lpNet − borrow) at the chosen LTV, closed form / Monte-Carlo form. R is the share
+   * of the loan held idle: 0 for a Base position, the Solana reserve when `borrowVenue` is "kamino".
+   */
   userNetPct: number | null;
   mcUserNetPct: number | null;
   /** Does the LP slice beat the borrow it is funded with? Information, not a gate. */

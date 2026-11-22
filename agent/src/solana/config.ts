@@ -22,6 +22,12 @@ export interface SolanaKeeperConfig {
   simPayer: PublicKey;
   /** "jupiter" reads an independent ZEC/USDC quote; "scope-only" trusts Kamino's oracle alone — localnet only. */
   priceSource: "jupiter" | "scope-only";
+  /**
+   * The genesis hash the RPC must answer (SOLANA_EXPECTED_GENESIS_HASH). Absent = mainnet-beta's pinned hash
+   * in "jupiter" mode; in "scope-only" mode (a localnet's hash changes with every ledger) absent means "any
+   * cluster except mainnet-beta". See `clusterRefusal`.
+   */
+  expectedGenesisHash?: string;
   jupiterQuoteUrl: string;
   priceMaxAgeS: number;
   independentMaxAgeS: number;
@@ -140,6 +146,8 @@ export function loadSolanaConfig(env: NodeJS.ProcessEnv = process.env): SolanaKe
   const priceSourceRaw = readRaw(env, "SOLANA_PRICE_SOURCE") ?? SOLANA_CONFIG_DEFAULTS.priceSource;
   if (priceSourceRaw !== "jupiter" && priceSourceRaw !== "scope-only") throw new ConfigError("SOLANA_PRICE_SOURCE", 'must be "jupiter" or "scope-only"');
 
+  const expectedGenesisHash = pubkey(env, "SOLANA_EXPECTED_GENESIS_HASH")?.toBase58();
+
   const rpcDeadlineMs = num(env, "RPC_DEADLINE_MS", SOLANA_CONFIG_DEFAULTS.rpcDeadlineMs, { min: 1, integer: true });
   const watchdogStallMs = num(env, "WATCHDOG_STALL_MS", SOLANA_CONFIG_DEFAULTS.watchdogStallMs, { min: 1, integer: true });
   if (watchdogStallMs <= rpcDeadlineMs) throw new ConfigError("WATCHDOG_STALL_MS", `must exceed RPC_DEADLINE_MS (${rpcDeadlineMs})`);
@@ -199,6 +207,7 @@ export function loadSolanaConfig(env: NodeJS.ProcessEnv = process.env): SolanaKe
     keeperKeypairPath,
     simPayer: simPayerEnv ?? PublicKey.default,
     priceSource: priceSourceRaw,
+    expectedGenesisHash,
     jupiterQuoteUrl: readRaw(env, "SOLANA_JUPITER_QUOTE_URL") ?? SOLANA_CONFIG_DEFAULTS.jupiterQuoteUrl,
     priceMaxAgeS: num(env, "SOLANA_PRICE_MAX_AGE_S", SOLANA_CONFIG_DEFAULTS.priceMaxAgeS, { min: 1, integer: true }),
     independentMaxAgeS: num(env, "SOLANA_INDEPENDENT_MAX_AGE_S", SOLANA_CONFIG_DEFAULTS.independentMaxAgeS, { min: 1, integer: true }),
@@ -225,6 +234,30 @@ export function loadSolanaConfig(env: NodeJS.ProcessEnv = process.env): SolanaKe
   };
 }
 
+/**
+ * Is the cluster the RPC says it is the one this keeper may run on? (AUDIT-2026-11-22, hardening: "the Solana
+ * keeper does not pin the cluster's genesis hash".) Program ids, mints and PDAs are the same strings on every
+ * cluster, so nothing else the keeper reads at startup tells mainnet from a devnet, a fork or an RPC that is
+ * simply lying about where it is. Returns the refusal, or null to proceed.
+ *
+ *   - "scope-only" never runs on mainnet-beta, whatever else is set: it has no independent price.
+ *   - A hash the operator named (SOLANA_EXPECTED_GENESIS_HASH) must be the one answered.
+ *   - Otherwise "jupiter" mode — the mainnet mode — requires mainnet-beta's pinned hash.
+ */
+export function clusterRefusal(genesisHash: string, c: Pick<SolanaKeeperConfig, "priceSource" | "expectedGenesisHash">): string | null {
+  const mainnet = SOLANA_CLUSTER.genesisHash;
+  if (c.priceSource === "scope-only" && genesisHash === mainnet) {
+    return 'SOLANA_PRICE_SOURCE is "scope-only" (no independent price — localnet only) and the RPC is mainnet-beta: refusing to run';
+  }
+  if (c.expectedGenesisHash !== undefined) {
+    return genesisHash === c.expectedGenesisHash ? null : `the RPC's genesis hash is ${genesisHash}, not the SOLANA_EXPECTED_GENESIS_HASH ${c.expectedGenesisHash}: this is not the cluster the keeper was configured for`;
+  }
+  if (c.priceSource === "jupiter" && genesisHash !== mainnet) {
+    return `the RPC's genesis hash is ${genesisHash}, not mainnet-beta's ${mainnet}: refusing to run a mainnet configuration on another cluster (set SOLANA_EXPECTED_GENESIS_HASH to run elsewhere on purpose)`;
+  }
+  return null;
+}
+
 /** Redacted, loggable description. Never includes the keypair path's contents, only whether one was given. */
 export function describeSolanaConfig(c: SolanaKeeperConfig): Record<string, unknown> {
   return {
@@ -233,6 +266,7 @@ export function describeSolanaConfig(c: SolanaKeeperConfig): Record<string, unkn
     program: c.programId.toBase58(),
     mode: c.keeperKeypairPath ? "keeper" : "observe-only",
     priceSource: c.priceSource,
+    expectedGenesisHash: c.expectedGenesisHash ?? (c.priceSource === "jupiter" ? SOLANA_CLUSTER.genesisHash : "any but mainnet-beta"),
     priceMaxAgeS: c.priceMaxAgeS,
     oracleDeviationBps: c.oracleDeviationBps,
     keeperMaxSaleUsdc: c.keeperMaxSaleUsdc.toString(),

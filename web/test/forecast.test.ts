@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ENTRY_HF_FLOOR } from "@zyo/shared";
+import { ENTRY_HF_FLOOR, reserveFractionFor } from "@zyo/shared";
 import { DEMO_FORECAST_RAW, DEMO_MARKET, DEMO_SNAPSHOT_BLOCK, demoForecast } from "../lib/demo";
 import {
   acknowledgmentText,
@@ -64,6 +64,13 @@ test("user net at the chosen LTV is the identity supply + LTV × (lpNet − borr
     assert.ok(Math.abs(userNetAtLtv(best, ltv)! - doc) < 0.011, `${ltv}: ${userNetAtLtv(best, ltv)} vs the doc's ${doc}`);
   }
   assert.equal(userNetAtLtv({ ...best, lpNetPct: null }, 4000), null);
+  // Y-A (AUDIT-2026-11-16): the same cell funded by a Kamino loan keeps the rung-2 reserve idle on Solana, so
+  // the pool's net is earned on (1 − R) of the loan while the borrow rate is paid on all of it.
+  const R = reserveFractionFor(best.entryHf);
+  const crossCell = { ...best, borrowVenue: "kamino" as const, lpNetPct: 20 };
+  const borrowRate = (best.borrowAprAfterPct ?? best.borrowAprNowPct)!;
+  assert.ok(Math.abs(userNetAtLtv(crossCell, 4000)! - (best.collateralSupplyAprPct! + 0.4 * ((1 - R) * 20 - borrowRate))) < 1e-9);
+  assert.ok(Math.abs(userNetAtLtv({ ...crossCell, borrowVenue: "aave" }, 4000)! - userNetAtLtv(crossCell, 4000)! - 0.4 * R * 20) < 1e-9, "the old number was high by LTV × R × lpNet");
   // An unpriced cell has no user net, and sorts last.
   const cells = cellsFor(f, "cbBTC", 4000);
   assert.equal(cells.length, 27);

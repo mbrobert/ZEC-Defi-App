@@ -68,7 +68,10 @@ export const BASE58_ID_CODEC: IdCodec = {
  *     mismatch unlinks the temp file and throws.
  *   • A LAST-GOOD COPY — each successful write leaves `<store>.bak`, and a
  *     corrupt store degrades to "resume from the last good one" instead of
- *     "never start again".
+ *     "never start again". The copy is brought up to the write that just
+ *     succeeded (AUDIT-2026-11-16 K-L3): it used to hold the state BEFORE that
+ *     write, so a recovery silently dropped the newest record — and the newest
+ *     record is typically the pre-send nonce of a transaction already out.
  *   • TERMINAL RECORDS ARE PRUNED — dispatch records used to accumulate for
  *     ever, which is what filled the disk in the first place.
  *   • The single-writer lock is HEARTBEAT-based, not pid-based (audit C-MED-6,
@@ -256,6 +259,11 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
     /** The finality asked of Circle (1000 / 2000) and the fee bound, bps, as chosen at send time. */
     minFinalityThreshold?: number;
     maxFeeBps?: number;
+    /**
+     * How many times IN A ROW Circle has answered this burn's nonce with a message that is not the burn
+     * (2026-11-22). One such answer waits; `ATTESTATION_MISMATCH_LIMIT` of them end the rung. Absent = none.
+     */
+    attestationMismatches?: number;
   };
   /**
    * A perps record's INTENT, persisted with the nonce before the broadcast (BUILD-PLAN Stream D step D4,
@@ -448,6 +456,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
       if (b.baseAccount !== undefined && !(typeof b.baseAccount === "string" && /^0x[0-9a-fA-F]{40}$/.test(b.baseAccount))) throw new StoreError(`dispatch ${d.key}: bridge.baseAccount malformed`);
       if (b.minFinalityThreshold !== undefined && !(b.minFinalityThreshold === 1000 || b.minFinalityThreshold === 2000)) throw new StoreError(`dispatch ${d.key}: bridge.minFinalityThreshold malformed`);
       if (b.maxFeeBps !== undefined && !isNonNegInt(b.maxFeeBps)) throw new StoreError(`dispatch ${d.key}: bridge.maxFeeBps malformed`);
+      if (b.attestationMismatches !== undefined && !isNonNegInt(b.attestationMismatches)) throw new StoreError(`dispatch ${d.key}: bridge.attestationMismatches malformed`);
       // Red team 2026-11-21: every field the stage machine hands to a URL, a receipt read or a delivery is held
       // to the shape the keeper itself writes, so an edited store fails at load rather than mid-crossing.
       const hex32 = (x: unknown) => typeof x === "string" && /^0x[0-9a-fA-F]{64}$/.test(x);
@@ -807,6 +816,25 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
       throw this.poison(new StoreWriteError(`${this.path} is ${onDisk.length} chars after rename, expected ${content.length}`));
     }
     this.fingerprint = await this.fingerprintOf(onDisk);
+    // Bring the last-good copy up to THIS write (K-L3). Until here `.bak` held the state before it, which is
+    // the right thing to have had while the rename could still go wrong; now that the primary is verified, a
+    // copy one write old would lose exactly the record a recovery most needs. Best effort and atomic: a
+    // failure leaves the previous (older, still valid) copy in place and never harms the primary.
+    await this.refreshBackup(bytes).catch(() => undefined);
+  }
+
+  /** `<path>.bak` := the bytes just verified on the primary, through its own temp file and rename. */
+  private async refreshBackup(bytes: Buffer): Promise<void> {
+    const tmp = `${this.bakPath}.tmp.${this.pid}.${process.hrtime.bigint().toString(36)}`;
+    try {
+      await writeFile(tmp, bytes, { mode: 0o600 });
+      const st = await stat(tmp);
+      if (st.size !== bytes.length) throw new StoreWriteError(`${tmp} is ${st.size} bytes on disk, expected ${bytes.length}`);
+      await rename(tmp, this.bakPath);
+    } catch (e) {
+      await unlink(tmp).catch(() => undefined);
+      throw e;
+    }
   }
 
   // ---- reads --------------------------------------------------------------

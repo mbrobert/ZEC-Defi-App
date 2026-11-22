@@ -60,7 +60,7 @@
  *   = collateral supply APR + LTV × (lpNet − borrow).
  */
 
-import { FEES, RANGE_PRESETS, type NamedRangePreset, type PairClass } from "@zyo/shared";
+import { FEES, positionNetPct, RANGE_PRESETS, type NamedRangePreset, type PairClass } from "@zyo/shared";
 
 export const SECONDS_PER_YEAR = 31_536_000;
 
@@ -174,9 +174,12 @@ export function breakEvenEmissionsMultiple(
   return (((borrowAprPct / 100) / (1 - Math.exp(-x)) + 1) * x) / (emissionsNetPct / 100);
 }
 
-/** Whole-collateral-position net, percent. */
-export function userNetPct(collateralSupplyAprPct: number, ltvBps: number, lpNetPct: number, borrowAprPct: number): number {
-  return collateralSupplyAprPct + (ltvBps / 10_000) * (lpNetPct - borrowAprPct);
+/**
+ * Whole-collateral-position net, percent: `positionNetPct` in @zyo/shared, the identity the web uses too.
+ * `reserveFraction` is the share of the loan that stays idle (a cross-chain loop's Solana reserve); 0 on Base.
+ */
+export function userNetPct(collateralSupplyAprPct: number, ltvBps: number, lpNetPct: number, borrowAprPct: number, reserveFraction = 0): number {
+  return positionNetPct(collateralSupplyAprPct, ltvBps, lpNetPct, borrowAprPct, reserveFraction);
 }
 
 // ---------------------------------------------------------------------------

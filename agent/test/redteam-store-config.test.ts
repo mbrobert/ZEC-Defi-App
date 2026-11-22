@@ -265,6 +265,20 @@ describe("red team: the supply chain and CI", () => {
       assert.doesNotMatch(y, /contents: write|id-token: write|packages: write/, f);
     }
   });
+  it("RT-C7 (fixed 2026-11-22): every action is pinned to a full commit, not a tag or a branch, and no installer is fetched from a moving `latest`", () => {
+    // A tag such as `@v4` — or `@master` — is whatever its owner last pointed it at; a commit is not. The tag is
+    // kept as a trailing comment so the pin can be moved forward deliberately.
+    let seen = 0;
+    for (const f of readdirSync(join(ROOT, ".github/workflows"))) {
+      const y = readFileSync(join(ROOT, ".github/workflows", f), "utf8");
+      for (const line of y.split("\n").filter((l) => /^\s*(- )?uses:/.test(l))) {
+        seen += 1;
+        assert.match(line, /uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # \S+/, `${f}: ${line.trim()}`);
+      }
+      assert.doesNotMatch(y, /releases\/latest\/download/, `${f} downloads an installer from a moving "latest"`);
+    }
+    assert.ok(seen >= 30, `expected the workflows' actions to be found, saw ${seen}`);
+  });
   it("RT-C5: Foundry's ffi is off, so PR-authored Solidity in the fork job (which sees secrets.BASE_RPC_URL) cannot run a shell", () => {
     const toml = readFileSync(join(ROOT, "contracts/foundry.toml"), "utf8");
     assert.doesNotMatch(toml, /^\s*ffi\s*=\s*true/m);

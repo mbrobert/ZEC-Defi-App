@@ -20,7 +20,7 @@
  * new number. The gate itself is unchanged and /v1/gate still serves it.
  */
 
-import { COLLATERAL_ASSETS, ENTRY_HF_FLOOR, kaminoCurveAprBps, type CollateralSymbol, type CuratedPool } from "@zyo/shared";
+import { COLLATERAL_ASSETS, ENTRY_HF_FLOOR, idleReserveFractionFor, kaminoCurveAprBps, type CollateralSymbol, type CuratedPool } from "@zyo/shared";
 import type { VolatilityInputs } from "./config.js";
 import { MAX_ABS_NET_PCT, MAX_EMISSIONS_APR_PCT, MIN_GATE_STAKED_SAMPLES } from "./gate.js";
 import { applyMcCalibration, type McCalibrationCell } from "./mc-calibration.js";
@@ -402,8 +402,11 @@ export function evaluateForecast(input: ForecastInputs): ForecastCell {
   }
   if (borrowForUser !== null && supply !== null && cell.ltvAtEntryBps !== null) {
     cell.userNetBorrowBasis = borrowAfter !== null ? "after" : "now";
-    cell.userNetPct = round2(userNetPct(supply, cell.ltvAtEntryBps, lpNet, borrowForUser));
-    cell.mcUserNetPct = mcNet === null ? null : round2(userNetPct(supply, cell.ltvAtEntryBps, mcNet, borrowForUser));
+    // A cross-chain loop keeps its rung-2 reserve idle on Solana: that share of the loan pays the borrow
+    // rate and earns nothing (AUDIT-2026-11-16 Y-A). Zero for a Base position.
+    const idle = idleReserveFractionFor(cell.borrowVenue, entryHf);
+    cell.userNetPct = round2(userNetPct(supply, cell.ltvAtEntryBps, lpNet, borrowForUser, idle));
+    cell.mcUserNetPct = mcNet === null ? null : round2(userNetPct(supply, cell.ltvAtEntryBps, mcNet, borrowForUser, idle));
   }
   return finish(cell, refusals, disclosures);
 }

@@ -158,8 +158,10 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     const rungIx = PERP_RUNG_INDEX[record.rung as HfRungId];
     if (rungIx === undefined || rungIx === 0) return { status: "REFUSED", permanent: true, reason: `rung ${record.rung} is not one the venue acts on` };
 
-    // 1. Re-value now, at the head.
+    // 1. Re-value now, at the head — unless a send of this record may already be out (M-2).
     const head = await this.d.reader.head(signal);
+    const inFlight = await this.replayGuard(record, head.number, signal, log);
+    if (inFlight) return { status: "FAILED", error: inFlight };
     const snap = await this.d.reader.snapshot(account, head, signal);
     const valuation: PerpsValuation = evaluatePerps(snap, this.d.valuationParams);
     if (valuation.kind === "NO_POSITION") return { status: "SUPERSEDED", reason: "no short left to protect" };
@@ -205,12 +207,14 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       return { status: "FAILED", error: `simulation failed: ${detail}` };
     }
 
-    // 5. Persist the nonce and the intent before the broadcast.
-    let nonce: number | undefined;
+    // 5. Persist the nonce and the intent before the broadcast. The send is pinned to that nonce, so a send
+    //    with no readable nonce is not made: an unpinned send is the one a replay cannot be told apart from.
+    let nonce: number;
     try {
       nonce = await this.call("getTransactionCount", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "pending" }));
-    } catch {
-      nonce = undefined;
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return { status: "FAILED", error: `refusing to send: the keeper's pending nonce could not be read (${errMsg(e)})` };
     }
     const perp: PerpIntent = { rung: plan.rung, topUpE6: plan.topUpE6.toString(), reduceSz: plan.reduceSz.toString(), sziBefore: valuation.szi.toString(), spotE6Before: valuation.spotE6.toString() };
     if (intent.persistBeforeSend) {
@@ -231,6 +235,56 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       return { status: "FAILED", error: `send failed: ${errMsg(e)}` };
     }
     return { status: "SENT", txHash };
+  }
+
+  /**
+   * A replay of a record whose send may already be out (AUDIT-2026-11-16 K-M2, the perps half). The nonce was
+   * persisted before the broadcast; a deadline error or an aborted tick can leave the record PENDING with the
+   * transaction on its way. Re-planning then reads a world that send has not changed and sends a second
+   * full-size `protect` beside it. Three cases, by the keeper's own nonce:
+   *
+   *   pending > sent ≥ latest   something under that nonce is unmined: wait for it, send nothing.
+   *   latest > sent             the nonce is consumed. On HyperEVM that is not yet "the world has moved": the
+   *                             CoreWriter action lands blocks after the receipt. Proceed only once the nonce
+   *                             was already consumed `actionDelayBlocks` ago — the same delay `confirm` waits —
+   *                             so the snapshot that sizes the replay includes what the first send did.
+   *   pending == sent           it never reached the node: the replay is pinned to the same nonce, so the two
+   *                             can only collide, never both land.
+   *
+   * A read that fails is a fate that cannot be told: fail closed. Returns an error string, or null to proceed.
+   */
+  private async replayGuard(record: PerpsDispatchRecord, headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<string | null> {
+    const sent = record.sentNonce;
+    if (sent === undefined) return null;
+    let latest: number;
+    let pending: number;
+    try {
+      latest = await this.call("getTransactionCount(latest)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "latest" }));
+      pending = await this.call("getTransactionCount(pending)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "pending" }));
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return `a send may already be out under nonce ${sent} and its fate cannot be read (fail closed): ${errMsg(e)}`;
+    }
+    if (latest > sent) {
+      const settledAt = headNumber - BigInt(this.d.actionDelayBlocks);
+      let then: number;
+      try {
+        then = settledAt < 0n ? 0 : await this.call("getTransactionCount(at block)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockNumber: settledAt }));
+      } catch (e) {
+        if (e instanceof AbortedError) throw e;
+        return `the persisted nonce ${sent} is consumed, but whether that was at least ${this.d.actionDelayBlocks} block(s) ago cannot be read (fail closed): ${errMsg(e)}`;
+      }
+      if (then <= sent) {
+        return `a transaction under the persisted nonce ${sent} was mined within the last ${this.d.actionDelayBlocks} block(s) — its CoreWriter action may not have landed yet; waiting rather than sending a second`;
+      }
+      log.warn("the persisted pre-send nonce is consumed and settled — the replay is sized by the world it re-reads", { sentNonce: sent, latest });
+      return null;
+    }
+    if (pending > sent) {
+      return `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — waiting for it rather than sending a second`;
+    }
+    log.warn("the persisted pre-send nonce never reached the node — the replay is pinned to it", { sentNonce: sent, pending });
+    return null;
   }
 
   /**

@@ -11,10 +11,10 @@ import type { LadderRung } from "../engine/ladder.js";
 import { Logger, stdoutSink, type LogSink } from "../log.js";
 import { logChannel, MultiNotifier, webhookChannel, type Channel, type KeeperEvent, type Notifier } from "../notify/notifier.js";
 import { ownerHistoryChannel } from "../notify/ownerNotifier.js";
-import { sleep } from "../services/deadline.js";
+import { sleep, withDeadline } from "../services/deadline.js";
 import { BASE58_ID_CODEC, KeeperStore } from "../store/keeperStore.js";
 import { ProgressWatchdog } from "../watchdog.js";
-import { describeSolanaConfig, loadSolanaConfig, type SolanaKeeperConfig } from "./config.js";
+import { clusterRefusal, describeSolanaConfig, loadSolanaConfig, type SolanaKeeperConfig } from "./config.js";
 import { createPublicClient, http } from "viem";
 import { KeeperSolanaDispatcher, SolanaObserveOnlyDispatcher, type BaseBurner, type SolanaDispatcher } from "./dispatcher.js";
 import { CircleAttestationClient } from "./attestation.js";
@@ -112,7 +112,11 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
   let currentHandle: { bump: () => void } | null = null;
   const reader = new SolanaReader(connection, config.programId, { deadlineMs: config.rpcDeadlineMs, onProgress: () => currentHandle?.bump(), independent });
 
-  // Chain identity before anything else: the program must exist where we are pointed.
+  // Chain identity before anything else: the cluster is the one configured, and the program exists on it.
+  const genesisHash = await withDeadline("getGenesisHash", config.rpcDeadlineMs, undefined, () => connection.getGenesisHash());
+  const wrongCluster = clusterRefusal(genesisHash, config);
+  if (wrongCluster) throw new Error(wrongCluster);
+  log.info("cluster", { genesisHash });
   const programInfo = await connection.getAccountInfo(config.programId, "confirmed");
   if (!programInfo || !programInfo.executable) throw new Error(`OILSKIN_SOLANA_PROGRAM_ID ${config.programId.toBase58()} is not an executable program on ${config.rpcUrl}`);
 

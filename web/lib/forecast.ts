@@ -10,7 +10,7 @@
  *
  * The service is numbers; this file is the words. Every sentence here passes test/copy.test.ts.
  */
-import { CURATED_POOLS, ltvPresets, type CollateralSymbol, type CuratedPool, type NamedRangePreset } from "@zyo/shared";
+import { CURATED_POOLS, idleReserveFractionFor, ltvPresets, positionNetPct, type CollateralSymbol, type CuratedPool, type NamedRangePreset } from "@zyo/shared";
 import type { GateEntry, GateSettingId } from "./gate";
 
 export type ForecastRefusal =
@@ -344,11 +344,15 @@ export async function fetchForecast(baseUrl: string, q: ForecastQuery, signal?: 
 // Views over the cells
 // ---------------------------------------------------------------------------
 
-/** supply + LTV × (lpNet − borrow): the same identity the service uses, at the LTV the user picked. */
+/**
+ * supply + LTV × ((1 − R) × lpNet − borrow): the service's own identity (`positionNetPct` in @zyo/shared), at
+ * the LTV the user picked. R is the reserve a cross-chain loop leaves idle on Solana — it pays the borrow rate
+ * and earns nothing — and 0 for a Base position (AUDIT-2026-11-16 Y-A).
+ */
 export function userNetAtLtv(cell: ForecastCell, ltvBps: number, lpNet: number | null = cell.lpNetPct): number | null {
   const borrow = cell.borrowAprAfterPct ?? cell.borrowAprNowPct;
   if (lpNet === null || borrow === null || cell.collateralSupplyAprPct === null) return null;
-  return cell.collateralSupplyAprPct + (ltvBps / 10_000) * (lpNet - borrow);
+  return positionNetPct(cell.collateralSupplyAprPct, ltvBps, lpNet, borrow, idleReserveFractionFor(cell.borrowVenue, cell.entryHf));
 }
 
 /** Cells for one collateral, best user net at the given LTV first; unpriced cells last. */

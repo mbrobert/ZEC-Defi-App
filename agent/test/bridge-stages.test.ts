@@ -11,7 +11,7 @@ import { CCTP_DOMAINS, CCTP_V2_BASE, encodeCctpBurnMessageV2, evmAddressToBytes3
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import type { AttestationResult } from "../src/solana/attestation.js";
-import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
+import { ATTESTATION_MISMATCH_LIMIT, KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
 import { PK, ata, OILSKIN_ERRORS } from "../src/solana/layouts.js";
 import { CCTP, feeRecipientTokenAccount, ixReceiveMessage, usedNoncePda } from "../src/solana/delivery.js";
 import { AddressLookupTableAccount } from "@solana/web3.js";
@@ -143,12 +143,36 @@ describe("the bridge stage machine", () => {
     assert.equal(out.status, "SENT");
   });
 
-  it("burn-confirmed: a message that is not our burn ENDS the rung by name, and ends it PERMANENTLY — it is never delivered and never re-asked", async () => {
+  it("burn-confirmed: ONE answer that is not our burn does not end the rung (AUDIT-2026-11-22) — it waits, counted, delivers nothing; a different answer clears the count", async () => {
     const r = rig({ attest: { kind: "mismatch", why: "amount 1 is not the burned 4000000000" } });
-    const out = await r.d.confirm(record("burn-confirmed"));
+    const first = await r.d.confirm(record("burn-confirmed"));
+    assert.equal(first.status, "SENT", "a single wrong answer must not be able to abandon a burn in flight");
+    if (first.status !== "SENT") return;
+    assert.equal(first.bridge?.stage, "burn-confirmed", "the stage does not move: nothing was delivered");
+    assert.equal(first.bridge?.attestationMismatches, 1);
+    const second = await r.d.confirm(record("burn-confirmed", { attestationMismatches: 1 }));
+    assert.equal(second.status, "SENT");
+    if (second.status === "SENT") assert.equal(second.bridge?.attestationMismatches, 2);
+    // (the rig's connection cannot send at all: had either answer reached `deliver`, the call would have thrown)
+    // Circle then says anything else that IS an answer: the run is broken and the count is gone.
+    for (const att of [{ kind: "not-found" as const }, { kind: "pending" as const, status: "pending_confirmations" }]) {
+      const out = await rig({ attest: att as never }).d.confirm(record("burn-confirmed", { attestationMismatches: 2 }));
+      assert.equal(out.status, "SENT");
+      if (out.status === "SENT") assert.equal(out.bridge?.attestationMismatches, undefined, `${att.kind} clears the count`);
+    }
+    // "unreachable" is no answer at all: the count stands.
+    const down = await rig({ attest: { kind: "unavailable", why: "503" } }).d.confirm(record("burn-confirmed", { attestationMismatches: 2 }));
+    if (down.status === "SENT") assert.equal(down.bridge?.attestationMismatches, 2);
+    assert.equal(down.status, "SENT");
+  });
+
+  it("burn-confirmed: a message that is not our burn, answered on consecutive asks, ENDS the rung by name and PERMANENTLY — it is never delivered", async () => {
+    assert.equal(ATTESTATION_MISMATCH_LIMIT, 3);
+    const r = rig({ attest: { kind: "mismatch", why: "amount 1 is not the burned 4000000000" } });
+    const out = await r.d.confirm(record("burn-confirmed", { attestationMismatches: ATTESTATION_MISMATCH_LIMIT - 1 }));
     assert.equal(out.status, "FAILED");
     if (out.status !== "FAILED") return;
-    assert.match(out.error, /is not the burn we made: amount 1/);
+    assert.match(out.error, /is not the burn we made \(3 consecutive answers\): amount 1/);
     // AUDIT-2026-09-13.md O-5. Circle is deterministic about a nonce: the message it returns for one is
     // the message it keeps returning, so asking again gets the same answer. Without this flag the record
     // was re-run and the same error re-logged every tick until maxDispatchAttempts, burying the one line

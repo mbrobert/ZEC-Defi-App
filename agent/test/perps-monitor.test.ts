@@ -162,7 +162,9 @@ describe("PerpsMonitor", () => {
       assert.equal(d.perp?.topUpE6, RESERVE0.toString());
       // the grant surfaced by the dispatcher is bookkept on the account
       intent.onGrantRead!({ live: false, why: "the PerpGrant expired at 1", expiry: 1, allowedRungs: 0b1110, topUpLeft: 0n, reduceLeft: 0n, reduceAllowed: true, maxSlippageBps: 50 });
-      await new Promise((res) => setTimeout(res, 20));
+      // The bookkeeping write is fire-and-forget; the store serialises mutations, so an empty one queued behind it
+      // resolves only once it is on disk. (A 20 ms sleep stood here and lost the race once under load, 2026-11-22.)
+      await r.store.mutate(() => undefined);
       assert.match(r.store.getAccount(PERP_ACCOUNT_A.toLowerCase() as Address)!.grant?.selector ?? "", /protect rungs:1110 \(the PerpGrant expired/);
     } finally {
       await r.close();

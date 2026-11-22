@@ -44,6 +44,13 @@ export const SOLANA_CLUSTER = {
   name: "Solana mainnet-beta",
   /** Public read endpoint, no key; the operator overrides it per deploy (SOLANA_RPC_URL). */
   rpcDefault: "https://api.mainnet-beta.solana.com",
+  /**
+   * The cluster's genesis hash — what `getGenesisHash` answers on mainnet-beta and on no other cluster
+   * (VERIFIED-SOLANA-FACTS Addendum 6, read 2026-11-22 from two endpoints). The keeper refuses to start
+   * against an RPC that answers anything else: an address is the same string on every cluster, so the
+   * program id alone does not say which chain the keeper is about to sign on.
+   */
+  genesisHash: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
   /** Public explorer for links in the UI — never used for data. */
   explorerUrl: "https://solscan.io",
 } as const;

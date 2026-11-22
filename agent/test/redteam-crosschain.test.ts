@@ -283,13 +283,25 @@ describe("red team: griefing and tampering the crossing's last leg", () => {
     assert.notEqual(out.status, "CONFIRMED");
     assert.equal(r.sent.length, 0);
   });
-  it("RT-D5: Circle's mismatch at burn-confirmed (through the real client) ends the rung with nothing sent", async () => {
+  it("RT-D5: Circle's mismatch at burn-confirmed (through the real client) never delivers, never confirms, and — answered three times running — ends the rung", async () => {
     const r = deliveryRig(() => null);
     const client = new CircleAttestationClient({ baseUrl: "https://iris.example", deadlineMs: 500, log: quietLog(), fetchImpl: (async () => new Response(JSON.stringify(irisBody(msg({ recipient: ATTACKER_ATA }))), { status: 200 })) as typeof fetch });
     (r.d as unknown as { d: { attestation: unknown } }).d.attestation = client;
-    const out = await r.d.confirm(record("burn-confirmed", { messageHex: undefined, attestationHex: undefined }));
-    assert.notEqual(out.status, "CONFIRMED");
-    assert.notEqual(out.status, "SENT");
+    // One wrong answer cannot end the rung (that would abandon a burn in flight and buy a second one); it
+    // cannot move the stage or deliver either. The count rides on the record from tick to tick.
+    let over: Record<string, unknown> = { messageHex: undefined, attestationHex: undefined };
+    for (const seen of [1, 2]) {
+      const out = await r.d.confirm(record("burn-confirmed", over));
+      assert.equal(out.status, "SENT");
+      if (out.status !== "SENT") return;
+      assert.equal(out.bridge?.stage, "burn-confirmed");
+      assert.equal(out.bridge?.attestationMismatches, seen);
+      assert.equal(out.bridge?.attestationHex, undefined, "the attacker's bytes are never written to the record");
+      over = { ...over, attestationMismatches: seen };
+    }
+    const last = await r.d.confirm(record("burn-confirmed", over));
+    assert.equal(last.status, "FAILED");
+    if (last.status === "FAILED") assert.equal(last.permanent, true);
     assert.equal(r.sent.length, 0);
   });
 });

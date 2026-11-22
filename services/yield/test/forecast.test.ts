@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ENTRY_HF_FLOOR, hfFromWad, poolById } from "@zyo/shared";
+import { ENTRY_HF_FLOOR, hfFromWad, poolById, reserveFractionFor } from "@zyo/shared";
 import { aaveBorrowAprAfterPct, aaveVariableBorrowAprPct, availableUnits, evaluateForecast, evaluateForecastPool, hfIdentity, MAX_ENTRY_HF, type ForecastInputs, venueBorrowAprAfterPct, type ForecastVenueBorrow } from "../src/forecast.js";
 import { evaluateGate } from "../src/gate.js";
 import { SETTINGS } from "../src/model.js";
@@ -427,6 +427,24 @@ test("a cross-chain cell is priced against KAMINO's rate and Kamino's collateral
   assert.equal(ok.ltvAtEntryBps, 4000, "LT 65 ÷ 1.625 = the cap exactly");
   assert.equal(ok.collateralSupplyAprPct, 0, "ZEC on the ZCASH market is collateral-only and earns nothing");
   assert.ok(ok.borrowAprAfterPct !== null && ok.borrowAprAfterPct > ok.borrowAprNowPct!, "a borrow moves Kamino's curve");
+});
+
+test("Y-A (AUDIT-2026-11-16): a cross-chain cell's user net leaves the Solana reserve out of the pool; a Base cell is unchanged", () => {
+  const cross = evaluateForecast(inputs({ depositUsd: 10_000, entryHf: 1.625, venueBorrow: kaminoVenue() }));
+  assert.equal(cross.borrowVenue, "kamino");
+  const R = reserveFractionFor(1.625);
+  const ltv = cross.ltvAtEntryBps! / 10_000;
+  const borrow = cross.borrowAprAfterPct!;
+  const expected = cross.collateralSupplyAprPct! + ltv * ((1 - R) * cross.lpNetPct! - borrow);
+  const old = cross.collateralSupplyAprPct! + ltv * (cross.lpNetPct! - borrow);
+  // lpNetPct is served to two decimals, so the identity re-run on it agrees to a hundredth.
+  assert.ok(Math.abs(cross.userNetPct! - expected) < 0.011, `${cross.userNetPct} vs ${expected}`);
+  // the correction is LTV × R × lpNet — material here, and it is what the old identity overstated (or understated a loss by)
+  assert.ok(Math.abs(old - expected) > 0.011, `the fixture must make the reserve matter (old ${old}, new ${expected})`);
+  assert.ok(Math.abs(cross.userNetPct! - old) > 0.011, "the served number is no longer the whole-borrow identity");
+  const base = evaluateForecast(inputs({ depositUsd: 10_000 }));
+  const baseExpected = base.collateralSupplyAprPct! + (base.ltvAtEntryBps! / 10_000) * (base.lpNetPct! - base.borrowAprAfterPct!);
+  assert.ok(Math.abs(base.userNetPct! - baseExpected) < 0.011, "a Base position deploys the whole borrow");
 });
 
 test("FIX FORECAST-LOW-1: a STALE Kamino sample is refused and no number is derived from it — the rule the Base branch and /v1/solana/borrow already apply", () => {

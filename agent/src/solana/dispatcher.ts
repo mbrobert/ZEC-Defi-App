@@ -103,6 +103,12 @@ export interface SolanaDispatcher {
 }
 
 /** Program refusals only the USER can clear (a re-grant, a new period): retrying them is noise. */
+/**
+ * Consecutive "not our burn" answers from Circle before the rung is ended for a person to look at. A design
+ * choice (2026-11-22), not a chain fact: one is a glitch's worth, three in a row on separate ticks is an answer.
+ */
+export const ATTESTATION_MISMATCH_LIMIT = 3;
+
 const PERMANENT_REFUSALS = new Set(["GrantNotLive", "RungNotAllowed", "RungIsNotifyOnly", "UnknownRung"]);
 /** The world moved between valuation and send: re-evaluate rather than retry the same plan. */
 const SUPERSEDING = new Set(["RungNotCrossed", "RungUnderstated"]);
@@ -332,20 +338,29 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       const expect = { nonce: b.nonce as `0x${string}`, mintRecipient: b.recipient as `0x${string}`, amount: BigInt(b.amountUsdc), destinationDomain: CCTP_DOMAINS.solana };
       const att = await this.d.attestation.byNonce(CCTP_DOMAINS.base, b.nonce, expect, signal);
       if (att.kind === "mismatch") {
-        // PERMANENT. Circle's attestation service is deterministic about a given nonce: the message it
-        // returns for one is the message it will keep returning. If that message is not our burn, asking
-        // again tomorrow gets the same answer, so re-asking is pure noise in front of the one log line a
-        // person has to see. It is also the failure that most needs a person — nothing will be delivered
-        // — so it escalates on the first tick rather than after maxDispatchAttempts of them.
-        return { status: "FAILED", error: `Circle's message is not the burn we made: ${att.why}`, permanent: true };
+        // PERMANENT — but not on one answer (AUDIT-2026-11-22, hardening). Circle's service is deterministic
+        // about a nonce, so a message that really is not our burn will be the answer every time, and re-asking
+        // for ever is noise in front of the one line a person has to see. But ending the rung is not free:
+        // the record is abandoned with a burn in flight, and the next tick answers the same low health with
+        // a SECOND burn. A single wrong answer — an indexer returning a neighbour's row, a response altered
+        // on the way — must not be able to buy that. So the answer has to repeat on consecutive asks, each
+        // counted on the record; nothing is delivered meanwhile (a mismatch never reaches `deliver`).
+        const seen = (b.attestationMismatches ?? 0) + 1;
+        if (seen >= ATTESTATION_MISMATCH_LIMIT) {
+          return { status: "FAILED", error: `Circle's message is not the burn we made (${seen} consecutive answers): ${att.why}`, permanent: true };
+        }
+        log.error("attestation mismatch — not delivering; asking again before ending the rung", { why: att.why, seen, limit: ATTESTATION_MISMATCH_LIMIT });
+        return { status: "SENT", signature: b.burnTxHash, bridge: { ...b, attestationMismatches: seen } };
       }
+      // Any answer that is not a mismatch breaks the run — except "unreachable", which is no answer at all.
+      const cleared = att.kind === "unavailable" || b.attestationMismatches === undefined ? b : (({ attestationMismatches: _n, ...rest }) => rest)(b);
       if (att.kind !== "complete") {
         const why = att.kind === "pending" ? `Circle has not attested it yet (${att.status}${att.delayReason ? `: ${att.delayReason}` : ""})` : att.kind === "not-found" ? "Circle has not indexed the burn yet" : att.why;
         log.info("waiting on the attestation", { why });
-        return { status: "SENT", signature: b.burnTxHash, bridge: b };
+        return { status: "SENT", signature: b.burnTxHash, bridge: cleared };
       }
       log.info("attested — delivering", { deliveredAmount: att.deliveredAmount.toString(), feeExecuted: att.feeExecuted.toString() });
-      const attested = { ...b, stage: "attested" as const, messageHex: att.messageHex, attestationHex: att.attestationHex, deliveredAmountUsdc: att.deliveredAmount.toString() };
+      const attested = { ...cleared, stage: "attested" as const, messageHex: att.messageHex, attestationHex: att.attestationHex, deliveredAmountUsdc: att.deliveredAmount.toString() };
       return this.deliver(record, attested, signal);
     }
 

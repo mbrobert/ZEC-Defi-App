@@ -3,6 +3,32 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-22 — Ten open findings closed outside the contracts: the forecast, the ladder seam, the keeper's replays and recovery, two Solana program fixes
+
+From `AUDIT-2026-11-16.md` and `AUDIT-2026-11-22.md`; each has a regression test and each record is updated
+in place. Nothing under `contracts/` is touched here (RC-1, RC-2 and RT-6 were another session's the same day).
+RPC = remote procedure call; CI = continuous integration.
+
+- **Forecast (Y-A, Medium).** A cross-chain loop's net no longer lets the Solana reserve earn the pool's rate:
+  one shared identity, `positionNetPct` = supply + LTV × ((1 − R) × lpNet − borrow), used by the yield service
+  and the web. The cross-chain demo snapshot is regenerated (18 numbers moved).
+- **Ladder seam (K-L1, Low).** The float `hysteresisFor` rounds halves up as the chains' integer rule does;
+  the seam test walks every basis point from 1.10 to 25.00 (61 disarm levels disagreed before, none now).
+- **Keeper.** The perps dispatcher has the replay guard the Base one got (K-M2's open half) and never sends
+  unpinned; the store's last-good copy is the write that just succeeded, not the one before (K-L3); the
+  Solana keeper refuses a cluster whose genesis hash is not the one configured; one "mismatch" from Circle
+  waits and is counted — three in a row end the rung.
+- **Solana program.** `keeper_protect` rounds the cToken amount down, so a sale can never release more ZEC
+  than the grant was charged for (RS-2); `close_position` repays dust debt instead of skipping it (S-PB).
+  The IDL is unchanged.
+- **CI.** Every action is pinned to a commit; Aderyn's installer comes from a named release.
+- **Disclosure (C-L2).** The site's operator-powers note and `RISKS.md` §16 say what a raised entry floor does
+  to a position that already exists.
+
+- **Proof:** shared **163**; yield **205**; keeper **482**; web **293**; Solana seams 22; program unit **26**; localnet **65 passing** on a validator started for
+  this (`RPC_PORT=9200`, `FIXTURES=fixtures-w`), the rebuilt program deployed to it; prototypes 130 · 116 · 62 · 6.
+- **Not done / not verified:** W-B (the web's close top-up on Solana), C-L1 and C-L3 stay open; the pinned
+  CI workflows have not run on GitHub; S-PB's failure on the old binary was inferred, not reproduced.
 ## 2026-11-22 — An attacker's-view pass: two ways through the contracts, closed
 
 `docs/AUDIT-2026-11-22.md`. Four passes wrote 247 attacks as tests across the contracts, the keeper, the Solana

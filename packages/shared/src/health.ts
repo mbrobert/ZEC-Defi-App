@@ -67,10 +67,18 @@ export const HF_MARKS: readonly { id: "sheltered" | "expert"; hf: number; label:
   { id: "expert", hf: 1.3, label: "Expert" },
 ]);
 
-/** hysteresis(e) = max(0.02, 0.05 × (e − 1) ÷ 0.55), to two decimals. */
+/**
+ * hysteresis(e) = max(0.02, 0.05 × (e − 1) ÷ 0.55), to two decimals, halves UP — the rule the chains run in
+ * integers (`hysteresisBpsFor`, the Solana program's `hysteresis_bps_for`, `PerpHealthLib.hysteresisBps`).
+ *
+ * The nudge is what makes "halves up" true in floating point. At an entry such as 1.2750 the exact value is
+ * 0.025, but 0.05 × 0.275 ÷ 0.55 evaluates to 0.024999…, which rounded DOWN to 0.02 while the chain said 0.03
+ * (AUDIT-2026-11-16 K-L1: every disarm level of that ladder was 0.01 low on any surface using this function).
+ * On the basis-point grid the nearest non-tie is 1/1100 of a cent away, so 1e-9 can only ever move a tie.
+ */
 export function hysteresisFor(entryHf: number): number {
   assertEntryHf(entryHf);
-  return round2(Math.max(HF_HYSTERESIS_MIN, (HF_HYSTERESIS * (entryHf - 1)) / HF_HYSTERESIS_SPAN));
+  return round2(Math.max(HF_HYSTERESIS_MIN, (HF_HYSTERESIS * (entryHf - 1)) / HF_HYSTERESIS_SPAN) + 1e-9);
 }
 
 export type HfRungId = "warn" | "repay" | "derisk" | "emergency";
@@ -362,6 +370,32 @@ export function ladderBpsFor(entryHfBps: number): readonly HfRungBps[] {
 export function reserveFractionFor(entryHf: number): number {
   const repay = rungById("repay", ladderFor(entryHf));
   return (repay.disarmHf - repay.hf) / repay.disarmHf;
+}
+
+/**
+ * The share of a loan that does NOT go into the pool. A cross-chain loop (the loan on Kamino, the pool on
+ * Base) holds `reserveFractionFor(entryHf)` of the debt back on Solana, idle, so the repay rung stays atomic;
+ * an ordinary Base position deploys all of it. Entries under `MIN_LADDER_ENTRY_HF` have no ladder — the
+ * forecast refuses them elsewhere — and are priced with the minimum's reserve rather than thrown on.
+ */
+export function idleReserveFractionFor(borrowVenue: string | null | undefined, entryHf: number): number {
+  if (borrowVenue !== "kamino" || !Number.isFinite(entryHf)) return 0;
+  return reserveFractionFor(Math.max(entryHf, MIN_LADDER_ENTRY_HF));
+}
+
+/**
+ * The whole position's forecast net, percent a year on the collateral's value — the ONE identity the yield
+ * service and the web both use (AUDIT-2026-11-16 Y-A: they each carried their own, and both let the reserve
+ * earn the pool's rate):
+ *
+ *   supply + LTV × ((1 − R) × lpNet − borrow)
+ *
+ * The borrow rate is paid on the whole loan; the pool's net is earned only on the part that is deployed.
+ * `reserveFraction` R is `idleReserveFractionFor(...)`: 0 on Base, the rung-2 reserve for a cross-chain loop.
+ */
+export function positionNetPct(collateralSupplyAprPct: number, ltvBps: number, lpNetPct: number, borrowAprPct: number, reserveFraction = 0): number {
+  if (!(reserveFraction >= 0 && reserveFraction <= 1)) throw new RangeError(`reserveFraction must be in [0, 1], got ${String(reserveFraction)}`);
+  return collateralSupplyAprPct + (ltvBps / 10_000) * ((1 - reserveFraction) * lpNetPct - borrowAprPct);
 }
 
 /**

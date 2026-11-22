@@ -91,6 +91,9 @@ With a key: `KEEPER_SOLANA_KEYPAIR=/abs/path/to/a-throwaway-keypair.json` instea
 (the CLI's default `~/.config/solana/id.json` is refused by name), and `KEEPER_MAX_SALE_USDC=<base units>` to
 allow sales (0, the default, never sells). `SOLANA_PRICE_SOURCE=scope-only` is a **localnet-only** setting
 and logs as such: on mainnet the keeper needs Jupiter's quote to agree with Scope or it refuses to act. The
+keeper also reads the cluster's genesis hash when it starts (2026-11-22): the default configuration runs on
+mainnet-beta only, `scope-only` is refused there, and a devnet run names its cluster on purpose with
+`SOLANA_EXPECTED_GENESIS_HASH=<that cluster's hash>` (`solana genesis-hash --url devnet` prints it). The
 full variable list is in `agent/src/solana/config.ts`. `tests/keeper.spec.ts` does exactly this in-process
 (five ticks, a generated key under `fixtures/local-keeper.json`), so the spec is the worked example.
 

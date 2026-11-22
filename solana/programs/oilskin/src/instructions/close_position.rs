@@ -42,9 +42,10 @@ pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
     }
     kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
     let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;
-    if !health::debt_is_dust(&view) {
+    // Anything owed is repaid — dust included (S-PB): klend will not release all the collateral against a
+    // debt of even one unit, so skipping the repay for dust made the withdraw below fail instead.
+    if let Some(owed) = health::owed_to_close(&view) {
         // Debt in base units, rounded up: the account must hold at least this much USDC.
-        let owed = (view.usdc_borrowed_amount_sf + health::SF_ONE - 1) / health::SF_ONE;
         require!((ctx.accounts.account_usdc.amount as u128) >= owed, OilskinError::InsufficientUsdcToClose);
         kamino::repay(k, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), u64::MAX, seeds)?;
         kamino::refresh_after(k, &ctx.accounts.obligation)?;

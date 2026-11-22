@@ -127,6 +127,8 @@ import {
   hysteresisBpsFor,
   reserveFractionFor,
   reserveUnitsFor,
+  positionNetPct,
+  idleReserveFractionFor,
   LADDER_RUNG_FACTORS_PCT,
   EMERGENCY_HF_MIN_BPS,
   HF_HYSTERESIS_MIN_BPS,
@@ -334,9 +336,22 @@ test("offeredLtvBounds names what stops the slider — the 1.25 floor on cbBTC (
   assert.throws(() => offeredLtvBounds(0.78, 7300), RangeError);
 });
 
-test("ladderBpsFor is ladderFor in integers — every entry from 1.10 to 5.00, rung for rung, disarm for disarm (the Solana program's rule)", () => {
-  for (let e = MIN_LADDER_ENTRY_HF; e <= 5; e = Math.round((e + 0.01) * 100) / 100) {
-    const eBps = Math.round(e * 10_000);
+test("K-L1 (AUDIT-2026-11-16): at an exact half-cent tie the float hysteresis rounds up, as the chain's integer rule does", () => {
+  // 0.05 × 0.275 ÷ 0.55 is exactly 0.025; in floating point it came out 0.024999… and rounded to 0.02.
+  assert.equal(hysteresisFor(1.275), 0.03);
+  assert.equal(hysteresisBpsFor(12_750), 300);
+  assert.deepEqual(ladderFor(1.275).map((r) => Math.round(r.disarmHf * 10_000)), ladderBpsFor(12_750).map((r) => r.disarmHfBps));
+  assert.deepEqual(ladderFor(1.605).map((r) => Math.round(r.disarmHf * 10_000)), ladderBpsFor(16_050).map((r) => r.disarmHfBps));
+  // a non-tie next to it is untouched
+  assert.equal(hysteresisFor(1.2749), 0.02);
+  assert.equal(hysteresisFor(1.25), 0.02);
+  assert.equal(hysteresisFor(1.55), 0.05);
+});
+
+test("ladderBpsFor is ladderFor in integers — every BASIS POINT of entry from 1.10 to 25.00, rung for rung, disarm for disarm (the Solana program's rule)", () => {
+  // Stepped by 1 bp, not 0.01: a chain record carries four decimals, and the ties live between the cents.
+  for (let eBps = Math.round(MIN_LADDER_ENTRY_HF * 10_000); eBps <= 250_000; eBps++) {
+    const e = eBps / 10_000;
     const L = ladderFor(e);
     const B = ladderBpsFor(eBps);
     assert.equal(hysteresisBpsFor(eBps), Math.round(hysteresisFor(e) * 10_000), `hysteresis at ${e}`);
@@ -374,4 +389,26 @@ test("the cross-chain reserve is the rung-2 requirement: 4.11 % of the debt at t
   assert.ok(Math.abs(Number(reserveUnitsFor(4_000_000_000n, 16_250)) - f) <= 1);
   assert.throws(() => reserveUnitsFor(-1n, 16_250), RangeError);
   assert.throws(() => reserveUnitsFor(5n, 10_000), RangeError);
+});
+
+test("Y-A (AUDIT-2026-11-16): the position's net pays the borrow on the whole loan and earns the pool's rate only on the deployed share", () => {
+  // Base: nothing idle — the identity the product has always shown.
+  assert.equal(idleReserveFractionFor("aave", 1.625), 0);
+  assert.equal(idleReserveFractionFor(null, 1.625), 0);
+  assert.ok(Math.abs(positionNetPct(1.843, 4000, -5.29, 4.828) - (1.843 + 0.4 * (-5.29 - 4.828))) < 1e-12);
+  assert.equal(positionNetPct(0.012, 0, 50, 4.828), 0.012, "zero LTV is pure supply");
+  // Cross-chain: the rung-2 reserve stays on Solana and earns nothing.
+  const R = idleReserveFractionFor("kamino", 1.625);
+  assert.equal(R, reserveFractionFor(1.625));
+  const withReserve = positionNetPct(0, 4000, 20, 3, R);
+  assert.ok(Math.abs(withReserve - 0.4 * ((1 - R) * 20 - 3)) < 1e-12);
+  // The old identity was high by exactly LTV × R × lpNet.
+  assert.ok(Math.abs(positionNetPct(0, 4000, 20, 3) - withReserve - 0.4 * R * 20) < 1e-12);
+  // A losing pool loses less on the share that never went in — the correction has the sign of lpNet.
+  assert.ok(positionNetPct(0, 4000, -10, 3, R) > positionNetPct(0, 4000, -10, 3));
+  // An entry with no ladder is priced with the minimum's reserve, never thrown on; nonsense is refused.
+  assert.equal(idleReserveFractionFor("kamino", 1.0), reserveFractionFor(MIN_LADDER_ENTRY_HF));
+  assert.equal(idleReserveFractionFor("kamino", Number.NaN), 0);
+  assert.throws(() => positionNetPct(0, 4000, 20, 3, 1.5), RangeError);
+  assert.throws(() => positionNetPct(0, 4000, 20, 3, -0.1), RangeError);
 });

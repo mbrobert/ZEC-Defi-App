@@ -77,6 +77,8 @@ export interface BridgeInfo {
    * dispatch (`agent/src/solana/baseBurner.ts`, 2026-09-25).
    */
   baseAccount?: string;
+  /** Consecutive "not our burn" answers from Circle for this nonce (store: `bridge.attestationMismatches`). */
+  attestationMismatches?: number;
   /** The finality the burn asked Circle for (1000 Fast / 2000 Standard) and the fee bound it carried, bps — chosen at send time from Circle's live schedule. */
   minFinalityThreshold?: number;
   maxFeeBps?: number;
