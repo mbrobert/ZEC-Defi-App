@@ -1,0 +1,186 @@
+# Master plan — ZEC at the centre
+
+**DRAFT for the founder's approval, 2026-11-22.** Once approved, this is the
+first document every session reads, before `BUILD-PLAN-2026-09-12.md` and
+`README.md`. Where this file and an older one disagree, this file wins and the
+older one is corrected in the same commit (`CLAUDE.md` rule 6).
+
+Abbreviations on first use: ZEC = Zcash's native coin; cbZEC = Coinbase's
+wrapped ZEC on Base; USDC = the US-dollar token users borrow; LP = liquidity
+provision; HF = health factor; LTV = loan-to-value; CCTP = Circle's Cross-Chain
+Transfer Protocol; MVP = minimum viable product; ZSA = Zcash Shielded Assets.
+
+## 1 · The thesis (the founder's words, 2026-11-22)
+
+ZEC holders have equity they cannot use. It has never been possible at scale
+for a holder of native ZEC to borrow against it, lend it, provide liquidity
+with it, earn yield on it, or go long or short — without selling it.
+
+Oilskin connects the lending markets, perpetual venues and exchanges that
+already exist, so a ZEC holder has one place to do all of that. Oilskin handles
+the routing between ZEC's forms and chains. The user gets a plain front end
+with as few wallet signatures and decisions as possible.
+
+**ZEC is the product. Everything else is plumbing or a side door.**
+
+## 2 · The ZEC test (apply before starting any task)
+
+Ask one question: **which of the six holder actions in §4 does this task make
+possible, or bring closer to a real ZEC holder?**
+
+- If it names one, do it, at the smallest size that works.
+- If it names none, it goes to `docs/BACKLOG.md` with one line. Do not start it.
+- Safety is the one exception: a bug that can lose or lock funds, or let the
+  keeper exceed its grant, is always in scope.
+
+## 3 · Decisions taken 2026-11-22
+
+| # | Decision | Consequence |
+|---|---|---|
+| D14 | **ZEC leads every surface.** cbBTC and WETH stay as a side door: reachable, never the headline. | The landing page, onboarding and navigation open on ZEC. The cbBTC/WETH code and tests stay as they are. |
+| D15 | **Launch carries all four ZEC capabilities** — borrow, earn, the cross-chain loop, long/short — each in its minimal form (§4). | Built in the order of §5 so each stage works alone; launched together. |
+| D16 | **Bridging happens inside the app, and the user signs every move.** Oilskin never holds the coin in transit. | The app fetches the quote, shows the full deposit address and tracks arrival. Nothing is offered until the route's facts are read (§5 stage 1). `CLAUDE.md` rule 1 is unchanged. |
+| D17 | **The ZEC scope wins over the 2026-12-11 freeze.** That date no longer binds. | The founder sets a new freeze date once stage 1's facts passes are in. Both audit firms get a scope note. |
+
+Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand unless §6 proposes a
+change. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
+refusals and the launch limits (D8) are untouched.
+
+## 4 · What a ZEC holder can do at launch (the MVP, D15)
+
+Each row is the minimal form. "State" is read from the tree on 2026-11-22;
+counts and deployments are in `docs/STATUS.md`. Nothing is deployed anywhere.
+
+| # | Holder action | Minimal form at launch | State today |
+|---|---|---|---|
+| 1 | **Get ZEC in** | "Where is your ZEC?" → an in-app route from a Zcash address, an exchange, Solana or Base to a form a venue accepts (NEAR Intents for native ZEC). | Route is described, not performed (`zecRoutes.ts`). No fee, delay or limit is verified. |
+| 2 | **Borrow USDC against ZEC** | Two lanes: bridged ZEC on Kamino (Solana), and cbZEC on a Morpho Blue market (Base). Slider, ladder and keeper as built. | Solana lane built, proven on localnet. cbZEC is disabled; the Morpho market exists and is not wired or reviewed. |
+| 3 | **Earn on it** | Put borrowed USDC into one ZEC liquidity pool: USDC/cbZEC on Aero. Fixed wide range. | The LP code targets Aerodrome, whose rewards ended 2026-10-22. Aero migration is not started (`AERO-MIGRATION-2026-11-22.md`). |
+| 4 | **Loop across chains** | USDC borrowed on Kamino crosses by CCTP to the user's Base account and enters the pool in row 3. | Built on both chains. Nothing has crossed a chain for real. |
+| 5 | **Go long or short** | One ZEC perpetual position on Hyperliquid, owned by the user's account, watched by the keeper. | Account and keeper path built; the wizard, the testnet crossing and the audit pass are not (`PERPS-DESIGN-2026-09-25.md` §12). |
+| 6 | **Get ZEC out** | Withdrawn USDC leaves as native ZEC to the user's own Zcash address. | Built and switched off (`NEXT_PUBLIC_ZEC_EXIT_ENABLED`), waiting on the same facts as row 1 and on counsel. |
+
+One constraint shapes all six: Zcash cannot run contracts
+(`ZEC-FORMS-AND-DOORS-2026-09-15.md` §1). Native ZEC is the way in and the way
+out. The loan, the pool and the perpetual always live on Solana, Base or
+Hyperliquid.
+
+## 5 · Order of work
+
+Each stage ends with something a ZEC holder could use on a test network. A
+later stage does not start until the one before it is green.
+
+**Stage 0 — Reframe the surface (web only, no contracts).**
+Landing headline, onboarding and navigation lead with ZEC (D14). cbBTC/WETH
+moves to a secondary entry. `README.md` and `CLAUDE.md` "What this is" are
+rewritten to match. Done when the e2e suite passes on the ZEC-first pages.
+
+**Stage 1 — Get in, borrow, get out (rows 1, 2, 6).**
+1. Facts pass on the NEAR Intents route: `docs/VERIFIED-ZEC-ROUTES-<date>.md`,
+   the list in `ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.3. Reading only.
+2. Facts pass on the cbZEC Morpho market: its oracle, its feeds, who can
+   change it. Recorded in `VERIFIED-BASE-FACTS.md`.
+3. In-app bridge-in and bridge-out built on item 1 (D16).
+4. cbZEC enabled on Base through `MorphoBlueVenue`, if §6 P1 is approved.
+5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`).
+
+**Stage 2 — Earn (row 3).**
+Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4 step 1), then the direct
+venue for the USDC/cbZEC pool, if §6 P2 is approved. The three dead Aerodrome
+pools come off the menu in the same commit.
+
+**Stage 3 — Loop (row 4).**
+The devnet ↔ Sepolia run (`CROSSCHAIN-RUNBOOK-2026-09-13.md`; the two
+sequencing facts are in the founder-blockers note). Destination pool becomes
+the ZEC pool from stage 2.
+
+**Stage 4 — Long/short (row 5).**
+Finish the perps steps left in `PERPS-DESIGN-2026-09-25.md` §12.
+
+**Then:** close every open finding in the latest `docs/AUDIT-*.md`, freeze,
+two external audits, launch inside D8's limits.
+
+### Signatures and friction
+
+"Minimal signing" is measured, not asserted. For each of the six actions,
+`docs/FLOWS.md` is to record how many wallet signatures the flow takes, counted
+from the code, before anyone tries to reduce it. A
+change that lowers a count without widening what the keeper or Oilskin can do
+is in scope. A change that lowers it by taking custody is not (D16).
+
+## 6 · Proposals that need the founder's yes
+
+These follow from D14–D17 but change an earlier decision, so they are not
+assumed.
+
+| # | Proposal | What it changes |
+|---|---|---|
+| P1 | **Enable cbZEC as collateral on Base through the existing Morpho market**, after its oracle is read and recorded. | D3's condition (an outside market lists cbZEC) is met. D12 took `MorphoBlueVenue` out of the audited scope; it would go back in. |
+| P2 | **The launch pool is USDC/cbZEC on Aero, integrated directly** (option B of the Aero note, cut down to one pool, fixed range). | Settles the open LP decision. Adds new venue code against contracts that were one month old on 2026-11-22; the engine route is dropped for launch. |
+| P3 | **A new freeze date**, set after stage 1 items 1 and 2 are read. | Replaces `ROADMAP.md`'s 2026-12-11. No date is proposed here because the two facts passes decide the size of the work. |
+
+## 7 · Later — outlined now, built after launch
+
+Not started before launch unless the founder moves a row into §4.
+
+- More ZEC forms: wrapped ZEC on Ethereum mainnet, and any other wrapper. Each
+  needs a facts pass first (is there a token, who issues it, does a venue lend
+  against it); then it is one row in `zecForms.ts`.
+- Lending ZEC out to earn the supply rate, without borrowing.
+- More pools, more lending venues, a second perpetual venue.
+- Automatic re-ranging of LP positions by the keeper (a new grant scope).
+- One-signature flows: batched or session-scoped approvals.
+- Shielded-asset (ZSA) work, when the Zcash upgrade that carries it has a date.
+- Widening the cbBTC/WETH side door; other collateral.
+- Tokenized stocks.
+
+## 8 · Rules that keep sessions out of the weeds
+
+1. **Read this file first. Apply §2 before any task.**
+2. **One stage at a time**, in §5's order. Work on a later stage needs the
+   founder to say so.
+3. **Facts before code** (`CLAUDE.md` rule 3). A route, market or pool nobody
+   has read is a reading task, not a building task.
+4. **No new documents** except a dated facts file, a dated audit record, or a
+   design the founder asked for. Update the document that already covers the
+   subject. `docs/` held 66 files on 2026-11-22; that is the problem this rule
+   addresses.
+5. **Time box.** If a task has taken two attempts or one full session without
+   reaching green, stop, write five lines on what was tried, and ask.
+6. **Non-safety bugs and polish go to `docs/BACKLOG.md`**, not into today.
+7. **End every session with five lines**: shipped, counts, blocked on the
+   founder, next, and which row of §4 moved.
+8. **Model policy** is `CLAUDE.md` rule 10, unchanged.
+
+## 9 · Copy rules that follow from the thesis
+
+- The product's reason for existing is "use your ZEC without selling it". Copy
+  may say exactly that. It may **not** say what that means for anyone's taxes:
+  whether borrowing, bridging or wrapping is a taxable event depends on the
+  person and the country (`CLAUDE.md` rule 4). The founder and counsel decide
+  any wording beyond the mechanism.
+- Bridging is described by its mechanism: who controls the coin in transit,
+  and what is public. `web/lib/copy.ts` `BANNED_WORDS` applies everywhere.
+
+## 10 · How this file relates to the others
+
+| Document | Standing after approval |
+|---|---|
+| `BUILD-PLAN-2026-09-12.md` | Decisions D1–D13 and the slider rules stay in force. Its workstream order is replaced by §5. |
+| `ROADMAP.md` | Its dates are replaced by D17 and P3. Its standing rules §4 and model policy §6 stay. |
+| `BETA-SCOPE-2026-09-13.md` | Replaced by §4 and §7. |
+| `ZEC-FORMS-AND-DOORS-2026-09-15.md` | Still the design for the form registry and the two doors; D16 moves the doors from "described" to "performed in-app". |
+| `AERO-MIGRATION-2026-11-22.md`, `PERPS-DESIGN-2026-09-25.md`, `CROSSCHAIN-*` | The designs for stages 2, 4 and 3. |
+| `VERIFIED-*-FACTS.md`, `STATUS.md`, `TESTING.md`, `RISKS.md` | Unchanged in role. |
+
+## 11 · Approaches considered for this reorientation
+
+1. **One master plan above the existing documents (chosen).** Short, stable
+   name, states the thesis, the test, the MVP and the order; older documents
+   keep their detail and are corrected where they disagree. Cheapest to keep
+   true, and gives every session one thing to read.
+2. **Rewrite `BUILD-PLAN` and `ROADMAP` in place.** Keeps the file count flat,
+   but buries the thesis inside two long documents whose history notes already
+   make them expensive to read.
+3. **Remove cbBTC/WETH and rebuild around ZEC only.** Smallest product, but it
+   discards tested code the founder chose to keep as a side door (D14).

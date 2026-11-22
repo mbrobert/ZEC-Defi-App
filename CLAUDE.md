@@ -3,6 +3,12 @@
 Read this before doing anything. These are the founder's standing rules; they
 override convenience every time.
 
+**Then read `docs/MASTER-PLAN.md`** (drafted 2026-11-22, waiting on the
+founder's approval). ZEC is the product: before starting any task, apply its
+§2 test — which ZEC-holder action does this make possible? If none, it goes to
+`docs/BACKLOG.md`. The "What this is" section below predates that plan and
+still describes the September order of work; where the two disagree, ask.
+
 ## What this is
 
 Oilskin: a chain-agnostic, ZEC-holder-centric DeFi app (founder's direction,

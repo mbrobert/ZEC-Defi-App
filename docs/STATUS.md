@@ -4,9 +4,9 @@
      below came from running the command in its own row, on the tree named here. README.md
      carries the prose and no numbers; this file carries the numbers and no prose. -->
 
-_Generated 2026-11-22T15:11:00Z by `npm run status` on darwin-arm64, Node 22.23.2._
+_Generated 2026-11-22T15:19:25Z by `npm run status` on darwin-arm64, Node 22.23.2._
 
-**Tree:** the working tree at `338fe25` on `main`, with **10 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
+**Tree:** the working tree at `d2caa6d` on `main`, with **2 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
 
 Abbreviations: ABI = application binary interface; e2e = end-to-end; HF = health factor;
 LP = liquidity provision; RPC = remote procedure call; CCTP = Circle's Cross-Chain Transfer Protocol.
@@ -81,7 +81,7 @@ the regression tests themselves are `contracts/test/audit-regressions/`.
 
 ## Every document in docs/
 
-All 65 documents beside this one, from an `ls` of `docs/` at generation time, each with its own first heading, plus the subdirectory `docs/research/`.
+All 66 documents beside this one, from an `ls` of `docs/` at generation time, each with its own first heading, plus the subdirectory `docs/research/`.
 
 - [`AERO-MIGRATION-2026-11-22.md`](AERO-MIGRATION-2026-11-22.md) — The liquidity leg after Aerodrome — design note (2026-11-22; nothing built, a decision is asked for)
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Architecture — Base module v1 (the Solana module is designed in `SOLANA-ARCHITECTURE.md`)
@@ -120,6 +120,7 @@ All 65 documents beside this one, from an `ls` of `docs/` at generation time, ea
 - [`FEEDBACK-ANSWERS.md`](FEEDBACK-ANSWERS.md) — Feedback round 1 — answers & decisions (2026-08-13)
 - [`FLOWS.md`](FLOWS.md) — Flows — the exact calls the user signs
 - [`INTEGRATIONS.md`](INTEGRATIONS.md) — Integration facts (verified 2026-08-05)
+- [`MASTER-PLAN.md`](MASTER-PLAN.md) — Master plan — ZEC at the centre
 - [`MODEL-NUMBERS-2026-09-05.md`](MODEL-NUMBERS-2026-09-05.md) — MODEL-NUMBERS — Base-first yield gate, generated 2026-09-06T04:16:02+00:00
 - [`MODEL-NUMBERS-2026-09-12.md`](MODEL-NUMBERS-2026-09-12.md) — MODEL-NUMBERS — Base-first yield gate, generated 2026-09-13T02:43:16+00:00
 - [`MODEL-NUMBERS-2026-09-13.md`](MODEL-NUMBERS-2026-09-13.md) — MODEL-NUMBERS — the Base module's yield model, generated 2026-09-13T04:35:28+00:00
