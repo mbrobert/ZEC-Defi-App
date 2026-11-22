@@ -64,4 +64,10 @@ pub enum OilskinError {
     WrongCctpAccount,
     #[msg("A keeper payment is taken only for a sale and must all go to the debt")]
     KeeperPaymentMisused,
+    #[msg("The ZEC reserve no longer reads the Scope prices account this program was built against")]
+    ScopeFeedMismatch,
+    #[msg("The ZEC reserve's Scope price chain is not the single index this program prices the sale floor with")]
+    ScopeChainMismatch,
+    #[msg("The Scope ZEC price is older than the reserve's own maximum age, or dated in the future")]
+    ScopePriceStale,
 }

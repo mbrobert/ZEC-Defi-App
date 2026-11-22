@@ -2,7 +2,7 @@
 // The web's Solana encoders read this and nothing else; test/solana-idl.test.ts fails on drift from the committed IDL.
 export const OILSKIN_SOLANA_IDL = {
   "address": "Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog",
-  "sha256": "166e0828eb31f54b2f7f6a74b69556474e7350f4188a42c138fc1e4b708d6d57",
+  "sha256": "36fed806c85a66dba5cfed878d2c8230a5e6c79f77aac1a1da3b01dc31390e87",
   "instructions": {
     "borrow": {
       "discriminator": [
@@ -1755,6 +1755,21 @@ export const OILSKIN_SOLANA_IDL = {
       "code": 6030,
       "name": "KeeperPaymentMisused",
       "msg": "A keeper payment is taken only for a sale and must all go to the debt"
+    },
+    {
+      "code": 6031,
+      "name": "ScopeFeedMismatch",
+      "msg": "The ZEC reserve no longer reads the Scope prices account this program was built against"
+    },
+    {
+      "code": 6032,
+      "name": "ScopeChainMismatch",
+      "msg": "The ZEC reserve's Scope price chain is not the single index this program prices the sale floor with"
+    },
+    {
+      "code": 6033,
+      "name": "ScopePriceStale",
+      "msg": "The Scope ZEC price is older than the reserve's own maximum age, or dated in the future"
     }
   ]
 } as const;

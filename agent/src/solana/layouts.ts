@@ -52,6 +52,9 @@ export const OILSKIN_ERRORS: readonly { code: number; name: string }[] = [
   { code: 6020, name: "ProtectionIneffective" },
   { code: 6021, name: "SaleBelowFloor" },
   { code: 6024, name: "InsufficientUsdcToClose" },
+  { code: 6031, name: "ScopeFeedMismatch" },
+  { code: 6032, name: "ScopeChainMismatch" },
+  { code: 6033, name: "ScopePriceStale" },
 ];
 
 // ---------------------------------------------------------------- addresses (shared)

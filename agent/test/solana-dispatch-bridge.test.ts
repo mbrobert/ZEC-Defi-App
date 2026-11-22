@@ -203,4 +203,33 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal(r.burnerCalls.length, 0);
     assert.equal(w.sent.length, 0);
   });
+
+  it("the sale floor's Scope refusals: a feed or chain mismatch is REFUSED permanently, a stale price is a transient FAILED (AUDIT-2026-11-22 hardening)", async () => {
+    const simulateWith = (w: ReturnType<typeof world>, name: string, code: number) => {
+      (w.connection as unknown as { simulateTransaction: unknown }).simulateTransaction = async () => ({
+        value: { err: { InstructionError: [1, { Custom: code }] }, logs: [`Program log: AnchorError thrown in programs/oilskin/src/instructions/keeper_protect.rs:1. Error Code: ${name}. Error Number: ${code}. Error Message: x.`] },
+      });
+    };
+    for (const [name, code] of [["ScopeFeedMismatch", 6031], ["ScopeChainMismatch", 6032]] as const) {
+      const w = world();
+      simulateWith(w, name, code);
+      const r = rig(w, () => ({ status: "REFUSED", reason: "cannot read LP state (fail closed): rpc timeout" }));
+      const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+      assert.equal(out.status, "REFUSED", JSON.stringify(out));
+      if (out.status !== "REFUSED") continue;
+      assert.equal(out.permanent, true, `${name}: no retry clears it`);
+      assert.match(out.reason, new RegExp(name));
+      assert.equal(w.sent.length, 0);
+    }
+    const w = world();
+    simulateWith(w, "ScopePriceStale", 6033);
+    const r = rig(w, () => ({ status: "REFUSED", reason: "cannot read LP state (fail closed): rpc timeout" }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+    assert.equal(out.status, "FAILED", JSON.stringify(out));
+    if (out.status === "FAILED") {
+      assert.notEqual(out.permanent, true, "a stale price clears at the next Scope crank");
+      assert.match(out.error, /ScopePriceStale/);
+    }
+    assert.equal(w.sent.length, 0);
+  });
 });

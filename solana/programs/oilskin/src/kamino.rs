@@ -239,7 +239,8 @@ pub struct ReserveView {
     pub collateral_supply_vault: Pubkey,
     pub max_age_price_seconds: u64,
     pub scope_price_feed: Pubkey,
-    pub scope_price_chain0: u16,
+    /// The reserve's Scope price chain, all four slots (`u16::MAX` = unused; facts §ZCASH reserves: [430, 65535…]).
+    pub scope_price_chain: [u16; 4],
 }
 
 pub fn read_reserve(info: &AccountInfo) -> Result<ReserveView> {
@@ -266,7 +267,10 @@ pub fn read_reserve(info: &AccountInfo) -> Result<ReserveView> {
         collateral_supply_vault: pubkey_at(&d, RS_COLL_SUPPLY_VAULT),
         max_age_price_seconds: u64_at(&d, RS_TI_MAX_AGE_PRICE_S),
         scope_price_feed: pubkey_at(&d, RS_SCOPE_PRICE_FEED),
-        scope_price_chain0: u16::from_le_bytes([d[RS_SCOPE_PRICE_CHAIN], d[RS_SCOPE_PRICE_CHAIN + 1]]),
+        scope_price_chain: core::array::from_fn(|i| {
+            let o = RS_SCOPE_PRICE_CHAIN + 2 * i;
+            u16::from_le_bytes([d[o], d[o + 1]])
+        }),
     })
 }
 

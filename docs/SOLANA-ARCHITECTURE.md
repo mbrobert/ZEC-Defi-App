@@ -198,11 +198,17 @@ Checks, in order, each a named error:
 5. **The rung is real:** HF (computed in §4) `< LADDER[rung_id].hf_bps`, and `rung_id` is the *most severe*
    crossed rung the grant allows (`RungNotCrossed` if healthier than named, `RungUnderstated` if a more severe
    allowed rung is crossed). `warn` is notify-only and refused (`RungIsNotifyOnly`). The ZEC reserve's price
-   status must carry all six of klend's checks (`PriceNotChecked`).
+   status must carry all six of klend's checks (`PriceNotChecked`). On a sale (`sell_zec > 0`), before any money
+   moves, the Scope price the floor will read must be Kamino's own for this reserve and fresh by the reserve's own
+   rule: the reserve's `scope_price_feed` is the Scope account passed (`ScopeFeedMismatch`), its price chain is
+   exactly `[430, unused, unused, unused]` (`ScopeChainMismatch`), and entry 430's `unix_timestamp` is not in the
+   future and no older than the reserve's `max_age_price_seconds` (`ScopePriceStale`) — added 2026-11-22; before
+   that the floor read entry 430 raw. The keeper treats the two mismatches as permanent (only a program upgrade
+   clears them) and a stale price as transient.
 6. Action: (a) repay `repay_usdc` from the Account USDC ATA (CPI), refresh; (b) if `sell_zec > 0`: withdraw
    `sell_zec` (converted to cTokens at the reserve's exchange rate, rounded down so the release never exceeds
    what the grant was charged, and re-measured as the token
-   account's delta), require `repay_usdc ≥ scope_price(430) × delta × (1 − max_sell_slippage_bps)`
+   account's delta), require `keeper_usdc_in ≥ scope_price(430) × delta × (1 − max_sell_slippage_bps)`
    (`SaleBelowFloor`), then SPL-approve the keeper as delegate for the delta.
 7. **Outcome check:** HF after ≥ `LADDER[rung_id].disarm_hf_bps`, **or** the repay budget is now exhausted,
    **or** (on a sale) the sell budget is — otherwise `ProtectionIneffective`: an action that changed nothing

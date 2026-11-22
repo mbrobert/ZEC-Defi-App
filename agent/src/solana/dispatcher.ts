@@ -102,14 +102,20 @@ export interface SolanaDispatcher {
   confirm(record: SolanaDispatchRecord, signal?: AbortSignal): Promise<SolanaDispatchResult>;
 }
 
-/** Program refusals only the USER can clear (a re-grant, a new period): retrying them is noise. */
 /**
  * Consecutive "not our burn" answers from Circle before the rung is ended for a person to look at. A design
  * choice (2026-11-22), not a chain fact: one is a glitch's worth, three in a row on separate ticks is an answer.
  */
 export const ATTESTATION_MISMATCH_LIMIT = 3;
 
-const PERMANENT_REFUSALS = new Set(["GrantNotLive", "RungNotAllowed", "RungIsNotifyOnly", "UnknownRung"]);
+/**
+ * Program refusals no retry can clear. The first four only the USER can (a re-grant, a new period). The two
+ * Scope ones only a program upgrade can: the ZEC reserve no longer prices with the feed / single-index chain
+ * the sale floor was built against (AUDIT-2026-11-22 hardening), so every sale would be refused the same way.
+ * `ScopePriceStale` is deliberately NOT here: a price older than the reserve's max age clears at the next
+ * Scope crank, so it falls through to a transient FAILED and the next tick tries again.
+ */
+const PERMANENT_REFUSALS = new Set(["GrantNotLive", "RungNotAllowed", "RungIsNotifyOnly", "UnknownRung", "ScopeFeedMismatch", "ScopeChainMismatch"]);
 /** The world moved between valuation and send: re-evaluate rather than retry the same plan. */
 const SUPERSEDING = new Set(["RungNotCrossed", "RungUnderstated"]);
 

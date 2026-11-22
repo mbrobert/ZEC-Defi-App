@@ -90,6 +90,37 @@ fn sale_floor_usdc(zec_amount: u64, price_value: u64, price_exp: u64, slippage_b
     Ok(u64::try_from(num / den).map_err(|_| OilskinError::HealthOverflow)?)
 }
 
+/// An unused slot in a Scope price chain (klend's `[u16; 4]`, docs/VERIFIED-SOLANA-FACTS.md: ZEC is [430, 65535…]).
+const SCOPE_CHAIN_UNUSED: u16 = u16::MAX;
+
+/// Whether the Scope price the sale floor reads is the one Kamino itself prices the ZEC reserve with, and fresh
+/// by the reserve's own rule. Pure, so the rule can be tested.
+///
+/// - the reserve's `scope_price_feed` must be the Scope account passed (`passed_feed`);
+/// - its price chain must be exactly `[ZEC_SCOPE_PRICE_INDEX, unused, unused, unused]` — the floor reads one raw
+///   index, which is Kamino's price only while the chain is that single index (a multi-link chain is a product of
+///   prices, and a moved index would price ZEC from someone else's slot);
+/// - the dated price must not be in the future and must be no older than `max_age_price_seconds` at `now`.
+/// Before 2026-11-22 the floor read index 430 raw with none of these (AUDIT-2026-11-22, hardening).
+fn check_sale_price(
+    reserve_feed: &Pubkey,
+    passed_feed: &Pubkey,
+    chain: [u16; 4],
+    max_age_price_seconds: u64,
+    price_unix_timestamp: u64,
+    now: i64,
+) -> Result<()> {
+    require!(reserve_feed == passed_feed, OilskinError::ScopeFeedMismatch);
+    require!(
+        chain == [kamino::ZEC_SCOPE_PRICE_INDEX, SCOPE_CHAIN_UNUSED, SCOPE_CHAIN_UNUSED, SCOPE_CHAIN_UNUSED],
+        OilskinError::ScopeChainMismatch
+    );
+    let now = u64::try_from(now).map_err(|_| OilskinError::ScopePriceStale)?;
+    require!(price_unix_timestamp <= now, OilskinError::ScopePriceStale);
+    require!(now - price_unix_timestamp <= max_age_price_seconds, OilskinError::ScopePriceStale);
+    Ok(())
+}
+
 /// What a repay was charged for but klend did not take: `asked − repaid`, zero when klend took all of it (or,
 /// impossibly, more). Pure, so the refund rule can be tested.
 fn unused_repay(asked: u64, repaid: u64) -> u64 {
@@ -150,6 +181,16 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
         zec_reserve.price_status & kamino::PRICE_STATUS_ALL_CHECKS == kamino::PRICE_STATUS_ALL_CHECKS,
         OilskinError::PriceNotChecked
     );
+    // A sale is floored at Scope's ZEC price: before any money moves, that price must be the one Kamino itself
+    // uses for this reserve (same feed, chain exactly [430]) and fresh by the reserve's own max age. A plain
+    // repay (`sell_zec = 0`) prices nothing and is not held up by it.
+    let sale_price = if sell_zec > 0 {
+        let (value, exp, _slot, ts) = kamino::read_scope_price(&k.scope_prices, kamino::ZEC_SCOPE_PRICE_INDEX)?;
+        check_sale_price(&zec_reserve.scope_price_feed, &k.scope_prices.key(), zec_reserve.scope_price_chain, zec_reserve.max_age_price_seconds, ts, now)?;
+        Some((value, exp))
+    } else {
+        None
+    };
     let before = kamino::read_obligation(&ctx.accounts.obligation, clock.slot)?;
     let hf_before = health::hf_bps(&before)?;
     match expected_rung(hf_before, grant.allowed_rungs, &ladder) {
@@ -209,7 +250,7 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
 
         // The floor: what the KEEPER paid in must cover the ZEC released at Kamino's own price, less the
         // allowance. Not `repay_usdc` — part of that may be the owner's idle USDC, which buys the keeper nothing.
-        let (value, exp, _slot, _ts) = kamino::read_scope_price(&k.scope_prices, kamino::ZEC_SCOPE_PRICE_INDEX)?;
+        let (value, exp) = sale_price.ok_or(OilskinError::ZeroAmount)?;
         let floor = sale_floor_usdc(sold_zec, value, exp, grant.max_sell_slippage_bps)?;
         require!(keeper_usdc_in >= floor, OilskinError::SaleBelowFloor);
 
@@ -313,7 +354,8 @@ mod tests {
     fn redteam_a_zero_scope_price_gives_a_zero_floor_so_the_price_must_be_checked_before_the_floor() {
         // The floor reads Scope index 430 directly. At a zero (or absent) price it asks for nothing: the only
         // guard is klend's PRICE_STATUS_ALL_CHECKS on the reserve, which covers index 430 only while the
-        // reserve's price chain is exactly [430]. Pinned here so a refactor that drops the status check is loud.
+        // reserve's price chain is exactly [430] — which `check_sale_price` now requires (with the feed and the
+        // reserve's max age) before the floor is read. Pinned here so a refactor that drops either check is loud.
         assert_eq!(sale_floor_usdc(500_000_000, 0, 8, 0).unwrap(), 0);
     }
 
@@ -398,5 +440,41 @@ mod tests {
                 assert!(sell - out <= liq / supply + 1, "sell {sell} at {liq}/{supply}: short by {}", sell - out);
             }
         }
+    }
+
+    // ---------------------------------------------------------------- the sale price (AUDIT-2026-11-22 hardening)
+
+    const FEED: Pubkey = kamino::SCOPE_ORACLE_PRICES;
+    const CHAIN: [u16; 4] = [kamino::ZEC_SCOPE_PRICE_INDEX, u16::MAX, u16::MAX, u16::MAX];
+
+    fn code(r: Result<()>) -> u32 {
+        match r.unwrap_err() {
+            anchor_lang::error::Error::AnchorError(e) => e.error_code_number,
+            other => panic!("not an anchor error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_sale_price_is_accepted_only_from_the_reserves_own_feed_and_single_index_chain() {
+        assert!(check_sale_price(&FEED, &FEED, CHAIN, 60, 1_000, 1_000).is_ok());
+        let other = Pubkey::new_unique();
+        assert_eq!(code(check_sale_price(&other, &FEED, CHAIN, 60, 1_000, 1_000)), OilskinError::ScopeFeedMismatch as u32 + 6000);
+        // a moved index, a second link (a product of two prices), a chain with the index in a later slot: all refused
+        for chain in [[13, u16::MAX, u16::MAX, u16::MAX], [430, 13, u16::MAX, u16::MAX], [u16::MAX, 430, u16::MAX, u16::MAX], [430, u16::MAX, u16::MAX, 0], [0; 4]] {
+            assert_eq!(code(check_sale_price(&FEED, &FEED, chain, 60, 1_000, 1_000)), OilskinError::ScopeChainMismatch as u32 + 6000, "{chain:?}");
+        }
+    }
+
+    #[test]
+    fn the_sale_price_must_be_no_older_than_the_reserves_max_age_and_not_in_the_future() {
+        let stale = OilskinError::ScopePriceStale as u32 + 6000;
+        assert!(check_sale_price(&FEED, &FEED, CHAIN, 60, 940, 1_000).is_ok(), "exactly max age is fresh");
+        assert_eq!(code(check_sale_price(&FEED, &FEED, CHAIN, 60, 939, 1_000)), stale);
+        assert_eq!(code(check_sale_price(&FEED, &FEED, CHAIN, 60, 1_001, 1_000)), stale, "dated in the future");
+        assert_eq!(code(check_sale_price(&FEED, &FEED, CHAIN, 60, 0, 1_000)), stale, "an unwritten slot (timestamp 0)");
+        assert_eq!(code(check_sale_price(&FEED, &FEED, CHAIN, u64::MAX, 0, -1)), stale, "a negative clock never passes");
+        assert!(check_sale_price(&FEED, &FEED, CHAIN, 0, 1_000, 1_000).is_ok(), "max age 0: only this second's price");
+        assert_eq!(code(check_sale_price(&FEED, &FEED, CHAIN, 0, 999, 1_000)), stale);
+        assert!(check_sale_price(&FEED, &FEED, CHAIN, u64::MAX, 0, i64::MAX).is_ok());
     }
 }
