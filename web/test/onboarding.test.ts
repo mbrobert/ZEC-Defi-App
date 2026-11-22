@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CBZEC_ADDRESS, classifyCbZecAddress, isCounterfeitCbZec } from "@zyo/shared";
 import { ZEC_FORMS, zecFormAvailability } from "@zyo/shared";
-import { CBZEC_V1_CAPABILITIES, COUNTRY_OPTIONS, EXCLUDED_REGIONS, ONBOARD_STEPS, US_STATES, cbZecEligibility } from "../lib/onboarding";
+import { CBZEC_V1_CAPABILITIES, COUNTRY_OPTIONS, EXCLUDED_REGIONS, ONBOARD_STEPS, US_STATES, cbZecEligibility, cbZecLpCapability } from "../lib/onboarding";
 
 test("jurisdiction: US ex-NY eligible, NY excluded, state required", () => {
   assert.equal(cbZecEligibility("US", "TX").status, "eligible");
@@ -39,6 +39,21 @@ test("v1 capabilities never claim more than the code enforces", () => {
   assert.equal(CBZEC_V1_CAPABILITIES.spot.available, true);
   assert.equal(CBZEC_V1_CAPABILITIES.lp.available, false);
   assert.equal(CBZEC_V1_CAPABILITIES.collateral.available, false);
+});
+
+test("cbZEC LP follows the direct venue the wizard offers the pool through (D19), not a fixed no", () => {
+  // The /onboard card once said cbZEC LP "is not offered" outright while the new-position wizard
+  // offered the USDC/cbZEC pool whenever the deployment named a direct venue: two disclosures on the
+  // same site saying opposite things. Both now read the same address.
+  const venue = "0x0000000000000000000000000000000000000001";
+  assert.equal(cbZecLpCapability(venue).available, true);
+  assert.equal(cbZecLpCapability(null).available, false);
+  assert.equal(cbZecLpCapability(undefined).available, false);
+  for (const cap of [cbZecLpCapability(venue), cbZecLpCapability(null)]) {
+    assert.match(cap.note, /direct venue/);
+    assert.doesNotMatch(cap.note, /cannot reach/);
+  }
+  assert.deepEqual(CBZEC_V1_CAPABILITIES.lp, cbZecLpCapability(null));
 });
 
 test("the collateral capability is the ZEC form registry's answer, not this page's", () => {

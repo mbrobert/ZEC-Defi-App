@@ -134,6 +134,28 @@ export const ONBOARD_STEPS: readonly OnboardStep[] = [
 ];
 
 /**
+ * Whether a cbZEC holder can provide liquidity (LP = liquidity provision) through Oilskin.
+ *
+ * Decision D19 (docs/MASTER-PLAN.md): the launch pool is USDC/cbZEC on Aerodrome, held through
+ * Oilskin's own direct venue (`SlipstreamLpVenue`), never through the LP engine, which lists no
+ * cbZEC pool. The new-position wizard offers that pool exactly when the deployment names a direct
+ * venue (`gateForDeployment`, web/app/new/page.tsx), so this answer reads the same address rather
+ * than keeping a separate yes or no that could drift from what the wizard does.
+ */
+export function cbZecLpCapability(lpVenueDirect: string | null | undefined): { available: boolean; note: string } {
+  if (lpVenueDirect) {
+    return {
+      available: true,
+      note: "The USDC/cbZEC pool on Aerodrome, held through Oilskin's own direct venue (not the LP engine, which lists no cbZEC pool). Its AERO emissions exist only in weeks the Aerodrome vote sends them; the forecast reads the gauge live.",
+    };
+  }
+  return {
+    available: false,
+    note: "The USDC/cbZEC pool on Aerodrome is reached through Oilskin's own direct venue, not the LP engine (which lists no cbZEC pool). That venue is not deployed on this network, so cbZEC LP is not offered here yet.",
+  };
+}
+
+/**
  * What a cbZEC holder can and cannot do in v1 (never claim more than the code enforces).
  *
  * `collateral` is READ from the ZEC form registry rather than written here. Until 2026-09-15 it was
@@ -144,9 +166,6 @@ export const ONBOARD_STEPS: readonly OnboardStep[] = [
  */
 export const CBZEC_V1_CAPABILITIES = {
   spot: { available: true, note: "Swap cbZEC ↔ USDC via CoW on Base." },
-  lp: {
-    available: false,
-    note: "The Aerodrome cbZEC/USDC gauge received its first emissions vote in the epoch that began 2026-09-10 (0.08% of the Voter; re-voted weekly). The LP engine lists no cbZEC pool and the swap router Oilskin verified cannot reach that pool, so cbZEC LP is not offered; the options are in docs/CBZEC-PATH-2026-09.md.",
-  },
+  lp: cbZecLpCapability(null),
   collateral: zecFormAvailability(ZEC_FORMS["cbzec-base"]),
 } as const;

@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState } from "react";
 import { ZEC_FORMS, ZEC_ORIGINS, originReachesLendingVenue, zecRoutesFrom, type ZecOrigin } from "@zyo/shared";
 import { BASE_TOKENS } from "@/lib/chain";
-import { CBZEC_V1_CAPABILITIES, COUNTRY_OPTIONS, EXCLUDED_REGIONS, ONBOARD_STEPS, US_STATES, cbZecEligibility } from "@/lib/onboarding";
+import { CBZEC_V1_CAPABILITIES, COUNTRY_OPTIONS, EXCLUDED_REGIONS, ONBOARD_STEPS, US_STATES, cbZecEligibility, cbZecLpCapability } from "@/lib/onboarding";
+import { useDeployment } from "@/lib/hooks";
 import CbzecAddressCard from "@/components/CbzecAddressCard";
 import WalletAddressCard from "@/components/WalletAddressCard";
 import Chip from "@/components/Chip";
@@ -31,6 +32,8 @@ export default function OnboardPage() {
   const [country, setCountry] = useState("");
   const [usState, setUsState] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
+  // The LP row follows the same address the new-position wizard uses to offer the USDC/cbZEC pool (D19).
+  const { deployment } = useDeployment();
   const [origin, setOrigin] = useState<ZecOrigin | null>(null);
   // The Coinbase door answers "on an exchange" and gives the Base holder their token check. A user
   // who told us their ZEC is on Solana or in a Zcash wallet is not walking through it, and a
@@ -208,7 +211,7 @@ export default function OnboardPage() {
           {(
             [
               ["Spot", CBZEC_V1_CAPABILITIES.spot],
-              ["LP farming", CBZEC_V1_CAPABILITIES.lp],
+              ["LP farming", cbZecLpCapability(deployment?.lpVenueDirect)],
               ["Collateral", CBZEC_V1_CAPABILITIES.collateral],
             ] as const
           ).map(([label, cap]) => (
