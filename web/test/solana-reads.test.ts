@@ -112,3 +112,36 @@ test("the addresses are shared's, and the klend PDAs derive with the documented 
   assert.equal(lendingMarketAuthority().toBase58(), PublicKey.findProgramAddressSync([Buffer.from("lma"), PK.market.toBuffer()], PK.klend)[0].toBase58());
   assert.equal(ata(account, PK.zecMint).toBase58(), PublicKey.findProgramAddressSync([account.toBuffer(), PK.tokenProgram.toBuffer(), PK.zecMint.toBuffer()], PK.associatedToken)[0].toBase58());
 });
+
+test("W-B (AUDIT-2026-11-16): the debt a close must cover is the cached debt accrued to the USDC reserve's cumulative rate, rounded up", async () => {
+  const { accruedDebtUnits, decodeReserveBorrowRate } = await import("../lib/solana/reads");
+  const ob = decodeObligation(bytes("obligationTopBorrower"));
+  const reserveRate = decodeReserveBorrowRate(bytes("usdcReserve"));
+  const SF = 1n << 60n;
+  // both rates are ≥ 1.0 and the obligation's is the one it last accrued to — never ahead of the reserve's
+  assert.ok(ob.usdcBorrowCumRateSf >= SF, `obligation rate ${ob.usdcBorrowCumRateSf}`);
+  assert.ok(reserveRate >= ob.usdcBorrowCumRateSf, "the reserve has reached at least the rate the obligation accrued to");
+  assert.ok(reserveRate < 2n * SF, "a cumulative rate under 2× — what a few percent a year since the market opened looks like");
+  const accrued = accruedDebtUnits(ob.usdcBorrowedSf, ob.usdcBorrowCumRateSf, reserveRate);
+  assert.ok(accrued >= ob.usdcBorrowedUnits, "never under the cached debt");
+  // the rule, on round numbers: 1,000 USDC cached at rate 1.00, reserve now at 1.02 → 1,020 USDC
+  assert.equal(accruedDebtUnits(1_000_000_000n * SF, SF, (102n * SF) / 100n), 1_020_000_000n);
+  // rounded UP to a whole base unit, never down
+  assert.equal(accruedDebtUnits(SF + 1n, SF, SF), 2n);
+  // no reserve read, or a reserve "behind" the obligation (impossible, but never shrink the debt): the cached figure
+  assert.equal(accruedDebtUnits(5n * SF, SF, null), 5n);
+  assert.equal(accruedDebtUnits(5n * SF, 2n * SF, SF), 5n);
+  assert.equal(accruedDebtUnits(0n, SF, 2n * SF), 0n);
+});
+
+test("W-B: the close tops up to the ACCRUED debt plus the margin — a quiet position no longer reverts InsufficientUsdcToClose", async () => {
+  const { closeSteps } = await import("../lib/solana/execute");
+  const empty = { amount: 0n, delegate: null, delegatedAmount: 0n };
+  const base = { owner: PublicKey.default, account: PublicKey.default, exists: true, user: null, obligation: {} as never, collateralZecUnits: 1n, accountZec: empty, walletZec: empty, walletUsdc: empty, grant: null, readSlot: 0 };
+  // cached 1,000 USDC, accrued 1,020 (the reserve moved 2 % since the last refresh), the account holds 1,005
+  const steps = closeSteps({ ...base, debtUsdcUnits: 1_000_000_000n, debtUsdcAccruedUnits: 1_020_000_000n, accountUsdc: { ...empty, amount: 1_005_000_000n } } as never);
+  const topup = steps.find((s) => s.id === "topup");
+  assert.ok(topup, "a top-up is planned");
+  // 1,020 + 0.1 % + 1 unit − 1,005 held. Before W-B: 1,000 + 0.1 % − 1,005 < 0 → no top-up at all, and the close reverted.
+  assert.equal(topup!.amount, 1_020_000_000n + 1_020_000n + 1n - 1_005_000_000n);
+});

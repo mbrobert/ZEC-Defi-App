@@ -45,6 +45,7 @@ import {
   ENTRY_HF_FLOOR,
   isCollateralSymbol,
   kaminoCurveAprBps,
+  offeredLtvBounds,
   ZEC_EXIT_FACTS_DOC,
   ZEC_EXIT_OPEN_QUESTIONS,
   zecExitReadiness,
@@ -301,7 +302,11 @@ export class YieldServer {
     const aeroPools = CURATED_POOLS.filter((p) => p.dex === "AERODROME" && p.poolAddress);
     await runBounded(aeroPools, 3, deadline, async (pool) => {
       try {
-        const live = this.live.get(pool.id)?.value;
+        // A live sample past its freshness bound is NOT a price: emissions computed from it would be stamped fresh
+        // below and served as fresh — two-day-old TVL and AERO prices with `stale: false` (AUDIT-2026-11-22 SY-2).
+        const liveEntry = this.live.get(pool.id);
+        if (liveEntry && this.isStale(liveEntry)) throw new Error("live TVL sample is stale");
+        const live = liveEntry?.value;
         if (!live || !(live.tvlUsd > 0)) throw new Error("no live TVL sample to price against");
         const t1 = onchainToken1(pool.token0, pool.token1);
         if (!t1) throw new Error(`unknown token pair ${pool.token0}/${pool.token1}`);
@@ -326,7 +331,7 @@ export class YieldServer {
   private tokenUsdFromLiveSamples(token: Address): number | undefined {
     for (const entry of this.live.values()) {
       const s = entry.value;
-      if (!s) continue;
+      if (!s || this.isStale(entry)) continue; // a stale sample's price is not today's price (SY-2)
       const px = priceForToken(s, token);
       if (px !== undefined) return px;
     }
@@ -544,8 +549,17 @@ export class YieldServer {
     }
     const pools = CURATED_POOLS.filter((p) => p.dex === "AERODROME" && (poolId === null || p.id === poolId));
     const nowSeconds = Math.floor(this.now() / 1000);
+    // A cross-chain cell's loan is against ZEC on Kamino, whatever `collateral` label the query carried: its
+    // collateral price is Kamino's own Scope ZEC price from a fresh sample, or null — never the Base asset's
+    // (AUDIT-2026-11-22 SY-6: a `collateral=cbBTC` loop forecast carried BTC's price and a BTC liquidation price).
+    const kaminoZecUsd = (() => {
+      const k = this.kaminoEntry;
+      if (!k.value || this.isStale(k)) return null;
+      const px = k.value.scopeZec.priceUsd;
+      return Number.isFinite(px) && px > 0 ? px : null;
+    })();
     const priceOf = (c: CollateralSymbol): number | null =>
-      this.tokenUsdFromLiveSamples(COLLATERAL_ASSETS[c].address.toLowerCase() as Address) ?? null;
+      crossChain ? kaminoZecUsd : (this.tokenUsdFromLiveSamples(COLLATERAL_ASSETS[c].address.toLowerCase() as Address) ?? null);
     const cells: ForecastCell[] = [];
     for (const pool of pools) {
       const emissions = this.emissionsForServe(pool.id);
@@ -676,9 +690,13 @@ export class YieldServer {
   private bandPayload(url: URL): Record<string, unknown> & { status?: number } {
     const ltv = Number(url.searchParams.get("ltv"));
     // Lower bound 0.01: an ltv like 1e-300 is either a typo or a probe, and
-    // produces meaningless quasi-zero leverage math.
-    if (!(ltv >= 0.01 && ltv <= 0.5)) {
-      return { error: "ltv must be in [0.01, 0.5]", status: 400 };
+    // produces meaningless quasi-zero leverage math. The upper bound is the one the product offers for the
+    // collateral, checked below once the reserve is read — the 0.5 here was the product cap removed on
+    // 2026-09-12 (AUDIT-2026-11-22 SY-7). Before the reserve is read, the one bound that holds whatever it says:
+    // an offered LTV × the floor ≤ the liquidation threshold ≤ 1, so ltv × floor ≥ 1 is never offerable.
+    const floorNow = this.entryHfFloorForServe().floor;
+    if (!(ltv >= 0.01 && ltv * floorNow < 1)) {
+      return { error: `ltv must be at least 0.01 and below ${(1 / floorNow).toFixed(4)} (1 ÷ the entry floor)`, status: 400 };
     }
     const collateralParam = url.searchParams.get("collateral") ?? "";
     if (!isCollateralSymbol(collateralParam)) {
@@ -709,6 +727,11 @@ export class YieldServer {
     if (rates.stale) return { error: "rates_stale", status: 503 };
     const reserve = rates.collateral[collateralParam];
     if (!reserve) return { error: "collateral_not_active", status: 503 };
+    // What the product offers on this collateral: min(LT ÷ the registry floor, the venue's own LTV).
+    const offered = offeredLtvBounds(reserve.liquidationThresholdBps, reserve.ltvBps, floorNow);
+    if (ltv * 10_000 > offered.maxLtvBps) {
+      return { error: `ltv must be at most ${offered.maxLtvBps / 10_000} for ${collateralParam} (${offered.binding})`, maxLtvBps: offered.maxLtvBps, status: 400 };
+    }
     const borrow = rates.borrow.variableBorrowAprPct;
     const supply = reserve.supplyAprPct;
 

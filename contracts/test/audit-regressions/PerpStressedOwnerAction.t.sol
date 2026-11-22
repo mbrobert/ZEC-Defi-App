@@ -93,6 +93,7 @@ contract PerpStressedOwnerActionRegressionTest is PerpVenueRig {
         assertEq(e.reserveE6, opened.reserveE6, "same ladder, same notional: the same reserve");
         // the reserve still binds: moving all but less than the reserve out of spot is refused by name
         _spot(opened.reserveE6 + 10e6);
+        vm.roll(block.number + 1); // a separate transaction (SC-1)
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReserveShort.selector, opened.reserveE6 - 20e6, opened.reserveE6));
         acct.execWithCallback(address(venue), 0, abi.encodeCall(HyperliquidPerpVenue.addMargin, (30e6)));

@@ -448,15 +448,12 @@ contract InvariantsTest is Fixture {
         handler.keeperUnwind(1_000e6);
         assertEq(handler.g_keeperUnwinds(), unwindsBefore, "(e) and the keeper is refused afterwards");
         assertFalse(handler.g_keeperUngrantedSucceeded());
-        // Found by this action, on its first run (2026-09-16): `tokenBudgetOf` is the ONE grant view
-        // that does not consult expiry, so it keeps reporting a revoked keeper's budget while
-        // `grantOf` correctly says `active: false`. Not a hole — the authorisation path reads the
-        // expiry this just checked, and the keeper is refused above — and not user-visible, because
-        // `web/components/KeeperPanel.tsx` gates the budget rows on `active`. An integrator reading
-        // `tokenBudgetOf` alone would over-report. Recorded as backlog G-1; pinned here so the
-        // behaviour cannot change without someone reading that entry.
-        (uint256 staleBudget,) = acct.tokenBudgetOf(keeper, address(router), StrategyRouter.unwind.selector, address(usdc));
-        assertGt(staleBudget, 0, "backlog G-1: tokenBudgetOf still reports a revoked grant's budget");
+        // Found by this action, on its first run (2026-09-16): `tokenBudgetOf` was the ONE grant view
+        // that did not consult expiry, so it kept reporting a revoked keeper's budget while `grantOf`
+        // said `active: false` (backlog G-1). Fixed 2026-11-22: a dead grant reports no budget.
+        (uint256 staleBudget, uint256 staleSpent) = acct.tokenBudgetOf(keeper, address(router), StrategyRouter.unwind.selector, address(usdc));
+        assertEq(staleBudget, 0, "G-1: a revoked grant reports no budget");
+        assertEq(staleSpent, 0);
 
         // ── (f) the pool paying short and filling partially ───────────────────────────────────
         handler.regrant();

@@ -367,3 +367,25 @@ test("chooseCctpFinality: a fresh allowance the amount would exhaust sends Stand
   if (both.kind === "send") assert.match(both.reason, /exceeds the usable Fast allowance/);
   assert.throws(() => chooseCctpFinality({ amountUsdc: -1n, fees, allowance: null, policy }), RangeError);
 });
+
+test("SY-5 (AUDIT-2026-11-22): a 'complete' answer with fewer signatures than the transmitter's threshold is a mismatch, never delivered", () => {
+  const oneSig = recordedMsg.attestation.slice(0, 2 + CCTP_ATTESTATION_SIGNATURE_BYTES * 2);
+  const out = parseAttestationResponse({ messages: [{ ...recordedMsg, attestation: oneSig }] }, recordedExpectation);
+  assert.equal(out.kind, "mismatch", "a delivery with one signature can only revert, after the keeper has paid for it");
+  if (out.kind === "mismatch") assert.match(out.why, /carries 1 signature\(s\); the transmitter requires 2/);
+  assert.equal(parseAttestationResponse(recorded, recordedExpectation).kind, "complete", "Circle's real two-signature answer is unchanged");
+});
+
+test("SY-4 (AUDIT-2026-11-22): the allowance is tested against what ONE message carries — the router caps a larger burn at Circle's per-message limit", () => {
+  const fees = parseCctpFeeResponse(recordedBody("/fees/6/5"));
+  // 20 M USDC needed, 15 M of Fast allowance: one message carries 10 M, which the allowance covers.
+  const c = chooseCctpFinality({ amountUsdc: 20_000_000_000_000n, fees, allowance: { allowanceUsdc: 15_000_000, ageS: 3 }, policy: CCTP_FINALITY_POLICY_DEFAULTS });
+  assert.equal(c.kind, "send");
+  if (c.kind === "send") {
+    assert.equal(c.path, "fast", "judged on the 10,000,000 this message can carry, not the 20,000,000 need");
+    assert.match(c.reason, /covers 10000000\.00/);
+  }
+  // and an allowance under the per-message amount still downgrades, as before
+  const s = chooseCctpFinality({ amountUsdc: 20_000_000_000_000n, fees, allowance: { allowanceUsdc: 5_000_000, ageS: 3 }, policy: CCTP_FINALITY_POLICY_DEFAULTS });
+  assert.equal(s.kind === "send" && s.path, "standard");
+});

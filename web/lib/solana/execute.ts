@@ -128,14 +128,16 @@ export type CloseStepId = "topup" | "close" | "transfer_zec" | "transfer_usdc";
 /** The exit hatch, planned: top up USDC if the account is short, close (repay all + withdraw all), then move both tokens home. */
 export function closeSteps(p: SolanaPosition): { id: CloseStepId; title: string; sentence: string; amount: bigint }[] {
   const steps: { id: CloseStepId; title: string; sentence: string; amount: bigint }[] = [];
-  // the debt accrues between the read and the close: top up with a small margin so the close is not refused for a few units
-  const margin = p.debtUsdcUnits / 1000n + 1n;
-  const short = p.debtUsdcUnits + margin > p.accountUsdc.amount ? p.debtUsdcUnits + margin - p.accountUsdc.amount : 0n;
+  // What the close must cover is the debt ACCRUED to the reserve's rate (W-B), not the obligation's cached figure;
+  // the 0.1 % margin then covers only what accrues between the reserve's last update and the close itself.
+  const owed = p.debtUsdcAccruedUnits > p.debtUsdcUnits ? p.debtUsdcAccruedUnits : p.debtUsdcUnits;
+  const margin = owed / 1000n + 1n;
+  const short = owed + margin > p.accountUsdc.amount ? owed + margin - p.accountUsdc.amount : 0n;
   if (p.debtUsdcUnits > 0n && short > 0n) steps.push({ id: "topup", title: `Move ${(Number(short) / 1e6).toFixed(2)} USDC into your account`, sentence: `Your account holds ${(Number(p.accountUsdc.amount) / 1e6).toFixed(2)} USDC against ${(Number(p.debtUsdcUnits) / 1e6).toFixed(2)} of debt; this moves the difference, plus 0.1 % for interest accruing meanwhile, from your wallet.`, amount: short });
   if (p.obligation && (p.debtUsdcUnits > 0n || p.collateralZecUnits > 0n)) steps.push({ id: "close", title: "Repay everything and withdraw all ZEC", sentence: "Repays the whole USDC debt from your account and withdraws all your ZEC from Kamino into your account, in one instruction. Kamino closes the emptied position.", amount: 0n });
   const zecAfter = p.accountZec.amount + p.collateralZecUnits;
   if (zecAfter > 0n) steps.push({ id: "transfer_zec", title: "Move your ZEC to your wallet", sentence: `Moves all ZEC in your Oilskin account to your wallet.`, amount: zecAfter });
-  const usdcLeft = p.accountUsdc.amount > p.debtUsdcUnits ? p.accountUsdc.amount - p.debtUsdcUnits : 0n;
+  const usdcLeft = p.accountUsdc.amount > owed ? p.accountUsdc.amount - owed : 0n;
   steps.push({ id: "transfer_usdc", title: "Move any USDC left to your wallet", sentence: `Moves whatever USDC remains in your Oilskin account (about ${(Number(usdcLeft) / 1e6).toFixed(2)}) to your wallet.`, amount: usdcLeft });
   return steps;
 }

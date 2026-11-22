@@ -121,7 +121,8 @@ interface IOilskinAccount {
         );
 
     /// @notice Budget and spend for one token of one grant. `spent` accounts for a period that has
-    ///         already rolled, so it never over-reports what the chain would refuse.
+    ///         already rolled, so it never over-reports what the chain would refuse; a grant that is not
+    ///         active (revoked, expired, an older epoch) reports (0, 0), as `grantOf` reports `active: false`.
     function tokenBudgetOf(address keeper, address target, bytes4 selector, address token)
         external
         view

@@ -223,6 +223,7 @@ export function evaluateGate(input: GateInputs): GateVerdict {
     sigma: vol.sigma,
     liveFeeBps: emissions.feePips / 100,
     emissionsNetPct: net,
+    rebalanceDelayHours: setting.rebalanceDelayHours,
   });
   const full = {
     ...withEmissions,

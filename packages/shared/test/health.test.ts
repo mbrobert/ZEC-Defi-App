@@ -412,3 +412,19 @@ test("Y-A (AUDIT-2026-11-16): the position's net pays the borrow on the whole lo
   assert.throws(() => positionNetPct(0, 4000, 20, 3, 1.5), RangeError);
   assert.throws(() => positionNetPct(0, 4000, 20, 3, -0.1), RangeError);
 });
+
+test("SY-3 (AUDIT-2026-11-22): the offered LTV at a registry floor between the cents is the chain's, never above it", async () => {
+  const { offeredLtvBounds: bounds, maxOfferedLtvBps: maxBps, hfFloorFromWad: floorOf } = await import("../dist/index.js");
+  // CollateralRegistry.maxOfferedLtvBps: floor(LT × WAD / floorWad), here with LT 7800 and venue LTV 7300
+  const chain = (floorWad: bigint) => Number((7800n * 10n ** 18n) / floorWad);
+  for (const wad of [1_254_000_000_000_000_000n, 1_250_090_000_000_000_000n, 1_305_000_000_000_000_000n, 1_250_000_000_000_000_000n, 1_550_079_900_000_000_000n]) {
+    const offered = bounds(7800, 7300, floorOf(wad)).maxLtvBps;
+    const onChain = Math.min(chain(wad), 7300);
+    assert.ok(offered <= onChain, `floor ${wad}: offered ${offered} above the chain's ${onChain}`);
+    assert.ok(onChain - offered <= 1, `floor ${wad}: offered ${offered}, the chain allows ${onChain}`);
+  }
+  assert.equal(bounds(7800, 7300, 1.254).maxLtvBps, 6220, "it was 6,240 — an open the registry refuses");
+  assert.equal(maxBps(7800, 1.305), 5977, "and 5,954 the other way, under what the chain allows");
+  assert.equal(floorOf(1_250_090_000_000_000_000n), 1.2501, "a floor rounds UP to four decimals");
+  assert.equal(floorOf(1_250_000_000_000_000_000n), 1.25);
+});

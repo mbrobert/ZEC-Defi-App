@@ -130,6 +130,11 @@ contract HyperliquidPerpVenue is Peripheral {
     mapping(address account => bytes32 recipient) public baseRecipient;
     /// @notice Advanced mode's reserve multiple; zero = `DEFAULT_RESERVE_MULTIPLE_BPS`.
     mapping(address account => uint256 multipleBps) public reserveMultipleBps;
+    /// @notice The HyperEVM block in which the account last sent an owner action to HyperCore (AUDIT-2026-11-22
+    ///         SC-1). Every owner gate here reads HyperCore through the precompiles, which do not see an action
+    ///         sent earlier in the same block — CoreWriter actions land later — so two owner actions in one block
+    ///         were each judged against a state the other had already changed.
+    mapping(address account => uint256 blockNumber) public lastOwnerActionBlock;
 
     // ------------------------------------------------------------------- events
 
@@ -193,6 +198,8 @@ contract HyperliquidPerpVenue is Peripheral {
     error ReduceBudgetExceeded(uint64 wanted, uint64 remaining);
     error NothingToDo();
     /// @notice An order the venue's engine would refuse for its value: under $10 (`HyperCoreLib.MIN_ORDER_VALUE_E6`).
+    /// @notice A second owner action in the block of the first: the live reads cannot see the first yet (SC-1).
+    error OwnerActionPendingThisBlock(uint256 blockNumber);
     error OrderBelowMinimum(uint256 valueE6, uint256 minimumE6);
 
     // ------------------------------------------------------------- construction
@@ -312,6 +319,7 @@ contract HyperliquidPerpVenue is Peripheral {
     ///      seconds later and may not fill — the keeper's next read is the judge (design §5).
     function open(OpenParams calldata p) external returns (uint32 distanceBps, uint32 hfBps) {
         _requireOwnerPath();
+        _oneOwnerActionPerBlock(msg.sender);
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         if (p.sz == 0) revert ZeroAmount();
         if (p.maxSlippageBps > MAX_SLIPPAGE_BPS) revert SlippageTooLarge(p.maxSlippageBps, MAX_SLIPPAGE_BPS);
@@ -343,6 +351,7 @@ contract HyperliquidPerpVenue is Peripheral {
     ///         reserve short. Re-records the entry with the intended balance (D9).
     function addMargin(uint64 usdcE6) external {
         _requireOwnerPath();
+        _oneOwnerActionPerBlock(msg.sender);
         if (usdcE6 == 0) revert ZeroAmount();
         address account = msg.sender;
         Live memory l = _live(account);
@@ -365,6 +374,7 @@ contract HyperliquidPerpVenue is Peripheral {
     ///         account by the live read (`NoPosition`), and `open`, which requires a flat account, overwrites it.
     function reduce(uint64 sz, uint16 maxSlippageBps, uint40 deadline) external {
         _requireOwnerPath();
+        _oneOwnerActionPerBlock(msg.sender);
         if (deadline < block.timestamp) revert Expired(deadline);
         if (sz == 0) revert ZeroAmount();
         if (maxSlippageBps > MAX_SLIPPAGE_BPS) revert SlippageTooLarge(maxSlippageBps, MAX_SLIPPAGE_BPS);
@@ -390,6 +400,7 @@ contract HyperliquidPerpVenue is Peripheral {
     ///         `burnToBase`, is a later transaction: the USDC lands on the EVM side seconds after this one.
     function withdrawToEvm(uint64 perpToSpotE6, uint64 spotToEvmE6) external {
         _requireOwnerPath();
+        _oneOwnerActionPerBlock(msg.sender);
         if (perpToSpotE6 == 0 && spotToEvmE6 == 0) revert ZeroAmount();
         address account = msg.sender;
         Live memory l = _live(account);
@@ -663,6 +674,16 @@ contract HyperliquidPerpVenue is Peripheral {
 
     function _requireOwnerPath() internal view {
         if (IOilskinAccount(msg.sender).keeperActor() != address(0)) revert NotOwnerPath();
+    }
+
+    /// @dev One HyperCore-moving owner action per account per block (SC-1): an `open` and a `withdrawToEvm` sent
+    ///      together each passed against the same pre-open balance, and together they left a 10× short at HF 1.05
+    ///      with the reserve gone. Residual, stated: HyperCore applies an order "a few seconds" after its block,
+    ///      so a second action one block later can still read a world the first has not reached; that window has
+    ///      no verified length to bound it by (VERIFIED-PERPS-FACTS), and the keeper's next read is the judge.
+    function _oneOwnerActionPerBlock(address account) internal {
+        if (lastOwnerActionBlock[account] == block.number) revert OwnerActionPendingThisBlock(block.number);
+        lastOwnerActionBlock[account] = block.number;
     }
 
     function _rollPeriod(PerpGrant storage g) internal {

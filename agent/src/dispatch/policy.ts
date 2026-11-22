@@ -123,7 +123,7 @@ export type Plan =
       grantsNeeded: GrantNeeded[];
       /** What the plan expects the closes to return, for the log and the escalation. */
       expectedProceedsUsdc: bigint | null;
-      sizing: "value" | "count";
+      sizing: "value" | "count" | "mixed";
     }
   | { kind: "NOTHING"; reason: string }
   | { kind: "REFUSE"; reason: string };
@@ -143,6 +143,9 @@ export function isqrt(n: bigint): bigint {
   return x;
 }
 
+/** `MAX_BAND_BPS` of both LP venues (contracts/src/venues/*LpVenue.sol), pinned to the source by test. */
+export const VENUE_MAX_BAND_BPS = 2500n;
+
 /** Band on sqrtPrice for a ± `tolBps` band on PRICE: sqrtP × sqrt(1 ∓ tol). */
 export function bandFor(sqrtPriceX96: bigint, tolBps: number): { minSqrtPriceX96: bigint; maxSqrtPriceX96: bigint } {
   if (sqrtPriceX96 <= 0n) throw new RangeError("sqrtPrice must be > 0");
@@ -155,6 +158,10 @@ export function bandFor(sqrtPriceX96: bigint, tolBps: number): { minSqrtPriceX96
   const min = (sqrtPriceX96 * lo) / scale;
   const max = (sqrtPriceX96 * hi) / scale;
   if (min <= 0n || max <= min) throw new RangeError("degenerate band");
+  // Both LP venues refuse max/min above (1 + MAX_BAND_BPS) on the SQRT price (`BandTooWide`, MAX_BAND_BPS = 2500
+  // in SlipstreamLpVenue and SnuggleLpVenue): about ±21.95 % on price. A wider band can only revert, so it is
+  // refused here by name rather than simulated (AUDIT-2026-11-22, KB-4).
+  if (max * BPS > min * (BPS + VENUE_MAX_BAND_BPS)) throw new RangeError(`band of ±${tolBps} bps on price is wider than the venues accept (max/min ≤ 1 + ${VENUE_MAX_BAND_BPS} bps on the sqrt price)`);
   const U160 = (1n << 160n) - 1n;
   if (max > U160) throw new RangeError("band exceeds uint160");
   return { minSqrtPriceX96: min, maxSqrtPriceX96: max };
@@ -178,8 +185,12 @@ function fractionOf(v: bigint, [num, den]: readonly [number, number]): bigint {
 
 export interface Selection {
   ids: PlannedPosition[];
-  sizing: "value" | "count";
-  /** Σ of the selected ids' probed values, or null under the count fallback. */
+  /** "mixed": valued ids by value, then a count share of the ids that could not be valued (KB-2). */
+  sizing: "value" | "count" | "mixed";
+  /**
+   * Σ of the selected ids' probed values; under "mixed" a LOWER BOUND (the unvalued ids are not in it); null under
+   * the count fallback, when nothing could be valued.
+   */
   expectedProceedsUsdc: bigint | null;
 }
 
@@ -209,10 +220,12 @@ export function selectIds(
 
   // The last resort closes the position, not a slice of it.
   if (frac[0] === frac[1]) {
-    const total = positions.every((p) => p.valueUsdc !== null)
-      ? positions.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n)
-      : null;
-    return { ids: [...positions], sizing: total === null ? "count" : "value", expectedProceedsUsdc: total };
+    // What is known is a lower bound on what the close returns. It used to become null — and a burn's fee bound
+    // sized from null is 1 unit, which Circle downgrades from Fast to Standard on an emergency (KB-3).
+    const known = positions.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n);
+    const anyKnown = positions.some((p) => p.valueUsdc !== null);
+    const allKnown = positions.every((p) => p.valueUsdc !== null);
+    return { ids: [...positions], sizing: allKnown ? "value" : anyKnown ? "mixed" : "count", expectedProceedsUsdc: anyKnown ? known : null };
   }
 
   const valued = positions.filter((p) => p.valueUsdc !== null && p.valueUsdc > 0n);
@@ -236,9 +249,21 @@ export function selectIds(
   const chosen: PlannedPosition[] = [];
   let acc = 0n;
   for (const p of sorted) {
+    if (p.valueUsdc === null) break; // unvalued ids are handled below, never as "worth nothing"
     if (acc >= target) break;
     chosen.push(p);
-    acc += p.valueUsdc ?? 0n;
+    acc += p.valueUsdc;
+  }
+  // KB-2 (AUDIT-2026-11-22). The cap and the target are sums over the ids that COULD be valued, so the loop above
+  // always stopped before reaching an unvalued one: with the valuable id behind a failed probe (or past the probe
+  // budget) the rung closed dust, reported CALLS and latched — C-MED-2 back through the side door. When what is
+  // known does not cover the need, the rung's own share of the unvalued ids is closed too, by COUNT, in
+  // enumeration order, and the plan says so.
+  const unvalued = positions.filter((p) => p.valueUsdc === null || p.valueUsdc === 0n);
+  const short = usdcNeeded === null ? true : acc < need;
+  if (short && unvalued.length > 0) {
+    chosen.push(...unvalued.slice(0, closeCount(unvalued.length, action)));
+    return { ids: chosen, sizing: "mixed", expectedProceedsUsdc: acc };
   }
   return { ids: chosen, sizing: "value", expectedProceedsUsdc: acc };
 }
@@ -312,9 +337,14 @@ export function planBurn(input: BurnPlanInput): Plan {
     return bv > av ? 1 : bv < av ? -1 : 0;
   });
   const deadline = input.nowS + BigInt(input.txDeadlineS);
-  const expectedTotal = (selection.expectedProceedsUsdc ?? 0n) + input.idleUsdc;
-  const maxFee = (expectedTotal * BigInt(Math.max(0, Math.floor(input.maxFeeBps))) + BPS - 1n) / BPS + 1n;
-  const burnCall = (positionIds: bigint[], band: { minSqrtPriceX96: bigint; maxSqrtPriceX96: bigint }, swap: SwapQuote): KeeperCall => ({
+  // KB-1 (AUDIT-2026-11-22). The router checks `maxFee` against EACH call's own burn (`burnAmount = max` burns
+  // the balance that call leaves: the idle USDC and the first pool's proceeds in the first call, one pool's in
+  // each after it), and refuses a bound above 1 % of it. One bound sized from the TOTAL was therefore too large
+  // for any pool under maxFeeBps / 100 of the whole — 2 % at 2 bp — and that one call reverted the batch, on every
+  // retry. Each call now carries the bound for what it is expected to burn.
+  const bps = BigInt(Math.max(0, Math.floor(input.maxFeeBps)));
+  const feeFor = (expected: bigint) => (expected * bps + BPS - 1n) / BPS + 1n;
+  const burnCall = (positionIds: bigint[], band: { minSqrtPriceX96: bigint; maxSqrtPriceX96: bigint }, swap: SwapQuote, maxFee: bigint): KeeperCall => ({
     target: input.router,
     value: 0n,
     callback: false,
@@ -340,9 +370,10 @@ export function planBurn(input: BurnPlanInput): Plan {
     }
     const ids = byPool.get(poolId)!;
     closeIds.push(...ids);
-    calls.push(burnCall(ids, band, info.needsSwap ? info.swap : NO_SWAP));
+    const expected = (poolValue.get(poolId) ?? 0n) + (calls.length === 0 ? input.idleUsdc : 0n);
+    calls.push(burnCall(ids, band, info.needsSwap ? info.swap : NO_SWAP, feeFor(expected)));
   }
-  if (calls.length === 0) calls.push(burnCall([], { minSqrtPriceX96: 1n, maxSqrtPriceX96: 2n }, NO_SWAP));
+  if (calls.length === 0) calls.push(burnCall([], { minSqrtPriceX96: 1n, maxSqrtPriceX96: 2n }, NO_SWAP, feeFor(input.idleUsdc)));
   const selector = calls[0].data.slice(0, 10) as Hex;
   return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc: selection.expectedProceedsUsdc, sizing: selection.sizing };
 }

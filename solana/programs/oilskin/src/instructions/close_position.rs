@@ -32,7 +32,7 @@ pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
     let seeds: &[&[u8]] = &[ACCOUNT_SEED, owner_key.as_ref(), &bump];
     let k = &ctx.accounts.kamino;
 
-    if !kamino::obligation_is_open(&ctx.accounts.obligation) {
+    if !kamino::obligation_is_open(&ctx.accounts.obligation)? {
         // Already emptied and closed by klend: nothing to repay or withdraw — but the stale entry
         // record must still go, or the next borrow would be judged against a ladder from a position
         // that no longer exists (D9).

@@ -346,7 +346,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     keeperPrivateKey,
     factoryAddress,
     routerAddress,
-    bandToleranceBps: num(env, "BAND_TOLERANCE_BPS", CONFIG_DEFAULTS.bandToleranceBps, { min: 1, max: 5_000, integer: true }),
+    bandToleranceBps: num(env, "BAND_TOLERANCE_BPS", CONFIG_DEFAULTS.bandToleranceBps, { min: 1, max: 2_100, integer: true }),
     txDeadlineS: num(env, "TX_DEADLINE_S", CONFIG_DEFAULTS.txDeadlineS, { min: 1, integer: true }),
     storePath,
     healthPollMs,
@@ -369,7 +369,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     feedHeartbeatRounds: num(env, "FEED_HEARTBEAT_ROUNDS", CONFIG_DEFAULTS.feedHeartbeatRounds, { min: 2, max: 500, integer: true }),
     feedHeartbeatWindowS: num(env, "FEED_HEARTBEAT_WINDOW_S", CONFIG_DEFAULTS.feedHeartbeatWindowS, { min: 0, integer: true }),
     feedSelfCheck: oneOf(env, "FEED_SELFCHECK", ["fatal", "warn"] as const, "fatal"),
-    bandMaxToleranceBps: num(env, "BAND_MAX_TOLERANCE_BPS", CONFIG_DEFAULTS.bandMaxToleranceBps, { min: 1, max: 5_000, integer: true }),
+    // 2,100: under the ±21.95 % on price that both LP venues' MAX_BAND_BPS allows (KB-4); wider can only revert.
+    bandMaxToleranceBps: num(env, "BAND_MAX_TOLERANCE_BPS", CONFIG_DEFAULTS.bandMaxToleranceBps, { min: 1, max: 2_100, integer: true }),
     // The adapter reverts SlippageTooHigh above 500 bps; refuse it here instead.
     swapMaxSlippageBps: num(env, "SWAP_MAX_SLIPPAGE_BPS", CONFIG_DEFAULTS.swapMaxSlippageBps, { min: 1, max: 500, integer: true }),
     maxValueProbes: num(env, "MAX_VALUE_PROBES", CONFIG_DEFAULTS.maxValueProbes, { min: 1, max: 200, integer: true }),

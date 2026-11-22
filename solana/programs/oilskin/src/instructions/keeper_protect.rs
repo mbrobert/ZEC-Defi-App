@@ -90,6 +90,12 @@ fn sale_floor_usdc(zec_amount: u64, price_value: u64, price_exp: u64, slippage_b
     Ok(u64::try_from(num / den).map_err(|_| OilskinError::HealthOverflow)?)
 }
 
+/// What a repay was charged for but klend did not take: `asked − repaid`, zero when klend took all of it (or,
+/// impossibly, more). Pure, so the refund rule can be tested.
+fn unused_repay(asked: u64, repaid: u64) -> u64 {
+    asked.saturating_sub(repaid)
+}
+
 /// cToken units to withdraw for `sell_zec` ZEC base units at the reserve's exchange rate (liquidity_total ÷
 /// collateral supply), rounded DOWN. klend pays floor(ctokens × L ÷ S) for them, and
 /// floor(floor(x × S ÷ L) × L ÷ S) ≤ x, so the ZEC released can never exceed the `sell_zec` the grant was
@@ -131,7 +137,6 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     require!(sell_zec <= sell_left, OilskinError::SellBudgetExceeded);
     grant.repay_usdc_spent += repay_usdc;
     grant.sell_zec_spent += sell_zec;
-    let repay_exhausted = grant.repay_usdc_spent >= grant.repay_usdc_per_period;
     let sell_exhausted = grant.sell_zec_per_period > 0 && grant.sell_zec_spent >= grant.sell_zec_per_period;
 
     // 3. Refresh, then the rung must be real.
@@ -174,9 +179,18 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     }
     if repay_usdc > 0 {
         require!(ctx.accounts.account_usdc.amount >= repay_usdc, OilskinError::InsufficientUsdcToClose);
+        let usdc_before = ctx.accounts.account_usdc.amount;
         kamino::repay(k, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), repay_usdc, seeds)?;
+        ctx.accounts.account_usdc.reload()?;
+        // klend repays at most the debt. The budget was charged on the ARGUMENT before any CPI (so a failed or
+        // reverted CPI can never under-charge); what klend did not take is handed back here, so a repay sized
+        // a little over a debt that interest had not yet grown into does not spend the rest of the period
+        // (AUDIT-2026-11-22, hardening). Never more than was charged, never below zero.
+        let repaid = usdc_before.saturating_sub(ctx.accounts.account_usdc.amount);
+        grant.repay_usdc_spent = grant.repay_usdc_spent.saturating_sub(unused_repay(repay_usdc, repaid));
         kamino::refresh_after(k, &ctx.accounts.obligation)?;
     }
+    let repay_exhausted = grant.repay_usdc_spent >= grant.repay_usdc_per_period;
 
     // 5. Then withdraw what that payment earned, and delegate exactly that to the keeper.
     let mut sold_zec = 0u64;
@@ -215,7 +229,7 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     }
 
     // 6. The action must have worked: disarm level reached, or a budget exhausted, or nothing left to protect.
-    let hf_after = if kamino::obligation_is_open(&ctx.accounts.obligation) {
+    let hf_after = if kamino::obligation_is_open(&ctx.accounts.obligation)? {
         let after = kamino::read_obligation(&ctx.accounts.obligation, clock.slot)?;
         health::hf_bps(&after)?
     } else {
@@ -344,6 +358,14 @@ mod tests {
     /// klend's collateral → liquidity conversion as the program models it: floor(ctokens × L ÷ S).
     fn liquidity_for(ctokens: u64, liquidity_total: u128, supply: u64) -> u64 {
         ((ctokens as u128) * liquidity_total / (supply as u128)) as u64
+    }
+
+    #[test]
+    fn the_repay_budget_is_refunded_only_what_klend_did_not_take() {
+        assert_eq!(unused_repay(1_000, 1_000), 0);
+        assert_eq!(unused_repay(1_000, 940), 60, "a repay sized over the live debt: the 60 not taken comes back");
+        assert_eq!(unused_repay(1_000, 0), 1_000);
+        assert_eq!(unused_repay(1_000, 1_200), 0, "never a refund larger than the charge");
     }
 
     #[test]

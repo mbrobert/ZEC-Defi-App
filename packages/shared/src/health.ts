@@ -168,6 +168,18 @@ export function hfFromWad(wad: bigint): number {
   return Number(wad / 10n ** 14n) / 1e4;
 }
 
+/**
+ * A registry FLOOR wad as a number, rounded UP to four decimals (AUDIT-2026-11-22 SY-3). `hfFromWad` truncates,
+ * which is right for an entry the ladder derives from and wrong for a floor: a truncated floor is lower than the
+ * chain's, so an LTV offered from it can be one the registry refuses. Rounded up, every offer is at or under
+ * `CollateralRegistry.maxOfferedLtvBps`.
+ */
+export function hfFloorFromWad(wad: bigint): number {
+  if (typeof wad !== "bigint" || wad < 0n) throw new RangeError(`hfFloorFromWad: expected a non-negative bigint, got ${String(wad)}`);
+  const unit = 10n ** 14n;
+  return Number((wad + unit - 1n) / unit) / 1e4;
+}
+
 export function rungById(id: HfRungId, ladder: readonly HfRung[] = HF_LADDER): HfRung {
   const r = ladder.find((x) => x.id === id);
   if (!r) throw new Error(`Unknown rung: ${id}`);

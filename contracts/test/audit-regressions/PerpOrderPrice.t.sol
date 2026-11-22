@@ -91,6 +91,7 @@ contract PerpOrderPriceRegressionTest is Test {
     }
 
     function _owner(bytes memory data) internal returns (bytes memory) {
+        vm.roll(block.number + 1); // a separate transaction (SC-1)
         vm.prank(alice);
         return acct.execWithCallback(address(venue), 0, data);
     }
@@ -202,6 +203,7 @@ contract PerpOrderPriceRegressionTest is Test {
         usdc.mint(address(acct), 10_000e6);
         // 0.01 ZEC at $800.0000 is $8: under the venue's minimum
         _scene(8_000_000, 0, A0);
+        vm.roll(block.number + 1); // a separate transaction (SC-1)
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.OrderBelowMinimum.selector, 8_000_000, 10_000_000));
         acct.execWithCallback(address(venue), 0, abi.encodeCall(HyperliquidPerpVenue.open, (HyperliquidPerpVenue.OpenParams({sz: 1, maxSlippageBps: 50, deadline: uint40(block.timestamp + 600)}))));
@@ -210,6 +212,7 @@ contract PerpOrderPriceRegressionTest is Test {
         assertEq(coreWriter.count(), 1);
         // a reduce of 0.01 ZEC on an open 5.00 ZEC short at that mark is $8 too; 0.02 is fine (protect shares the check)
         _scene(8_000_000, -int64(SZ), A0);
+        vm.roll(block.number + 1); // a separate transaction (SC-1)
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.OrderBelowMinimum.selector, 8_000_000, 10_000_000));
         acct.execWithCallback(address(venue), 0, abi.encodeCall(HyperliquidPerpVenue.reduce, (1, 50, uint40(block.timestamp + 600))));

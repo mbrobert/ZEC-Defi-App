@@ -25,6 +25,7 @@ const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLengt
 export const u64 = (b: Uint8Array, o: number): bigint => view(b).getBigUint64(o, true);
 export const i64 = (b: Uint8Array, o: number): bigint => view(b).getBigInt64(o, true);
 export const u128 = (b: Uint8Array, o: number): bigint => u64(b, o) + (u64(b, o + 8) << 64n);
+export const u256 = (b: Uint8Array, o: number): bigint => u128(b, o) + (u128(b, o + 16) << 128n);
 const pubkeyAt = (b: Uint8Array, o: number): PublicKey => new PublicKey(b.subarray(o, o + 32));
 const hasDisc = (b: Uint8Array, d: readonly number[]): boolean => d.every((x, i) => b[i] === x);
 
@@ -110,6 +111,10 @@ export interface ObligationView {
   owner: PublicKey;
   zecDepositedCtokens: bigint;
   usdcBorrowedUnits: bigint;
+  /** The USDC borrow's debt as cached at the obligation's last refresh, scaled 2^60 (`borrowed_amount_sf`). */
+  usdcBorrowedSf: bigint;
+  /** The reserve's cumulative borrow rate the obligation last accrued to, scaled 2^60 (borrow element +32). */
+  usdcBorrowCumRateSf: bigint;
   depositedValueSf: bigint;
   borrowFactorAdjustedDebtValueSf: bigint;
   unhealthyBorrowValueSf: bigint;
@@ -126,9 +131,14 @@ export function decodeObligation(b: Uint8Array): ObligationView {
     if (pubkeyAt(b, base).equals(PK.zecReserve)) zecDepositedCtokens = u64(b, base + 32);
   }
   let usdcBorrowedSf = 0n;
+  let usdcBorrowCumRateSf = 0n;
   for (let i = 0; i < 5; i++) {
     const base = 1208 + i * 200;
-    if (pubkeyAt(b, base).equals(PK.usdcReserve)) usdcBorrowedSf = u128(b, base + 88);
+    if (pubkeyAt(b, base).equals(PK.usdcReserve)) {
+      usdcBorrowedSf = u128(b, base + 88);
+      // cumulative_borrow_rate_bsf @ +32: a BigFraction, four u64 limbs scaled 2^60 (kamino.rs; facts Addendum 7)
+      usdcBorrowCumRateSf = u256(b, base + 32);
+    }
   }
   const bfDebt = u128(b, 2208);
   const unhealthy = u128(b, 2256);
@@ -138,6 +148,8 @@ export function decodeObligation(b: Uint8Array): ObligationView {
     owner: pubkeyAt(b, 64),
     zecDepositedCtokens,
     usdcBorrowedUnits: usdcBorrowedSf / SF_ONE,
+    usdcBorrowedSf,
+    usdcBorrowCumRateSf,
     depositedValueSf: u128(b, 1192),
     borrowFactorAdjustedDebtValueSf: bfDebt,
     unhealthyBorrowValueSf: unhealthy,
@@ -156,6 +168,25 @@ export function decodeReserveExchange(b: Uint8Array): ReserveExchange {
   if (b.length !== RESERVE_LEN) throw new SolanaDecodeError("Reserve", `${b.length} bytes`);
   return { availableUnits: u64(b, 224), borrowedUnits: u128(b, 232) / SF_ONE, collateralTotalSupply: u64(b, 2592) };
 }
+/** klend `Reserve.liquidity.cumulative_borrow_rate_bsf` at 296 (four u64 limbs, 2^60): read 2026-11-22, facts Addendum 7. */
+export function decodeReserveBorrowRate(b: Uint8Array): bigint {
+  if (b.length !== RESERVE_LEN) throw new SolanaDecodeError("Reserve", `${b.length} bytes`);
+  return u256(b, 296);
+}
+
+/**
+ * The USDC a close must find in the account, in base units, rounded UP (AUDIT-2026-11-16 W-B). The obligation's
+ * debt is cached at its last refresh; klend accrues it to the reserve's cumulative borrow rate only when the
+ * close refreshes it — so a position untouched for a while owes more than the cached figure, and a top-up sized
+ * from the cache made `close_position` revert `InsufficientUsdcToClose` every time. Accrued here to the rate the
+ * reserve has already reached; what accrues after the reserve's own last update is the caller's margin.
+ */
+export function accruedDebtUnits(borrowedSf: bigint, obligationRateSf: bigint, reserveRateSf: bigint | null): bigint {
+  if (borrowedSf <= 0n) return 0n;
+  const grown = reserveRateSf !== null && obligationRateSf > 0n && reserveRateSf > obligationRateSf ? (borrowedSf * reserveRateSf + obligationRateSf - 1n) / obligationRateSf : borrowedSf;
+  return (grown + SF_ONE - 1n) / SF_ONE;
+}
+
 export function ctokensToLiquidity(ctokens: bigint, r: ReserveExchange): bigint {
   const total = r.availableUnits + r.borrowedUnits;
   if (total === 0n || r.collateralTotalSupply === 0n) return ctokens;
@@ -183,6 +214,8 @@ export interface SolanaPosition {
   /** ZEC the obligation holds, in liquidity units (cTokens × the reserve's exchange rate). */
   collateralZecUnits: bigint;
   debtUsdcUnits: bigint;
+  /** The debt accrued to the USDC reserve's cumulative rate, rounded up — what a close must cover (W-B). */
+  debtUsdcAccruedUnits: bigint;
   accountZec: TokenAccountView;
   accountUsdc: TokenAccountView;
   walletZec: TokenAccountView;
@@ -195,9 +228,9 @@ export interface SolanaPosition {
 export async function readSolanaPosition(conn: Connection, programId: PublicKey, owner: PublicKey, keeper: PublicKey | null): Promise<SolanaPosition> {
   const account = accountPda(programId, owner);
   const obligation = obligationPda(account);
-  const keys = [account, obligation, ata(account, PK.zecMint), ata(account, PK.usdcMint), ata(owner, PK.zecMint), ata(owner, PK.usdcMint), PK.zecReserve, ...(keeper ? [grantPda(programId, account, keeper)] : [])];
+  const keys = [account, obligation, ata(account, PK.zecMint), ata(account, PK.usdcMint), ata(owner, PK.zecMint), ata(owner, PK.usdcMint), PK.zecReserve, PK.usdcReserve, ...(keeper ? [grantPda(programId, account, keeper)] : [])];
   const { context, value } = await conn.getMultipleAccountsInfoAndContext(keys, "confirmed");
-  const [acct, ob, aZec, aUsdc, wZec, wUsdc, reserve, grant] = value;
+  const [acct, ob, aZec, aUsdc, wZec, wUsdc, reserve, usdcReserve, grant] = value;
   const user = acct && acct.owner.equals(programId) ? decodeUserAccount(acct.data) : null;
   const obligationView = ob && ob.owner.equals(PK.klend) ? decodeObligation(ob.data) : null;
   if (obligationView && !obligationView.owner.equals(account)) throw new SolanaDecodeError("Obligation", "not owned by the Account PDA");
@@ -211,6 +244,7 @@ export async function readSolanaPosition(conn: Connection, programId: PublicKey,
     obligation: obligationView,
     collateralZecUnits,
     debtUsdcUnits: obligationView?.usdcBorrowedUnits ?? 0n,
+    debtUsdcAccruedUnits: obligationView ? accruedDebtUnits(obligationView.usdcBorrowedSf, obligationView.usdcBorrowCumRateSf, usdcReserve && usdcReserve.owner.equals(PK.klend) ? decodeReserveBorrowRate(usdcReserve.data) : null) : 0n,
     accountZec: decodeTokenAccount(aZec?.data),
     accountUsdc: decodeTokenAccount(aUsdc?.data),
     walletZec: decodeTokenAccount(wZec?.data),

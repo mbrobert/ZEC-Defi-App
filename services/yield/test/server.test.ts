@@ -533,3 +533,45 @@ test("zecRouteFactsPresent: absent until a docs/VERIFIED-ZEC-ROUTES-<date>.md ex
   // fail in the closed direction.
   assert.equal(zecRouteFactsPresent(join(tmpdir(), "no-such-dir-oilskin-zec")), false);
 });
+
+test("SY-2 (AUDIT-2026-11-22): with GeckoTerminal down past the freshness bound, emissions are NOT re-priced from the stale TVL and stamped fresh", async () => {
+  await withServer(async (dir, track) => {
+    const c = clock();
+    const geckoDown = { v: false };
+    const gecko = { liveSample: async (...a: Parameters<GeckoSource["liveSample"]>) => {
+      if (geckoDown.v) throw new Error("gecko 429");
+      return geckoStub.liveSample(...a);
+    } } as unknown as GeckoSource;
+    // the Base RPC — and so the gauge reads — keep working throughout
+    const server = new YieldServer(cfg(dir), { gecko, aave: aaveStub(c), gauges: gaugesStub(c), volatility: volatilityFixture(), mcCalibration: mcCalibrationDocFixture(), now: c.now });
+    const http = await server.start();
+    track(server, http);
+    const port = (http.address() as { port: number }).port;
+    let p = (await get(port, "/v1/pools")).body as PoolsResponse;
+    assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.emissions!.stale, false);
+
+    geckoDown.v = true;
+    c.advance(STALE_AFTER + 1);
+    await server.refresh();
+    p = (await get(port, "/v1/pools")).body as PoolsResponse;
+    // Before SY-2 the gauge read succeeded, was priced off the two-day-old TVL and AERO price, and was served stale: false.
+    assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.emissions!.stale, true, "emissions priced off a stale sample are not fresh");
+  });
+});
+
+test("SY-7 (AUDIT-2026-11-22): /v1/band offers up to what the product offers for the collateral — not the 50 % cap removed on 2026-09-12", async () => {
+  await withServer(async (dir, track) => {
+    const c = clock();
+    const server = new YieldServer(cfg(dir), { gecko: geckoStub, aave: aaveStub(c), gauges: gaugesStub(c), volatility: volatilityFixture(), mcCalibration: mcCalibrationDocFixture(), now: c.now });
+    const http = await server.start();
+    track(server, http);
+    const port = (http.address() as { port: number }).port;
+    const ok = await get(port, "/v1/band?ltv=0.6&mix=aweth&collateral=WETH");
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    // 0.75: under the data-free bound (1 ÷ 1.25 = 0.8) but over what WETH is offered (LT ÷ floor, or Aave's LTV)
+    const over = await get(port, "/v1/band?ltv=0.75&mix=aweth&collateral=WETH");
+    assert.equal(over.status, 400);
+    assert.match(over.body.error, /ltv must be at most 0\.\d+ for WETH/);
+    assert.equal((await get(port, "/v1/band?ltv=0.9&mix=aweth&collateral=WETH")).status, 400, "and above 1 ÷ the floor before any read");
+  });
+});

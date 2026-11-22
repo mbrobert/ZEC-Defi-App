@@ -276,6 +276,8 @@ describe("red team: the supply chain and CI", () => {
         assert.match(line, /uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # \S+/, `${f}: ${line.trim()}`);
       }
       assert.doesNotMatch(y, /releases\/latest\/download/, `${f} downloads an installer from a moving "latest"`);
+      // and every pip install names an exact version (2026-11-22): an unpinned analyser is a different analyser next week
+      for (const m of y.matchAll(/pip install[^\n]*/g)) for (const pkg of m[0].replace(/#.*$/, "").trim().split(/\s+/).slice(2).filter((w) => w && !w.startsWith("-"))) assert.match(pkg, /==\d/, `${f}: ${m[0].trim()}`);
     }
     assert.ok(seen >= 30, `expected the workflows' actions to be found, saw ${seen}`);
   });

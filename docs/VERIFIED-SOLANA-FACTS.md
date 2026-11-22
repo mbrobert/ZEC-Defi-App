@@ -625,3 +625,22 @@ keeper reads the RPC's answer at startup and refuses any other cluster unless th
 (`agent/src/solana/config.ts` `clusterRefusal`; `AUDIT-2026-11-22.md`, hardening). The devnet hash is
 recorded for the devnet ↔ Sepolia run and is not in code. A local validator's hash is new with every
 ledger and is never pinned.
+
+## Addendum 7 (2026-11-22 15:20 UTC) · Kamino's USDC reserve: where the cumulative borrow rate sits
+
+Read with `curl` (`getAccountInfo`, base64, `confirmed`) from `https://api.mainnet-beta.solana.com` at slot
+**472,592,655**: the ZCASH market's USDC reserve `EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd`, 8,624 bytes,
+owner klend. The web's existing offsets read as before — `available_amount` u64 @224 (59,498.11 USDC),
+`borrowed_amount_sf` u128 @232 (857,240.13 USDC) — and klend's `ReserveLiquidity` field order continues:
+`market_price_sf` @248 (0.99987), `market_price_last_updated_ts` @264, **`mint_decimals` @272 = 6** (the
+alignment check), two limit-crossed timestamps @280 and @288 (both 0), then **`cumulative_borrow_rate_bsf`
+@296**, a BigFraction of four little-endian u64 limbs scaled 2^60: **1.0217248**. The obligation's own copy
+of the rate it last accrued to sits in each borrow element at +32 (`kamino.rs`, already recorded), and the
+recorded 2026-09-12 capture (`services/yield/test/fixtures/solana-mainnet-2026-09-12.json`) agrees: its top
+borrower's rate is ≥ 1.0 and ≤ the reserve's. `web/lib/solana/reads.ts` `accruedDebtUnits` uses the ratio of
+the two to size a close (`AUDIT-2026-11-16.md` W-B).
+
+Also re-read the same day, on Base (`cast call`, `https://mainnet.base.org`, block 60,851,369):
+`TokenMessengerV2.localMinter()` = `0xfd78EE919681417d192449715b2594ab58f5D002` and its
+`burnLimitsPerMessage(USDC)` = **10,000,000 USDC** (1e13 base units) — unchanged since Addendum 1, and now read
+live by `StrategyRouter` at every burn (`AUDIT-2026-11-16.md` C-L3).

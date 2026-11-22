@@ -110,7 +110,10 @@ describe("the burn planner (pure)", () => {
     const p = (first.args as unknown as [{ positionIds: bigint[]; burnAmount: bigint; maxFee: bigint; minFinalityThreshold: number; deadline: bigint }])[0];
     assert.deepEqual([...p.positionIds].sort(), [1n, 3n]);
     assert.equal(p.burnAmount, MAX);
-    assert.equal(p.maxFee, (4_500_000_000n * 2n + 9_999n) / 10_000n + 1n, "2 bp of the expected 4,500 USDC, rounded up, plus one unit");
+    // KB-1 (2026-11-22): each call's bound is for what THAT call burns — POOL_A's 4,000, not the batch's 4,500
+    assert.equal(p.maxFee, (4_000_000_000n * 2n + 9_999n) / 10_000n + 1n, "2 bp of this call's expected 4,000 USDC, rounded up, plus one unit");
+    const second = (decodeFunctionData({ abi: strategyRouterAbi, data: plan.calls[1].data }).args as unknown as [{ maxFee: bigint }])[0];
+    assert.equal(second.maxFee, (500_000_000n * 2n + 9_999n) / 10_000n + 1n, "and POOL_B's call, its own 500");
     assert.equal(p.minFinalityThreshold, 1000);
     assert.equal(p.deadline, 1_800_000_120n);
   });

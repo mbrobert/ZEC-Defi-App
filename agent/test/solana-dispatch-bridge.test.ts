@@ -7,6 +7,7 @@
  * Base grant has no rung mask and the Solana one is the owner's only per-rung consent.
  */
 import { describe, it } from "node:test";
+import type { KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { evmAddressToBytes32 } from "@zyo/shared";
@@ -77,6 +78,7 @@ function record(account: PublicKey, over: Partial<SolanaDispatchRecord> = {}): S
 
 function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult) {
   const sink = memorySink();
+  const events: KeeperEvent[] = [];
   const burnerCalls: Parameters<BaseBurner["dispatch"]>[0][] = [];
   const burner: BaseBurner = {
     dispatch: async (input) => {
@@ -103,8 +105,9 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
     baseBurner: burner,
     attestation: null,
     bridgeStallS: 1800,
+    notifier: { channels: ["test"], hasPersonChannel: true, failures: 0, deliver: async (e: KeeperEvent) => (events.push(e), { personReached: true }) } as unknown as Notifier,
   });
-  return { d, burnerCalls, lines: sink.lines as string[] };
+  return { d, burnerCalls, events, lines: sink.lines as string[] };
 }
 
 describe("the Solana dispatcher's bridge route", () => {
@@ -137,12 +140,21 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.match(out.note ?? "", /answered on Solana/);
     assert.equal(w.sent.length, 1, "one Solana transaction");
     assert.ok(r.lines.some((l) => /the Base leg refused — the single-chain path answers this rung/.test(l)), r.lines.join("\n"));
+    // O-10 (2026-11-22): the owner is told — the rung was answered on Solana, so nothing else would have
+    const told = r.events.filter((e) => e.kind === "grant-misconfigured");
+    assert.equal(told.length, 1);
+    assert.match(told[0]!.reasons![0]!, /Base leg refused \(permanent — the owner must act\): no active grant/);
+    assert.equal(told[0]!.severity, "critical");
+    // …once per record: a retry of the same record does not tell them again
+    await r.d.dispatch({ record: record(w.account, { attempts: 1 }), inFlightAgeS: null });
+    assert.equal(r.events.filter((e) => e.kind === "grant-misconfigured").length, 1);
     // a transient refusal is treated the same way this tick — the reserve is what stands in for the bridge
     const w2 = world();
     const r2 = rig(w2, () => ({ status: "REFUSED", reason: "cannot read LP state (fail closed): rpc timeout" }));
     const out2 = await r2.d.dispatch({ record: record(w2.account), inFlightAgeS: null });
     assert.equal(out2.status, "CONFIRMED", JSON.stringify(out2));
     if (out2.status === "CONFIRMED") assert.match(out2.note ?? "", /^Base leg refused: cannot read LP state/);
+    assert.equal(r2.events.filter((e) => e.kind === "grant-misconfigured").length, 0, "a transient refusal is not the owner's to fix");
   });
 
   it("CC-2: when the Solana path cannot act either, the refusal names both legs, in order", async () => {

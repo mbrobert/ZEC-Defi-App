@@ -204,6 +204,7 @@ contract HyperliquidPerpVenueTest is Test {
     }
 
     function _owner(bytes memory data) internal returns (bytes memory) {
+        vm.roll(block.number + 1); // each owner action is its own transaction, in its own block (SC-1)
         vm.prank(alice);
         return acct.execWithCallback(address(venue), 0, data);
     }

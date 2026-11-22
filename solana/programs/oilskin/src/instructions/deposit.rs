@@ -53,7 +53,7 @@ pub fn handler(ctx: Context<Deposit>, amount_zec: u64) -> Result<()> {
     let seeds: &[&[u8]] = &[ACCOUNT_SEED, owner_key.as_ref(), &bump];
 
     let k = &ctx.accounts.kamino;
-    if !kamino::obligation_is_open(&ctx.accounts.obligation) {
+    if !kamino::obligation_is_open(&ctx.accounts.obligation)? {
         // klend closed it after the last full withdraw: create it again, owned by the Account.
         let ix = kamino::ix_init_obligation(&ctx.accounts.account.key(), &owner_key, &ctx.accounts.obligation.key(), &ctx.accounts.user_metadata.key());
         invoke_signed(

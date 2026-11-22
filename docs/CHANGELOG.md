@@ -3,6 +3,32 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-22 — Twenty-one more: a fresh pass over code no audit had covered, and the rest of the open list
+
+`AUDIT-2026-11-22.md`, "Third batch". Four read-only reviewers on the keeper's planner, the shared CCTP and
+perps math with the yield service, the Solana program's owner instructions, and the oracles, math libraries
+and venues; each finding was re-read and fixed with a test that failed before it. CCTP = Cross-Chain
+Transfer Protocol; LTV = loan-to-value; HF = health factor.
+
+- **Keeper planner.** An emergency burn across a large and a small pool reverted on every retry (KB-1, High:
+  one fee bound sized from the batch, checked per call); an unvalued id was never chosen (KB-2); an emergency
+  fee bound fell to 1 unit (KB-3); a band wider than the venues accept was simulated (KB-4).
+- **Contracts.** A `max` burn above Circle's 10,000,000 USDC per-message limit is capped at it, a fixed one
+  refused by name (C-L3); one HyperCore-moving owner action per account per block on the perps venue (SC-1);
+  `tokenBudgetOf` reports nothing for a dead grant (G-1). ABI bundle 557 → 560.
+- **Yield service and shared.** The registry floor is actually read (SY-1); stale prices no longer make fresh
+  emissions (SY-2); the offered LTV matches the registry's at any floor (SY-3); the CCTP allowance, attestation
+  and cross-chain price fixes (SY-4, SY-5, SY-6); `/v1/band` lost the removed 50 % cap (SY-7); the calibration
+  checks its rebalance delay (SY-8).
+- **Solana program.** An obligation at an unknown layout fails closed instead of reading as closed (SP-1); the
+  repay budget hands back what klend did not take. The IDL is unchanged.
+- **Web.** The Solana close tops up to the debt accrued to the reserve's rate (W-B; the offset is
+  `VERIFIED-SOLANA-FACTS.md` Addendum 7).
+- **Keeper, other.** A permanent Base refusal reaches a person (O-10). **CI:** Slither and halmos pinned.
+- **Proof:** contracts **568** passed / 13 skipped; shared 166; yield 208; keeper 493 (ABI seam with the 560
+  bundle); web 320; Solana seams 22; program unit 28; localnet (below in TESTING.md).
+- **Not done:** SC-2 (perps entry measured at the mark), C-L1 (fee policy — founder's), Y-1 (a display limit).
+
 ## 2026-11-22 — The keeper knows the venue's price guard by name, and waits for it
 
 RC-2's guard (`KeeperTwapGuard`) holds a keeper's LP close while the pool's live price is far from its

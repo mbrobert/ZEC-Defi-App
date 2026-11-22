@@ -241,6 +241,15 @@ contract MockTokenMessengerV2 is ITokenMessengerV2 {
         return address(this);
     }
 
+    /// @dev TokenMinterV2's view, answered by the messenger mock (it is its own `localMinter`).
+    function burnLimitsPerMessage(address token) external view returns (uint256) {
+        return token == address(usdc) ? burnLimitPerMessage : 0;
+    }
+
+    function setBurnLimitPerMessage(uint256 limit) external {
+        burnLimitPerMessage = limit;
+    }
+
     function depositForBurn(
         uint256 amount,
         uint32 destinationDomain,

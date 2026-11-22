@@ -224,7 +224,7 @@ carries it. **"Accept one base unit" is not expressible.**
 | `0x798b3276` | `initialize(address owner,(address,uint256,bytes,bool)[] initialCalls) payable → bytes[]` | factory only, once |
 | `0x8da5cb5b` | `owner() → address` · `0x6b744715` `grantEpoch() → uint256` | |
 | `0x6e58f6bc` | `grantOf(address keeper,address target,bytes4 selector) → (bool active,uint256 maxValuePerPeriod,uint256 valueSpent,uint40 period,uint40 expiry,uint40 periodStart,bool allowCallback)` | **7 outputs**; `valueSpent` is period-rolled |
-| `0xefaa1d8a` | `tokenBudgetOf(address keeper,address target,bytes4 selector,address token) → (uint256 amountPerPeriod,uint256 spent)` | `spent` is period-rolled |
+| `0xefaa1d8a` | `tokenBudgetOf(address keeper,address target,bytes4 selector,address token) → (uint256 amountPerPeriod,uint256 spent)` | `spent` is period-rolled; `(0, 0)` for a grant that is not active (G-1, 2026-11-22) |
 | `0xa0b87a5c` | `grantTokens(address keeper,address target,bytes4 selector) → address[]` | |
 | `0x2dd31000` | `FACTORY()` · `0x6afdd850` `PERMIT2()` · `0x92e30094` `MAX_TOKEN_LIMITS()` (8) · `0x70545338` `MAX_PERIPHERAL_DEPTH()` (8) | |
 | `0x150b7a02` / `0xf23a6e61` / `0xbc197c81` | ERC-721 / 1155 receivers · `0x01ffc9a7` `supportsInterface` · `receive()` | |

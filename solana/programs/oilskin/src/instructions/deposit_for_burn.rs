@@ -92,7 +92,7 @@ pub fn handler(ctx: Context<DepositForBurn>, amount: u64, max_fee: u64, min_fina
 
     // 1. The reserve, on the live debt and this account's ladder.
     let mut reserve_required = 0u64;
-    if kamino::obligation_is_open(&ctx.accounts.obligation) {
+    if kamino::obligation_is_open(&ctx.accounts.obligation)? {
         let k = &ctx.accounts.kamino;
         kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
         let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;

@@ -383,6 +383,7 @@ export function evaluateForecast(input: ForecastInputs): ForecastCell {
     sigma: vol.sigma,
     liveFeeBps: emissions.feePips / 100,
     emissionsNetPct: net,
+    rebalanceDelayHours: setting.rebalanceDelayHours,
   });
   const mcNet = mc.ok ? mc.mcLpNetPct : null;
   cell.mcLpNetPct = mcNet === null ? null : round2(mcNet);

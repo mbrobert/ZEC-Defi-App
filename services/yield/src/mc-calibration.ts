@@ -172,6 +172,8 @@ export function applyMcCalibration(input: {
   sigma: number;
   liveFeeBps: number;
   emissionsNetPct: number;
+  /** The setting's rebalance delay today. Optional for old callers; when given it must be the calibrated one. */
+  rebalanceDelayHours?: number;
 }): McApplication {
   const { index, poolId, setting, rangeWidthBps, sigma, liveFeeBps, emissionsNetPct } = input;
   const cell = index.get(calibrationKey(poolId, setting));
@@ -179,6 +181,9 @@ export function applyMcCalibration(input: {
   // The width is a property of the setting; a mismatch means the presets moved
   // under the calibration and every coefficient in it is for another position.
   if (cell.rangeWidthBps !== rangeWidthBps) return { ok: false, reason: "mc_calibration_stale" };
+  // So is the rebalance delay: it drives both the drag and the time in range, and a preset can change it with
+  // the width untouched (AUDIT-2026-11-22 SY-8).
+  if (input.rebalanceDelayHours !== undefined && cell.rebalanceDelayHours !== input.rebalanceDelayHours) return { ok: false, reason: "mc_calibration_stale" };
   // A calibration run at a calmer σ than today's understates both the drag and
   // the time out of range. Refuse rather than extrapolate.
   if (sigma > cell.sigma + MC_SIGMA_TOLERANCE) return { ok: false, reason: "mc_calibration_stale" };

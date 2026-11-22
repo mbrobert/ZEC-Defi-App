@@ -128,7 +128,7 @@ describe("policy — pure planning", () => {
   it("band: sqrt-scaled around the live price, both bounds non-zero, contains the price; degenerate inputs throw", () => {
     fc.assert(
       // Real sqrtPriceX96 values sit around 2^96; anything below 2^40 is not a price.
-      fc.property(fc.bigInt({ min: 1n << 40n, max: 1n << 150n }), fc.integer({ min: 1, max: 5000 }), (p, tol) => {
+      fc.property(fc.bigInt({ min: 1n << 40n, max: 1n << 150n }), fc.integer({ min: 1, max: 2_100 }), (p, tol) => { // 2,100: the widest the venues accept (KB-4)
         const b = bandFor(p, tol);
         assert.ok(b.minSqrtPriceX96 > 0n && b.maxSqrtPriceX96 > b.minSqrtPriceX96);
         assert.ok(b.minSqrtPriceX96 <= p && p <= b.maxSqrtPriceX96);

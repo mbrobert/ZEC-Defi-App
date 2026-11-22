@@ -224,6 +224,14 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       // persisted nonce and the receipt settle it before anything else acts.
       baseRefusal = `Base leg refused${r.permanent ? " (permanent — the owner must act)" : ""}: ${r.reason}`;
       log[r.permanent ? "error" : "warn"]("the Base leg refused — the single-chain path answers this rung", { reason: r.reason, permanent: r.permanent ?? false });
+      // A permanent Base refusal is one only the owner can clear (a missing burn grant, a half-link). It used to
+      // reach a person only if the Solana path ALSO refused permanently; when Solana covered the rung it lived on
+      // the record's note alone (backlog O-10). Told once per record, on its first attempt.
+      if (r.permanent && record.attempts === 0) {
+        await this.d.notifier
+          ?.deliver(eventNow({ kind: "grant-misconfigured", severity: "critical", account: record.account, rung: record.rung, action: record.action, hf: record.hf, key: record.key, reasons: [baseRefusal], detail: { chain: "base", leg: "cross-chain" } }, this.now))
+          .catch((e: unknown) => log.warn("could not tell the owner about the Base refusal", { error: e instanceof Error ? e.message : String(e) }));
+      }
     }
 
     // 4. Size the Solana action.

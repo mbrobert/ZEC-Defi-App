@@ -16,7 +16,7 @@
  * itself fails, so a missing/reverting multicall never blanks the page.
  */
 import { BaseError, ContractFunctionRevertedError, concatHex, encodeAbiParameters, getContractAddress, keccak256, type Address, type Hex } from "viem";
-import { COLLATERAL_SYMBOLS, describeLpEnumerationFault, hfFromWad, isLoanDust, isZeroAddress, type CollateralSymbol } from "@zyo/shared";
+import { COLLATERAL_SYMBOLS, describeLpEnumerationFault, hfFloorFromWad, hfFromWad, isLoanDust, isZeroAddress, type CollateralSymbol } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS, COLLATERAL_ASSETS } from "./chain";
 import { AAVE_ORACLE_ABI, ERC20_ABI, POOL_ABI, POOL_DATA_PROVIDER_ABI } from "./abi/aave";
 import { AAVE_VENUE_ABI, ACCOUNT_ABI, AERODROME_CLPOOL_ABI, COLLATERAL_REGISTRY_ABI, COLLATERAL_VENUE_ABI, DIRECT_LP_VENUE_ABI, FACTORY_ABI, LP_VENUE_ABI, ROUTER_ABI, SNUGGLE_VAULT_ABI } from "./abi/oilskin";
@@ -402,7 +402,7 @@ export async function readDeployment(client: ReadClient, factory: Address, route
     engine: engine as Address,
     keeper,
     unsupportedVenues,
-    entryHfFloor: hfFromWad(floorWad),
+    entryHfFloor: hfFloorFromWad(floorWad), // a FLOOR rounds up, so the slider never offers past the chain (SY-3)
     demo: false,
   };
 }

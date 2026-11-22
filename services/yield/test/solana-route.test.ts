@@ -170,6 +170,11 @@ test("/v1/forecast?crossChain=1: the loop's cells are priced against Kamino, ref
     assert.ok(cell.borrowAprNowPct > 0, "Kamino's live rate, read from its curve");
     assert.notEqual(cell.borrowAprNowPct, base.body.cells[0].borrowAprNowPct, "a different pool, a different rate");
     assert.equal(cell.collateralSupplyAprPct, 0, "ZEC is collateral-only on that market");
+    // SY-6 (AUDIT-2026-11-22): the loan is against ZEC, so the price on the cell is Kamino's ZEC price — not the
+    // cbBTC price the `collateral=` label used to pull in — and the liquidation price follows it.
+    assert.notEqual(cell.collateralPriceUsd, base.body.cells[0].collateralPriceUsd, "not the Base asset's price");
+    assert.ok(cell.collateralPriceUsd === null || (cell.collateralPriceUsd > 0 && cell.collateralPriceUsd < 10_000), `a ZEC price, got ${cell.collateralPriceUsd}`);
+    if (cell.collateralPriceUsd !== null) assert.ok(Math.abs(cell.liquidationPriceUsd - cell.collateralPriceUsd / 1.625) < 1e-3);
 
     // A deposit whose borrow is larger than Kamino's pool: refused by name, and no rate is invented for it.
     const tooBig = await get(port(http), "/v1/forecast?collateral=cbBTC&pool=aero-cbbtc-usdc&setting=sheltered&entryHf=1.625&deposit=2000000&crossChain=1");

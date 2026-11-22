@@ -473,7 +473,11 @@ export function chooseCctpFinality(input: CctpFinalityInput): CctpFinalityChoice
   else if (allowance.ageS !== null && allowance.ageS > policy.allowanceMaxAgeS) allowanceNote = `allowance figure ${Math.round(allowance.ageS)} s old, past ${policy.allowanceMaxAgeS} s — not trusted to downgrade`;
   else if (amountUsdc === null) allowanceNote = `allowance ${allowance.allowanceUsdc.toFixed(2)} USDC, amount not yet sized`;
   else {
-    const amount = Number(amountUsdc) / 1e6;
+    // One message carries at most Circle's per-message limit; the router caps a larger `max` burn at it and
+    // leaves the rest for the next rung (AUDIT-2026-11-16 C-L3). So the allowance is tested against what THIS
+    // message can carry, not the whole need (AUDIT-2026-11-22 SY-4).
+    const perMessage = BigInt(CCTP_BURN_LIMIT_PER_MESSAGE_USDC) * 1_000_000n;
+    const amount = Number(amountUsdc < perMessage ? amountUsdc : perMessage) / 1e6;
     const usable = allowance.allowanceUsdc * (1 - policy.allowanceHeadroomPct / 100);
     if (amount > usable) {
       return standard(`${amount.toFixed(2)} USDC exceeds the usable Fast allowance ${usable.toFixed(2)} of ${allowance.allowanceUsdc.toFixed(2)} (${policy.allowanceHeadroomPct} % kept back${allowance.ageS !== null ? `, figure ${Math.round(allowance.ageS)} s old` : ""}) — Fast would wait for finality anyway`);
@@ -586,6 +590,11 @@ export function parseAttestationResponse(body: unknown, expect: CctpBurnExpectat
   const sigBytes = (attestationHex.length - 2) / 2;
   if (sigBytes % CCTP_ATTESTATION_SIGNATURE_BYTES !== 0 || sigBytes === 0) {
     return { kind: "mismatch", why: `the attestation is ${sigBytes} bytes, not whole ${CCTP_ATTESTATION_SIGNATURE_BYTES}-byte signatures` };
+  }
+  // The transmitter verifies `signature_threshold` signatures; fewer can only revert on delivery, after the keeper
+  // has paid for it (AUDIT-2026-11-22 SY-5). Circle's own complete answers carry exactly the threshold.
+  if (sigBytes < CCTP_SIGNATURE_THRESHOLD * CCTP_ATTESTATION_SIGNATURE_BYTES) {
+    return { kind: "mismatch", why: `the attestation carries ${sigBytes / CCTP_ATTESTATION_SIGNATURE_BYTES} signature(s); the transmitter requires ${CCTP_SIGNATURE_THRESHOLD}` };
   }
   if (status !== "complete") return { kind: "pending", status, delayReason: typeof mine.delayReason === "string" ? mine.delayReason : null };
 

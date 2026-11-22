@@ -215,12 +215,17 @@ export function zecFormRowFaults(): string[] {
 // Offered LTV — derived, never typed
 // ---------------------------------------------------------------------------
 
-/** A floor expressed in hundredths so the floor division is exact integer math. */
-function floorHundredths(entryHfFloor: number): number {
+/**
+ * A floor in basis points of 1.0 so the floor division is exact integer math. It was hundredths: a registry
+ * floor of 1.254 became 1.25 and the slider offered 6,240 bps where the chain allows 6,220 — an open at the
+ * slider's top then reverted (AUDIT-2026-11-22 SY-3). Four decimals is the precision a floor read from the
+ * registry carries (`hfFloorFromWad`, which rounds UP so an offer is never above the chain's).
+ */
+function floorBps(entryHfFloor: number): number {
   if (typeof entryHfFloor !== "number" || !Number.isFinite(entryHfFloor) || entryHfFloor <= 1) {
     throw new RangeError(`entryHfFloor must be a finite number > 1, got ${String(entryHfFloor)}`);
   }
-  return Math.round(entryHfFloor * 100);
+  return Math.round(entryHfFloor * 10_000);
 }
 
 /**
@@ -233,7 +238,7 @@ function floorHundredths(entryHfFloor: number): number {
  */
 export function maxOfferedLtvBps(liquidationThresholdBps: number, entryHfFloor: number = ENTRY_HF_FLOOR): number {
   assertBps(liquidationThresholdBps, "liquidationThresholdBps");
-  return Math.floor((liquidationThresholdBps * 100) / floorHundredths(entryHfFloor));
+  return Math.floor((liquidationThresholdBps * 10_000) / floorBps(entryHfFloor));
 }
 
 /**
@@ -262,7 +267,7 @@ export function offeredLtvBounds(
 ): { maxLtvBps: number; minHf: number; binding: LtvBindingCap } {
   assertBps(liquidationThresholdBps, "liquidationThresholdBps");
   assertBps(venueLtvBps, "venueLtvBps");
-  const byFloor = Math.floor((liquidationThresholdBps * 100) / floorHundredths(entryHfFloor));
+  const byFloor = Math.floor((liquidationThresholdBps * 10_000) / floorBps(entryHfFloor));
   const candidates: readonly (readonly [LtvBindingCap, number])[] = [
     ["entry_hf_floor", byFloor],
     ["venue_max_ltv", venueLtvBps],

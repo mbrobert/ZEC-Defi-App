@@ -6,7 +6,7 @@ import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {Clones} from "@openzeppelin/contracts/proxy/Clones.sol";
 import {Peripheral} from "../account/Peripheral.sol";
 import {Call, IOilskinAccount} from "../interfaces/IOilskinAccount.sol";
-import {ITokenMessengerV2} from "../interfaces/ICctpV2.sol";
+import {ITokenMessengerV2, ITokenMinterV2} from "../interfaces/ICctpV2.sol";
 import {ICollateralVenue} from "../interfaces/ICollateralVenue.sol";
 import {LoanDust} from "../libraries/LoanDust.sol";
 import {ILpVenue, LpOpenParams, PriceBand} from "../interfaces/ILpVenue.sol";
@@ -260,6 +260,9 @@ contract StrategyRouter is Peripheral {
     error ZeroBorrow();
     error ZeroAmount();
     error UsdcShort(uint256 asked, uint256 held);
+    /// @notice A fixed burn above Circle's per-message ceiling (AUDIT-2026-11-16 C-L3), refused by name before
+    ///         Circle's own revert. A `max` burn is capped at the ceiling instead; the rest stays in the account.
+    error BurnAboveMessageLimit(uint256 asked, uint256 limit);
     error CrossChainDisabled();
     error NoSolanaRecipient(address account);
     error NoPerpRecipient(address account);
@@ -559,8 +562,9 @@ contract StrategyRouter is Peripheral {
     /// @dev Invariant: the deployment has a messenger and the account a recorded recipient; the close
     ///      and the swap follow `unwind`'s rules exactly (an un-closable id is skipped, the swap is
     ///      bounded by the quote and the band, a dust leg is kept and reported); `burnAmount = max`
-    ///      burns the account's whole USDC balance after the close and a fixed amount reverts
-    ///      `UsdcShort` when the account holds less; `maxFee` is below the amount AND within
+    ///      burns the account's whole USDC balance after the close, capped at Circle's per-message
+    ///      ceiling (C-L3), and a fixed amount reverts `UsdcShort` when the account holds less or
+    ///      `BurnAboveMessageLimit` above the ceiling; `maxFee` is below the amount AND within
     ///      `MAX_CCTP_FEE_BPS` of it; the approval is
     ///      exact and reset, so a keeper grant's USDC budget bounds what leaves; the router's balance
     ///      of every token touched is unchanged.
@@ -578,10 +582,14 @@ contract StrategyRouter is Peripheral {
             (usdcFromLp, closed, failedCount) = _closeAndSettle(p.positionIds, p.band, p.swap, p.deadline);
         }
 
-        uint256 held = IERC20(USDC).balanceOf(account);
-        burned = p.burnAmount == type(uint256).max ? held : p.burnAmount;
-        if (burned == 0) revert ZeroAmount();
-        if (held < burned) revert UsdcShort(burned, held);
+        // A `max` burn after a close that returned nothing — every id in this call failed to close — burns
+        // nothing and says so, instead of reverting `ZeroAmount` and taking the keeper's other pools' burns
+        // (the same `execAsKeeper` batch) down with it (AUDIT-2026-11-22 KB-1).
+        if (p.burnAmount == type(uint256).max && p.positionIds.length != 0 && IERC20(USDC).balanceOf(account) == 0) {
+            emit BurnedToSolana(account, 0, recipient, p.maxFee, p.minFinalityThreshold, closed, failedCount, usdcFromLp);
+            return (usdcFromLp, 0);
+        }
+        burned = _burnable(account, p.burnAmount);
         if (p.maxFee >= burned) revert MaxFeeNotBelowAmount(p.maxFee, burned);
         uint256 feeCap = (burned * MAX_CCTP_FEE_BPS) / 10_000;
         if (p.maxFee > feeCap) revert MaxFeeTooLarge(p.maxFee, feeCap);
@@ -633,8 +641,8 @@ contract StrategyRouter is Peripheral {
     ///         `HyperliquidPerpVenue.fundCore`. Fast (1000) is offered into HyperEVM when Circle's allowance
     ///         allows; the caller reads Circle's schedule at send time — the router carries no fee number.
     /// @dev Invariant: the deployment has a messenger AND the HyperEVM domain, and the account a recorded
-    ///      recipient; `amount = max` burns the whole balance and a fixed amount reverts `UsdcShort` when the
-    ///      account holds less; `maxFee` is below the amount AND within `MAX_CCTP_FEE_BPS` of it; the approval
+    ///      recipient; `amount = max` burns the whole balance up to Circle's per-message ceiling (C-L3) and a fixed
+    ///      amount reverts `UsdcShort` when the account holds less or `BurnAboveMessageLimit` above it; `maxFee` is below the amount AND within `MAX_CCTP_FEE_BPS` of it; the approval
     ///      is exact and reset, so a grant's USDC budget bounds what leaves; the router's USDC is unchanged.
     function burnToPerp(BurnToPerpParams calldata p) external returns (uint256 burned) {
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
@@ -644,10 +652,7 @@ contract StrategyRouter is Peripheral {
         if (recipient == address(0)) revert NoPerpRecipient(account);
 
         uint256 beforeUsdc = _balance(USDC);
-        uint256 held = IERC20(USDC).balanceOf(account);
-        burned = p.amount == type(uint256).max ? held : p.amount;
-        if (burned == 0) revert ZeroAmount();
-        if (held < burned) revert UsdcShort(burned, held);
+        burned = _burnable(account, p.amount);
         if (p.maxFee >= burned) revert MaxFeeNotBelowAmount(p.maxFee, burned);
         uint256 feeCap = (burned * MAX_CCTP_FEE_BPS) / 10_000;
         if (p.maxFee > feeCap) revert MaxFeeTooLarge(p.maxFee, feeCap);
@@ -672,6 +677,28 @@ contract StrategyRouter is Peripheral {
     }
 
     // -------------------------------------------------------------- internal
+
+    /// @dev What one CCTP message may burn of `account`'s USDC (AUDIT-2026-11-16 C-L3). `max` = the whole
+    ///      balance, CAPPED at Circle's per-message ceiling read live from the messenger's minter — so the
+    ///      emergency rung of a position above the ceiling burns the ceiling and leaves the rest for the next
+    ///      rung, where it used to revert inside Circle on every attempt. A fixed amount above the ceiling is
+    ///      refused by name; one above the balance is `UsdcShort`; nothing to burn is `ZeroAmount`.
+    function _burnable(address account, uint256 asked) internal view returns (uint256 burned) {
+        uint256 held = IERC20(USDC).balanceOf(account);
+        uint256 limit = ITokenMinterV2(CCTP_MESSENGER.localMinter()).burnLimitsPerMessage(USDC);
+        if (asked == type(uint256).max) {
+            burned = held < limit ? held : limit;
+            if (burned == 0) {
+                if (held == 0) revert ZeroAmount();
+                revert BurnAboveMessageLimit(held, limit);
+            }
+            return burned;
+        }
+        burned = asked;
+        if (burned == 0) revert ZeroAmount();
+        if (held < burned) revert UsdcShort(burned, held);
+        if (burned > limit) revert BurnAboveMessageLimit(burned, limit);
+    }
 
     function _supplyAndBorrow(
         ICollateralVenue venue,

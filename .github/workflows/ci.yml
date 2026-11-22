@@ -353,7 +353,7 @@ jobs:
           python-version: "3.12"
       - name: Slither (fails on High)
         run: |
-          python3 -m pip install --quiet slither-analyzer
+          python3 -m pip install --quiet slither-analyzer==0.11.6 # pinned 2026-11-22 (PyPI's latest then); move deliberately
           slither . --filter-paths "lib/|test/|script/" --exclude-dependencies --fail-high --sarif slither.sarif || exit 1
       - name: Aderyn (fails on High)
         run: |
@@ -370,7 +370,7 @@ jobs:
         env:
           FOUNDRY_PROFILE: halmos
         run: |
-          python3 -m pip install --quiet halmos
+          python3 -m pip install --quiet halmos==0.3.3 # pinned 2026-11-22 (PyPI's latest then)
           halmos --contract AccountGrantHalmos --loop 4 --solver-timeout-assertion 120000
       - name: Halmos — the router's balance unchanged across unwind (bounded; may time out)
         continue-on-error: true

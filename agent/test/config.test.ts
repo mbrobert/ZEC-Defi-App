@@ -156,7 +156,9 @@ describe("config — validation", () => {
 
   it("band tolerance and tx deadline are floors > 0 with sane ceilings", () => {
     assert.throws(() => loadConfig({ ...BASE_ENV, BAND_TOLERANCE_BPS: "0" }), /BAND_TOLERANCE_BPS: must be ≥ 1/);
-    assert.throws(() => loadConfig({ ...BASE_ENV, BAND_TOLERANCE_BPS: "5001" }), /BAND_TOLERANCE_BPS: must be ≤ 5000/);
+    // KB-4 (2026-11-22): 2,100 is the widest the LP venues' MAX_BAND_BPS lets through; it was 5,000
+    assert.throws(() => loadConfig({ ...BASE_ENV, BAND_TOLERANCE_BPS: "2101" }), /BAND_TOLERANCE_BPS: must be ≤ 2100/);
+    assert.throws(() => loadConfig({ ...BASE_ENV, BAND_MAX_TOLERANCE_BPS: "2200" }), /BAND_MAX_TOLERANCE_BPS: must be ≤ 2100/);
     assert.throws(() => loadConfig({ ...BASE_ENV, TX_DEADLINE_S: "0" }), /TX_DEADLINE_S: must be ≥ 1/);
     assert.equal(loadConfig({ ...BASE_ENV, BAND_TOLERANCE_BPS: "50", TX_DEADLINE_S: "60" }).bandToleranceBps, 50);
   });

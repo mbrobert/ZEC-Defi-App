@@ -429,6 +429,9 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
         returns (uint256 amountPerPeriod, uint256 spent)
     {
         GrantData storage g = _grants[_grantKey(keeper, target, selector)];
+        // A revoked or expired grant has no budget: the one grant view that did not consult expiry kept
+        // reporting a dead keeper's full allowance while `grantOf` said `active: false` (backlog G-1).
+        if (!_isActive(g)) return (0, 0);
         return (g.tokenLimit[token], _rolled(g) ? 0 : _tokenSpent(g, token));
     }
 

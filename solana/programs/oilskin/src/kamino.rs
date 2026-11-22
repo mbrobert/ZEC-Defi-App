@@ -134,11 +134,27 @@ pub struct ObligationView {
     pub pending_owner: Pubkey,
 }
 
-/// True while klend still owns the obligation with its full layout. klend CLOSES an obligation that a full
-/// withdraw empties (refunding rent to its owner, the Account PDA), so after `withdraw(MAX)` with no debt this
-/// is false until the next `deposit` re-creates it.
-pub fn obligation_is_open(info: &AccountInfo) -> bool {
-    info.owner == &KLEND_PROGRAM && info.data_len() == OBLIGATION_LEN
+/// Is the obligation open? klend CLOSES an obligation that a full withdraw empties (refunding rent to its owner,
+/// the Account PDA), so after `withdraw(MAX)` with no debt this is `Ok(false)` until the next `deposit` re-creates
+/// it — and before the first `deposit` it never existed.
+///
+/// Three states, never two (AUDIT-2026-11-22 SP-1). It used to be `owner == klend && len == OBLIGATION_LEN`, so
+/// an obligation klend still owned at a length this program does not know — a klend upgrade that grows the
+/// account — read as CLOSED, and `deposit_for_burn` then skipped the reserve on a position that still owes. A
+/// layout this program cannot read now fails closed everywhere, as `peek_obligation` already did.
+pub fn obligation_is_open(info: &AccountInfo) -> Result<bool> {
+    obligation_state(info.owner, info.data_len())
+}
+
+/// `obligation_is_open` on the two facts it reads, so the three states can be unit-tested without an AccountInfo.
+pub fn obligation_state(owner: &Pubkey, data_len: usize) -> Result<bool> {
+    if owner == &KLEND_PROGRAM {
+        require!(data_len == OBLIGATION_LEN, OilskinError::UnexpectedKaminoLayout);
+        return Ok(true);
+    }
+    // Closed (or never created): the runtime hands an emptied account back to the System Program with no data.
+    require!(owner == &anchor_lang::solana_program::system_program::ID && data_len == 0, OilskinError::WrongKaminoAccount);
+    Ok(false)
 }
 
 /// Decode the obligation without any freshness requirement (used to learn which reserves to refresh with).
@@ -469,7 +485,7 @@ pub fn refresh_all<'info>(k: &KaminoCtx<'info>, obligation: &AccountInfo<'info>,
 /// stale again, so a post-action view needs the reserves refreshed once more before the obligation is.
 /// Returns Ok(false) without touching anything when klend has closed the obligation (an emptied one).
 pub fn refresh_after<'info>(k: &KaminoCtx<'info>, obligation: &AccountInfo<'info>) -> Result<bool> {
-    if !obligation_is_open(obligation) {
+    if !obligation_is_open(obligation)? {
         return Ok(false);
     }
     refresh_all(k, obligation, &[])?;
@@ -547,4 +563,22 @@ pub fn withdraw<'info>(k: &KaminoCtx<'info>, account: &AccountInfo<'info>, oblig
     infos.extend([account.clone(), obligation.clone(), account_zec.clone()]);
     invoke_signed(&ix, &infos, &[seeds])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod sp1_tests {
+    use super::*;
+
+    #[test]
+    fn sp1_an_obligation_klend_owns_at_an_unknown_length_fails_closed_never_reads_as_closed() {
+        assert_eq!(obligation_state(&KLEND_PROGRAM, OBLIGATION_LEN).unwrap(), true);
+        // klend upgraded and grew the account: before SP-1 this read as CLOSED and `deposit_for_burn` skipped the reserve
+        assert!(obligation_state(&KLEND_PROGRAM, OBLIGATION_LEN + 8).is_err());
+        assert!(obligation_state(&KLEND_PROGRAM, 0).is_err());
+        // closed by klend (or never created): the System Program's, with no data
+        assert_eq!(obligation_state(&anchor_lang::solana_program::system_program::ID, 0).unwrap(), false);
+        // anything else is not a Kamino obligation at all
+        assert!(obligation_state(&anchor_lang::solana_program::system_program::ID, 16).is_err());
+        assert!(obligation_state(&Pubkey::new_unique(), OBLIGATION_LEN).is_err());
+    }
 }

@@ -49,6 +49,13 @@ interface ITokenMessengerV2 {
     function isDenylisted(address account) external view returns (bool);
 }
 
+/// @notice Circle's TokenMinterV2 — `ITokenMessengerV2.localMinter()`. Only the per-message burn ceiling is read:
+///         a `depositForBurn` above it reverts inside Circle's code (`burnLimitsPerMessage(USDC)` on Base read
+///         2026-11-22 at block 60,851,369 = 10,000,000 USDC; `VERIFIED-SOLANA-FACTS.md` Addendum 1).
+interface ITokenMinterV2 {
+    function burnLimitsPerMessage(address token) external view returns (uint256);
+}
+
 interface IMessageTransmitterV2 {
     event MessageSent(bytes message);
     event MessageReceived(

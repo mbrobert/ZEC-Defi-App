@@ -365,3 +365,10 @@ band (`HyperCoreLib.roundOrderPxE8`; shared `roundOrderPxE8` / `orderPxE8ForMark
 by name (`OrderBelowMinimum`) rather than sent. The precompile's mark (10^(6 − szDecimals), e.g. 1538.9417) is NOT a
 valid order price by itself. Still **[doc]** until D3 observes an accepted order: the rule's text, and whether HyperCore
 rounds or rejects (the page says a price that breaks the rule is invalid; the script now never sends one).
+
+## 2026-11-22 · HyperEVM answers a nonce read at a past block
+
+`eth_getTransactionCount(address, <block>)` at `https://rpc.hyperliquid.xyz/evm`, head 51,956,454 (15:35 UTC):
+answered at head − 10 and head − 100 with the same value as at the head. The perps dispatcher's replay guard
+(`agent/src/perps/dispatcher.ts`, `AUDIT-2026-11-16.md` K-M2) reads the keeper's nonce `actionDelayBlocks` back;
+the public endpoint serves that. How far back it serves was not probed beyond 100 blocks.

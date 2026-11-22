@@ -82,6 +82,7 @@ abstract contract PerpVenueRig is Test {
     }
 
     function _owner(bytes memory data) internal returns (bytes memory) {
+        vm.roll(block.number + 1); // each owner action is its own transaction, in its own block (SC-1)
         vm.prank(alice);
         return acct.execWithCallback(address(venue), 0, data);
     }
@@ -180,6 +181,7 @@ contract PerpEntryLifetimeRegressionTest is PerpVenueRig {
         vm.expectRevert(HyperliquidPerpVenue.NoPosition.selector);
         acct.execAsKeeper(_protectCall(PerpHealthLib.RUNG_REPAY, 1e6, 0));
         // nor can an owner action that needs a short
+        vm.roll(block.number + 1); // a separate transaction (SC-1)
         vm.prank(alice);
         vm.expectRevert(HyperliquidPerpVenue.NoPosition.selector);
         acct.execWithCallback(address(venue), 0, abi.encodeCall(HyperliquidPerpVenue.addMargin, (1e6)));
