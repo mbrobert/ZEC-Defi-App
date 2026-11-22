@@ -3,18 +3,20 @@
 Read this before doing anything. These are the founder's standing rules; they
 override convenience every time.
 
-**Then read `docs/MASTER-PLAN.md`** (drafted 2026-11-22, waiting on the
-founder's approval). ZEC is the product: before starting any task, apply its
-§2 test — which ZEC-holder action does this make possible? If none, it goes to
-`docs/BACKLOG.md`. The "What this is" section below predates that plan and
-still describes the September order of work; where the two disagree, ask.
+**Then read `docs/MASTER-PLAN.md`** (approved by the founder 2026-11-22;
+decisions D14–D19). ZEC is the product; cbBTC and WETH are a side door.
+Before starting any task, apply its §2 test — which ZEC-holder action does
+this make possible? If none, it goes to `docs/BACKLOG.md`. Work goes one
+stage at a time in its §5 order. The module descriptions below are still
+accurate about what is built; where they disagree with the master plan about
+priority, order, cbZEC (D18) or the liquidity pool (D19), the master plan wins.
 
 ## What this is
 
 Oilskin: a chain-agnostic, ZEC-holder-centric DeFi app (founder's direction,
 2026-09-11/12: wherever a market for ZEC exists, a ZEC holder can deploy it
-there through Oilskin). The plan of record is `docs/BUILD-PLAN-2026-09-12.md`
-(decisions D1–D7, 2026-09-12); read it before `README.md`. Two modules, both
+there through Oilskin). The plan of record is `docs/MASTER-PLAN.md`; the
+September decisions D1–D13 are in `docs/BUILD-PLAN-2026-09-12.md`. Two modules, both
 built in full — never a "lite" notify-only variant — and launched together:
 
 - **Base module** (this repo today): users deposit cbBTC or WETH into their

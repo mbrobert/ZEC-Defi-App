@@ -42,7 +42,7 @@ test.describe("Oilskin demo mode", () => {
     const { errors } = watchConsole(page);
     await page.goto("/");
     await expect(page.getByTestId("demo-banner")).toContainText("Demo mode");
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("cbBTC or WETH");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("your ZEC");
     await expect(page.getByText("Lowest health factor").first()).toBeVisible();
     await expect(page.getByTestId("mode-simple")).toHaveAttribute("aria-checked", "true");
 

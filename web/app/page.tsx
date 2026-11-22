@@ -13,7 +13,10 @@ import { BlurFade } from "@/components/magicui/BlurFade";
 import { DotPattern } from "@/components/magicui/DotPattern";
 import { MagicCard } from "@/components/magicui/MagicCard";
 
-/** Three starting points, by what the visitor holds. A list, because the three are alternatives, not steps. */
+/**
+ * Starting points, by what the visitor holds. A list, because they are alternatives, not steps.
+ * ZEC comes first and cbBTC / WETH is the side door (`docs/MASTER-PLAN.md` D14).
+ */
 const PATHS = [
   {
     href: "/onboard",
@@ -21,6 +24,13 @@ const PATHS = [
     title: "Every route your ZEC can take",
     body: "Say where your coin is — a Zcash wallet, an exchange, Solana, Base — and see every route from there: who holds it on the way, what has not been measured, and which ones end in a loan. One of them does not, and it says so.",
     cta: "See the routes",
+  },
+  {
+    href: "/solana",
+    who: "My ZEC is already on Solana",
+    title: "Borrow USDC against it",
+    body: "Bridged ZEC is collateral on Kamino's ZCASH market. Choose a health factor, see the most the venue will lend and the price at which the loan would be liquidated, and keep the USDC or send it on. The program that runs this is built and not yet deployed, and the page says so.",
+    cta: "See the Solana lane",
   },
   {
     href: "/new",
@@ -65,24 +75,24 @@ export default function Home() {
         <DotPattern className="-z-10 -mx-4 text-brass/30 sm:-mx-6" style={{ maskImage: "radial-gradient(ellipse 70% 80% at 25% 30%, #000 20%, transparent 75%)", WebkitMaskImage: "radial-gradient(ellipse 70% 80% at 25% 30%, #000 20%, transparent 75%)" }} />
         <div>
           <BlurFade>
-          <h1 className="max-w-[18ch] text-[38px] leading-[1.04] sm:text-[52px]">Borrow against cbBTC or WETH on Base and put the USDC to work</h1>
+          <h1 className="max-w-[18ch] text-[38px] leading-[1.04] sm:text-[52px]">Borrow against your ZEC without selling it</h1>
           </BlurFade>
           <BlurFade delay={0.12}>
           <p className="mt-6 max-w-[54ch] text-[17px] leading-relaxed text-oil-ink2">
-            One transaction from your wallet: supply, borrow, deploy. The position sits in an account your wallet owns, and you choose one number — how far the price can fall before anything has to happen.
+            Say where your ZEC is and see every route it can take to a loan in US dollars (USDC). The position sits in an account your wallet owns, and you choose one number — how far the price can fall before anything has to happen.
           </p>
           </BlurFade>
           <BlurFade delay={0.24}>
           <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/new" className="btn-brass btn-lg">
-              Open a position
+            <Link href="/onboard" className="btn-brass btn-lg">
+              Start from where your ZEC is
             </Link>
             <Link href="/dashboard" className="btn-ghost btn-lg">
               {s.mode === "demo" ? "See the demo dashboard" : "Your dashboard"}
             </Link>
           </div>
           <p className="mt-6 max-w-[54ch] text-[13px] leading-relaxed text-oil-ink3">
-            Holding ZEC rather than cbBTC or WETH? <Link href="/onboard" className="font-semibold text-oil-ink2 underline decoration-oil-line underline-offset-4 hover:text-brass">Start from where your ZEC is</Link>.
+            Holding cbBTC or WETH on Base instead? <Link href="/new" className="font-semibold text-oil-ink2 underline decoration-oil-line underline-offset-4 hover:text-brass">Borrow against that</Link>.
           </p>
           </BlurFade>
         </div>
@@ -123,7 +133,7 @@ export default function Home() {
           </span>
         </div>
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          {(["cbBTC", "WETH", "cbZEC"] as const).map((sym) => {
+          {(["cbZEC", "cbBTC", "WETH"] as const).map((sym) => {
             const asset = COLLATERAL_ASSETS[sym];
             const r = market.reserves[sym];
             // The slider's stop on this asset (BUILD-PLAN D7): the lowest entry HF offered and the cap that sets it.

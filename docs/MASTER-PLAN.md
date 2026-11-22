@@ -1,8 +1,7 @@
 # Master plan — ZEC at the centre
 
-**DRAFT for the founder's approval, 2026-11-22.** Once approved, this is the
-first document every session reads, before `BUILD-PLAN-2026-09-12.md` and
-`README.md`. Where this file and an older one disagree, this file wins and the
+**Approved by the founder, 2026-11-22.** This is the first document every
+session reads, before `BUILD-PLAN-2026-09-12.md` and `README.md`. Where this file and an older one disagree, this file wins and the
 older one is corrected in the same commit (`CLAUDE.md` rule 6).
 
 Abbreviations on first use: ZEC = Zcash's native coin; cbZEC = Coinbase's
@@ -41,9 +40,11 @@ possible, or bring closer to a real ZEC holder?**
 | D15 | **Launch carries all four ZEC capabilities** — borrow, earn, the cross-chain loop, long/short — each in its minimal form (§4). | Built in the order of §5 so each stage works alone; launched together. |
 | D16 | **Bridging happens inside the app, and the user signs every move.** Oilskin never holds the coin in transit. | The app fetches the quote, shows the full deposit address and tracks arrival. Nothing is offered until the route's facts are read (§5 stage 1). `CLAUDE.md` rule 1 is unchanged. |
 | D17 | **The ZEC scope wins over the 2026-12-11 freeze.** That date no longer binds. | The founder sets a new freeze date once stage 1's facts passes are in. Both audit firms get a scope note. |
+| D18 | **cbZEC becomes collateral on Base through the existing Morpho Blue market**, once its oracle is read and recorded. Oilskin still creates no market of its own. | Replaces D3's "stays disabled" (its condition, an outside market listing cbZEC, is met). `MorphoBlueVenue` returns to the audited scope, reversing that part of D12. The switch itself is flipped only after the facts pass (stage 1 item 2). |
+| D19 | **The launch pool is USDC/cbZEC on Aero, integrated directly**, one pool, fixed wide range. | Option B of `AERO-MIGRATION-2026-11-22.md`, cut down. Settles the open LP decision; the engine route is not used at launch. Aero's contracts were one month old on this date, and the venue code is new: both are stated in `RISKS.md` when it is built. |
 
-Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand unless §6 proposes a
-change. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
+Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18 and
+D19 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
 refusals and the launch limits (D8) are untouched.
 
 ## 4 · What a ZEC holder can do at launch (the MVP, D15)
@@ -81,12 +82,12 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages.
 2. Facts pass on the cbZEC Morpho market: its oracle, its feeds, who can
    change it. Recorded in `VERIFIED-BASE-FACTS.md`.
 3. In-app bridge-in and bridge-out built on item 1 (D16).
-4. cbZEC enabled on Base through `MorphoBlueVenue`, if §6 P1 is approved.
+4. cbZEC enabled on Base through `MorphoBlueVenue` (D18).
 5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`).
 
 **Stage 2 — Earn (row 3).**
 Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4 step 1), then the direct
-venue for the USDC/cbZEC pool, if §6 P2 is approved. The three dead Aerodrome
+venue for the USDC/cbZEC pool (D19). The three dead Aerodrome
 pools come off the menu in the same commit.
 
 **Stage 3 — Loop (row 4).**
@@ -108,16 +109,11 @@ from the code, before anyone tries to reduce it. A
 change that lowers a count without widening what the keeper or Oilskin can do
 is in scope. A change that lowers it by taking custody is not (D16).
 
-## 6 · Proposals that need the founder's yes
+## 6 · Still open for the founder
 
-These follow from D14–D17 but change an earlier decision, so they are not
-assumed.
-
-| # | Proposal | What it changes |
-|---|---|---|
-| P1 | **Enable cbZEC as collateral on Base through the existing Morpho market**, after its oracle is read and recorded. | D3's condition (an outside market lists cbZEC) is met. D12 took `MorphoBlueVenue` out of the audited scope; it would go back in. |
-| P2 | **The launch pool is USDC/cbZEC on Aero, integrated directly** (option B of the Aero note, cut down to one pool, fixed range). | Settles the open LP decision. Adds new venue code against contracts that were one month old on 2026-11-22; the engine route is dropped for launch. |
-| P3 | **A new freeze date**, set after stage 1 items 1 and 2 are read. | Replaces `ROADMAP.md`'s 2026-12-11. No date is proposed here because the two facts passes decide the size of the work. |
+**The new freeze date.** Set after stage 1 items 1 and 2 are read, because
+those two facts passes decide the size of the work. Until then there is no
+freeze date, and `ROADMAP.md`'s 2026-12-11 does not apply (D17).
 
 ## 7 · Later — outlined now, built after launch
 
@@ -164,10 +160,10 @@ Not started before launch unless the founder moves a row into §4.
 
 ## 10 · How this file relates to the others
 
-| Document | Standing after approval |
+| Document | Standing |
 |---|---|
-| `BUILD-PLAN-2026-09-12.md` | Decisions D1–D13 and the slider rules stay in force. Its workstream order is replaced by §5. |
-| `ROADMAP.md` | Its dates are replaced by D17 and P3. Its standing rules §4 and model policy §6 stay. |
+| `BUILD-PLAN-2026-09-12.md` | Decisions D1–D13 and the slider rules stay in force, except D3 and the Morpho half of D12 (see D18). Its workstream order is replaced by §5. |
+| `ROADMAP.md` | Its dates are replaced by D17 and §6. Its standing rules §4 and model policy §6 stay. |
 | `BETA-SCOPE-2026-09-13.md` | Replaced by §4 and §7. |
 | `ZEC-FORMS-AND-DOORS-2026-09-15.md` | Still the design for the form registry and the two doors; D16 moves the doors from "described" to "performed in-app". |
 | `AERO-MIGRATION-2026-11-22.md`, `PERPS-DESIGN-2026-09-25.md`, `CROSSCHAIN-*` | The designs for stages 2, 4 and 3. |

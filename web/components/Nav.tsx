@@ -13,11 +13,12 @@ import { motion } from "motion/react";
 import { useMode } from "@/lib/mode";
 
 const TABS = [
+  // ZEC first; the Base cbBTC / WETH flow is the side door (`docs/MASTER-PLAN.md` D14).
+  { href: "/onboard", label: "Your ZEC", advancedOnly: false },
+  { href: "/solana", label: "ZEC on Solana", advancedOnly: false },
   { href: "/dashboard", label: "Dashboard", advancedOnly: false },
   { href: "/new", label: "New position", advancedOnly: false },
   { href: "/spot", label: "Spot", advancedOnly: true },
-  { href: "/onboard", label: "Your ZEC", advancedOnly: false },
-  { href: "/solana", label: "ZEC on Solana", advancedOnly: false },
 ];
 
 export function OilskinMark({ size = 30 }: { size?: number }) {

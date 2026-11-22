@@ -1,12 +1,14 @@
 # Oilskin
 
-**Oilskin lets you borrow against a coin you do not want to sell, and decide for
-yourself how much risk that costs you.** You deposit the coin as collateral, you
-borrow US dollars (USDC) against it, and you either keep those dollars or put
-them to work — all inside a smart account that only your own wallet owns. It is
-built for ZEC holders first: wherever a market for ZEC exists, a ZEC holder
-should be able to deploy it there through Oilskin
-(`docs/DIRECTION-2026-09-11.md`).
+**Oilskin lets a ZEC holder use their ZEC without selling it, and decide for
+themselves how much risk that costs.** ZEC (Zcash's coin) is the product:
+wherever a market for it exists — a lending market, a liquidity pool, a
+perpetual venue — a holder should be able to reach it from one place, with
+Oilskin doing the routing between ZEC's forms and chains
+(`docs/MASTER-PLAN.md`). You deposit ZEC as collateral, you borrow US dollars
+(USDC) against it, and you either keep those dollars or put them to work — all
+inside an account that only your own wallet owns. cbBTC and WETH on Base are
+supported as a side door.
 
 **Who it is for.** Someone who has never used DeFi. One decision per screen,
 plain words, the risk stated before the button, and a Simple / Advanced toggle
@@ -21,17 +23,18 @@ limit; "Sheltered" (1.55) and "Expert" (1.30) are marks on that slider, not
 modes. Every protective step the keeper later takes is derived from the number
 you picked.
 
+**Solana module.** Deposit **bridged ZEC** on Kamino's ZCASH market, borrow
+**USDC**, and have the same risk ladder run by an Anchor program whose account
+your wallet owns. It is borrow-and-hold: there is no liquidity-provision leg on
+Solana, so the loan either sits or comes home.
+
 **Base module.** Deposit **cbBTC** or **WETH** on Base, borrow **USDC** on Aave
 v3 or Morpho Blue, and — if you want — deploy that USDC into an **Aerodrome
 Slipstream** liquidity position, after seeing what the model forecasts it will
 earn or lose. **cbZEC** is spendable in spot swaps and is registered as
 collateral but **disabled**, with the reason shown: a Morpho Blue market on Base
-lends against it, and Oilskin has not reviewed that market or switched the asset on.
-
-**Solana module.** Deposit **bridged ZEC** on Kamino's ZCASH market, borrow
-**USDC**, and have the same risk ladder run by an Anchor program whose account
-your wallet owns. It is borrow-and-hold: there is no liquidity-provision leg on
-Solana, so the loan either sits or comes home.
+lends against it, and Oilskin switches the asset on once that market's price
+oracle has been read and recorded (`docs/MASTER-PLAN.md` D18).
 
 **A loan stays on the chain it was borrowed on.** The debt, the collateral and
 the repayment never move. What *may* cross is the borrowed USDC: Circle's
@@ -52,8 +55,9 @@ npm run build -w @zyo/shared    # every workspace imports its dist/
 npm run web                     # http://localhost:3000, demo mode
 ```
 
-Read next: **`docs/BUILD-PLAN-2026-09-12.md`** (the plan of record — decisions
-D1–D13), then `SETUP.md` (build and run everything), `docs/STATUS.md` (today's
+Read next: **`docs/MASTER-PLAN.md`** (the plan of record: ZEC is the product,
+what a ZEC holder can do at launch, and the order of work), then
+`docs/BUILD-PLAN-2026-09-12.md` (decisions D1–D13), `SETUP.md` (build and run everything), `docs/STATUS.md` (today's
 numbers), `docs/RISKS.md` (every risk, and what does *not* mitigate it),
 `docs/TESTING.md` (what each suite proves), `docs/ROADMAP.md` (dates and
 trade-offs). The full index of `docs/` is generated into
