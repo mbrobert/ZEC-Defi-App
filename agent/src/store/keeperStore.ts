@@ -254,6 +254,8 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
     attestationHex?: string;
     deliveryTx?: string;
     deliveredAmountUsdc?: string;
+    /** What the delivery cost the keeper on Solana (fee + used-nonce rent), lamports, read from the chain; absent = unknown (BACKLOG O-3). */
+    deliveryCostLamports?: string;
     /** The Base account the burn was made from — what `confirmBurn` judges the receipt against (2026-09-25). */
     baseAccount?: string;
     /** The finality asked of Circle (1000 / 2000) and the fee bound, bps, as chosen at send time. */
@@ -474,6 +476,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
       if (b.messageHex !== undefined && !hexAny(b.messageHex)) throw new StoreError(`dispatch ${d.key}: bridge.messageHex malformed`);
       if (b.attestationHex !== undefined && !hexAny(b.attestationHex)) throw new StoreError(`dispatch ${d.key}: bridge.attestationHex malformed`);
       if (b.deliveredAmountUsdc !== undefined && !/^\d+$/.test(String(b.deliveredAmountUsdc))) throw new StoreError(`dispatch ${d.key}: bridge.deliveredAmountUsdc malformed`);
+      if (b.deliveryCostLamports !== undefined && !(typeof b.deliveryCostLamports === "string" && /^(0|[1-9]\d{0,19})$/.test(b.deliveryCostLamports) && BigInt(b.deliveryCostLamports) <= 0xffffffffffffffffn)) throw new StoreError(`dispatch ${d.key}: bridge.deliveryCostLamports malformed`);
     }
     if (d.txHash !== undefined && !(typeof d.txHash === "string" && codec.isTxHash(d.txHash))) {
       throw new StoreError(`dispatch ${d.key}: txHash malformed`);
@@ -886,6 +889,29 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
         (d) => (acc === undefined || d.account === acc) && (filter?.status === undefined || d.status === filter.status)
       )
     );
+  }
+
+  /**
+   * What the keeper has paid on Solana to deliver cross-chain burns, per account (BACKLOG O-3, 2026-11-22): the
+   * sum of `bridge.deliveryCostLamports` over the delivered records, with the delivered records whose cost is
+   * unknown counted beside it rather than guessed. It covers the records the store STILL HOLDS — terminal
+   * records past `keepTerminalPerAccount` are pruned, and their costs with them — so it is a figure for the
+   * window kept, not a lifetime ledger.
+   */
+  deliveryCosts(filter?: { account?: Id }): { account: Id; lamports: bigint; costed: number; unknown: number }[] {
+    const acc = filter?.account ? this.id(filter.account) : undefined;
+    const by = new Map<Id, { account: Id; lamports: bigint; costed: number; unknown: number }>();
+    for (const d of this.snapshot().dispatches) {
+      if (acc !== undefined && d.account !== acc) continue;
+      if (d.bridge?.stage !== "delivered") continue;
+      const row = by.get(d.account) ?? { account: d.account, lamports: 0n, costed: 0, unknown: 0 };
+      if (d.bridge.deliveryCostLamports !== undefined) {
+        row.lamports += BigInt(d.bridge.deliveryCostLamports);
+        row.costed += 1;
+      } else row.unknown += 1;
+      by.set(d.account, row);
+    }
+    return [...by.values()];
   }
 
   get counters(): Readonly<StoreState<Id, Tx>["counters"]> {

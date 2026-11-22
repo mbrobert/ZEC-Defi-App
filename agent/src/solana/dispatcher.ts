@@ -24,7 +24,7 @@ import type { BridgeInfo, BurnResult } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
 import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixKeeperProtect, ixSplTransfer, obligationPda } from "./layouts.js";
 import type { CircleAttestationClient } from "./attestation.js";
-import { CCTP, decodeFeeRecipient, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda } from "./delivery.js";
+import { CCTP, decodeFeeRecipient, deliveryCostToPayer, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda, type DeliveryTxView } from "./delivery.js";
 import { bridgeDecision, unreadPair, type PairReader, type PairView } from "./pair.js";
 import { planProtect, usdcNeededFor, type ProtectPlan, type RungTarget } from "./policy.js";
 import type { SolanaReader } from "./reader.js";
@@ -153,6 +153,12 @@ export interface KeeperSolanaDispatcherDeps {
   /** How long a Base burn may be in flight before the single-chain path takes over (s). */
   bridgeStallS?: number;
   commitment?: Commitment;
+}
+
+/** The clause a CONFIRMED delivery's note carries about what it cost the keeper (BACKLOG O-3). */
+function costNote(cost: { lamports: bigint; feeLamports: bigint } | null, signature: string | undefined): string {
+  if (cost) return `; the delivery cost the keeper ${cost.lamports} lamports (the fee ${cost.feeLamports}, and ${cost.lamports - cost.feeLamports} more: rent for the accounts it created)`;
+  return signature ? "; what the delivery cost the keeper could not be read" : "; what the delivery cost the keeper is unknown";
 }
 
 function errMsg(e: unknown): string {
@@ -426,7 +432,13 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     if (nonceInfo && !already) log.warn("an account sits at the used-nonce address but the transmitter does not own it — not a delivery; delivering", { nonce: b.nonce, owner: nonceInfo.owner.toBase58() });
     if (already) {
       log.info("the message was already delivered (its nonce is recorded) — nothing to send", { nonce: b.nonce });
-      return { status: "CONFIRMED", signature: b.burnTxHash, note: `already delivered: Circle's nonce ${b.nonce} is recorded on chain`, bridge: { ...b, stage: "delivered" } };
+      // A delivery of OURS sent on an earlier tick whose confirmation was not seen (`deliveryTx` set, stage still
+      // attested) may be what recorded the nonce: what it cost the keeper is read from it like any other. With no
+      // `deliveryTx` the keeper has no transaction of its own to read — and a crash between a send and the record
+      // write leaves none either, so that is "unknown", not a proven zero (BACKLOG O-3).
+      const cost = b.deliveryTx ? await this.deliveryCost(b.deliveryTx, log, signal) : this.costUnknown(log, "the keeper holds no delivery transaction of its own for this record");
+      const delivered = { ...b, stage: "delivered" as const, ...(cost ? { deliveryCostLamports: cost.lamports.toString() } : {}) };
+      return { status: "CONFIRMED", signature: b.burnTxHash, note: `already delivered: Circle's nonce ${b.nonce} is recorded on chain${costNote(cost, b.deliveryTx)}`, bridge: delivered };
     }
 
     const feeAta = await this.feeRecipientAta(signal);
@@ -461,7 +473,9 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       const logs = (sim.value.logs ?? []).filter((l) => /Error|failed|insufficient/i.test(l)).slice(-3).join(" | ");
       // A nonce recorded between the read above and now is the same benign race.
       if (/already in use|NonceAlreadyUsed/i.test(logs)) {
-        return { status: "CONFIRMED", signature: b.burnTxHash, note: "delivered by another sender while this one was building", bridge: { ...b, stage: "delivered" } };
+        const cost = b.deliveryTx ? await this.deliveryCost(b.deliveryTx, log, signal) : this.costUnknown(log, "this tick's delivery was never sent, and the record holds no earlier one");
+        const delivered = { ...b, stage: "delivered" as const, ...(cost ? { deliveryCostLamports: cost.lamports.toString() } : {}) };
+        return { status: "CONFIRMED", signature: b.burnTxHash, note: `delivered by another sender while this one was building${costNote(cost, b.deliveryTx)}`, bridge: delivered };
       }
       // Whatever failed, the two things this process caches from chain may be what changed — a table extended
       // after startup, a fee recipient Circle moved. Drop both so the next tick re-reads them: one read each,
@@ -481,12 +495,40 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       return { status: "SENT", signature: b.burnTxHash, bridge: { ...b, deliveryTx: signature } };
     }
     log.info("delivered on Solana", { signature, amount: b.deliveredAmountUsdc ?? b.amountUsdc });
+    const cost = await this.deliveryCost(signature, log, signal);
     return {
       status: "CONFIRMED",
       signature,
-      note: `delivered ${b.deliveredAmountUsdc ?? b.amountUsdc} USDC to the Account (${signature}); the repay is the next rung firing`,
-      bridge: { ...b, stage: "delivered", deliveryTx: signature },
+      note: `delivered ${b.deliveredAmountUsdc ?? b.amountUsdc} USDC to the Account (${signature})${costNote(cost, signature)}; the repay is the next rung firing`,
+      bridge: { ...b, stage: "delivered", deliveryTx: signature, ...(cost ? { deliveryCostLamports: cost.lamports.toString() } : {}) },
     };
+  }
+
+  /**
+   * What a delivery transaction cost the keeper, read from the chain (BACKLOG O-3): `getTransaction` with v0
+   * support, then the keeper's balance drop — the fee plus the used-nonce account's rent. Any failure to read it
+   * (the RPC down, the transaction not yet visible, metadata missing, the deadline) records NOTHING and says so in
+   * the log; a figure is never inferred. The delivery itself has landed by now, so a failure here — an abort
+   * included — must not turn its CONFIRMED into anything else.
+   */
+  private async deliveryCost(signature: string, log: Logger, signal?: AbortSignal): Promise<{ lamports: bigint; feeLamports: bigint } | null> {
+    let tx: DeliveryTxView | null;
+    try {
+      tx = (await withDeadline("getTransaction(delivery)", this.d.confirmTimeoutMs, signal, () =>
+        this.d.connection.getTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: this.d.commitment === "finalized" ? "finalized" : "confirmed" })
+      )) as DeliveryTxView | null;
+    } catch (e) {
+      return this.costUnknown(log, `the delivery transaction could not be read: ${errMsg(e)}`, signature);
+    }
+    const read = deliveryCostToPayer(tx, this.d.keeper.publicKey);
+    if (read.lamports === null) return this.costUnknown(log, read.why, signature);
+    log.info("delivery cost the keeper", { signature, lamports: read.lamports.toString(), feeLamports: read.feeLamports.toString() });
+    return { lamports: read.lamports, feeLamports: read.feeLamports };
+  }
+
+  private costUnknown(log: Logger, why: string, signature?: string): null {
+    log.warn("delivery cost unknown — nothing recorded", { why, signature: signature ?? null });
+    return null;
   }
 
   /** Forget the lookup table and the fee account read from chain, so the next delivery reads both afresh. */

@@ -90,6 +90,13 @@ export interface BridgeInfo {
    * dispatch (`agent/src/solana/baseBurner.ts`, 2026-09-25).
    */
   baseAccount?: string;
+  /**
+   * What the delivery transaction cost the keeper on Solana, lamports as a decimal string: the fee plus the rent of
+   * the used-nonce account it created, read from the transaction's metadata after it confirmed (BACKLOG O-3,
+   * 2026-11-22). Absent when it could not be read or the keeper holds no delivery of its own — unknown, never
+   * a guess. Accounting only: who bears it is a product decision.
+   */
+  deliveryCostLamports?: string;
   /** Consecutive "not our burn" answers from Circle for this nonce (store: `bridge.attestationMismatches`). */
   attestationMismatches?: number;
   /** The finality the burn asked Circle for (1000 Fast / 2000 Standard) and the fee bound it carried, bps — chosen at send time from Circle's live schedule. */

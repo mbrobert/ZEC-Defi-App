@@ -188,3 +188,41 @@ export function decodeFeeRecipient(data: Buffer): PublicKey {
   if (data.length < offset + 32) throw new Error(`token_messenger is ${data.length} bytes, too short for fee_recipient`);
   return new PublicKey(data.subarray(offset, offset + 32));
 }
+
+/**
+ * What one delivery transaction cost the account that paid for it, read from the transaction's own metadata
+ * (BACKLOG O-3, 2026-11-22): the payer's balance before less its balance after. On Solana that drop is the
+ * transaction fee (`meta.fee`) plus any rent the payer put into accounts the transaction created — for
+ * `receive_message`, the `used_nonce` account — so it is the whole of what the keeper spent on it, whatever
+ * the instruction did with the payer's lamports. Accounting, not reimbursement: who should bear it is a
+ * product decision this does not make.
+ *
+ * Returns null, with the reason, whenever the figure cannot be read off the chain: no transaction, no
+ * metadata, the payer not among its signing keys, a balance missing, or a drop smaller than the fee
+ * (which no well-formed answer gives). A null is recorded as "unknown", never as a guess.
+ */
+export type DeliveryCostRead = { lamports: bigint; feeLamports: bigint } | { lamports: null; why: string };
+
+export interface DeliveryTxView {
+  meta: { fee: number; preBalances: number[]; postBalances: number[] } | null;
+  transaction: { message: { staticAccountKeys: PublicKey[] } };
+}
+
+export function deliveryCostToPayer(tx: DeliveryTxView | null | undefined, payer: PublicKey): DeliveryCostRead {
+  if (!tx) return { lamports: null, why: "the RPC returned no transaction for the signature" };
+  const meta = tx.meta;
+  if (!meta) return { lamports: null, why: "the transaction carries no metadata" };
+  const keys = tx.transaction?.message?.staticAccountKeys;
+  if (!Array.isArray(keys)) return { lamports: null, why: "the transaction's account keys could not be read" };
+  // The payer signs, and signers are always static keys (never loaded from a lookup table); balances are
+  // indexed static keys first, so its index in the static list is its index in the balance arrays.
+  const i = keys.findIndex((k) => k.equals(payer));
+  if (i < 0) return { lamports: null, why: "the keeper is not an account of this transaction" };
+  const pre = meta.preBalances?.[i];
+  const post = meta.postBalances?.[i];
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+  if (!ok(pre) || !ok(post) || !ok(meta.fee)) return { lamports: null, why: "the keeper's balances or the fee are missing from the metadata" };
+  const spent = BigInt(pre) - BigInt(post);
+  if (spent < BigInt(meta.fee)) return { lamports: null, why: `the keeper's balance fell by ${spent}, less than the ${meta.fee}-lamport fee — not a figure to record` };
+  return { lamports: spent, feeLamports: BigInt(meta.fee) };
+}
