@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CURATED_POOLS, poolById, ZEC_EXIT_FACTS_DOC, ZEC_EXIT_OPEN_QUESTIONS } from "@zyo/shared";
+import { CURATED_POOLS, poolById, ZEC_EXIT_FACTS_DOC, ZEC_EXIT_FACTS_READY_LINE, ZEC_EXIT_OPEN_QUESTIONS } from "@zyo/shared";
 import { DEMO_ID_MAP, YieldServer, zecRouteFactsPresent } from "../src/server.js";
 import { ENGINE_FEE_BPS } from "../src/model.js";
 import { onchainToken1 } from "../src/sources/gauges.js";
@@ -517,13 +517,19 @@ test("/v1/exit-quote refuses: the facts file that would unblock Door 1 does not 
   });
 });
 
-test("zecRouteFactsPresent: absent until a docs/VERIFIED-ZEC-ROUTES-<date>.md exists, and fails closed when docs/ cannot be read", () => {
+test("zecRouteFactsPresent: shut until a docs/VERIFIED-ZEC-ROUTES-<date>.md declares Step Z1 complete, and fails closed when docs/ cannot be read", () => {
   const dir = mkdtempSync(join(tmpdir(), "yield-zecdocs-"));
   try {
     assert.equal(zecRouteFactsPresent(dir), false, "an empty docs/ is not a read route");
-    writeFileSync(join(dir, "VERIFIED-BASE-FACTS.md"), "# not this one\n");
-    assert.equal(zecRouteFactsPresent(dir), false, "some other facts file does not count");
-    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), "# Step Z1\n");
+    writeFileSync(join(dir, "VERIFIED-BASE-FACTS.md"), `# not this one\n${ZEC_EXIT_FACTS_READY_LINE}\n`);
+    assert.equal(zecRouteFactsPresent(dir), false, "some other facts file does not count, even carrying the line");
+    // The name alone used to open the lock: a partial pass (endpoints read, no live quote) filed
+    // under it left only the operator's flag. A name is not a statement that the pass is complete.
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), "# Step Z1\nThe quote endpoint returned 500 without a partner key.\n");
+    assert.equal(zecRouteFactsPresent(dir), false, "a facts file without the readiness line stays shut");
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), `# Step Z1\nThe readiness line is \`${ZEC_EXIT_FACTS_READY_LINE}\` and this file does not carry it yet.\n`);
+    assert.equal(zecRouteFactsPresent(dir), false, "the line quoted inside a sentence is not the line");
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), `# Step Z1\n\n  ${ZEC_EXIT_FACTS_READY_LINE}\n`);
     assert.equal(zecRouteFactsPresent(dir), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });

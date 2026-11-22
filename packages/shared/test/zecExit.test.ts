@@ -4,9 +4,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   ZEC_EXIT_FACTS_DOC,
+  ZEC_EXIT_FACTS_READY_LINE,
   ZEC_EXIT_OPEN_QUESTIONS,
   describeZecAddress,
   zecAddressShape,
+  zecExitFactsDeclareReady,
   zecExitReadiness,
   zecExitRefusal,
 } from "../dist/index.js";
@@ -87,4 +89,19 @@ test("Step Z1's checklist includes the address formats this module had to guess 
   for (const need of [/ZIP 316/, /signer set/, /withdrawal delay/i, /no solver fills|nobody fills|no solver/i, /asks who you are/i]) {
     assert.match(all, need, String(need));
   }
+});
+
+test("a facts file opens the first lock only by carrying the readiness line alone on a line", () => {
+  // The lock once opened on the file NAME, so a partial pass filed as VERIFIED-ZEC-ROUTES-<date>.md
+  // (endpoints read, no live quote measured) would have left only the operator's flag. The line is
+  // the author's statement that every Step Z1 question is answered.
+  assert.equal(zecExitFactsDeclareReady(`# Step Z1\n\n${ZEC_EXIT_FACTS_READY_LINE}\n`), true);
+  assert.equal(zecExitFactsDeclareReady(`# Step Z1\r\n   ${ZEC_EXIT_FACTS_READY_LINE}   \r\n`), true, "whitespace and CRLF tolerated");
+  assert.equal(zecExitFactsDeclareReady("# Step Z1\nThe quote endpoint returned 500.\n"), false);
+  assert.equal(zecExitFactsDeclareReady(`Not yet: \`${ZEC_EXIT_FACTS_READY_LINE}\``), false, "quoted inside a sentence");
+  assert.equal(zecExitFactsDeclareReady(`> ${ZEC_EXIT_FACTS_READY_LINE}`), false, "quoted as a block quote");
+  assert.equal(zecExitFactsDeclareReady(ZEC_EXIT_FACTS_READY_LINE.toLowerCase()), false, "exact, not case-folded");
+  for (const v of [undefined, null, 42, {}, ""]) assert.equal(zecExitFactsDeclareReady(v), false);
+  // The refusal tells a reader what would open it.
+  assert.match(zecExitReadiness({ factsPresent: false, flagEnabled: true }).reason, /every question in it is answered/);
 });

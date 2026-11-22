@@ -48,6 +48,7 @@ import {
   offeredLtvBounds,
   ZEC_EXIT_FACTS_DOC,
   ZEC_EXIT_OPEN_QUESTIONS,
+  zecExitFactsDeclareReady,
   zecExitReadiness,
   zecExitRefusal,
   type CollateralSymbol,
@@ -125,8 +126,10 @@ async function runBounded<T>(
 }
 
 /**
- * Does `docs/VERIFIED-ZEC-ROUTES-<date>.md` exist yet? Step Z1's output, and Door 1's precondition
- * (`ZEC_EXIT_FACTS_DOC` in `@zyo/shared` names it, so the service and the web agree on the name).
+ * Does a `docs/VERIFIED-ZEC-ROUTES-<date>.md` declare Step Z1 complete? Step Z1's output, and Door
+ * 1's precondition (`ZEC_EXIT_FACTS_DOC` in `@zyo/shared` names it, so the service and the web agree
+ * on the name). The file's existence is not enough: it must carry `ZEC_EXIT_FACTS_READY_LINE` alone
+ * on a line (`zecExitFactsDeclareReady`). A partial pass filed under the name stays shut.
  *
  * A missing `docs/` is treated as absent rather than thrown: the service must run from a container
  * that carries only `dist/`, and "I cannot see the document" and "the document is not there" both
@@ -136,7 +139,9 @@ export function zecRouteFactsPresent(docsDir = new URL(new URL(".", import.meta.
   try {
     if (!existsSync(docsDir)) return false;
     const want = ZEC_EXIT_FACTS_DOC.replace(/^docs\//, "");
-    return readdirSync(docsDir).some((f) => f.startsWith(want) && f.endsWith(".md"));
+    return readdirSync(docsDir).some(
+      (f) => f.startsWith(want) && f.endsWith(".md") && zecExitFactsDeclareReady(readFileSync(join(docsDir, f), "utf8")),
+    );
   } catch {
     return false;
   }

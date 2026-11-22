@@ -48,8 +48,29 @@
  */
 export const ZEC_EXIT_FACTS_DOC = "docs/VERIFIED-ZEC-ROUTES";
 
+/**
+ * The line Step Z1's facts file must carry, alone on a line, before Door 1's first lock opens.
+ *
+ * Until 2026-11-22 the lock opened on the file's NAME: any `docs/VERIFIED-ZEC-ROUTES*.md` counted,
+ * so a partial pass written under that name (endpoints read, no live quote measured) would have
+ * left only the operator's flag between a user and an unread route. A name says somebody wrote a
+ * file; this line says the person who wrote it answered every question in
+ * `ZEC_EXIT_OPEN_QUESTIONS`. It is matched exactly, after trimming, so quoting it inside a sentence
+ * or a code span — as this comment and the facts file's own prose may — never opens anything.
+ */
+export const ZEC_EXIT_FACTS_READY_LINE = "Door 1 readiness: every Step Z1 question is answered in this file.";
+
+/** Whether a facts file's text declares Step Z1 complete (`ZEC_EXIT_FACTS_READY_LINE`, alone on a line). */
+export function zecExitFactsDeclareReady(markdown: unknown): boolean {
+  if (typeof markdown !== "string") return false;
+  return markdown.split(/\r?\n/).some((line) => line.trim() === ZEC_EXIT_FACTS_READY_LINE);
+}
+
 export type ZecExitBlocker =
-  /** No `docs/VERIFIED-ZEC-ROUTES-<date>.md` exists, so nothing about the route has been read. */
+  /**
+   * No `docs/VERIFIED-ZEC-ROUTES-<date>.md` carries `ZEC_EXIT_FACTS_READY_LINE`, so the route has not
+   * been read in full.
+   */
   | "facts-missing"
   /** The facts exist but the operator has not switched the feature on. */
   | "flag-off";
@@ -74,7 +95,7 @@ export function zecExitReadiness(input: { factsPresent: boolean; flagEnabled: bo
     return {
       ready: false,
       blockedBy: "facts-missing",
-      reason: `Sending your USDC out as ZEC is not available. Nothing about that route has been checked yet — not what it costs, not how long it takes, not who holds your coin along the way — and Oilskin does not offer a route it has not read. The check is written down as Step Z1; when it is done it lands in ${ZEC_EXIT_FACTS_DOC}-<date>.md and this turns on.`,
+      reason: `Sending your USDC out as ZEC is not available. Nothing about that route has been checked yet — not what it costs, not how long it takes, not who holds your coin along the way — and Oilskin does not offer a route it has not read. The check is written down as Step Z1; when every question in it is answered, it lands in ${ZEC_EXIT_FACTS_DOC}-<date>.md saying so, and this turns on.`,
     };
   }
   if (!input.flagEnabled) {
