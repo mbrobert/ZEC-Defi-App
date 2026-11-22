@@ -8,7 +8,7 @@ import { fmtPct } from "@/lib/format";
 import { TokenMark } from "@/components/TokenMark";
 import Chip from "@/components/Chip";
 import HeroInstrument from "@/components/HeroInstrument";
-import Spotlight from "@/components/Spotlight";
+import { GlowingEffect } from "@/components/aceternity/GlowingEffect";
 import { BlurFade } from "@/components/magicui/BlurFade";
 import { DotPattern } from "@/components/magicui/DotPattern";
 import { MagicCard } from "@/components/magicui/MagicCard";
@@ -95,7 +95,10 @@ export default function Home() {
         <h2 id="start-h" className="mb-4 text-[22px]">
           Start from what you hold
         </h2>
-        <Spotlight className="overflow-hidden rounded-card border border-oil-line bg-oil-surface">
+        {/* No overflow-hidden on the bordered box: it would clip the glow, which is drawn over the border itself. The inner box clips the row hovers instead. */}
+        <div className="relative rounded-card border border-oil-line bg-oil-surface">
+          <GlowingEffect />
+          <div className="relative overflow-hidden rounded-[13px]">
           {PATHS.map((p) => (
             <Link key={p.href} href={p.href} className="rowlink group">
               <div>
@@ -106,7 +109,8 @@ export default function Home() {
               <span className="whitespace-nowrap text-[13.5px] font-semibold text-brass underline-offset-4 group-hover:underline">{p.cta}</span>
             </Link>
           ))}
-        </Spotlight>
+          </div>
+        </div>
       </section>
 
       <section className="card p-6" aria-labelledby="venue-h">
