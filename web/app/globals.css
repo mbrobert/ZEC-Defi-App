@@ -188,6 +188,60 @@ p {
   transform: scaleX(1);
 }
 
+/* Disclosure toggles: a brass chevron that turns when the section opens, in place of the browser's
+   bare triangle. Opt-in by class, so custom summaries (Disclosures) keep their own marker. */
+summary.chev {
+  list-style: none;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+summary.chev::-webkit-details-marker {
+  display: none;
+}
+summary.chev::before {
+  content: "";
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  border-right: 1.5px solid #cda355;
+  border-bottom: 1.5px solid #cda355;
+  transform: translateY(-0.12em) rotate(-45deg);
+  transition: transform 0.25s ease;
+}
+details[open] > summary.chev::before {
+  transform: translateY(-0.22em) rotate(45deg);
+}
+summary.chev:hover {
+  color: #eceadf;
+}
+
+/* Onboarding: a thread joining one step's number to the next, across the gap between the cards
+   (left = card padding 20px + half the 32px disc; it runs from under this disc to the next one). */
+.onboard-thread {
+  position: absolute;
+  left: 36px;
+  top: 52px;
+  bottom: -32px;
+  width: 1.5px;
+  transform: translateX(-50%);
+  background: linear-gradient(180deg, rgba(205, 163, 85, 0.75), rgba(205, 163, 85, 0.25));
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Spot: the flip control is a round brass-ringed button that turns half over on hover. */
+.spot-flip {
+  @apply grid h-10 w-10 place-items-center rounded-full border border-oil-line bg-oil-bg2 text-[17px] text-brass;
+  transition:
+    transform 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.2s;
+}
+.spot-flip:hover {
+  @apply border-brass;
+  transform: rotate(180deg);
+}
+
 /* Health band gauge */
 .band {
   position: relative;

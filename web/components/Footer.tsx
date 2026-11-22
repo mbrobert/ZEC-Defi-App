@@ -13,7 +13,7 @@ export default function Footer() {
           Performance fee {FEES.performanceBps / 100}% of realised yield (on-chain cap {FEES.maxPerformanceBps / 100}%); no orchestration fee in v1.
         </p>
         <details>
-          <summary className="cursor-pointer text-oil-ink2">Risks in one paragraph each ({risks.length})</summary>
+          <summary className="chev cursor-pointer text-oil-ink2">Risks in one paragraph each ({risks.length})</summary>
           <ul className="mt-2 space-y-1.5">
             {risks.map((r) => (
               <li key={r.id}>

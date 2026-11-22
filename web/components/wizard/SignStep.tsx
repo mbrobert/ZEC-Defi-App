@@ -239,7 +239,7 @@ export default function SignStep({
                   )}
                   {uiMode === "advanced" && (
                     <details className="mt-1.5 text-[12px] text-oil-ink3">
-                      <summary className="cursor-pointer">Technical detail</summary>
+                      <summary className="chev cursor-pointer">Technical detail</summary>
                       <div className="mono mt-1">
                         {c.toLabel} · {c.functionName}
                       </div>

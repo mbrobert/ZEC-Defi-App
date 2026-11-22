@@ -20,6 +20,7 @@ import { TokenMark } from "@/components/TokenMark";
 
 type Phase = "idle" | "quoting" | "quoted" | "approving" | "signing" | "posted" | "error";
 
+import { BlurFade } from "@/components/magicui/BlurFade";
 import { COW_SUPPORTED, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS, SLIPPAGE_WARN_BPS } from "@/lib/cow";
 
 export default function SpotPage() {
@@ -201,7 +202,7 @@ export default function SpotPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
-      <div>
+      <BlurFade>
         <h1 className="text-[22px]">Spot via CoW Protocol</h1>
         <p className="mt-1 text-[14px] text-oil-ink2">
           Batch-auction swaps on Base. You sign an intent; a solver fills it at your limit or better, or it expires with nothing spent. Oilskin never holds the tokens. Settlement contract{" "}
@@ -213,7 +214,7 @@ export default function SpotPage() {
             </>
           )}
         </p>
-      </div>
+      </BlurFade>
 
       <div className="card p-5 sm:p-6">
         <div className="grid gap-4 sm:grid-cols-[1fr_auto_1fr] sm:items-end">
@@ -232,7 +233,7 @@ export default function SpotPage() {
               <input className="input" inputMode="decimal" value={amount} onChange={(e) => { setAmount(e.target.value.replace(/[^0-9.]/g, "")); setPhase("idle"); setQuote(null); }} data-testid="sell-amount" />
             </div>
           </div>
-          <button type="button" className="btn-ghost self-center" onClick={() => { const b = buy; setBuy(sell); setSell(b); setPhase("idle"); setQuote(null); }} aria-label="Flip">
+          <button type="button" className="spot-flip self-center" onClick={() => { const b = buy; setBuy(sell); setSell(b); setPhase("idle"); setQuote(null); }} aria-label="Flip">
             ⇅
           </button>
           <div>

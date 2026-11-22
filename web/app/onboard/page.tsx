@@ -10,6 +10,8 @@ import WalletAddressCard from "@/components/WalletAddressCard";
 import Chip from "@/components/Chip";
 import Disclosures from "@/components/Disclosures";
 import { TokenMark } from "@/components/TokenMark";
+import { BlurFade } from "@/components/magicui/BlurFade";
+import { BorderBeam } from "@/components/magicui/BorderBeam";
 import ZecRouteCard from "@/components/ZecRouteCard";
 
 /**
@@ -39,6 +41,7 @@ export default function OnboardPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-7">
+      <BlurFade>
       <header>
         <h1 className="text-[26px]">Where is your ZEC?</h1>
         <p className="mt-2 text-[14.5px] text-oil-ink2">
@@ -47,6 +50,7 @@ export default function OnboardPage() {
           each one costs you in trust, and which of them end in a loan today. One of them does not, and it says so.
         </p>
       </header>
+      </BlurFade>
 
       <section className="card p-5" data-testid="zec-origin">
         <h2 className="text-[16px]">1 &middot; Pick where it is</h2>
@@ -62,6 +66,7 @@ export default function OnboardPage() {
                 data-origin={o}
                 onClick={() => setOrigin(on ? null : o)}
               >
+                {on && <BorderBeam size={70} duration={7} />}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold">{ORIGIN_LABELS[o].label}</span>
                   {originReachesLendingVenue(o) ? <Chip kind="good">Can end in a loan</Chip> : <Chip kind="mute">No loan from here</Chip>}
@@ -156,7 +161,7 @@ export default function OnboardPage() {
           </div>
         )}
         <details className="mt-3 text-[12.5px] text-oil-ink3">
-          <summary className="cursor-pointer">Published exclusion list</summary>
+          <summary className="chev cursor-pointer">Published exclusion list</summary>
           <ul className="mt-1.5 list-disc pl-5">
             {EXCLUDED_REGIONS.map((r) => (
               <li key={r.code}>{r.label}</li>
@@ -170,9 +175,11 @@ export default function OnboardPage() {
       <section className={`space-y-3 ${canProceed ? "" : "opacity-60"}`} aria-disabled={!canProceed} data-testid="steps">
         <h2 className="text-[16px]">The three steps</h2>
         {!canProceed && <p className="text-[13px] text-oil-ink3">Shown for reference — complete the check above before sending anything.</p>}
-        {ONBOARD_STEPS.map((s) => (
-          <div key={s.n} className="card flex gap-4 p-5">
-            <div className="grid h-8 w-8 flex-none place-items-center rounded-full bg-brass font-bold text-brass-on">{s.n}</div>
+        {ONBOARD_STEPS.map((s, i) => (
+          <div key={s.n} className="card relative flex gap-4 p-5">
+            {/* A brass thread from this step's number to the next one's, across the gap between cards. */}
+            {i < ONBOARD_STEPS.length - 1 && <span aria-hidden className="onboard-thread" />}
+            <div className="relative grid h-8 w-8 flex-none place-items-center rounded-full bg-brass font-bold text-brass-on shadow-[0_0_0_4px_rgba(205,163,85,0.14)]">{s.n}</div>
             <div className="min-w-0 flex-1">
               <h3 className="text-[15px]">{s.title}</h3>
               <p className="mt-1 text-[13.5px] leading-relaxed text-oil-ink2">{s.body}</p>

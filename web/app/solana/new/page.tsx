@@ -19,6 +19,7 @@ import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/
 import { clampSolanaHf, fromUnits, openSteps, planSolanaOpen, SOLANA_WIZARD_STEPS, solanaHfBounds } from "@/lib/solana/plan";
 import { needsHfAcknowledgment } from "@/lib/wizard";
 import { accountPda } from "@/lib/solana/addresses";
+import { BlurFade } from "@/components/magicui/BlurFade";
 import { canSignWithView, SOLANA_STALE_VIEW_WORDS } from "@/lib/solana/sign-gate";
 
 export default function SolanaNewPositionPage() {
@@ -106,18 +107,21 @@ function SolanaWizard() {
 
   return (
     <div className="mx-auto max-w-[760px] space-y-6">
-      <div>
+      <BlurFade>
         <h1 className="text-[24px]">ZEC on Solana → USDC on Kamino</h1>
         <p className="mt-1 text-[13.5px] text-oil-ink2">Six screens, one decision each. Every number is read from Solana and shown with its slot before you sign anything. {s.mode === "demo" ? "Demo mode: the market is a labelled snapshot and nothing can be signed." : ""}</p>
-      </div>
+      </BlurFade>
       <Steps steps={[...SOLANA_WIZARD_STEPS]} current={step} />
       <div className="card p-6">
+        {/* Keyed by step: each panel arrives with a short Blur Fade, as in the Base wizard. */}
+        <BlurFade key={step} duration={0.35} offset={6}>
         {step === 0 && <BridgedZecStep acknowledged={ackBridged} onAcknowledge={setAckBridged} />}
         {step === 1 && <AmountStep amount={amount} onAmount={setAmount} view={view} walletZec={walletZec} mode={s.mode} />}
         {step === 2 && plan && bounds && <HfStep plan={plan} bounds={bounds} view={view} entryHf={hf} onChange={onHf} acknowledged={ackHf} onAcknowledge={setAckHf} keeperProtection={s.keeperConfigured} />}
         {step === 3 && plan && loopPlan && <DeployStep plan={plan} forecast={loopForecast} loading={loopLoading} choice={loop} loop={loopPlan} onChoice={onLoop} acknowledged={ackLoop} onAcknowledge={setAckLoop} />}
         {step === 4 && plan && <SolanaReviewStep plan={plan} view={view} steps={steps} loop={loopPlan} acknowledged={ackReview} onAcknowledge={setAckReview} mode={s.mode} productMode={productMode} keeperMaySell={keeperMaySell} onKeeperMaySell={setKeeperMaySell} />}
         {step === 5 && plan && <SolanaSignStep steps={steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} />}
+        </BlurFade>
         {!viewOk && step >= 4 && (
           <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-stale-view">{SOLANA_STALE_VIEW_WORDS}</p>
         )}

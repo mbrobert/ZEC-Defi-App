@@ -10,6 +10,7 @@ import { SOLANA_RISKS } from "@/lib/solana/copy";
 import { SOLANA_ENV } from "@/lib/solana/env";
 import { closeSteps, runSolanaClose, runSolanaRevokeAll, type SolanaStepEvent } from "@/lib/solana/execute";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/solana/hooks";
+import { BlurFade } from "@/components/magicui/BlurFade";
 import Chip from "@/components/Chip";
 
 /** The Solana positions page: the connected wallet's account, or the way to open one; the exit hatch is one button. */
@@ -50,10 +51,10 @@ export default function SolanaPage() {
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+        <BlurFade>
           <h1 className="text-[24px]">ZEC on Solana</h1>
           <p className="mt-1 text-[13.5px] text-oil-ink2">Bridged ZEC as collateral on Kamino&rsquo;s ZCASH market, USDC borrowed, protected by the same ladder as Base — from an account your wallet owns and only the Oilskin program can operate.</p>
-        </div>
+        </BlurFade>
         <div className="flex items-center gap-3">
           <SolanaWalletButton />
           <Link href="/solana/new" className="btn btn-brass" data-testid="sol-new">
@@ -101,7 +102,7 @@ export default function SolanaPage() {
       <div className="space-y-3">
         {SOLANA_RISKS.filter((r) => s.mode === "demo" || r.id !== "demo").map((r) => (
           <details key={r.id} className="card p-4">
-            <summary className="cursor-pointer text-[14px] font-semibold">{r.title}</summary>
+            <summary className="chev cursor-pointer text-[14px] font-semibold">{r.title}</summary>
             <p className="mt-2 text-[13px] text-oil-ink2">{r.body}</p>
           </details>
         ))}

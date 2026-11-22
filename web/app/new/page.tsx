@@ -219,10 +219,12 @@ function Wizard() {
 
   return (
     <div className="mx-auto max-w-4xl">
+      <BlurFade>
       <h1 className="text-[22px]">New position</h1>
       <p className="mt-1 text-[14px] text-oil-ink2">
         {mode === "simple" ? "Four choices, one transaction. Every number is read live and every step is explained before you sign anything." : "Supply → borrow → deploy, in one transaction from your wallet. Nothing moves before you have seen every number."}
       </p>
+      </BlurFade>
       <Steps steps={[...WIZARD_STEPS]} current={step} />
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
