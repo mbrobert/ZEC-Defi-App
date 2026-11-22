@@ -80,7 +80,7 @@ export default function HeroInstrument({ market, source }: { market: MarketRead;
 
       <label className="mt-5 block">
         <span className="sr-only">Health factor at entry, from cautious to the lowest offered</span>
-        <input type="range" min={0} max={1000} step={1} value={pos} onChange={(e) => setPos(Number(e.target.value))} aria-valuetext={`Health factor ${hf.toFixed(2)}, borrowing ${fmtUsd0(borrow)} per ${fmtUsd0(PER_USD)}`} data-testid="hero-slider" />
+        <input type="range" min={0} max={1000} step={1} value={pos} style={{ ["--fill" as string]: `${pos / 10}%` }} onChange={(e) => setPos(Number(e.target.value))} aria-valuetext={`Health factor ${hf.toFixed(2)}, borrowing ${fmtUsd0(borrow)} per ${fmtUsd0(PER_USD)}`} data-testid="hero-slider" />
       </label>
       <div className="mt-1.5 flex items-center justify-between text-[12px] text-oil-ink3">
         <span>Cautious · {HF_CAUTIOUS.toFixed(2)}</span>

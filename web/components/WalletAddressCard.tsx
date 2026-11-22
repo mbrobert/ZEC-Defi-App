@@ -32,8 +32,14 @@ export default function WalletAddressCard() {
       <div className="text-[12.5px] font-semibold text-oil-ink">The address to paste into Coinbase — your connected wallet on Base</div>
       <div className="mt-1.5 flex flex-wrap items-center gap-2">
         <code className="mono select-all rounded-lg border border-oil-line bg-oil-bg2 px-3 py-2 text-brass">{s.address}</code>
-        <button className="btn-ghost" onClick={copy} type="button">
-          {copied ? "Copied" : "Copy"}
+        <button className={`btn-ghost copy-btn ${copied ? "is-copied" : ""}`} onClick={copy} type="button" aria-live="polite">
+          {copied ? (
+            <>
+              <span aria-hidden className="copy-check">✓</span>Copied
+            </>
+          ) : (
+            "Copy"
+          )}
         </button>
       </div>
       <ul className="mt-2 space-y-0.5 text-[12.5px] text-oil-ink2">

@@ -200,11 +200,11 @@ export default function SignStep({
           const isNext = nextStep?.step === c.step;
           const g = gas[c.step];
           return (
-            <li key={c.step} className={`card px-4 py-3.5 ${st === "skipped" ? "opacity-55" : ""} ${isNext && !finished ? "border-brass/50" : ""}`} data-testid={`sign-step-${c.kind}`} data-state={st}>
+            <li key={c.step} className={`card px-4 py-3.5 ${st === "skipped" ? "opacity-55" : ""} ${isNext && !finished ? "sign-next border-brass/50" : ""}`} data-testid={`sign-step-${c.kind}`} data-state={st}>
               <div className="flex items-start gap-3">
                 <span
                   className={`mt-0.5 grid h-7 w-7 flex-none place-items-center rounded-full border-2 text-[12px] font-bold ${
-                    st === "done" ? "border-status-good bg-status-good/15 text-status-good" : st === "signing" || st === "submitted" ? "animate-pulse border-status-info text-status-info" : st === "failed" ? "border-status-crit text-status-crit" : "border-oil-line text-oil-ink3"
+                    st === "done" ? "sign-done border-status-good bg-status-good/15 text-status-good" : st === "signing" || st === "submitted" ? "sign-busy border-status-info/30 text-status-info" : st === "failed" ? "border-status-crit text-status-crit" : "border-oil-line text-oil-ink3"
                   }`}
                 >
                   {st === "done" ? "✓" : st === "failed" ? "!" : c.step}

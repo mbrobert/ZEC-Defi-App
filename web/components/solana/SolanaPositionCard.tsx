@@ -8,6 +8,7 @@ import type { SolanaBorrowView } from "@/lib/solana/yield";
 import { fromUnits } from "@/lib/solana/plan";
 import { explorerAccount } from "@/lib/solana/env";
 import { solanaRungPlain } from "@/components/solana/wizard/HfStep";
+import { MagicCard } from "@/components/magicui/MagicCard";
 import Chip from "@/components/Chip";
 
 /**
@@ -27,7 +28,7 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
   const band = hfBand(debtUsdc > 0 ? hf : null, HF_LADDER);
   const grant = p.grant && p.user ? grantRemaining(p.grant, p.user.grantEpoch, BigInt(nowS)) : null;
   return (
-    <div className="card p-5 space-y-4" data-testid="sol-position">
+    <MagicCard rounded="rounded-card" surface="#1A2116" line="#333C2A" size={260} className="p-5 shadow-card" innerClassName="space-y-4" testId="sol-position">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-[15px] font-semibold">ZEC on Kamino, Solana</div>
@@ -89,6 +90,6 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
           </button>
         )}
       </div>
-    </div>
+    </MagicCard>
   );
 }

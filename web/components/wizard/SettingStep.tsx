@@ -116,6 +116,7 @@ export default function SettingStep({
           max={sliderMax}
           step={1}
           value={sliderValue}
+          style={{ ["--fill" as string]: `${sliderMax > 0 ? (sliderValue / sliderMax) * 100 : 0}%` }}
           onChange={(e) => onChange(hfFromSlider(Number(e.target.value)))}
           aria-valuemin={bounds.minHf}
           aria-valuetext={finite ? `health factor ${entryHf.toFixed(2)}` : "borrow nothing"}

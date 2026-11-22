@@ -9,6 +9,7 @@ import { fmtUsd0 } from "@/lib/format";
 import Chip from "./Chip";
 import ModeToggle from "./ModeToggle";
 import WalletConnect from "./WalletConnect";
+import { motion } from "motion/react";
 import { useMode } from "@/lib/mode";
 
 const TABS = [
@@ -47,17 +48,19 @@ export default function Nav() {
         {/* The tabs share the controls' row only from xl, where the 1180px container can hold logo +
             tabs + controls. Below that they take their own full-width row: sharing it squeezed the
             strip to a scrollable sliver and left "ZEC on Solana" off-screen with no affordance. */}
-        <div className="order-3 flex w-full gap-1 overflow-x-auto xl:order-none xl:w-auto xl:flex-1">
+        <div className="isolate order-3 flex w-full gap-1 overflow-x-auto xl:order-none xl:w-auto xl:flex-1">
           {TABS.filter((t) => mode === "advanced" || !t.advancedOnly).map((t) => {
             const on = path === t.href || path.startsWith(`${t.href}/`);
             return (
               <Link
                 key={t.href}
                 href={t.href}
-                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[13.5px] font-medium transition ${
-                  on ? "bg-oil-surface2 text-oil-ink" : "text-oil-ink2 hover:bg-white/5 hover:text-oil-ink"
+                className={`relative whitespace-nowrap rounded-lg px-3 py-1.5 text-[13.5px] font-medium transition-colors ${
+                  on ? "text-oil-ink" : "text-oil-ink2 hover:bg-white/5 hover:text-oil-ink"
                 }`}
               >
+                {/* One pill that slides to the active tab (a shared layout animation), with a brass underline. */}
+                {on && <motion.span layoutId="nav-pill" aria-hidden className="absolute inset-0 -z-10 rounded-lg bg-oil-surface2 shadow-[inset_0_-1.5px_0_#CDA355]" transition={{ type: "spring", bounce: 0.18, duration: 0.45 }} />}
                 {t.label}
               </Link>
             );

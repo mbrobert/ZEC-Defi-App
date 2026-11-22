@@ -68,7 +68,7 @@ export default function HfStep({ plan, bounds, view, entryHf, onChange, acknowle
             {finite ? entryHf.toFixed(2) : "∞"}
           </span>
         </div>
-        <input id="sol-hf-slider" type="range" className="mt-2 w-full" min={0} max={sliderMax} step={1} value={sliderValue} onChange={(e) => onChange(hfFromSlider(Number(e.target.value)))} aria-valuemin={bounds.minHf} aria-valuetext={finite ? `health factor ${entryHf.toFixed(2)}` : "borrow nothing"} data-testid="sol-hf-slider" data-min-hf={bounds.minHf} data-binding={bounds.binding} />
+        <input id="sol-hf-slider" type="range" className="mt-2 w-full" min={0} max={sliderMax} step={1} value={sliderValue} style={{ ["--fill" as string]: `${sliderMax > 0 ? (sliderValue / sliderMax) * 100 : 0}%` }} onChange={(e) => onChange(hfFromSlider(Number(e.target.value)))} aria-valuemin={bounds.minHf} aria-valuetext={finite ? `health factor ${entryHf.toFixed(2)}` : "borrow nothing"} data-testid="sol-hf-slider" data-min-hf={bounds.minHf} data-binding={bounds.binding} />
         <div className="mt-1 flex justify-between text-[11.5px] text-oil-ink3">
           <span>borrow nothing</span>
           <span className="num">

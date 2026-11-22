@@ -6,6 +6,7 @@ import { fmtHalfWidth } from "@/lib/math";
 import type { PositionView } from "@/lib/positions";
 import { fmtAgo, fmtUsd } from "@/lib/format";
 import Chip from "./Chip";
+import { MagicCard } from "./magicui/MagicCard";
 import { TokenPair } from "./TokenMark";
 
 /**
@@ -36,7 +37,7 @@ export default function PositionCard({
   const netPct = p.entryUsdc && p.valueUsd ? ((p.valueUsd + fees.net - p.entryUsdc) / p.entryUsdc) * 100 : undefined;
 
   return (
-    <div className="card mb-3.5 overflow-hidden" data-testid="position-card">
+    <MagicCard rounded="rounded-card" surface="#1A2116" line="#333C2A" size={260} className="mb-3.5 shadow-card" testId="position-card">
       <button className="flex w-full flex-wrap items-center gap-x-3.5 gap-y-2.5 px-4 py-3.5 text-left hover:bg-white/[.015] sm:px-5 sm:py-4" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <TokenPair a={pool?.token0 ?? "?"} b={pool?.token1} />
         <div className="min-w-0 flex-1 basis-[180px]">
@@ -135,7 +136,7 @@ export default function PositionCard({
           )}
         </div>
       )}
-    </div>
+    </MagicCard>
   );
 }
 

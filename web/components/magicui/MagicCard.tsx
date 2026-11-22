@@ -19,6 +19,7 @@ export function MagicCard({
   line = "#333C2A",
   rounded = "rounded-xl",
   testId,
+  innerClassName = "",
 }: {
   children: ReactNode;
   className?: string;
@@ -30,6 +31,8 @@ export function MagicCard({
   /** Tailwind radius class; passed separately so it never fights a second radius class. */
   rounded?: string;
   testId?: string;
+  /** Layout classes for the content wrapper (e.g. `space-y-4`), which sits inside the lit border. */
+  innerClassName?: string;
 }) {
   const x = useMotionValue(-size);
   const y = useMotionValue(-size);
@@ -52,7 +55,7 @@ export function MagicCard({
   return (
     <motion.div className={`group relative isolate overflow-hidden ${rounded} border border-transparent ${className}`} data-testid={testId} onPointerMove={onMove} onPointerLeave={reset} style={{ background: border }}>
       <motion.div aria-hidden className="pointer-events-none absolute inset-px rounded-[inherit] opacity-0 transition-opacity duration-300 group-hover:opacity-100" style={{ background: glow }} />
-      <div className="relative">{children}</div>
+      <div className={`relative ${innerClassName}`}>{children}</div>
     </motion.div>
   );
 }

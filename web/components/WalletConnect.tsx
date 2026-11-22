@@ -97,7 +97,13 @@ export default function WalletConnect() {
                 <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
                 <div className="card absolute right-0 top-[calc(100%+6px)] z-50 min-w-[190px] p-1.5" role="menu" data-testid="wallet-menu">
                   <button type="button" className="btn-quiet w-full justify-start" role="menuitem" data-testid="wallet-menu-copy" onClick={() => copyAddress(address)}>
-                    {copied ? "Copied" : "Copy address"}
+                    {copied ? (
+                      <>
+                        <span aria-hidden className="copy-check text-status-good">✓</span>Copied
+                      </>
+                    ) : (
+                      "Copy address"
+                    )}
                   </button>
                   <a
                     className="btn-quiet w-full justify-start"

@@ -36,8 +36,14 @@ export default function CbzecAddressCard() {
         <code className="mono select-all rounded-lg border border-oil-line bg-oil-bg2 px-3 py-2 text-brass" data-testid="cbzec-address">
           {CBZEC_ADDRESS}
         </code>
-        <button className="btn-ghost" onClick={copy} type="button">
-          {copied ? "Copied" : "Copy"}
+        <button className={`btn-ghost copy-btn ${copied ? "is-copied" : ""}`} onClick={copy} type="button" aria-live="polite">
+          {copied ? (
+            <>
+              <span aria-hidden className="copy-check">✓</span>Copied
+            </>
+          ) : (
+            "Copy"
+          )}
         </button>
         <a className="btn-quiet text-[13px]" href={`${BASE_CHAIN.explorerUrl}/token/${CBZEC_ADDRESS}`} target="_blank" rel="noreferrer">
           Basescan ↗
