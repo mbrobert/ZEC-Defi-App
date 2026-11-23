@@ -46,6 +46,8 @@ contract RedTeamRouterLpTest is RedTeamBase {
         Permission memory p = _perm(address(router), StrategyRouter.unwind.selector, _limits2(address(usdc), 1e12, address(cbzec), 1e12), 0);
         vm.prank(alice);
         acct.grant(keeper, p);
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
     }
 
     // ------------------------------------------------------------ ownership

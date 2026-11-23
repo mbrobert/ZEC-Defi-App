@@ -108,7 +108,11 @@ export interface KeeperDispatcherDeps {
   notifier?: Notifier;
 }
 
-const GRANT_ERRORS = new Set(["NotGranted", "TokenNotBudgeted", "TokenBudgetExceeded", "ValueBudgetExceeded"]);
+/**
+ * `KeeperAssetNotAllowed`: the owner has not allowed the keeper's unwind to name this collateral asset
+ * (AUDIT-2026-11-22, keeper asset binding) — a grant-shaped refusal only the owner can lift, not a market event.
+ */
+const GRANT_ERRORS = new Set(["NotGranted", "TokenNotBudgeted", "TokenBudgetExceeded", "ValueBudgetExceeded", "KeeperAssetNotAllowed"]);
 /** Reverts that mean "the grant is wrong", not "the market moved". */
 const CONFIG_ERRORS = new Set(["NotActivePeripheral", "CallbackNotPermitted", "UnbudgetableSelector"]);
 

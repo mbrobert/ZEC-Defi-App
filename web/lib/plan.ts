@@ -383,6 +383,7 @@ function grantCall(
     args: [
       { name: "keeper", value: keeper ? `Oilskin keeper (${short(keeper)})` : "Oilskin keeper (address not configured — step disabled)" },
       { name: "target · selector", value: `StrategyRouter.unwind only (${d ? short(d.router) : "router"} · ${UNWIND_SELECTOR}) — the keeper cannot open, borrow, sweep, claim or call a token directly` },
+      { name: "which collateral", value: `${asset.symbol} only — the collateral you open through Oilskin. The router refuses a keeper's unwind that names any asset you have not opened or allowed yourself.` },
       { name: "token limits per day", value: `USDC (repay), ${asset.symbol} / pool tokens (swap), AERO — these cap DIRECT transfers and approvals the keeper's call tree makes in each token, per day` },
       { name: "what the limits do NOT cap", value: "value moved by Aave or the Snuggle engine inside that call (an Aave withdraw, an engine withdrawal) — those are protocol internals the budget cannot see" },
       { name: "allowCallback", value: "true — required: the router must act back on your account to close, repay and withdraw. Only you, the owner, can set this." },

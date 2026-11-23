@@ -188,6 +188,8 @@ contract StrategyRouter is Peripheral {
 
     event LpOnlyOpened(address indexed account, uint256 usdcAmount, bytes32 indexed poolId, uint256 positionId);
     event SolanaRecipientSet(address indexed account, bytes32 recipient);
+    /// @notice The account's owner allowed (or stopped allowing) a keeper's `unwind` to name `asset`.
+    event KeeperAssetSet(address indexed account, address indexed asset, bool allowed);
     event PerpRecipientSet(address indexed account, address indexed perpAccount);
     event BurnedToPerp(address indexed account, uint256 amount, address indexed perpAccount, uint256 maxFee, uint32 minFinalityThreshold);
     event BurnedToSolana(
@@ -253,6 +255,10 @@ contract StrategyRouter is Peripheral {
     event Swept(address indexed account, address indexed token, address indexed to, uint256 amount);
 
     error ZeroAddress();
+    /// @notice A keeper's `unwind` named a collateral asset the account's owner has not allowed it to.
+    error KeeperAssetNotAllowed(address account, address asset);
+    /// @notice `setKeeperAsset` was reached on the keeper path; only the owner widens what a keeper may name.
+    error KeeperCannotSetAsset(address account);
     error Expired(uint256 deadline);
     error AssetNotRegistered(address asset);
     error AssetDisabled(address asset, string note);
@@ -347,6 +353,7 @@ contract StrategyRouter is Peripheral {
         if (t0 != USDC && t1 != USDC) revert PoolWithoutUsdc(p.poolId);
 
         address account = msg.sender;
+        _allowOnOwnerOpen(account, p.collateralAsset);
         uint256 beforeCollateral = _balance(p.collateralAsset);
         uint256 beforeUsdc = _balance(USDC);
         uint256 beforeT0 = _balance(t0);
@@ -387,6 +394,7 @@ contract StrategyRouter is Peripheral {
         ICollateralVenue venue = _entryVenueFor(p.collateralAsset);
 
         address account = msg.sender;
+        _allowOnOwnerOpen(account, p.collateralAsset);
         uint256 beforeCollateral = _balance(p.collateralAsset);
         uint256 beforeUsdc = _balance(USDC);
 
@@ -422,6 +430,9 @@ contract StrategyRouter is Peripheral {
     {
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         address account = msg.sender;
+        if (_onKeeperPath(account) && !keeperAssetAllowed[account][p.collateralAsset]) {
+            revert KeeperAssetNotAllowed(account, p.collateralAsset);
+        }
         // Every venue the registry has ever named for this asset, current pointer first. The REPAY
         // leg visits all of them the account owes (`_repayAcross`); the WITHDRAW leg visits all of
         // them holding the account's collateral (`_withdrawAcross`); the refusal through a venue
@@ -509,12 +520,30 @@ contract StrategyRouter is Peripheral {
     ///         reverts `NoPerpRecipient`.
     mapping(address account => address perpAccount) public perpRecipient;
 
+    /// @notice account => collateral asset => a KEEPER's `unwind` may name it (AUDIT-2026-11-22 RC-1, the part the
+    ///         registration delay does not cover). `unwind` runs the named asset's venue as the account's peripheral,
+    ///         so which asset a keeper may name is the owner's choice, not whatever the registry lists. Set by the
+    ///         owner (`setKeeperAsset`, through the account) and, for convenience, by the owner's own opens through
+    ///         this router. An asset the owner never allowed is refused to a keeper by name; the owner's own calls
+    ///         are not bound by it. A position opened directly on a venue needs the owner to allow its asset once.
+    mapping(address account => mapping(address asset => bool)) public keeperAssetAllowed;
+
     // ------------------------------------------------------ cross-chain (BUILD-PLAN D6 / A5)
 
     /// @notice Record (or clear, with zero) the calling account's Solana USDC token account.
     /// @dev Called BY the account with a plain `exec` (no callback needed). Only the owner can make the
     ///      account call this unless a grant names this selector, which no product flow issues: a
     ///      keeper grant for `closeLpAndBurn` alone cannot move the destination.
+    /// @notice Allow (or stop allowing) a keeper's `unwind` to name `asset` for the calling account.
+    /// @dev Called BY the account. Refused on the keeper path, so a keeper cannot widen its own reach even
+    ///      under a grant that names this selector.
+    function setKeeperAsset(address asset, bool allowed) external {
+        if (_onKeeperPath(msg.sender)) revert KeeperCannotSetAsset(msg.sender);
+        if (asset == address(0)) revert ZeroAddress();
+        keeperAssetAllowed[msg.sender][asset] = allowed;
+        emit KeeperAssetSet(msg.sender, asset, allowed);
+    }
+
     function setSolanaRecipient(bytes32 recipient) external {
         solanaRecipient[msg.sender] = recipient;
         emit SolanaRecipientSet(msg.sender, recipient);
@@ -946,6 +975,21 @@ contract StrategyRouter is Peripheral {
         } catch {
             return 0;
         }
+    }
+
+    /// @dev True when `account` is running a keeper's call right now. A caller that is not an Oilskin account
+    ///      (no `keeperActor()`) is not on the keeper path.
+    function _onKeeperPath(address account) internal view returns (bool) {
+        (bool ok, bytes memory ret) = account.staticcall(abi.encodeCall(IOilskinAccount.keeperActor, ()));
+        return ok && ret.length >= 32 && abi.decode(ret, (address)) != address(0);
+    }
+
+    /// @dev The owner opening on an asset through this router is the owner choosing it; a keeper cannot widen
+    ///      what it may name this way (a keeper does not open).
+    function _allowOnOwnerOpen(address account, address asset) internal {
+        if (keeperAssetAllowed[account][asset] || _onKeeperPath(account)) return;
+        keeperAssetAllowed[account][asset] = true;
+        emit KeeperAssetSet(account, asset, true);
     }
 
     /// @dev Opens resolve the registry's CURRENT venue and require both the venue's and the asset's

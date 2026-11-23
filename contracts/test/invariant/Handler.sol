@@ -1070,6 +1070,10 @@ contract Handler is Test {
         });
         vm.prank(alice);
         acct.grant(keeper, p);
+        // The handler opens on the venue directly, not through the router, so the owner allows the keeper's
+        // unwind to name cbBTC explicitly (AUDIT-2026-11-22, keeper asset binding).
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
     }
 
     function grantKeeper() external {

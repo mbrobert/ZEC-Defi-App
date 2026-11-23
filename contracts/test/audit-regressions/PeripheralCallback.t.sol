@@ -204,6 +204,9 @@ contract PeripheralCallbackRegressionTest is Fixture {
         lims[0] = TokenLimit(address(usdc), 1);
         vm.prank(alice);
         acct.grant(keeper, _perm(address(router), StrategyRouter.unwind.selector, lims, 0));
+        // Supplied directly on the venue above, so the owner allows the keeper's unwind to name cbBTC.
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
 
         StrategyRouter.UnwindParams memory u;
         u.collateralAsset = address(cbbtc);

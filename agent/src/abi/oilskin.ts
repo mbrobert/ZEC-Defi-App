@@ -350,6 +350,8 @@ export const strategyRouterAbi = [
   // The swap quote must imply a pool price inside the close's own band (audit wave 2, G-MED-1).
   // The keeper builds both from the same live price, so this is a bug signal, never a market one.
   { type: "error", name: "QuoteOutsideBand", inputs: [{ name: "impliedSqrtPriceX96", type: "uint256" }, { name: "minSqrtPriceX96", type: "uint160" }, { name: "maxSqrtPriceX96", type: "uint160" }] },
+  // The owner has not allowed the keeper's unwind to name this collateral asset (AUDIT-2026-11-22, keeper asset binding).
+  { type: "error", name: "KeeperAssetNotAllowed", inputs: [{ name: "account", type: "address" }, { name: "asset", type: "address" }] },
 ] as const;
 
 export const lpVenueAbi = [

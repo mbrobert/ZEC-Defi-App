@@ -84,6 +84,16 @@ EVM = Ethereum Virtual Machine; ZIP = Zcash Improvement Proposal.
 Run: shared 185 (+17, on 168); yield 208; web 343 (+2, on 341); web typecheck clean.
 
 
+
+## 2026-11-23 — A keeper may name only a collateral asset its owner allowed
+
+`docs/AUDIT-2026-11-22.md`, Seventh batch. The last residual of RC-1: `StrategyRouter.unwind` refuses a keeper naming a
+collateral asset the owner has not allowed (`KeeperAssetNotAllowed`). Opening through the router allows the asset, so
+the product's own flows are unchanged; `setKeeperAsset` lets an owner allow a position opened directly on the venue,
+or withdraw an allowance, and a keeper cannot call it. The keeper reports the refusal to the owner as a grant problem.
+
+- **Proof:** contracts 625 / 0 / 14 skipped; ABI bundle 573; keeper 532; web 341.
+
 ## 2026-11-23 — The remaining engineering items: the Scope sale price, the perps entry at its worst fill, Base's sequencer, CI installers, delivery costs, the cbZEC probe, and the keeper's notifications
 
 `AUDIT-2026-11-22.md`, "Sixth batch". One implementer per item in its own worktree, two independent reviewers per
