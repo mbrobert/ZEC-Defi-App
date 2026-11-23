@@ -74,7 +74,8 @@ later stage does not start until the one before it is green.
 **Stage 0 — Reframe the surface (web only, no contracts).**
 Landing headline, onboarding and navigation lead with ZEC (D14). cbBTC/WETH
 moves to a secondary entry. `README.md` and `CLAUDE.md` "What this is" are
-rewritten to match. Done when the e2e suite passes on the ZEC-first pages.
+rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Done 2026-11-23**
+(5af4ad0, bc659a8; browser suite 24/24 on the ZEC-first pages).
 
 **Stage 1 — Get in, borrow, get out (rows 1, 2, 6).**
 1. Facts pass on the NEAR Intents route. First pass done:
