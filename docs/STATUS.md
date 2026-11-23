@@ -4,9 +4,9 @@
      below came from running the command in its own row, on the tree named here. README.md
      carries the prose and no numbers; this file carries the numbers and no prose. -->
 
-_Generated 2026-11-23T15:40:52Z by `npm run status` on darwin-arm64, Node 22.23.2._
+_Generated 2026-11-23T20:13:40Z by `npm run status` on darwin-arm64, Node 22.23.2._
 
-**Tree:** the working tree at `32c6a79` on `eng-merge`, with **23 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
+**Tree:** the working tree at `b0fcd44` on `docs-k1`, with **6 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
 
 Abbreviations: ABI = application binary interface; e2e = end-to-end; HF = health factor;
 LP = liquidity provision; RPC = remote procedure call; CCTP = Circle's Cross-Chain Transfer Protocol.
@@ -15,17 +15,17 @@ LP = liquidity provision; RPC = remote procedure call; CCTP = Circle's Cross-Cha
 
 | Area | Command | Result |
 |---|---|---|
-| Contracts (Foundry) | `cd contracts && forge test` | **617 passed / 0 failed / 14 skipped** (631 total), 57 suites |
+| Contracts (Foundry) | `cd contracts && forge test` | **621 passed / 0 failed / 14 skipped** (635 total), 58 suites |
 | Contracts, fork | `FORK_URL=<Base archive RPC> forge test --match-path test/fork/BaseFork.t.sol` | not run — add `--all` |
 | Root ABI seam | `node scripts/verify-abi.mjs` | **568** selectors / topics / errors across 20 contracts |
-| Shared | `npm test -w @zyo/shared` | **168** |
+| Shared | `npm test -w @zyo/shared` | **185** |
 | Solana, seams | `npm test -w @zyo/solana` | **22** |
 | Solana, program unit | `cd solana && cargo test --manifest-path programs/oilskin/Cargo.toml` | not run — add `--all` |
 | Solana, localnet | `bash solana/scripts/localnet.sh (terminal 1) · cd solana && anchor test --skip-build --skip-local-validator (terminal 2)` | not run — add `--all` |
 | Web, signed path on localnet | `bash solana/scripts/localnet.sh (terminal 1) · npm run test:localnet -w @zyo/web (terminal 2)` | not run — add `--all` |
-| Keeper | `npm test -w @zyo/agent` | **531**, plus its ABI seam **170 / 170** and the IDL seam **82 / 82** |
+| Keeper | `npm test -w @zyo/agent` | **544**, plus its ABI seam **171 / 171** and the IDL seam **82 / 82** |
 | Yield | `npm test -w @zyo/yield` | **208** |
-| Web, unit | `npm test -w @zyo/web` | **341** |
+| Web, unit | `npm test -w @zyo/web` | **353** |
 | Web, e2e | `cd web && npx playwright test` | not run — add `--all` |
 | Web, e2e against Base Sepolia | `cd web && npx playwright test -c playwright.sepolia.config.ts` | not run — add `--all` |
 | Prototypes | `node prototype/test/run-all.mjs` | verify-simple **130** · verify-advanced **116** · verify-toggle **62** · fuzz **6** |
@@ -74,6 +74,7 @@ with the severities the document itself records; the inquiries to external firms
 | [`AUDIT-2026-09-26.md`](AUDIT-2026-09-26.md) | Internal audit — the perps module's money-moving code, read adversarially the day the keeper path and the rail landed (2026-09-26) | stated per finding in the document |
 | [`AUDIT-2026-11-16.md`](AUDIT-2026-11-16.md) | Internal audit — every module re-read after seven weeks, and what the chain changed meanwhile (2026-11-16) | 3 High · 8 Medium · 9 Low · 1 Info |
 | [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md) | Internal audit — an attacker's-view pass over all four surfaces (2026-11-22) | 10 High · 20 Medium · 18 Low |
+| [`AUDIT-2026-11-23.md`](AUDIT-2026-11-23.md) | Internal audit — Door 1's destination and its first lock (2026-11-23) | 5 Medium · 7 Low |
 | [`AUDIT-FINDINGS-2026-09-03.md`](AUDIT-FINDINGS-2026-09-03.md) | Project Oilskin — pre-audit findings, waves 1 and 2 (2026-09-03) | stated per finding in the document |
 
 Fix commits, the failing scenario and the regression test path are inside each record;
@@ -81,7 +82,7 @@ the regression tests themselves are `contracts/test/audit-regressions/`.
 
 ## Every document in docs/
 
-All 67 documents beside this one, from an `ls` of `docs/` at generation time, each with its own first heading, plus the subdirectory `docs/research/`.
+All 68 documents beside this one, from an `ls` of `docs/` at generation time, each with its own first heading, plus the subdirectory `docs/research/`.
 
 - [`AERO-MIGRATION-2026-11-22.md`](AERO-MIGRATION-2026-11-22.md) — The liquidity leg after Aerodrome — design note (2026-11-22; nothing built, a decision is asked for)
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Architecture — Base module v1 (the Solana module is designed in `SOLANA-ARCHITECTURE.md`)
@@ -95,6 +96,7 @@ All 67 documents beside this one, from an `ls` of `docs/` at generation time, ea
 - [`AUDIT-2026-09-26.md`](AUDIT-2026-09-26.md) — Internal audit — the perps module's money-moving code, read adversarially the day the keeper path and the rail landed (2026-09-26)
 - [`AUDIT-2026-11-16.md`](AUDIT-2026-11-16.md) — Internal audit — every module re-read after seven weeks, and what the chain changed meanwhile (2026-11-16)
 - [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md) — Internal audit — an attacker's-view pass over all four surfaces (2026-11-22)
+- [`AUDIT-2026-11-23.md`](AUDIT-2026-11-23.md) — Internal audit — Door 1's destination and its first lock (2026-11-23)
 - [`AUDIT-FINDINGS-2026-09-03.md`](AUDIT-FINDINGS-2026-09-03.md) — Project Oilskin — pre-audit findings, waves 1 and 2 (2026-09-03)
 - [`AUDIT-INQUIRY-2026-09-13.md`](AUDIT-INQUIRY-2026-09-13.md) — Audit inquiry — ready to send (draft, 2026-09-13)
 - [`AUDIT-LEDGER-2026-08.md`](AUDIT-LEDGER-2026-08.md) — Internal security review — v0.5 (2026-08-06)
