@@ -31,16 +31,16 @@ import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/s
 import { readKeeperGrant } from "@/lib/reads";
 import ZecExitStep from "@/components/ZecExitStep";
 
-const ACTION_TITLE = { claim: "Claim rewards", unwind: "Unwind position", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
+const ACTION_TITLE = { claim: "Claim rewards", unwind: "Close position", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
 const ACTION_DONE_TITLE = { claim: "Rewards sent to your wallet", unwind: "Position closed", grant: "Keeper protection granted", revoke: "Every permission revoked" } as const;
 // FS-2: the Close that kept the collateral (the chain refused to return it in the same transaction).
 const UNWIND_DONE_KEPT =
-  "The LP position was closed and what it returned went to your loan: all of it if that covered it, otherwise as much as it did. No collateral was withdrawn — it stays at the lending venue, backing whatever is still owed. Your Oilskin account stays yours for next time.";
+  "The LP position was closed and what it returned went to your loan. No collateral was withdrawn: it stays at the lending venue, backing whatever is still owed.";
 const ACTION_DONE_BODY = {
-  claim: "The AERO rewards were collected into your Oilskin account, the performance fee came off, and the rest was moved to your wallet. If the engine had already re-numbered one of your positions, that id is reported and skipped rather than failing the whole thing — check the position list and claim again if a reward is still showing.",
-  unwind: "The LP position was closed, the loan repaid in full and your collateral returned to your Oilskin account (not your wallet). Your Oilskin account stays yours for next time.",
-  grant: "The Oilskin keeper may now reduce or close this position for you, within the daily budgets shown, until the expiry date shown. You can revoke it at any time.",
-  revoke: "Every permission on your Oilskin account is cancelled. Nobody but your own wallet can make it do anything — which also means nobody will act for you if your health factor falls.",
+  claim: "The rewards were collected, the performance fee came off, and the rest went to your wallet. If a reward still shows, claim again.",
+  unwind: "The LP position was closed, the loan repaid in full and your collateral returned to your Oilskin account (not your wallet).",
+  grant: "The keeper may now reduce or close your positions, within the daily budgets shown, until the expiry shown. You can revoke it at any time.",
+  revoke: "Every permission is cancelled. Nobody but your wallet can act on your account, so nobody will act for you if your health factor falls.",
 } as const;
 
 type Action =
@@ -386,103 +386,61 @@ export default function DashboardPage() {
           <h1 className="text-[22px]">{s.mode === "demo" ? "Demo dashboard" : "Your positions"}</h1>
           <div className="mono mt-1 flex flex-wrap items-center gap-2 text-oil-ink3">
             <span>
-              your wallet <span className="text-oil-ink2">{shortAddress(s.address)}</span>
+              wallet <span className="text-oil-ink2">{shortAddress(s.address)}</span>
             </span>
             {view.accountAddr && (
               <span>
-                · your Oilskin account{" "}
+                · account{" "}
                 <a className="text-brass" href={`${BASE_CHAIN.explorerUrl}/address/${view.accountAddr}`} target="_blank" rel="noreferrer" data-testid="account-link">
                   {shortAddress(view.accountAddr)}
                 </a>
               </span>
             )}
             {s.mode === "demo" && <Chip kind="mute">demo</Chip>}
-            {s.mode === "live" && <Chip kind={view.dataSource === "chain" ? "good" : "info"}>{view.dataSource === "chain" ? "read from chain" : "indexer cache"}</Chip>}
-            {view.readAt && <span>· {loading ? "refreshing…" : s.mode === "demo" ? `snapshot ${view.readAt.slice(0, 10)}` : `updated ${fmtAgo(view.readAt)}`}</span>}
+            {s.mode === "live" && <Chip kind={view.dataSource === "chain" ? "good" : "info"}>{view.dataSource === "chain" ? "from chain" : "indexer cache"}</Chip>}
+            {view.readAt && <span>· {loading ? "refreshing…" : s.mode === "demo" ? `snapshot ${view.readAt.slice(0, 10)}` : fmtAgo(view.readAt)}</span>}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link href="/onboard" className="btn-brass">
-            Start from your ZEC
-          </Link>
-          <Link href="/new" className="btn-ghost">
-            cbBTC / WETH position
-          </Link>
-        </div>
+        <Link href="/borrow" className="btn-ghost">
+          New position
+        </Link>
       </BlurFade>
 
       {unsupportedVenues.length > 0 && (
         <div className="note note-crit" role="alert" data-testid="unsupported-venue">
-          <b className="text-oil-ink">This app cannot see positions on the current lending contract for {unsupportedVenues.join(", ")}.</b> Oilskin&rsquo;s registry points{" "}
-          {unsupportedVenues.length === 1 ? "that asset" : "those assets"} at a venue that does not answer the venue interface this dashboard and the Oilskin keeper read, so a position
-          opened there does not appear here, no rung fires for it, and no keeper permission protects it. Do not open a new position against {unsupportedVenues.join(" or ")} from this app until
-          it is updated; anything you already hold you can still repay or close from your own account.
+          <b className="text-oil-ink">This app cannot see positions on the current lending contract for {unsupportedVenues.join(", ")}.</b> A position there does not appear here, no rung fires for it, and no keeper permission protects it. Do not open a new one against {unsupportedVenues.join(" or ")} from this app; you can still repay or close from your own account.
         </div>
       )}
 
       {pendingVenues.length > 0 && (
         <div className="note note-warn" role="alert" data-testid="pending-venue">
-          <b className="text-oil-ink">A lending contract change has been announced.</b> Oilskin&rsquo;s registry owner has proposed moving{" "}
-          {pendingVenues.map((p) => `${p.asset} to ${p.proposedVenue.slice(0, 6)}…${p.proposedVenue.slice(-4)} on ${new Date(p.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. The delay is fixed on chain and the change is
-          announced before it can take effect, but it is a warning, not a prohibition: if you do not want to be in the new contract, close the position or revoke your keeper permission before that date.
+          <b className="text-oil-ink">A lending contract change has been announced:</b>{" "}
+          {pendingVenues.map((p) => `${p.asset} to ${p.proposedVenue.slice(0, 6)}…${p.proposedVenue.slice(-4)} on ${new Date(p.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. If you do not want to be in the new contract, close the position or revoke your keeper permission before then.
         </div>
       )}
 
       {empty ? (
         <div className="card p-10 text-center">
-          <p className="text-oil-ink2">No Oilskin account for this wallet yet{account?.account ? ` (it will be created at ${shortAddress(account.account)} when you open your first position)` : ""}.</p>
-          <Link href="/onboard" className="btn-brass mt-4 inline-flex">
-            Start from where your ZEC is
+          <p className="text-oil-ink2">No positions yet.</p>
+          <Link href="/borrow" className="btn-brass mt-4 inline-flex">
+            Borrow
           </Link>
-          <p className="mt-3 text-[13px] text-oil-ink3">
-            Holding cbBTC or WETH on Base instead? <Link href="/new" className="font-semibold text-oil-ink2 underline">Borrow against that</Link>.
-          </p>
         </div>
       ) : (
         <>
           <NotifyBanner hf={view.hf} collateral={primary?.symbol ?? "your collateral"} ladder={ladder} />
 
           <BlurFade delay={0.12} className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
-            <StatTile label="Net value" value={fmtUsd0(netValue)} sub={`collateral ${fmtUsd0(view.collateralUsd)} + LP ${fmtUsd0(lpValue)}${view.accountUsdc > 0 ? ` + USDC ${fmtUsd0(view.accountUsdc)}` : ""} − debt ${fmtUsd0(view.debtUsd)}`} hint="Collateral + LP value + USDC held − debt. What a full unwind returns before exit costs." testId="tile-net" />
-            <StatTile label="Health factor" value={fmtHf(view.hf)} sub={band.label} tone={band.kind} hint="Read from every lending venue Oilskin's registry names for your collateral; the worst one is shown. Liquidation at 1.0." testId="tile-hf" />
-            <StatTile label="Borrowed" value={`${fmtUsd0(view.debtUsd)}`} sub={view.hasDebt ? `USDC · ${fmtPct(ltvBps / 100, 1)} LTV · ${fmtPct(market.usdcBorrowAprPct)} variable` : "no debt"} testId="tile-debt" />
-            <StatTile label="Claimable rewards" value={fmtUsd(claimable.net)} sub={`${fmtUsd(claimable.gross)} accrued − ${fmtUsd(claimable.performanceFee)} fee`} hint="AERO emissions your engine positions accrued, net of the performance fee, claimed to your wallet. Aerodrome's gauges stopped paying on 2026-10-22, so nothing new accrues there." testId="tile-claim" />
+            <StatTile label="Value" value={fmtUsd0(netValue)} sub={`after ${fmtUsd0(view.debtUsd)} debt`} hint={`Collateral ${fmtUsd0(view.collateralUsd)} + LP ${fmtUsd0(lpValue)}${view.accountUsdc > 0 ? ` + USDC ${fmtUsd0(view.accountUsdc)}` : ""} − debt ${fmtUsd0(view.debtUsd)}. What a full close returns before exit costs.`} testId="tile-net" />
+            <StatTile label="Health factor" value={fmtHf(view.hf)} sub={band.label} tone={band.kind} hint="Read from every lending venue the registry names for your collateral; the worst is shown. Liquidation at 1.0." testId="tile-hf" />
+            <StatTile label="Borrowed" value={`${fmtUsd0(view.debtUsd)}`} sub={view.hasDebt ? `${fmtPct(ltvBps / 100, 1)} of collateral · ${fmtPct(market.usdcBorrowAprPct)}` : "no debt"} hint="USDC, at a variable rate." testId="tile-debt" />
+            <StatTile label="Rewards" value={fmtUsd(claimable.net)} sub="after fee" hint={`${fmtUsd(claimable.gross)} accrued − ${fmtUsd(claimable.performanceFee)} fee. Aerodrome's gauges stopped paying on 2026-10-22, so nothing new accrues there.`} testId="tile-claim" />
           </BlurFade>
 
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div>
             <div className="min-w-0 space-y-4">
               <div className="card p-5">
                 <HealthBand hf={view.hf} priceUsd={primary?.priceUsd ?? 0} liquidationPriceUsd={liqPrice} symbol={primary?.symbol ?? "collateral"} ladder={ladder} ladderNote={ladderNote} />
-                <div className="num mt-3 flex flex-wrap justify-between gap-2 text-[13px] text-oil-ink2">
-                  <span>
-                    {view.hasDebt ? (
-                      <>
-                        Borrowed <b className="text-oil-ink">{fmtUsd(view.debtUsd)} USDC</b> against{" "}
-                        {view.holdings.map((h) => (
-                          <b key={h.symbol} className="text-oil-ink">
-                            {fmtAmount(h.amount, 6)} {h.symbol}{" "}
-                          </b>
-                        ))}
-                        ({fmtUsd0(view.collateralUsd)}) · {fmtPct(ltvBps / 100, 1)} LTV · account threshold {fmtPct(view.ltBps / 100, 1)}
-                      </>
-                    ) : (
-                      <>No borrow against {fmtUsd0(view.collateralUsd)} of collateral.</>
-                    )}
-                  </span>
-                  {primary && view.hasDebt && (
-                    <span>
-                      Liquidation at <b className="text-status-crit">{fmtUsd0(liqPrice)}</b> · {primary.symbol} now <b className="text-oil-ink">{fmtUsd0(primary.priceUsd)}</b>
-                    </span>
-                  )}
-                </div>
-                <p className="mt-2 text-[11.5px] text-oil-ink3">
-                  {source === "live"
-                    ? view.venues
-                      ? `Threshold, price and HF read from ${view.venues.venues.length} lending venue${view.venues.venues.length === 1 ? "" : "s"} the registry names (${view.venues.venues.map((v) => (v.kind === "aave" ? "Aave v3" : `venue ${shortAddress(v.venue)}`)).join(", ")})`
-                      : "Threshold, price and HF read from Aave v3 on Base"
-                    : `Snapshot ${market.readAt.slice(0, 10)}`}
-                  ; venue LT {view.holdings.map((h) => `${h.symbol} ${fmtPct(h.ltBps / 100, 0)}`).join(", ") || "—"}. Anything you can do from the account, the keeper can only do within your grant.
-                </p>
               </div>
 
               {action && (
@@ -539,10 +497,6 @@ export default function DashboardPage() {
                 ladder={ladder}
               />
 
-              <div className="flex items-baseline justify-between">
-                <h2 className="text-[17px]">Positions</h2>
-                <span className="text-[11.5px] text-oil-ink3">{view.lpUnreadable ? "positions unreadable" : `${view.positions.length} engine position${view.positions.length === 1 ? "" : "s"}`}</span>
-              </div>
               {view.lpUnreadable && (
                 <div className="card p-5 text-[13.5px]" role="alert">
                   <div className="font-semibold">Positions could not be read.</div>
@@ -551,40 +505,56 @@ export default function DashboardPage() {
               )}
               {view.lpDirectOverflow && view.lpDirectOverflow.held > view.lpDirectOverflow.scanned && (
                 <p className="mt-1 text-[12.5px] text-oil-ink3" data-testid="lp-direct-overflow">
-                  Your account holds {view.lpDirectOverflow.held} unstaked Aerodrome Slipstream tokens; only the first {view.lpDirectOverflow.scanned} are listed. Every position you staked through Oilskin is shown; the rest may have been sent by someone else.
+                  Your account holds {view.lpDirectOverflow.held} unstaked Aerodrome Slipstream tokens; only the first {view.lpDirectOverflow.scanned} are listed.
                 </p>
               )}
-              {view.positions.length === 0 && !view.lpUnreadable && <div className="card p-8 text-center text-[13.5px] text-oil-ink3">No LP positions under this account.</div>}
+              {view.positions.length === 0 && !view.lpUnreadable && <div className="card p-6 text-center text-[13.5px] text-oil-ink3">No LP positions.</div>}
               {view.positions.map((p) => (
                 <PositionCard key={p.id} p={p} advanced={mode === "advanced"} onClaim={(pos) => setAction({ kind: "claim", position: pos })} onUnwind={(pos) => setAction({ kind: "unwind", position: pos })} busy={!!action} />
               ))}
 
-              {view.holdings.length > 0 && (
-                <div className="card p-5">
-                  <h3 className="text-[15px]">Collateral (under your account)</h3>
-                  <ul className="num mt-2 space-y-1 text-[13.5px]">
-                    {view.holdings.map((h) => (
-                      <li key={`${h.symbol}-${h.venue ?? "aave"}`} className="flex justify-between">
-                        <span>
-                          {fmtAmount(h.amount, 8)} {h.symbol}{" "}
-                          <span className="text-oil-ink3">
-                            · LT {fmtPct(h.ltBps / 100, 0)} · {h.venueKind === "aave" ? "Aave v3" : `venue ${h.venue ? shortAddress(h.venue) : "?"}`}
+              <details className="text-[13px] text-oil-ink2">
+                <summary className="chev cursor-pointer">Details</summary>
+                <div className="mt-2 space-y-3">
+                  {view.hasDebt && (
+                    <p className="num">
+                      Borrowed {fmtUsd(view.debtUsd)} USDC against {view.holdings.map((h) => `${fmtAmount(h.amount, 6)} ${h.symbol}`).join(", ")} ({fmtUsd0(view.collateralUsd)}); loan-to-value (LTV) {fmtPct(ltvBps / 100, 1)}, account liquidation threshold {fmtPct(view.ltBps / 100, 1)}.
+                      {primary ? ` Liquidation at ${fmtUsd0(liqPrice)}; ${primary.symbol} now ${fmtUsd0(primary.priceUsd)}.` : ""}
+                    </p>
+                  )}
+                  <p>
+                    {source === "live"
+                      ? view.venues
+                        ? `Read from ${view.venues.venues.length} lending venue${view.venues.venues.length === 1 ? "" : "s"} the registry names (${view.venues.venues.map((v) => (v.kind === "aave" ? "Aave v3" : `venue ${shortAddress(v.venue)}`)).join(", ")}).`
+                        : "Read from Aave v3 on Base."
+                      : `Snapshot ${market.readAt.slice(0, 10)}.`}{" "}
+                    Anything you can do from the account, the keeper can only do within your grant.
+                  </p>
+                  {view.holdings.length > 0 && (
+                    <ul className="num space-y-1">
+                      {view.holdings.map((h) => (
+                        <li key={`${h.symbol}-${h.venue ?? "aave"}`} className="flex justify-between">
+                          <span>
+                            {fmtAmount(h.amount, 8)} {h.symbol}{" "}
+                            <span className="text-oil-ink3">
+                              · threshold {fmtPct(h.ltBps / 100, 0)} · {h.venueKind === "aave" ? "Aave v3" : `venue ${h.venue ? shortAddress(h.venue) : "?"}`}
+                            </span>
                           </span>
-                        </span>
-                        <span>{fmtUsd(h.usd)}</span>
-                      </li>
-                    ))}
-                    {view.accountUsdc > 0 && (
-                      <li className="flex justify-between">
-                        <span>
-                          {fmtAmount(view.accountUsdc, 2)} USDC <span className="text-oil-ink3">· held in your account (not deployed)</span>
-                        </span>
-                        <span>{fmtUsd(view.accountUsdc)}</span>
-                      </li>
-                    )}
-                  </ul>
+                          <span>{fmtUsd(h.usd)}</span>
+                        </li>
+                      ))}
+                      {view.accountUsdc > 0 && (
+                        <li className="flex justify-between">
+                          <span>
+                            {fmtAmount(view.accountUsdc, 2)} USDC <span className="text-oil-ink3">· held in your account</span>
+                          </span>
+                          <span>{fmtUsd(view.accountUsdc)}</span>
+                        </li>
+                      )}
+                    </ul>
+                  )}
                 </div>
-              )}
+              </details>
 
               {mode === "advanced" && (
                 <div className="card p-5" data-testid="raw-account">
@@ -619,9 +589,15 @@ export default function DashboardPage() {
                 </div>
               )}
 
-              <Disclosures scope="dashboard" />
+              <Disclosures scope="dashboard" title="Risks" />
+
+              <details className="text-[13px] text-oil-ink2">
+                <summary className="chev cursor-pointer">Activity</summary>
+                <div className="mt-2">
+                  <ActivityRail items={view.activity} source={s.mode === "demo" ? "demo" : view.activity.length ? "cache" : "chain"} />
+                </div>
+              </details>
             </div>
-            <ActivityRail items={view.activity} source={s.mode === "demo" ? "demo" : view.activity.length ? "cache" : "chain"} />
           </div>
         </>
       )}

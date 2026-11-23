@@ -333,20 +333,18 @@ function Wizard() {
 
   const summary = review ? `${state.amount} ${state.collateral} → borrow ${fmtUsd(review.loan.borrowUsdc)} USDC → ${state.strategy?.kind === "lp" ? `${state.strategy.entry.pool.token0}/${state.strategy.entry.pool.token1}` : "hold"}` : "";
 
+  const advanced = mode === "advanced";
   return (
-    <div className="mx-auto max-w-4xl">
+    <div className={`mx-auto ${advanced ? "max-w-4xl" : "max-w-2xl"}`}>
       <BlurFade>
       <h1 className="text-[22px]">New position</h1>
-      <p className="mt-1 text-[14px] text-oil-ink2">
-        {mode === "simple" ? "Four choices, then your wallet asks you to sign: an approval (only the first time you use this token), a signature, and the one transaction that opens the position, plus the keeper's permission if you keep protection on (unless the one you already gave covers this position). Every number is read live and every step is explained before you sign anything." : "Supply → borrow → deploy in one transaction from your wallet, after a Permit2 signature (and, the first time with this token, an approval); the keeper grant is a separate, optional transaction. Nothing moves before you have seen every number."}
-      </p>
       <p className="mt-1 text-[13px] text-oil-ink3" data-testid="new-zec-pointer">
-        Collateral here is cbBTC or WETH on Base today; cbZEC is not enabled yet. Holding ZEC? <Link href="/onboard" className="text-brass">Start from where your ZEC is</Link>.
+        Holding ZEC? <Link href="/onboard" className="text-brass">Start from your ZEC</Link>.
       </p>
       </BlurFade>
       <Steps steps={[...WIZARD_STEPS]} current={step} />
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div className={advanced ? "grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]" : ""}>
         <div className="card min-w-0 p-5 sm:p-6">
           {/* Keyed by step: each step's panel arrives with a short Blur Fade, so Continue reads as
               moving forward rather than a cut. The steps were already mounted one at a time. */}
@@ -383,10 +381,10 @@ function Wizard() {
             <div className="note note-brass mt-4 text-[12.5px] text-oil-ink2" data-testid="b20-probe">
               {s.mode === "demo" ? (
                 <>
-                  <Chip kind="mute">Demo</Chip> This position moves cbZEC. The B20 policy probe (live multiplier, a simulated zero-amount transfer from your Oilskin account) runs only with a wallet connected.
+                  <Chip kind="mute">Demo</Chip> This moves cbZEC. The B20 transfer check runs only with a wallet connected.
                 </>
               ) : b20Probes === null || b20Probes.key !== b20Key ? (
-                "This position moves cbZEC. Reading the B20 multiplier and simulating a zero-amount transfer from your Oilskin account…"
+                "This moves cbZEC. Checking whether the B20 token would block the transfer…"
               ) : (
                 b20Probes.verdicts.map((v, i) => (
                   <p key={i} className={i > 0 ? "mt-2" : undefined}>
@@ -406,13 +404,13 @@ function Wizard() {
 
           {grantWontProtect && step === 3 && (
             <div className="note note-warn" data-testid="grant-wont-protect">
-              This position will open WITHOUT keeper protection: {grantWontProtect}. Nobody will reduce or close it for you if its health factor falls; the keeper&rsquo;s permission step after the open will say so and stop there.
+              This position will open WITHOUT keeper protection: {grantWontProtect}. Nobody will reduce or close it if its health factor falls.
             </div>
           )}
           {grantSizingError && step === 3 && (
             <div className="note note-warn" data-testid="grant-sizing-refused">
-              The keeper&rsquo;s permission cannot be sized, so this position cannot be opened with protection yet: {grantSizingError}. If a read failed, it usually clears within a minute.
-              {mode === "advanced" ? " You can also untick keeper protection and open without it." : ""}
+              The keeper permission cannot be sized yet, so this cannot open with protection: {grantSizingError}. A failed read usually clears within a minute.
+              {mode === "advanced" ? " Or untick keeper protection." : ""}
             </div>
           )}
           {!marketOk && step === 3 && (
@@ -430,29 +428,31 @@ function Wizard() {
           )}
         </div>
 
-        {/* Live projection rail */}
-        <aside className="card h-max min-w-0 p-5 lg:sticky lg:top-[82px]" data-testid="projection">
-          <h2 className="text-[15px]">Projection</h2>
-          {review ? (
-            <dl className="num mt-2 divide-y divide-white/10 text-[13.5px]">
-              <P k="Collateral" v={`${state.amount || 0} ${state.collateral}`} />
-              <P k="Value" v={fmtUsd(review.loan.collateralUsd)} />
-              <P k="Entry HF" v={Number.isFinite(review.loan.entryHf) ? review.loan.entryHf.toFixed(2) : "∞ (no loan)"} />
-              <P k="Setting" v={`${(review.loan.ltvBps / 100).toFixed(2)}% LTV`} />
-              <P k="Borrow" v={`${fmtUsd(review.loan.borrowUsdc)} USDC`} />
-              <P k="Liquidation" v={`−${review.loan.liquidationDropPct.toFixed(1)}%`} />
-              <P k="Borrow rate" v={`${review.borrowAprPct.toFixed(2)}%`} />
-              {review.yieldPlan && <P k="Net / yr (model)" v={fmtUsd(review.yieldPlan.totalUsd)} tone={review.yieldPlan.totalUsd >= 0 ? "good" : "crit"} />}
-              {(state.strategy?.kind === "hold" || state.strategy?.kind === "spot") && <P k="Strategy" v={state.strategy.kind === "hold" ? "hold USDC" : "spot via CoW"} />}
-              {(state.strategy?.kind === "hold" || state.strategy?.kind === "spot") && <P k="Carry / yr" v={`−${fmtUsd(review.holdCostUsdPerYear)}`} tone={review.holdCostUsdPerYear > 0 ? "crit" : "good"} />}
-            </dl>
-          ) : (
-            <p className="mt-2 text-[13px] text-oil-ink3">Venue read unavailable for {state.collateral}.</p>
-          )}
-          <p className="mt-3 text-[11.5px] text-oil-ink3">
-            {source === "live" ? "Aave read live" : `Snapshot ${market.readAt.slice(0, 10)}`} · forecast {forecast.source} · {s.mode === "demo" ? "demo wallet" : "your wallet"} · {mode} mode
-          </p>
-        </aside>
+        {/* Live projection rail: Advanced only; in Simple each step carries its own numbers. */}
+        {advanced && (
+          <aside className="card h-max min-w-0 p-5 lg:sticky lg:top-[82px]" data-testid="projection">
+            <h2 className="text-[15px]">Projection</h2>
+            {review ? (
+              <dl className="num mt-2 divide-y divide-white/10 text-[13.5px]">
+                <P k="Collateral" v={`${state.amount || 0} ${state.collateral}`} />
+                <P k="Value" v={fmtUsd(review.loan.collateralUsd)} />
+                <P k="Entry HF" v={Number.isFinite(review.loan.entryHf) ? review.loan.entryHf.toFixed(2) : "∞ (no loan)"} />
+                <P k="Setting" v={`${(review.loan.ltvBps / 100).toFixed(2)}% LTV`} />
+                <P k="Borrow" v={`${fmtUsd(review.loan.borrowUsdc)} USDC`} />
+                <P k="Liquidation" v={`−${review.loan.liquidationDropPct.toFixed(1)}%`} />
+                <P k="Borrow rate" v={`${review.borrowAprPct.toFixed(2)}%`} />
+                {review.yieldPlan && <P k="Net / yr (model)" v={fmtUsd(review.yieldPlan.totalUsd)} tone={review.yieldPlan.totalUsd >= 0 ? "good" : "crit"} />}
+                {(state.strategy?.kind === "hold" || state.strategy?.kind === "spot") && <P k="Strategy" v={state.strategy.kind === "hold" ? "hold USDC" : "spot via CoW"} />}
+                {(state.strategy?.kind === "hold" || state.strategy?.kind === "spot") && <P k="Carry / yr" v={`−${fmtUsd(review.holdCostUsdPerYear)}`} tone={review.holdCostUsdPerYear > 0 ? "crit" : "good"} />}
+              </dl>
+            ) : (
+              <p className="mt-2 text-[13px] text-oil-ink3">Venue read unavailable for {state.collateral}.</p>
+            )}
+            <p className="mt-3 text-[11.5px] text-oil-ink3">
+              {source === "live" ? "Aave read live" : `Snapshot ${market.readAt.slice(0, 10)}`} · forecast {forecast.source}
+            </p>
+          </aside>
+        )}
       </div>
     </div>
   );

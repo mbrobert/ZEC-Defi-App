@@ -139,6 +139,8 @@ test.describe("Oilskin demo mode", () => {
     await page.goto("/new?collateral=WETH");
     await setMode(page, "simple");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("New position");
+    // The step bar says the order: deposit, borrow, use, review, sign.
+    await expect(page.getByLabel("Progress")).toContainText(/Deposit.*Borrow.*Use.*Review.*Sign/s);
 
     await expect(page.getByTestId("collateral-cbZEC")).toBeDisabled();
     await expect(page.getByTestId("disabled-reason-cbZEC")).toContainText("Not enabled as collateral here yet");
@@ -154,7 +156,7 @@ test.describe("Oilskin demo mode", () => {
     await expect(slider).toHaveAttribute("data-binding", "entry_hf_floor");
     await expect(page.getByTestId("entry-hf")).toHaveText("1.55"); // the default: the Sheltered mark, offered as is
     await expect(page.getByTestId("borrow-usdc")).toContainText(borrowAtHf(1.55)); // collateral × 0.78 ÷ 1.55
-    await expect(page.getByTestId("ltv-line")).toContainText("50.3% LTV");
+    await expect(page.getByTestId("ltv-line")).toContainText("50.3% of collateral");
     await expect(page.getByTestId("entry-floor")).toHaveText("1.25");
     await expect(page.getByTestId("mark-sheltered")).toBeEnabled();
     await expect(page.getByTestId("mark-expert")).toBeEnabled();
@@ -177,7 +179,7 @@ test.describe("Oilskin demo mode", () => {
     await page.getByTestId("hf-input").press("Enter");
     await expect(page.getByTestId("entry-hf")).toHaveText("1.95");
     await expect(page.getByTestId("borrow-usdc")).toContainText(borrowAtHf(1.95));
-    await expect(page.getByTestId("ltv-line")).toContainText("40.0% LTV");
+    await expect(page.getByTestId("ltv-line")).toContainText("40.0% of collateral");
     // Type a borrow: the HF follows (collateral × LT ÷ 12,000) — and one above the offered maximum is pulled back to it.
     await page.getByTestId("borrow-input").fill("12000");
     await page.getByTestId("borrow-input").press("Enter");
@@ -205,7 +207,7 @@ test.describe("Oilskin demo mode", () => {
 
     // The forecast (2026-09-12, D4/D5): every pool at its best setting, the least bad named as a
     // loss in one plain sentence, every card selectable, hold still a choice.
-    await expect(page.getByRole("heading", { level: 2, name: "The forecast" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "Use the USDC" })).toBeVisible();
     // One card per pool: the 9 curated Aerodrome pools less the direct-venue cbZEC/USDC pool the demo
     // deployment cannot open (W3-LOW-3) — cards carry data-priced, hold and spot do not.
     await expect(page.locator('[data-testid^="strategy-"][data-priced]')).toHaveCount(8);
@@ -226,11 +228,12 @@ test.describe("Oilskin demo mode", () => {
 
     const review = page.getByTestId("review");
     await expect(review).toContainText("Liquidation threshold (Aave, read)");
-    await expect(review).toContainText("1.95 (your choice; floor 1.25; lowest offered 1.25 — the registry's entry floor of 1.25)");
-    await expect(review).toContainText("40.00% LTV");
+    await expect(review).toContainText("1.95 (floor 1.25; lowest offered 1.25, the registry's entry floor of 1.25)");
+    await expect(review).toContainText("40.00% loan-to-value (LTV)");
     await expect(review).toContainText("Emergency rung (HF < 1.09)");
     await expect(review).toContainText("the position is closed, the loan repaid and your cbBTC returned to you");
     await expect(review).toContainText("expires in 30 days unless renewed");
+    await expect(page.getByTestId("review-keeper")).toContainText("on: one permission, 30 days, revocable");
     await expect(review).toContainText("Net carry per year");
     await expect(page.getByTestId("review-problems")).toHaveCount(0);
     // The acknowledgment names THIS position's numbers and holds the button until it is ticked.
@@ -326,7 +329,7 @@ test.describe("Oilskin demo mode", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Demo dashboard");
     await expect(page.getByTestId("tile-hf")).toContainText("1.95");
     await expect(page.getByTestId("tile-hf")).toContainText("Healthy");
-    await expect(page.getByTestId("tile-debt")).toContainText("40.0% LTV");
+    await expect(page.getByTestId("tile-debt")).toContainText("40.0% of collateral");
     // The dashboard's ladder is the POSITION's (A4): the demo account opened at 40 % LTV → entry HF 1.95 →
     // ladderFor(1.95) = 1.86 / 1.61 / 1.34 / 1.09, and the line says where the numbers come from.
     await expect(page.getByTestId("health-band")).toContainText("warning < 1.86");
@@ -462,6 +465,9 @@ test.describe("Oilskin demo mode", () => {
     // Plain load, no mock-wallet param: deterministically disconnected — never races the auto-connect effect.
     await page.goto("/dashboard");
     await expect(page.getByTestId("wallet-connect-button")).toBeVisible();
+    // Let the Coinbase SDK's Cross-Origin-Opener-Policy probe finish: the slimmer dashboard is ready before it
+    // returns, and a hard navigation mid-probe logs a spurious "Failed to fetch" (the same race line 51 avoids).
+    await page.waitForLoadState("networkidle");
 
     // Fresh load WITH the param: the mock wallet auto-connects on mount, so wait for the pill directly
     // rather than asserting the button's continued presence, which would race the connect.

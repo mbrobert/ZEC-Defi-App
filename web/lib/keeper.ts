@@ -192,7 +192,7 @@ export function describeGrant(
     tone: daysLeft <= GRANT_EXPIRY_WARN_DAYS ? "warn" : "good",
     daysLeft,
     plain:
-      `The Oilskin keeper may make one kind of call on your account — reduce or close this position — until ${new Date(grant.expiry * 1000).toISOString().slice(0, 10)}` +
+      `The Oilskin keeper may make one kind of call on your account — reduce or close your positions — until ${new Date(grant.expiry * 1000).toISOString().slice(0, 10)}` +
       `${daysLeft <= GRANT_EXPIRY_WARN_DAYS ? ", which is very soon; re-grant it to keep the protection" : ""}. It cannot open, borrow, sweep or pay anyone but your own account; it can withdraw collateral only into your account and only while the health-factor floor holds; and you can revoke it at any time.`,
     rungsCovered: [...RUNGS_SERVED_BY_UNWIND],
     rungsUncovered: [...RUNGS_NOT_ON_CHAIN],

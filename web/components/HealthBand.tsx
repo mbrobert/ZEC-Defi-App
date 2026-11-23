@@ -48,7 +48,7 @@ export default function HealthBand({
           <span className="text-[13px] text-oil-ink2">Loan health</span>
           <Chip kind="warn">Unreadable</Chip>
         </div>
-        <p className="mt-2 text-[12.5px] text-oil-ink2">The account read from the lending venue did not come back, or two reads of it disagree. This page cannot say whether the position is healthy; it will retry.</p>
+        <p className="mt-2 text-[12.5px] text-oil-ink2">The health read did not come back, so this page cannot say whether the position is healthy. It will retry.</p>
       </div>
     );
   }
@@ -67,7 +67,7 @@ export default function HealthBand({
           </div>
           <Tick x={50} label={`${symbol} now`} value={fmtUsd0(priceUsd)} color="#ECEADF" />
           <span className="band-zonelbl" style={{ left: "1%" }}>
-            no debt — nothing can be liquidated
+            no debt
           </span>
         </div>
       </div>
@@ -120,21 +120,24 @@ export default function HealthBand({
             </span>
           ))}
       </div>
-      <div className="mt-2 text-[11.5px] text-oil-ink3" data-testid="ladder-line">
-        Keeper ladder: {ladder.map((r) => `${r.label.toLowerCase()} < ${r.hf.toFixed(2)}`).join(" · ")} (re-arms at rung + {(ladder[0]!.disarmHf - ladder[0]!.hf).toFixed(2)})
-        {ladderNote ? ` — ${ladderNote}` : ""}
-      </div>
-      {/* Backlog L-1 (docs/BACKLOG.md §2, from AUDIT-2026-09-11): your account's `exec` lets you call the
-          lending venue yourself, which is the exit hatch and must stay open — intercepting it would mean
-          blocking it. But the entry health factor these rungs derive from is re-recorded by the ROUTER, so
-          a borrow or repay made around it leaves the record describing a position that no longer exists.
-          The honest answer is to say so where the rungs are shown, not to pretend the record tracks
-          everything. */}
-      <div className="mt-1 text-[11.5px] text-oil-ink3" data-testid="ladder-scope">
-        These rungs follow what you do <strong>through Oilskin</strong>. You can also call the lending venue straight from your account — that door
-        stays open on purpose — but Oilskin does not see those borrows and repayments, so the entry health factor it recorded stays where it was and
-        these rungs keep deriving from it.
-      </div>
+      {!compact && (
+        <details className="mt-2 text-[12px] text-oil-ink3">
+          <summary className="chev cursor-pointer">Keeper steps</summary>
+          <div className="mt-1" data-testid="ladder-line">
+            Keeper ladder: {ladder.map((r) => `${r.label.toLowerCase()} < ${r.hf.toFixed(2)}`).join(" · ")} (re-arms at rung + {(ladder[0]!.disarmHf - ladder[0]!.hf).toFixed(2)})
+            {ladderNote ? ` — ${ladderNote}` : ""}
+          </div>
+          {/* Backlog L-1 (docs/BACKLOG.md §2, from AUDIT-2026-09-11): your account's `exec` lets you call the
+              lending venue yourself, which is the exit hatch and must stay open — intercepting it would mean
+              blocking it. But the entry health factor these rungs derive from is re-recorded by the ROUTER, so
+              a borrow or repay made around it leaves the record describing a position that no longer exists.
+              The honest answer is to say so where the rungs are shown, not to pretend the record tracks
+              everything. */}
+          <div className="mt-1" data-testid="ladder-scope">
+            These rungs follow what you do <strong>through Oilskin</strong>. You can also call the lending venue straight from your account (that door stays open on purpose), but Oilskin does not see those borrows and repayments, so the entry health factor it recorded stays where it was.
+          </div>
+        </details>
+      )}
     </div>
   );
 }

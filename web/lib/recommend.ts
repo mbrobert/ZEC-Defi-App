@@ -27,10 +27,10 @@ export function recommend(forecast: ForecastView, collateral: CollateralSymbol, 
       closest,
       closestWhy: closest ? unpricedPlain(closest.lpUnpricedReason) : "",
       why: forecast.unavailableReason
-        ? "The yield service could not be reached and no forecast could be shown, so the only thing this page can recommend is to keep the borrowed USDC in your account."
+        ? "The yield service could not be reached, so there is no forecast. Holding the borrowed USDC is the only thing to recommend."
         : forecast.stale
-          ? "Our reading of today's numbers is too old to trust, so no pool can be forecast until it refreshes — keeping the borrowed USDC in your account is the only thing this page can recommend."
-          : `The model could not price any pool for ${collateral} today, so there is no forecast to choose from — keeping the borrowed USDC in your account is the only thing this page can recommend.`,
+          ? "The forecast data is too old to trust. Holding the borrowed USDC is the only thing to recommend until it refreshes."
+          : `The model could not price any pool for ${collateral} today. Holding the borrowed USDC is the only thing to recommend.`,
     };
   }
   scored.sort((a, b) => b.un - a.un || b.c.rangeWidthBps - a.c.rangeWidthBps);
@@ -43,7 +43,7 @@ export function recommend(forecast: ForecastView, collateral: CollateralSymbol, 
     userNetPct: best.un,
     positive,
     why: positive
-      ? `${pair} (${best.c.preset.toLowerCase()}) has the highest forecast net return on your ${collateral} at ${ltvBps / 100}% LTV — priced with both of the models we use, not just the friendlier one.`
-      : `${pair} (${best.c.preset.toLowerCase()}) is the least bad forecast for your ${collateral} at ${ltvBps / 100}% LTV, and it is still a loss: at the ${borrow} borrow rate the model expects this position to cost you money. You can open it after reading the forecast; keeping the borrowed USDC in your account, or not borrowing, are the other choices.`,
+      ? `${pair} (${best.c.preset.toLowerCase()}) has the highest forecast net return on your ${collateral} at ${ltvBps / 100}% loan-to-value, on both models.`
+      : `${pair} (${best.c.preset.toLowerCase()}) is the least bad forecast for your ${collateral} at ${ltvBps / 100}% loan-to-value, and still a loss at the ${borrow} borrow rate. Holding the USDC, or not borrowing, are the other choices.`,
   };
 }

@@ -35,15 +35,17 @@ export default function CollateralStep({
   const r = market.reserves[collateral];
   const amt = amountNumber(amount);
 
+  const detailed = DISPLAY_ORDER.filter((sym) => !COLLATERAL_ASSETS[sym].enabled || COLLATERAL_ASSETS[sym].riskNotes.length > 0 || sym === collateral);
+
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-[19px]">Choose collateral</h2>
-        <p className="mt-1 text-[13.5px] text-oil-ink2">The asset you lock up to borrow against. cbZEC is not enabled as collateral here yet; its card says why. cbBTC and WETH are accepted by Aave v3 today.</p>
+        <h2 className="text-[19px]">Deposit</h2>
+        <p className="mt-1 text-[13.5px] text-oil-ink2">Pick what you lock up, and how much.</p>
       </div>
       {wrongNetwork && (
         <div className="note note-warn" role="alert" data-testid="wrong-network-note">
-          Your wallet is on another network. Switch it to Base (banner above) before continuing — every step here reads and writes Base only.
+          Your wallet is on another network. Switch it to Base to continue.
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Collateral">
@@ -68,28 +70,14 @@ export default function CollateralStep({
               <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
                 <TokenMark symbol={sym} size={28} />
                 <span className="font-semibold">{sym}</span>
-                {usable ? <Chip kind="good">live</Chip> : <Chip kind="mute">disabled</Chip>}
+                {usable ? null : <Chip kind="mute">not yet</Chip>}
               </div>
               {usable && res ? (
-                <dl className="num mt-3 grid grid-cols-2 gap-y-1 text-[12.5px]">
-                  <dt className="text-oil-ink3">Price</dt>
-                  <dd className="text-right">{fmtUsd(res.priceUsd)}</dd>
-                  <dt className="text-oil-ink3">Liq. threshold</dt>
-                  <dd className="text-right">{fmtPct(res.liquidationThresholdBps / 100, 0)}</dd>
-                  <dt className="text-oil-ink3">Liq. penalty</dt>
-                  <dd className="text-right">{fmtPct(res.liquidationBonusBps / 100, 1)}</dd>
-                </dl>
+                <div className="num mt-2 text-[13px] text-oil-ink2">{fmtUsd(res.priceUsd)}</div>
               ) : (
-                <p className="mt-3 text-[12.5px] leading-relaxed text-oil-ink2" data-testid={`disabled-reason-${sym}`}>
-                  {a.disabledReason ?? "Venue reports this reserve as unusable right now."}
+                <p className="mt-2 text-[12.5px] leading-relaxed text-oil-ink2" data-testid={`disabled-reason-${sym}`}>
+                  {a.disabledReason ? `${a.disabledReason.split(". ")[0]}.` : "Unavailable right now."}
                 </p>
-              )}
-              {a.riskNotes.length > 0 && (
-                <ul className="mt-2 space-y-0.5 text-[11.5px] text-oil-ink3">
-                  {a.riskNotes.map((n) => (
-                    <li key={n}>· {n}</li>
-                  ))}
-                </ul>
               )}
             </button>
           );
@@ -98,7 +86,7 @@ export default function CollateralStep({
 
       <div>
         <label className="label" htmlFor="amount">
-          Amount of {collateral} to supply
+          Amount of {collateral}
         </label>
         <div className="relative">
           <input
@@ -118,21 +106,48 @@ export default function CollateralStep({
             )}
           </div>
         </div>
-        <p className="num mt-1.5 text-[13px] text-oil-ink2">
-          ≈ {r ? fmtUsd(amt * r.priceUsd) : "—"} at {r ? fmtUsd(r.priceUsd) : "—"} per {collateral}
-          <span className="text-oil-ink3"> · {market.source === "live" ? "Aave oracle, live" : `snapshot ${market.readAt.slice(0, 10)}`}</span>
-        </p>
+        <p className="num mt-1.5 text-[13px] text-oil-ink2">≈ {r ? fmtUsd(amt * r.priceUsd) : "—"}</p>
         {balance !== undefined && amt > balance && (
           <p className="mt-1 text-[13px] text-status-warn" data-testid="over-balance">
-            Your wallet holds {fmtAmount(balance, 6)} {collateral} on Base — you cannot supply more than that. If your {collateral} is on another network or an exchange, move it to Base first.
+            Your wallet holds {fmtAmount(balance, 6)} {collateral} on Base. Move more to Base first.
           </p>
         )}
         {balance !== undefined && balance === 0 && (
           <p className="mt-1 text-[13px] text-oil-ink2" data-testid="zero-balance">
-            This wallet holds no {collateral} on Base yet. {collateral === "cbBTC" ? "Buy cbBTC in Coinbase and send it to this wallet on Base, or swap for it on the Spot page (Advanced)." : "Bridge ETH to Base and wrap it, or swap for WETH on the Spot page (Advanced)."}
+            No {collateral} in this wallet on Base yet.
           </p>
         )}
       </div>
+
+      <details className="text-[13px] text-oil-ink2">
+        <summary className="chev cursor-pointer">Details</summary>
+        <div className="mt-2 space-y-3">
+          <p>
+            Prices come from the Aave oracle ({market.source === "live" ? "read live" : `snapshot ${market.readAt.slice(0, 10)}`}). Aave v3 on Base accepts cbBTC and WETH today.
+          </p>
+          {detailed.map((sym) => {
+            const a = COLLATERAL_ASSETS[sym];
+            const res = market.reserves[sym];
+            return (
+              <div key={sym}>
+                <b className="text-oil-ink">{sym}</b>
+                {res && a.enabled && (
+                  <span className="num text-oil-ink3">
+                    {" "}
+                    · liquidation threshold {fmtPct(res.liquidationThresholdBps / 100, 0)} · liquidation penalty {fmtPct(res.liquidationBonusBps / 100, 1)}
+                  </span>
+                )}
+                {!a.enabled && a.disabledReason && <p className="mt-0.5">{a.disabledReason}</p>}
+                {a.riskNotes.map((n) => (
+                  <p key={n} className="mt-0.5 text-oil-ink3">
+                    · {n}
+                  </p>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      </details>
     </div>
   );
 }

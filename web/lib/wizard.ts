@@ -64,7 +64,7 @@ export interface WizardState {
   acknowledged: boolean;
 }
 
-export const WIZARD_STEPS = ["Collateral", "Setting", "Strategy", "Review", "Sign"] as const;
+export const WIZARD_STEPS = ["Deposit", "Borrow", "Use", "Review", "Sign"] as const;
 
 export function defaultWizardState(collateral: CollateralSymbol = "cbBTC"): WizardState {
   return {

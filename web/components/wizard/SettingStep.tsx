@@ -92,17 +92,14 @@ export default function SettingStep({
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-[19px]">Choose your health factor</h2>
-        <p className="mt-1 text-[13.5px] text-oil-ink2">
-          One number sets how much USDC you borrow against your {collateral} and how far its price can fall before liquidation. Health factor = collateral value × liquidation threshold ÷ debt; Aave&rsquo;s threshold for {collateral} is{" "}
-          <b className="num text-oil-ink">{fmtPct(r.liquidationThresholdBps / 100, 0)}</b> ({market.source === "live" ? "read live" : "snapshot"}). Liquidation begins at 1.00.
-        </p>
+        <h2 className="text-[19px]">Borrow</h2>
+        <p className="mt-1 text-[13.5px] text-oil-ink2">Pick a health factor (HF). Lower means more USDC now and less room if {collateral} falls; liquidation starts at 1.00.</p>
       </div>
 
       <div className="card p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <label htmlFor="hf-slider" className="text-[13px] text-oil-ink2">
-            Entry health factor
+            Health factor
           </label>
           <span className="num text-[22px] font-bold" data-testid="entry-hf">
             {finite ? entryHf.toFixed(2) : "∞"}
@@ -126,9 +123,7 @@ export default function SettingStep({
         />
         <div className="mt-1 flex justify-between text-[11.5px] text-oil-ink3">
           <span>borrow nothing</span>
-          <span className="num">
-            lowest offered {bounds.minHf.toFixed(2)} · {bindingPlain(bounds.binding, bounds.floor)}
-          </span>
+          <span className="num">lowest {bounds.minHf.toFixed(2)}</span>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Quick marks">
@@ -146,11 +141,10 @@ export default function SettingStep({
                 data-hf={m.hf}
               >
                 <b>{m.label}</b> <span className="num text-[12px]">{m.hf.toFixed(2)}</span>
-                {!m.offered && <Chip kind="mute">not offered today</Chip>}
+                {!m.offered && <Chip kind="mute">not offered</Chip>}
               </button>
             );
           })}
-          <span className="text-[11.5px] text-oil-ink3">marks, not modes — any health factor at or above {bounds.minHf.toFixed(2)} is yours to choose</span>
         </div>
         {bounds.marks.some((m) => !m.offered) && (
           <p className="mt-1 text-[11.5px] text-oil-ink3" data-testid="mark-why">
@@ -190,70 +184,32 @@ export default function SettingStep({
             />
           </label>
         </div>
-        <p className="mt-1 text-[11.5px] text-oil-ink3">
-          Either field drives the other: debt = collateral × threshold ÷ health factor. A borrow above the offered maximum is pulled back to it.
-        </p>
 
         {belowMin && (
           <p className="note note-crit mt-3" role="alert" data-testid="hf-below-min">
-            A health factor of {entryHf.toFixed(2)} is under the lowest offered for {collateral} today, {bounds.minHf.toFixed(2)} ({bindingPlain(bounds.binding, bounds.floor)}).
+            {entryHf.toFixed(2)} is under the lowest offered for {collateral} today, {bounds.minHf.toFixed(2)}.
           </p>
         )}
       </div>
 
       <div className="card p-5">
-        <div className="mb-3 grid grid-cols-3 gap-3 text-center">
+        <div className="mb-3 grid grid-cols-2 gap-3 text-center">
           <div>
             <div className="text-[12px] text-oil-ink3">You borrow</div>
             <div className="num mt-0.5 font-bold" data-testid="borrow-usdc">
               {fmtUsd(loan.borrowUsdc)} USDC
             </div>
             <div className="num text-[11.5px] text-oil-ink3" data-testid="ltv-line">
-              {fmtPct(loan.ltvBps / 100, 1)} LTV · {fmtPct(market.usdcBorrowAprPct)} variable · {fmtUsd(loan.borrowCostUsdPerYear)}/yr
+              {fmtPct(loan.ltvBps / 100, 1)} of collateral · {fmtPct(market.usdcBorrowAprPct)} a year
             </div>
-          </div>
-          <div>
-            <div className="text-[12px] text-oil-ink3">Registry floor</div>
-            <div className="num mt-0.5 font-bold" data-testid="entry-floor">
-              {bounds.floor.toFixed(2)}
-            </div>
-            <div className="text-[11.5px] text-oil-ink3">the venue refuses any open under it</div>
           </div>
           <div>
             <div className="text-[12px] text-oil-ink3">Liquidation price</div>
             <div className="num mt-0.5 font-bold text-status-crit">{finite ? fmtUsd0(loan.liquidationPriceUsd) : "—"}</div>
-            <div className="num text-[11.5px] text-oil-ink3">{finite ? `−${loan.liquidationDropPct.toFixed(1)}% from ${fmtUsd0(r.priceUsd)}` : "no debt, nothing to liquidate"}</div>
+            <div className="num text-[11.5px] text-oil-ink3">{finite ? `−${loan.liquidationDropPct.toFixed(1)}%` : "no debt"}</div>
           </div>
         </div>
         <HealthBand hf={loan.entryHf} priceUsd={r.priceUsd} liquidationPriceUsd={loan.liquidationPriceUsd} symbol={collateral} ladder={loan.rungs.map((x) => x.rung)} compact />
-
-        <h3 className="mt-4 text-[13.5px]">If {collateral} falls, this is what happens</h3>
-        <p className="text-[11.5px] text-oil-ink3">
-          {ladderOk
-            ? `The rungs are set from the health factor you chose (${entryHf.toFixed(2)}); the keeper derives the same ladder from the number the router records when the position opens. Each rung re-arms ${hysteresisFor(entryHf).toFixed(2)} above its line.`
-            : "With no loan there is nothing for the ladder to protect."}
-        </p>
-        <ul className="num mt-1.5 grid gap-1.5 text-[12.5px] text-oil-ink2" data-testid="rung-ladder">
-          {loan.rungs.map(({ rung, priceUsd, dropPct }) => {
-            const onChain = rung.action !== "notify";
-            return (
-              <li key={rung.id}>
-                <b className="text-oil-ink">{rung.label}</b> (HF &lt; {rung.hf.toFixed(2)}, {collateral} at {fmtUsd0(priceUsd)}, −{dropPct.toFixed(1)}%): {rungPlain(rung, collateral)}
-                {!onChain ? (
-                  <span className="text-oil-ink3"> — a message, not a transaction.</span>
-                ) : keeperProtection ? (
-                  <span className="text-oil-ink3"> — only if you grant the keeper permission in the next step, and only while that permission is live.</span>
-                ) : (
-                  <span className="text-status-warn"> — nobody can do this for you unless you grant the keeper permission; today you would have to do it yourself.</span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-        <p className="mt-2 text-[11.5px] text-oil-ink3" data-testid="rung-caveat">
-          The keeper permission is one call on your own account (close or reduce this position), capped by per-day token budgets, and it expires after {KEEPER_GRANT_EXPIRY_DAYS} days unless you renew it. You can revoke it at any
-          time, and you can always act yourself. If the keeper is down or the permission has lapsed, nothing above happens automatically.
-        </p>
 
         {needsAck && (
           <label className="note mt-3 flex items-start gap-2 text-[12.5px]" data-testid="hf-acknowledgment">
@@ -261,12 +217,46 @@ export default function SettingStep({
             <span data-testid="hf-ack-text">{ackText}</span>
           </label>
         )}
-        {!needsAck && finite && (
-          <p className="mt-2 text-[11.5px] text-oil-ink3">
-            At or above the Sheltered mark ({SHELTERED_MARK.hf.toFixed(2)}) no extra acknowledgment is asked here; the review step still names this position&rsquo;s forecast, borrow cost and drawdown before you sign.
-          </p>
-        )}
       </div>
+
+      <details className="text-[13px] text-oil-ink2">
+        <summary className="chev cursor-pointer">Details</summary>
+        <div className="mt-2 space-y-2">
+          <p>
+            Health factor = collateral value × liquidation threshold ({fmtPct(r.liquidationThresholdBps / 100, 0)}, {market.source === "live" ? "read live" : "snapshot"}) ÷ debt. Either field drives the other. Lowest offered {bounds.minHf.toFixed(2)}: {bindingPlain(bounds.binding, bounds.floor)}. Registry floor{" "}
+            <b className="num text-oil-ink" data-testid="entry-floor">
+              {bounds.floor.toFixed(2)}
+            </b>
+            ; the venue refuses any open under it. Variable rate costs {fmtUsd(loan.borrowCostUsdPerYear)} a year at today&rsquo;s rate.
+          </p>
+          <p>
+            {ladderOk
+              ? `If ${collateral} falls, the keeper steps in at these health factors (set from your ${entryHf.toFixed(2)}; each re-arms ${hysteresisFor(entryHf).toFixed(2)} above its line):`
+              : "With no loan there is nothing for the ladder to protect."}
+          </p>
+          <ul className="num grid gap-1.5" data-testid="rung-ladder">
+            {loan.rungs.map(({ rung, priceUsd, dropPct }) => {
+              const onChain = rung.action !== "notify";
+              return (
+                <li key={rung.id}>
+                  <b className="text-oil-ink">{rung.label}</b> (HF &lt; {rung.hf.toFixed(2)}, {collateral} at {fmtUsd0(priceUsd)}, −{dropPct.toFixed(1)}%): {rungPlain(rung, collateral)}
+                  {!onChain ? (
+                    <span className="text-oil-ink3"> — a message, not a transaction.</span>
+                  ) : keeperProtection ? (
+                    <span className="text-oil-ink3"> — only if you grant the keeper permission in a later step.</span>
+                  ) : (
+                    <span className="text-status-warn"> — nobody can do this for you without the keeper permission.</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <p data-testid="rung-caveat">
+            The keeper permission covers your account&rsquo;s positions, is capped by per-day token budgets, and expires after {KEEPER_GRANT_EXPIRY_DAYS} days unless you renew it. You can revoke it at any time. If the keeper is down or the permission has lapsed, nothing above happens by itself.
+          </p>
+          {!needsAck && finite && <p>At or above the Sheltered mark ({SHELTERED_MARK.hf.toFixed(2)}) no extra tick is asked here.</p>}
+        </div>
+      </details>
     </div>
   );
 }

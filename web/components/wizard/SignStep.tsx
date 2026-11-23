@@ -189,15 +189,13 @@ export default function SignStep({
       <div>
         <h2 className="text-[19px]">Sign</h2>
         <p className="mt-1 text-[13.5px] text-oil-ink2">
-          {mode === "demo"
-            ? "Demo mode: the steps below are simulated. No wallet is asked to sign; nothing moves."
-            : "Your wallet will open once per step, in this order. Read the sentence above each button before you approve it. You can stop at any point; nothing is held between steps."}
+          {mode === "demo" ? "Demo mode: the steps below are simulated. Nothing moves." : "Your wallet opens once per step, in this order. You can stop at any point."}
         </p>
       </div>
 
       {resumed && (
         <div className="note note-warn" data-testid="resume-banner" role="status">
-          <b className="text-oil-ink">You closed this page mid-way last time.</b> A transaction that was already submitted kept going on-chain — that is how the network works; closing the tab does not cancel it. Here is where it got to:
+          <b className="text-oil-ink">You closed this page mid-way last time.</b> A submitted transaction keeps going on-chain. Here is where it got to:
           <ul className="mt-1.5 list-disc pl-5">
             {resumed.steps.map((s) => (
               <li key={s.step}>
@@ -213,7 +211,7 @@ export default function SignStep({
               </li>
             ))}
           </ul>
-          <p className="mt-1.5">Check the dashboard before signing again — if the position is already open, do not open it twice.</p>
+          <p className="mt-1.5">Check Positions before signing again, so you do not open it twice.</p>
           <button className="btn-quiet mt-1 text-[12.5px]" onClick={() => { clearInflight(); setResumed(null); }}>
             Dismiss
           </button>
@@ -254,8 +252,8 @@ export default function SignStep({
                   )}
                   {quote && c.kind === "unwind" && (
                     <p className="num mt-1 text-[12.5px] text-oil-ink3" data-testid="swap-floor">
-                      Priced at {Number(quote.quotedOut) / 1e6} USDC per {quote.tokenSymbol}; the swap is refused below{" "}
-                      <b className="text-oil-ink">{(Number(quote.minOutForQuotedIn) / 1e6).toFixed(2)} USDC per {quote.tokenSymbol}</b> — that floor is read from the swap contract, not computed here.
+                      Priced at {Number(quote.quotedOut) / 1e6} USDC per {quote.tokenSymbol}; refused below{" "}
+                      <b className="text-oil-ink">{(Number(quote.minOutForQuotedIn) / 1e6).toFixed(2)} USDC per {quote.tokenSymbol}</b>, a floor read from the swap contract.
                     </p>
                   )}
                   {txs[c.step] && (
@@ -295,7 +293,7 @@ export default function SignStep({
 
       {!signable && !finished && (
         <div className="note note-warn" data-testid="sign-blocked">
-          Signing is disabled: the Oilskin contracts are not deployed / configured for this site yet (NEXT_PUBLIC_OILSKIN_FACTORY and _ROUTER). The plan above is exactly what will be signed once they are.
+          Signing is off: the Oilskin contracts are not configured for this site yet (NEXT_PUBLIC_OILSKIN_FACTORY and _ROUTER).
         </div>
       )}
 
@@ -304,9 +302,7 @@ export default function SignStep({
           <button className="btn-brass btn-lg" onClick={start} disabled={running || !signable} data-testid="sign-run">
             {running ? (mode === "demo" ? "Simulating…" : "Follow the prompts in your wallet…") : mode === "demo" ? "Simulate signing (demo)" : blocked ? "Try again from where it stopped" : `Start — step 1 of ${calls.filter((c) => c.required).length}`}
           </button>
-          <span className="text-[12.5px] text-oil-ink3">
-            {mode === "demo" ? "Nothing is sent anywhere." : "If you close this tab after a transaction is submitted, it still completes; come back here to see where it got to."}
-          </span>
+          {mode === "demo" && <span className="text-[12.5px] text-oil-ink3">Nothing is sent anywhere.</span>}
         </div>
       ) : (
         <div className="card p-5" data-testid="sign-done">
@@ -315,17 +311,17 @@ export default function SignStep({
             <h3 className="text-[15px]">{doneTitle}</h3>
           </div>
           <p className="mt-2 text-[13.5px] text-oil-ink2">
-            {doneBody ?? `This is the Oilskin account your wallet now owns${mode === "demo" ? " (demo address)" : ""}. Positions live under it; only your wallet can act from it; the keeper only within the permission you grant.`}
+            {doneBody ?? `Your Oilskin account${mode === "demo" ? " (demo address)" : ""}. Only your wallet can act from it; the keeper only within the permission you grant.`}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="text-[12.5px] text-oil-ink3">Your Oilskin account address</span>
+            <span className="text-[12.5px] text-oil-ink3">Account</span>
             <code className="mono rounded-lg border border-oil-line bg-oil-bg2 px-3 py-2 text-brass" data-testid="account-address">
               {account}
             </code>
           </div>
           <div className="mt-4 flex gap-2">
             <Link href="/dashboard" className="btn-brass">
-              Go to dashboard
+              Go to Positions
             </Link>
             {mode === "live" && account && (
               <a className="btn-ghost" href={`${BASE_CHAIN.explorerUrl}/address/${account}`} target="_blank" rel="noreferrer">
