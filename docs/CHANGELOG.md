@@ -3,6 +3,14 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-23 — Android's in-browser Solana wallet connection is stated as unsupported (WB-4, the founder's call)
+
+`AUDIT-2026-11-23.md` WB-4. The production Content-Security-Policy refuses Solana Mobile Wallet Adapter's
+`ws://localhost` connection. The founder chose "say unsupported" over widening the policy. The Solana wallet
+button now says so on exactly the browsers where the adapter would offer that connection (Android, not a
+WebView), and points to a computer with a wallet extension. The policy is unchanged and pinned by test.
+Checked in the browser pane with an Android and a desktop user agent. Run: web 356 (+3); typecheck clean.
+
 ## 2026-11-23 — The production web bundle, inspected: no page fetches from Google, and the shipped CSP no longer depends on NODE_ENV
 
 `AUDIT-2026-11-23.md`, "The production web bundle". CSP = Content-Security-Policy. A `next build` with no

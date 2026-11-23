@@ -19,7 +19,9 @@
  *    fonts.googleapis.com when a WalletConnect wallet is opened; the browser suite caught the policy blocking it
  *    (2026-11-22). Without the allowance the modal still works in a fallback face, with a console error.
  * What is strict: object-src, base-uri, form-action and frame-ancestors are closed, and production upgrades
- * any http: request to https:.
+ * any http: request to https:. Production allows no ws: and no localhost. That refuses Android's in-browser
+ * Solana wallet connection (Mobile Wallet Adapter, over ws://localhost), and the founder chose on 2026-11-23 to
+ * say so on the page rather than open the policy (lib/solana/mobile.ts, AUDIT-2026-11-23 WB-4).
  *
  * @param {{ nodeEnv?: string }} [opts]
  * @returns {string}
