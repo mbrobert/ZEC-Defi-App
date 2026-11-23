@@ -4204,6 +4204,11 @@
           "stateMutability": "nonpayable",
           "outputs": ""
         },
+        "acceptPreviousVenueRemoval(address)": {
+          "selector": "0x40728e4f",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        },
         "acceptVenue(address)": {
           "selector": "0xb61826b2",
           "stateMutability": "nonpayable",
@@ -4228,6 +4233,11 @@
           "selector": "0x10ce1da3",
           "stateMutability": "view",
           "outputs": "bool"
+        },
+        "cancelPreviousVenueRemoval(address)": {
+          "selector": "0xe910aef2",
+          "stateMutability": "nonpayable",
+          "outputs": ""
         },
         "cancelRegistration(address)": {
           "selector": "0x6bdc06f5",
@@ -4279,6 +4289,11 @@
           "stateMutability": "view",
           "outputs": "address"
         },
+        "pendingPreviousVenueRemoval(address)": {
+          "selector": "0x7f860aca",
+          "stateMutability": "view",
+          "outputs": "(address,uint40)"
+        },
         "pendingVenue(address)": {
           "selector": "0x5e043289",
           "stateMutability": "view",
@@ -4288,6 +4303,11 @@
           "selector": "0xbf40398d",
           "stateMutability": "view",
           "outputs": "address[]"
+        },
+        "proposePreviousVenueRemoval(address,address)": {
+          "selector": "0xea7b01f5",
+          "stateMutability": "nonpayable",
+          "outputs": ""
         },
         "proposeVenue(address,address,address)": {
           "selector": "0xbf31b757",
@@ -4383,6 +4403,28 @@
             true
           ]
         },
+        "PreviousVenueRemovalCancelled(address,address)": {
+          "topic0": "0x1796ffc2fdb8223c9660f58ec8c65dfd177f9bc721056be1911474796db7fbad",
+          "indexed": [
+            true,
+            true
+          ]
+        },
+        "PreviousVenueRemovalProposed(address,address,uint40)": {
+          "topic0": "0xfde03812ef2b6c0443eca775b41a1e9c6b837b40f25bb5f38b34acff9f02c787",
+          "indexed": [
+            true,
+            true,
+            false
+          ]
+        },
+        "PreviousVenueRemoved(address,address)": {
+          "topic0": "0xfa29a76b55bd9f00e12e9591bea0de859e755bb1ab6c05ba819d3794305efd2b",
+          "indexed": [
+            true,
+            true
+          ]
+        },
         "VenueChangeAccepted(address,address,address)": {
           "topic0": "0xc81b3a865a81972c161f4a4156e7309b5b0e38bec2825b275ffa37efee5241e2",
           "indexed": [
@@ -4427,6 +4469,9 @@
         },
         "NoPendingChange(address)": {
           "selector": "0x3c89b279"
+        },
+        "NotAPreviousVenue(address,address)": {
+          "selector": "0x55cec032"
         },
         "OwnableInvalidOwner(address)": {
           "selector": "0x1e4fbdf7"
@@ -4549,6 +4594,19 @@
         },
         {
           "type": "function",
+          "name": "acceptPreviousVenueRemoval",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
           "name": "acceptVenue",
           "inputs": [
             {
@@ -4650,6 +4708,19 @@
             }
           ],
           "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "cancelPreviousVenueRemoval",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
         },
         {
           "type": "function",
@@ -4833,6 +4904,37 @@
         },
         {
           "type": "function",
+          "name": "pendingPreviousVenueRemoval",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "tuple",
+              "internalType": "struct CollateralRegistry.PendingRemoval",
+              "components": [
+                {
+                  "name": "venue",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "eta",
+                  "type": "uint40",
+                  "internalType": "uint40"
+                }
+              ]
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
           "name": "pendingVenue",
           "inputs": [
             {
@@ -4885,6 +4987,24 @@
             }
           ],
           "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "proposePreviousVenueRemoval",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
         },
         {
           "type": "function",
@@ -5182,6 +5302,69 @@
         },
         {
           "type": "event",
+          "name": "PreviousVenueRemovalCancelled",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "PreviousVenueRemovalProposed",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "eta",
+              "type": "uint40",
+              "indexed": false,
+              "internalType": "uint40"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "PreviousVenueRemoved",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
           "name": "VenueChangeAccepted",
           "inputs": [
             {
@@ -5327,6 +5510,22 @@
           "inputs": [
             {
               "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "NotAPreviousVenue",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
               "type": "address",
               "internalType": "address"
             }

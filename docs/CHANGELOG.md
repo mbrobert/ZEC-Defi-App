@@ -3,6 +3,22 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+
+## 2026-11-23 — Fourth batch of the attacker's-view list: the web's missing hardening, a prunable exit list, a deploy check for the keeper's price guard, and the perps venue under attack
+
+`docs/AUDIT-2026-11-22.md`, "Fourth batch". A content security policy; the test wallet out of production bundles;
+the Solana sign gate checks the view's age itself and cross-checks the yield service's ZEC price against Scope read
+through the wallet's own RPC (500 bps); a production build refuses a localhost or plain-http service URL; the registry
+can drop a retired venue from an asset's exit list behind the timelock; `Deploy.s.sol` refuses a pool with no
+observation history for the keeper's price guard; the hand-over window is pinned by a test; 24 attack tests on the
+perps venue, all refused. The founder confirmed the price guard's numbers (300 s, 500 ticks). A router rule binding a
+keeper's unwind to assets the owner opened was written and backed out (it removed protection from positions opened
+directly on the venue).
+
+- **Proof:** contracts 598 / 0 / 13 skipped (the full run on the merged tree had 597 + the one perps test fixed after,
+  re-run alone 24 / 24); ABI bundle 568 and the web copy re-synced; keeper 493; web 324; shared 167; web e2e 24 passed
+  / 6 skipped earlier in the batch, one run with a network-timeout flake (23 + 1).
+
 ## 2026-11-22 — Twenty-one more: a fresh pass over code no audit had covered, and the rest of the open list
 
 `AUDIT-2026-11-22.md`, "Third batch". Four read-only reviewers on the keeper's planner, the shared CCTP and
