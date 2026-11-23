@@ -1,0 +1,636 @@
+{
+  "readAt": "2026-11-23T20:21:55.568Z",
+  "service": "https://1click.chaindefuser.com",
+  "spec": {
+    "url": "https://1click.chaindefuser.com/docs/v0/openapi.yaml",
+    "version": "0.1.10",
+    "sha256": "840bfbb2c651ea0ea0baf12b1741eca4cd9ee6d055f11c93ccad876d57ca28f2"
+  },
+  "authenticated": false,
+  "results": [
+    {
+      "label": "in: 0.1 ZEC -> Solana ZEC",
+      "at": "2026-11-23T20:21:55.569Z",
+      "ms": 207,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "10000000",
+        "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:21:55.569Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "10000000",
+          "amountInFormatted": "0.1",
+          "amountInUsd": "79.981000000000",
+          "minAmountIn": "10000000",
+          "amountOut": "9998745",
+          "amountOutFormatted": "0.09998745",
+          "amountOutUsd": "79.970962384500",
+          "minAmountOut": "9898757",
+          "timeEstimate": 452,
+          "refundFee": "32000",
+          "withdrawFee": "1255"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "nep141:zec.omft.near",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "amount": "10000000",
+          "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:21:55.569Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:4tnZ4KjWsWFrpST5SbdgHWkDEsvVKejHLzMJnuJeKajcEmjvTJonUX9gdbn36uvcqDTN9xQdnU9e8enoFtPV6FEK",
+        "timestamp": "2026-11-23T20:21:55.711Z",
+        "correlationId": "29a311f8-2833-4a76-bbe3-3a568e7fe438"
+      }
+    },
+    {
+      "label": "in: 1 ZEC -> Solana ZEC",
+      "at": "2026-11-23T20:21:58.778Z",
+      "ms": 156,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "100000000",
+        "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:21:58.778Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "100000000",
+          "amountInFormatted": "1.0",
+          "amountInUsd": "799.810000000000",
+          "minAmountIn": "100000000",
+          "amountOut": "99998745",
+          "amountOutFormatted": "0.99998745",
+          "amountOutUsd": "799.799962384500",
+          "minAmountOut": "98998757",
+          "timeEstimate": 452,
+          "refundFee": "32000",
+          "withdrawFee": "1255"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "nep141:zec.omft.near",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "amount": "100000000",
+          "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:21:58.778Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:SCdTw5NWYRnNHea7mfTvLGF5hzP7DStbSa7kjWtB441apd9Bm3ZGLv7e6Tb4DoBJNN8oGrEnLZQHA5gxzZvrY5B",
+        "timestamp": "2026-11-23T20:21:58.869Z",
+        "correlationId": "ed52c29c-c403-44ec-ba22-4897702029da"
+      }
+    },
+    {
+      "label": "in: 10 ZEC -> Solana ZEC",
+      "at": "2026-11-23T20:22:01.936Z",
+      "ms": 165,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "1000000000",
+        "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:01.936Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "1000000000",
+          "amountInFormatted": "10.0",
+          "amountInUsd": "7998.099999999999",
+          "minAmountIn": "1000000000",
+          "amountOut": "999998745",
+          "amountOutFormatted": "9.99998745",
+          "amountOutUsd": "7998.089962384500",
+          "minAmountOut": "989998757",
+          "timeEstimate": 452,
+          "refundFee": "32000",
+          "withdrawFee": "1255"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "nep141:zec.omft.near",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "amount": "1000000000",
+          "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:22:01.936Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:53yghQvctgTrxoDM1zSKnTteABgaQBBgMPFE8kgofSdkG6aRammzNhEt8ZjTwQsm5gAXsikUPz3zJHogdWEJKJiR",
+        "timestamp": "2026-11-23T20:22:02.033Z",
+        "correlationId": "b926c362-1b2a-4725-b9df-ef1e1d4ed938"
+      }
+    },
+    {
+      "label": "in: 100 ZEC -> Solana ZEC",
+      "at": "2026-11-23T20:22:05.102Z",
+      "ms": 167,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "10000000000",
+        "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:05.102Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "10000000000",
+          "amountInFormatted": "100.0",
+          "amountInUsd": "79981.000000000000",
+          "minAmountIn": "10000000000",
+          "amountOut": "9999998745",
+          "amountOutFormatted": "99.99998745",
+          "amountOutUsd": "79980.989962384498",
+          "minAmountOut": "9899998757",
+          "timeEstimate": 452,
+          "refundFee": "32000",
+          "withdrawFee": "1255"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "nep141:zec.omft.near",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "amount": "10000000000",
+          "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:22:05.102Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:5c3WWRwFghazFUS2BP6s9zdRKvrNy8kuE6XLgVTMkPMVVJHMaNruyqn5Y4MJGQED5pPe7xi27kbzHurWSMu6Q7Kv",
+        "timestamp": "2026-11-23T20:22:05.196Z",
+        "correlationId": "067f5f3d-2101-4afb-9595-2a4113a50bc6"
+      }
+    },
+    {
+      "label": "in: 0.001 ZEC -> Solana ZEC",
+      "at": "2026-11-23T20:22:08.271Z",
+      "ms": 153,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "100000",
+        "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:08.271Z"
+      },
+      "httpStatus": 400,
+      "response": {
+        "message": "Amount is too low for bridge, try at least 132000",
+        "correlationId": "95fe9be5-b371-463a-abe8-b5184d447013",
+        "timestamp": "2026-11-23T20:22:08.393Z",
+        "path": "/v0/quote"
+      }
+    },
+    {
+      "label": "in: 0.0001 ZEC -> Solana ZEC",
+      "at": "2026-11-23T20:22:11.425Z",
+      "ms": 221,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "10000",
+        "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:11.425Z"
+      },
+      "httpStatus": 400,
+      "response": {
+        "message": "Amount is too low for bridge, try at least 132000",
+        "correlationId": "1b59773c-0c1f-4236-885a-bf66039c10b8",
+        "timestamp": "2026-11-23T20:22:11.616Z",
+        "path": "/v0/quote"
+      }
+    },
+    {
+      "label": "in: 1 ZEC -> Solana ZEC, refund to t3",
+      "at": "2026-11-23T20:22:14.647Z",
+      "ms": 162,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "100000000",
+        "refundTo": "t3JZcvsuaXE6ygokL4XUiZSTrQBUoPYFnXJ",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:14.647Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "100000000",
+          "amountInFormatted": "1.0",
+          "amountInUsd": "799.810000000000",
+          "minAmountIn": "100000000",
+          "amountOut": "99998745",
+          "amountOutFormatted": "0.99998745",
+          "amountOutUsd": "799.799962384500",
+          "minAmountOut": "98998757",
+          "timeEstimate": 452,
+          "refundFee": "32000",
+          "withdrawFee": "1255"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "nep141:zec.omft.near",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "amount": "100000000",
+          "refundTo": "t3JZcvsuaXE6ygokL4XUiZSTrQBUoPYFnXJ",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:22:14.647Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:6BLvBwgJt8FPihJSGZXWp4koQXMV4AdX8dH3eSSdU2DyV7c9Ly46FbFQEWgbWTkWeBUWodXf1dg8iatxtE1HKH6",
+        "timestamp": "2026-11-23T20:22:14.745Z",
+        "correlationId": "ad8bd269-2e80-4e12-9108-796b3aaf233c"
+      }
+    },
+    {
+      "label": "in: 1 ZEC -> Solana ZEC, refund to zs (shielded)",
+      "at": "2026-11-23T20:22:17.810Z",
+      "ms": 115,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "100000000",
+        "refundTo": "zs1qqqqqqqqqqqqqqqqqqcguyvaw2vjk4sdyeg0lc970u659lvhqq7t0np6hlup5lusxle75c8v35z",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:17.810Z"
+      },
+      "httpStatus": 400,
+      "response": {
+        "message": "refundTo is not valid",
+        "correlationId": "55d59559-1467-491d-8bdd-ebd5023c735b",
+        "timestamp": "2026-11-23T20:22:17.895Z",
+        "path": "/v0/quote"
+      }
+    },
+    {
+      "label": "in: 1 ZEC -> Solana ZEC, recipient = the mint address",
+      "at": "2026-11-23T20:22:20.926Z",
+      "ms": 505,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:zec.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "amount": "100000000",
+        "refundTo": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:20.926Z"
+      },
+      "httpStatus": 400,
+      "response": {
+        "message": "Internal server error",
+        "correlationId": "4ffc3067-a882-4d91-bd64-af8257049aa4",
+        "timestamp": "2026-11-23T20:22:21.402Z",
+        "path": "/v0/quote"
+      }
+    },
+    {
+      "label": "out: 1 Solana ZEC -> ZEC at t1",
+      "at": "2026-11-23T20:22:24.432Z",
+      "ms": 154,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "nep141:zec.omft.near",
+        "amount": "100000000",
+        "refundTo": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:24.432Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "100000000",
+          "amountInFormatted": "1.0",
+          "amountInUsd": "799.810000000000",
+          "minAmountIn": "100000000",
+          "amountOut": "99968000",
+          "amountOutFormatted": "0.99968",
+          "amountOutUsd": "799.554060800000",
+          "minAmountOut": "98968320",
+          "timeEstimate": 135,
+          "refundFee": "1255",
+          "withdrawFee": "32000"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "nep141:zec.omft.near",
+          "amount": "100000000",
+          "refundTo": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:22:24.432Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:4ih4PemySdqoBgMGWqbye1krNcjAyohkz3XpCU8CkK4ALpkVji2QsjwTLbPrdiw9zSaSJ9haa5W7BuPfYpUNmNWz",
+        "timestamp": "2026-11-23T20:22:24.518Z",
+        "correlationId": "1357120b-7a32-4603-ab8e-8a1af1e638c2"
+      }
+    },
+    {
+      "label": "out: 1 Solana ZEC -> ZEC at zs (shielded)",
+      "at": "2026-11-23T20:22:27.587Z",
+      "ms": 118,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "nep141:zec.omft.near",
+        "amount": "100000000",
+        "refundTo": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "zs1qqqqqqqqqqqqqqqqqqcguyvaw2vjk4sdyeg0lc970u659lvhqq7t0np6hlup5lusxle75c8v35z",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:27.587Z"
+      },
+      "httpStatus": 400,
+      "response": {
+        "message": "recipient is not valid",
+        "correlationId": "15467aec-bdc2-4cc8-95f6-85c2007ced5e",
+        "timestamp": "2026-11-23T20:22:27.675Z",
+        "path": "/v0/quote"
+      }
+    },
+    {
+      "label": "out: 800 USDC (Base) -> ZEC at t1",
+      "at": "2026-11-23T20:22:30.706Z",
+      "ms": 730,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "nep141:zec.omft.near",
+        "amount": "800000000",
+        "refundTo": "0x2527D02599Ba641c19FEa793cD0F167589a0f10D",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:30.706Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "800000000",
+          "amountInFormatted": "800.0",
+          "amountInUsd": "799.722400000000",
+          "minAmountIn": "800000000",
+          "amountOut": "99666174",
+          "amountOutFormatted": "0.99666174",
+          "amountOutUsd": "797.140026269400",
+          "minAmountOut": "98669512",
+          "timeEstimate": 152,
+          "refundFee": "2400",
+          "withdrawFee": "32000"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "nep141:zec.omft.near",
+          "amount": "800000000",
+          "refundTo": "0x2527D02599Ba641c19FEa793cD0F167589a0f10D",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:22:30.706Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:4Pr9yzAvYziv7WymzAXximMsbbE5FniFm97zxYLFdhFqmjX2irKECwUa5rzqiRokhv2s3jiunwowD9CcYAmP3egA",
+        "timestamp": "2026-11-23T20:22:30.804Z",
+        "correlationId": "53e60539-2ab3-4eeb-a43e-800537d61813"
+      }
+    },
+    {
+      "label": "out: 800 USDC (Solana) -> ZEC at t1",
+      "at": "2026-11-23T20:22:34.437Z",
+      "ms": 579,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "nep141:zec.omft.near",
+        "amount": "800000000",
+        "refundTo": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:34.437Z"
+      },
+      "httpStatus": 201,
+      "response": {
+        "quote": {
+          "amountIn": "800000000",
+          "amountInFormatted": "800.0",
+          "amountInUsd": "799.722400000000",
+          "minAmountIn": "800000000",
+          "amountOut": "99962554",
+          "amountOutFormatted": "0.99962554",
+          "amountOutUsd": "799.510503147400",
+          "minAmountOut": "98962928",
+          "timeEstimate": 135,
+          "refundFee": "195145",
+          "withdrawFee": "32000"
+        },
+        "quoteRequest": {
+          "dry": true,
+          "depositMode": "SIMPLE",
+          "swapType": "EXACT_INPUT",
+          "slippageTolerance": 100,
+          "originAsset": "nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near",
+          "depositType": "ORIGIN_CHAIN",
+          "destinationAsset": "nep141:zec.omft.near",
+          "amount": "800000000",
+          "refundTo": "13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK",
+          "refundType": "ORIGIN_CHAIN",
+          "recipient": "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs",
+          "recipientType": "DESTINATION_CHAIN",
+          "deadline": "2026-11-23T22:22:34.437Z",
+          "confidentiality": "public",
+          "quoteWaitingTimeMs": 0,
+          "insured": false,
+          "appFees": []
+        },
+        "signature": "ed25519:2HQFG7xBQS3za8ApJVVw1mkuqrjTDiLuVawt24BBkyuo5YfWfaQWRikcGqSfqddwCzbfLurn9Ra9vjUE5DhRnbb3",
+        "timestamp": "2026-11-23T20:22:34.609Z",
+        "correlationId": "91998aee-25ae-4d56-8622-58741f049c59"
+      }
+    },
+    {
+      "label": "out: 800 USDC (Base) -> ZEC at zs (shielded)",
+      "at": "2026-11-23T20:22:38.017Z",
+      "ms": 128,
+      "request": {
+        "dry": true,
+        "swapType": "EXACT_INPUT",
+        "slippageTolerance": 100,
+        "originAsset": "nep141:base-0x833589fcd6edb6e08f4c7c32d4f71b54bda02913.omft.near",
+        "depositType": "ORIGIN_CHAIN",
+        "destinationAsset": "nep141:zec.omft.near",
+        "amount": "800000000",
+        "refundTo": "0x2527D02599Ba641c19FEa793cD0F167589a0f10D",
+        "refundType": "ORIGIN_CHAIN",
+        "recipient": "zs1qqqqqqqqqqqqqqqqqqcguyvaw2vjk4sdyeg0lc970u659lvhqq7t0np6hlup5lusxle75c8v35z",
+        "recipientType": "DESTINATION_CHAIN",
+        "deadline": "2026-11-23T22:22:38.017Z"
+      },
+      "httpStatus": 400,
+      "response": {
+        "message": "recipient is not valid",
+        "correlationId": "588da4c5-11c7-4afd-85c8-41aedab4726b",
+        "timestamp": "2026-11-23T20:22:38.113Z",
+        "path": "/v0/quote"
+      }
+    },
+    {
+      "label": "status: an address the service never issued",
+      "at": "2026-11-23T20:22:41.272Z",
+      "httpStatus": 404,
+      "response": {
+        "message": "Deposit address t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs not found",
+        "error": "Not Found",
+        "statusCode": 404,
+        "timestamp": "2026-11-23T20:22:41.234Z",
+        "path": "/v0/status?depositAddress=t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs"
+      }
+    }
+  ]
+}

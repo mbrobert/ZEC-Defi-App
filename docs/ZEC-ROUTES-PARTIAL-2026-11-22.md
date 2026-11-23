@@ -1,7 +1,8 @@
 # Verified ZEC routes — NEAR Intents, first pass (read 2026-11-22)
 
 This is Step Z1 of `ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.3 and stage 1 item 1 of `MASTER-PLAN.md`.
-**It is incomplete: no live quote could be read** (§3). Nothing here is typed from memory.
+**It is incomplete.** The first pass read no live quote (§3); a second pass on 2026-11-23 read
+fifteen (§6), which answers some of Step Z1 but not all of it (§6.4). Nothing here is typed from memory.
 
 **Why this file is not named `VERIFIED-ZEC-ROUTES-…`.** The yield service opens the first lock on the
 ZEC exit as soon as any file with that name exists (`zecRouteFactsPresent`, `services/yield/src/server.ts`).
@@ -61,13 +62,13 @@ How each row was read:
 
 ## 3 · What could not be read
 
-- **A live quote.** `POST /v0/quote` with `dry: true` answered HTTP 500 "Internal server error" to
-  every unauthenticated request at 15:35 and again at 21:38 UTC — including the documentation's own
-  example pair. The same host answered the token list and a status lookup normally, so the service
-  was up. Whether quotes now need a key, or the endpoint was failing, is not established. The solver
-  relay's `quote` method returned `null` for ZEC↔USDC, and the bridge's token endpoint returned 403.
-- So: **no fee, output amount or time has been measured** for native ZEC → Solana ZEC, the reverse,
-  or USDC → native ZEC. The fees in §2 are the publisher's statements.
+- **A live quote.** `POST /v0/quote` with `dry: true` answered "Internal server error" to every
+  unauthenticated request at 15:35 and again at 21:38 UTC. The solver relay's `quote` method returned
+  `null` for ZEC↔USDC, and the bridge's token endpoint returned 403.
+  **Corrected 2026-11-23 (§6):** the service was not refusing unauthenticated quotes. These requests
+  named the Solana ZEC *mint* as the recipient. With an ordinary Solana wallet as recipient the same
+  request answers HTTP 201 with a full quote, and naming the mint still reproduces the error (§6.1).
+- So, on 2026-11-22, no fee, output amount or time was measured. §6 has the measured rows.
 - Confirmations required on Zcash, who pays network fees, the time a refund takes, the MPC
   operators, and how the Solana ZEC mint is minted.
 
@@ -81,9 +82,11 @@ How each row was read:
 3. **The route to Base without selling does not exist here.** `zecRoutes.ts` must not present
    native ZEC → cbZEC as a NEAR Intents route.
 4. **Deposits are screened and can be held.** That is a disclosure the route needs.
-5. **To finish this pass the founder needs a partner API key** (`partners.near-intents.org`), set as
-   an environment variable the yield service reads. `CLAUDE.md` rule 2: the key is never typed into
-   a session or committed. With it, the dry-run quotes in §3 can be re-run and the measured rows added.
+5. ~~To finish this pass the founder needs a partner API key.~~ **Corrected 2026-11-23:** dry quotes
+   need no key (§6). A partner key (`partners.near-intents.org`, sent as `X-API-Key`) is still what
+   the documentation says removes the 0.25 % keyless fee (§2); whether that fee appears in a keyless
+   quote is in §6.2. If the founder takes one, it is an environment variable the yield service reads,
+   never typed into a session or committed (`CLAUDE.md` rule 2).
 
 ## 5 · Zcash address formats  [spec]
 
@@ -138,3 +141,92 @@ requested. ZIP 316 lets a sender that can pay only transparent addresses use a U
 receiver. Oilskin does not do that on the user's behalf, because it would make public a payment
 the user may have meant for the shielded pool. Whether to offer it, with that consequence stated,
 is the founder's decision.
+
+## 6 · Live dry quotes, read 2026-11-23  [api]
+
+Fifteen requests to `https://1click.chaindefuser.com`, unauthenticated, paced three seconds apart,
+between 20:21:55 and 20:22:41 UTC. The raw request and response of every one is in
+`docs/research/near-intents-quotes-2026-11-23.json`. A dry quote (`dry: true`) creates no deposit
+address and moves nothing. Every address in them is public: the service's own example wallets and
+Zcash test-vector strings. The request and response shapes were checked against the service's own
+specification, `GET /docs/v0/openapi.yaml` (version 0.1.10, SHA-256
+`840bfbb2c651ea0ea0baf12b1741eca4cd9ee6d055f11c93ccad876d57ca28f2`, read 2026-11-23). That
+specification marks `/v0/quote` and `/v0/status` with `X-API-Key` or JWT security. A keyless dry
+quote still answered.
+
+The token list (§1) was read again at 20:19 UTC: 233 tokens, the same two ZEC ids, reference price
+802.99 USD.
+
+### 6.1 Into Solana: native ZEC (t1) → Solana ZEC (the Kamino mint)
+
+| Sent | Received | Minimum after 1 % slippage | `timeEstimate` | `withdrawFee` | `refundFee` |
+|---|---|---|---|---|---|
+| 0.1 ZEC | 0.09998745 | 0.09898757 | 452 s | 1,255 zatoshi | 32,000 zatoshi |
+| 1 ZEC | 0.99998745 | 0.98998757 | 452 s | 1,255 | 32,000 |
+| 10 ZEC | 9.99998745 | 9.89998757 | 452 s | 1,255 | 32,000 |
+| 100 ZEC | 99.99998745 | 98.99998757 | 452 s | 1,255 | 32,000 |
+
+- **The cost is flat, not a percentage**, across three orders of magnitude: received = sent − 1,255
+  zatoshi (0.00001255 ZEC) in every row. A request at 20:20 UTC the same day quoted 1,247; the fee
+  moves with time. The documentation's "0.1 % fee for … ZEC tokens withdrawn to the Solana network"
+  (§2) does not appear in these quotes, and neither does the 0.25 % keyless fee.
+- **The smallest amount:** 0.001 and 0.0001 ZEC were refused with HTTP 400 "Amount is too low for
+  bridge, try at least 132000", that is 0.00132 ZEC. No largest amount was found up to 100 ZEC.
+- **Refund address:** a t3 address is accepted like a t1. A Sapling `zs…` address is refused with
+  HTTP 400 "refundTo is not valid". So **a refund on this route can only land at a transparent
+  address**, which the deposit came from or which the user names.
+- **Recipient = the Solana ZEC mint:** HTTP 400 "Internal server error", reproduced. That is the
+  2026-11-22 failure (§3).
+- `timeEstimate` is the service's own figure, in seconds after the deposit confirms. **It is not a
+  measured delay.** Only a real transfer measures one.
+
+### 6.2 Out to Zcash: → native ZEC at t1
+
+| Sent | Received | `timeEstimate` | `withdrawFee` | `refundFee` | USD in → out, per the quote |
+|---|---|---|---|---|---|
+| 1 Solana ZEC | 0.99968 ZEC | 135 s | 32,000 zatoshi | 1,255 | 799.81 → 799.55 |
+| 800 USDC on Base | 0.99666174 ZEC | 152 s | 32,000 zatoshi | 2,400 (0.0024 USDC) | 799.72 → 797.14 |
+| 800 USDC on Solana | 0.99962554 ZEC | 135 s | 32,000 zatoshi | 195,145 (0.195 USDC) | 799.72 → 799.51 |
+
+- **Out to Zcash costs 0.00032 ZEC per transfer** (the `withdrawFee`). From USDC on Base the quote's
+  own USD figures differ by 0.32 %; from USDC on Solana, by 0.03 %. These are the service's numbers at
+  20:22 UTC, not a rate.
+- **A shielded recipient is refused**: a Sapling `zs…` address as `recipient` answered HTTP 400
+  "recipient is not valid", from Solana ZEC and from Base USDC alike. This is the observation behind
+  `ZEC_EXIT_TRANSPARENT_ONLY`, which until now rested on the documentation alone.
+
+### 6.3 The shapes, as observed
+
+- A dry quote answers **HTTP 201**, not 200. The body is `{ correlationId, timestamp, signature,
+  quoteRequest, quote }`. `quoteRequest` echoes the request with the service's defaults filled in
+  (`depositMode: "SIMPLE"`, `confidentiality: "public"`, `quoteWaitingTimeMs: 0`, `insured: false`,
+  `appFees: []`) and the deadline normalised to milliseconds. `quote` carries `amountIn`,
+  `amountInFormatted`, `amountInUsd`, `minAmountIn`, `amountOut`, `amountOutFormatted`,
+  `amountOutUsd`, `minAmountOut`, `timeEstimate`, `withdrawFee` and `refundFee`. Amounts are strings
+  in base units, and USD figures are strings.
+- A refusal answers **HTTP 400** with `{ message, … }`. The message is a plain sentence (the three
+  above), or "Internal server error" for the mint recipient.
+- `GET /v0/status?depositAddress=<an address the service never issued>` answers **HTTP 404** with
+  `{ message: "Deposit address … not found", error: "Not Found", statusCode: 404 }`.
+- **Not observed:** the fields only a real quote returns (`depositAddress`, `depositMemo`,
+  `deadline`, `timeWhenInactive`), and a status response for a real deposit. The specification
+  defines them. Seeing them needs a non-dry quote, which issues a live deposit address. That is the
+  founder's call, not a reading task.
+
+### 6.4 Step Z1, question by question (`ZEC_EXIT_OPEN_QUESTIONS`)
+
+| # | Question | State after this pass |
+|---|---|---|
+| 1 | Endpoints and shapes, observed | **Dry quote, refusal and status-miss shapes observed** (§6.3). The deposit-address fields are not observed. |
+| 2 | Fee and slippage, both directions | **Read** (§6.1, §6.2) as the service quoted them at one time on one day. |
+| 3 | The signer set | **Unread.** Nothing in these responses names it. |
+| 4 | The withdrawal delay, measured | **Unmeasured.** Only `timeEstimate` (452 s in, 135–152 s out), the service's own figure. |
+| 5 | Smallest and largest transfer | **Smallest measured: 0.00132 ZEC into Solana.** No largest found up to 100 ZEC. |
+| 6 | Whether any step asks who you are | **A quote asks for nothing but addresses.** A real transfer, screening included (§2), is unmeasured. |
+| 7 | An intent nobody fills | **Unread.** |
+| 8 | Where a refund lands | **The quote sends it to `refundTo`, which must be a transparent Zcash address** for a Zcash deposit. Not observed on a real refund. |
+
+So Step Z1 is not complete, and **this file still does not carry the readiness line**. Door 1 and
+the in-app entry both stay behind it. What is left needs either a real transfer (questions 4, 7 and 8,
+and the deposit-address shape for question 1) or a source that names the signers (question 3).
+

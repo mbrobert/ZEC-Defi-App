@@ -123,8 +123,12 @@ ZEC/USD aggregator (Addendum 20), so the gap mainly catches that feed being repo
 ask a Morpho vault curator to fund a second cbZEC market that uses the guard as its oracle — the
 only way a liquidation, not just an entry, would run on the stricter price.
 
-**A NEAR Intents partner key.** `ZEC-ROUTES-PARTIAL-2026-11-22.md` §3: no live quote could be read
-without one, so no fee or time for the native-ZEC route is measured yet.
+**The rest of the NEAR Intents facts pass.** Dry quotes need no key: fifteen were read on
+2026-11-23 (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6), which give fees, the minimum and the shapes both
+ways. What is left needs the founder. A small real transfer, sent from his own Zcash wallet, would
+measure the delay, the deposit-address fields and, with a deliberately short deposit, a refund. The
+signer set needs a source that names it. Whether to take a partner key is a fee question, not a
+blocker.
 
 **The new freeze date.** Set after stage 1 items 1 and 2 are read, because
 those two facts passes decide the size of the work. Until then there is no
