@@ -66,6 +66,8 @@ export interface SolanaDispatchIntent {
   onPairRead?: (p: PairView) => void;
   /** Age (s) of the youngest Base burn still in flight for this account, or null (the monitor reads the store). */
   inFlightAgeS?: number | null;
+  /** The account's owner (base58), carried onto the events this dispatch emits so they can be routed (2026-11-23). */
+  owner?: string;
   /**
    * For a rung answered on Base: persist the Base keeper's nonce and the ids the plan closes BEFORE the burn is
    * broadcast — the twin of the Base monitor's own pre-send write (audit C-MED-1). A crash between the send and
@@ -174,7 +176,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
   async dispatch(intent: SolanaDispatchIntent, signal?: AbortSignal): Promise<SolanaDispatchResult> {
     const { record } = intent;
     const log = this.d.log.child({ key: record.key, account: record.account });
-    if (record.action === "notify") return this.notify(record, log);
+    if (record.action === "notify") return this.notify(record, log, intent.owner);
 
     const account = new PublicKey(record.account);
     const rungIx = this.d.rungIndex(record.rung);
@@ -241,7 +243,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       // the record's note alone (backlog O-10). Told once per record, on its first attempt.
       if (r.permanent && record.attempts === 0) {
         await this.d.notifier
-          ?.deliver(eventNow({ kind: "grant-misconfigured", severity: "critical", account: record.account, rung: record.rung, action: record.action, hf: record.hf, key: record.key, reasons: [baseRefusal], detail: { chain: "base", leg: "cross-chain" } }, this.now))
+          ?.deliver(eventNow({ kind: "grant-misconfigured", severity: "critical", account: record.account, owner: intent.owner, rung: record.rung, action: record.action, hf: record.hf, key: record.key, reasons: [baseRefusal], detail: { chain: "base", leg: "cross-chain" } }, this.now))
           .catch((e: unknown) => log.warn("could not tell the owner about the Base refusal", { error: e instanceof Error ? e.message : String(e) }));
       }
     }
@@ -604,10 +606,10 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     return found.find((f) => f.account.equals(account))?.view ?? null;
   }
 
-  private async notify(record: SolanaDispatchRecord, log: Logger): Promise<SolanaDispatchResult> {
+  private async notify(record: SolanaDispatchRecord, log: Logger, owner?: string): Promise<SolanaDispatchResult> {
     let delivery: { personReached: boolean } = { personReached: false };
     try {
-      delivery = (await this.d.notifier?.deliver(eventNow({ kind: "notify", severity: "warn", account: record.account, rung: record.rung, action: record.action, hf: record.hf, key: record.key, detail: { chain: "solana" } }, this.now))) ?? { personReached: false };
+      delivery = (await this.d.notifier?.deliver(eventNow({ kind: "notify", severity: "warn", account: record.account, owner, rung: record.rung, action: record.action, hf: record.hf, key: record.key, detail: { chain: "solana" } }, this.now))) ?? { personReached: false };
     } catch (e) {
       return { status: "FAILED", error: `notification not delivered: ${errMsg(e)}` };
     }
@@ -626,11 +628,11 @@ export class SolanaObserveOnlyDispatcher implements SolanaDispatcher {
     private readonly notifier?: Notifier,
     private readonly now: () => Date = () => new Date()
   ) {}
-  async dispatch({ record }: SolanaDispatchIntent): Promise<SolanaDispatchResult> {
+  async dispatch({ record, owner }: SolanaDispatchIntent): Promise<SolanaDispatchResult> {
     if (record.action === "notify") {
       let delivery: { personReached: boolean } = { personReached: false };
       try {
-        delivery = (await this.notifier?.deliver(eventNow({ kind: "notify", severity: "warn", account: record.account, rung: record.rung, action: record.action, hf: record.hf, key: record.key, detail: { mode: "observe-only", chain: "solana" } }, this.now))) ?? { personReached: false };
+        delivery = (await this.notifier?.deliver(eventNow({ kind: "notify", severity: "warn", account: record.account, owner, rung: record.rung, action: record.action, hf: record.hf, key: record.key, detail: { mode: "observe-only", chain: "solana" } }, this.now))) ?? { personReached: false };
       } catch (e) {
         return { status: "FAILED", error: `notification not delivered: ${errMsg(e)}` };
       }

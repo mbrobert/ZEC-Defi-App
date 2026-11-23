@@ -325,6 +325,10 @@ describe("Solana monitor: fail closed", () => {
     assert.equal(r.store.getAccount(id)!.unknownStreak, 2);
     assert.equal(r.escalations.length, 1);
     assert.ok(r.escalations[0].reasons.some((x) => x.startsWith("S3")), r.escalations[0].reasons.join("; "));
+    // 2026-11-23: the escalation event carries the account's owner, so a webhook receiver can route it
+    const esc = r.notifier.events.find((e) => e.kind === "escalation");
+    assert.ok(esc, "the escalation was delivered as an event");
+    assert.equal(esc!.owner, r.store.getAccount(id)!.owner);
     r.world.scopeAgeS = 0;
     r.world.readFailures.add(id);
     await r.tick();

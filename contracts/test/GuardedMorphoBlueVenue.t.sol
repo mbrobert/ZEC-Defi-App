@@ -11,6 +11,7 @@ import {ChainlinkOracleAdapter} from "../src/oracle/ChainlinkOracleAdapter.sol";
 import {GuardedMorphoBlueVenue} from "../src/venues/GuardedMorphoBlueVenue.sol";
 import {MorphoBlueVenue} from "../src/venues/MorphoBlueVenue.sol";
 import {MockChainlinkFeed} from "./mocks/MockChainlinkFeed.sol";
+import {MockSequencerUptimeFeed} from "./mocks/MockSequencerUptimeFeed.sol";
 import {MockMorphoOracle} from "./mocks/MockMorpho.sol";
 
 /// The cbZEC/USDC market on Base has an oracle nobody can change: it prices ZEC, not cbZEC, and it
@@ -34,6 +35,10 @@ contract GuardedMorphoBlueVenueTest is Fixture {
     function setUp() public override {
         super.setUp();
         zecFeed = new MockChainlinkFeed(18, "ZEC / USD");
+        // Base's sequencer, up and long settled (the adapter now refuses a price while it is down or just back).
+        MockSequencerUptimeFeed seq = new MockSequencerUptimeFeed();
+        seq.setStatus(0, block.timestamp);
+        vm.warp(block.timestamp + 2 hours); // past the grace period below: the fixture's clock starts at 1
         guard = new ChainlinkOracleAdapter(
             IChainlinkAggregator(address(zecFeed)),
             IAerodromeCLPool(address(poolCbzecUsdc)),
@@ -41,7 +46,9 @@ contract GuardedMorphoBlueVenueTest is Fixture {
             address(usdc),
             MAX_AGE,
             MAX_PEG_DEV_BPS,
-            TWAP_WINDOW
+            TWAP_WINDOW,
+            IChainlinkAggregator(address(seq)),
+            3600 // Chainlink's worked example; the deploy-time grace period is still the founder's (backlog D-1)
         );
         poolCbzecUsdc.setTwapTick(TICK_CBZEC_USDC);
         _freshFeedAtPoolPrice();

@@ -1417,3 +1417,21 @@ and a cbZEC/USDC pool average for the peg. `ChainlinkOracleAdapter` (in the tree
 does exactly that and adds a maximum age. Chainlink's feed is pushed and can be up to its heartbeat
 old in a flat market; Pyth's is pulled, so a transaction can carry a price seconds old, at the cost
 of posting it (`PythOracleAdapter`). Neither prices cbZEC by itself.
+
+## Addendum 22 — 2026-11-22/23: Base's L2 sequencer uptime feed, for `ChainlinkOracleAdapter`
+
+Source: Chainlink's own list, <https://docs.chain.link/data-feeds/l2-sequencer-feeds>, the "BASE Mainnet" entry,
+read 2026-11-22: proxy **`0xBCF85224fc0756B9Fa45aA7892530B47e10b6433`**. Chainlink documents the semantics:
+`answer` 0 = the sequencer is up, 1 = down; `startedAt` = when the status last changed; `startedAt == 0` = a feed
+not yet initialised (documented for Arbitrum only; the adapter refuses it anywhere).
+
+Probed read-only at `https://mainnet.base.org`, block **61,101,561** (timestamp 1795410687): `cast code` non-empty;
+`description()` = "L2 Sequencer Uptime Status Feed"; `decimals()` = 0; `latestRoundData()` = (roundId
+18446744073709551636, **answer 0**, **startedAt 1782491507** (2026-06-26), updatedAt 1795368617, answeredInRound
+18446744073709551636). A second independent read at block 61,100,424 agrees. The fork test
+`test_fork_chainlinkSequencerUptimeFeedIsLive` read status 0, 12,922,610 s since the last change, on 2026-11-23.
+
+`ChainlinkOracleAdapter` takes the feed and a grace period as immutable constructor parameters and refuses a price
+while the sequencer is down, not initialised, or back up for less than the grace period. **The grace period has no
+chosen value**: Chainlink's 3,600 s appears only as a worked example in their docs and is used only in tests. It is
+a deploy-time choice beside `maxAge` (`BACKLOG.md` D-1).

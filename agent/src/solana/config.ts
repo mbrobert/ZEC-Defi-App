@@ -48,6 +48,10 @@ export interface SolanaKeeperConfig {
   unknownEscalationStreak: number;
   maxDispatchAttempts: number;
   notifyWebhookUrl?: string;
+  /** Bearer token the webhook receiver authenticates keeper events with (NOTIFY_WEBHOOK_TOKEN), as the Base keeper sends. */
+  notifyWebhookToken?: string;
+  /** NOTIFY_ALLOW_LOG_ONLY=1: run with no person-facing channel, every warning recorded LOGGED_ONLY. Off by default. */
+  notifyAllowLogOnly: boolean;
   logLevel: "debug" | "info" | "warn" | "error";
   /**
    * The Base side of a cross-chain pair (D6 / A5.2): a Base RPC and the router whose `solanaRecipient` says
@@ -164,7 +168,28 @@ export function loadSolanaConfig(env: NodeJS.ProcessEnv = process.env): SolanaKe
   const logLevelRaw = readRaw(env, "LOG_LEVEL") ?? SOLANA_CONFIG_DEFAULTS.logLevel;
   if (!["debug", "info", "warn", "error"].includes(logLevelRaw)) throw new ConfigError("LOG_LEVEL", "must be debug|info|warn|error");
 
+  // Parity with the Base keeper (agent/src/config.ts): the webhook URL is validated, its token is sent, and the keeper refuses
+  // to start with no person-facing channel unless told by name (2026-11-23; the perps pass's K-1, the 11-22 assessment's 2a).
   const notifyWebhookUrl = readRaw(env, "NOTIFY_WEBHOOK_URL");
+  if (notifyWebhookUrl !== undefined) {
+    let u: URL;
+    try {
+      u = new URL(notifyWebhookUrl);
+    } catch {
+      throw new ConfigError("NOTIFY_WEBHOOK_URL", "is not a valid URL");
+    }
+    if (u.protocol !== "http:" && u.protocol !== "https:") throw new ConfigError("NOTIFY_WEBHOOK_URL", "must be http(s)");
+  }
+  const allowLogOnlyRaw = readRaw(env, "NOTIFY_ALLOW_LOG_ONLY") ?? "0";
+  if (allowLogOnlyRaw !== "0" && allowLogOnlyRaw !== "1") throw new ConfigError("NOTIFY_ALLOW_LOG_ONLY", "must be 0 or 1");
+
+  // One key per process (2026-11-23, AUDIT-2026-11-22 "both keeper keys sit in one process"). Nothing builds a process
+  // that holds the Base keeper key beside the Solana one; this refuses the accidental version — a Base key leaking into
+  // this process's environment. Running both in one process is the founder's call (CROSSCHAIN-RUNBOOK §4.3) and needs
+  // saying so by name.
+  if (readRaw(env, "KEEPER_PRIVATE_KEY") !== undefined && readRaw(env, "KEEPER_ALLOW_BOTH_KEYS") !== "1") {
+    throw new ConfigError("KEEPER_PRIVATE_KEY", "is set in the Solana keeper's environment: one keeper key per process (set KEEPER_ALLOW_BOTH_KEYS=1 only if running both keys in one process is a decision that was made)");
+  }
 
   const attestationUrl = readRaw(env, "CCTP_ATTESTATION_URL") ?? SOLANA_CONFIG_DEFAULTS.attestationBaseUrl;
   try {
@@ -224,6 +249,8 @@ export function loadSolanaConfig(env: NodeJS.ProcessEnv = process.env): SolanaKe
     unknownEscalationStreak: num(env, "UNKNOWN_ESCALATION_STREAK", SOLANA_CONFIG_DEFAULTS.unknownEscalationStreak, { min: 1, integer: true }),
     maxDispatchAttempts: num(env, "MAX_DISPATCH_ATTEMPTS", SOLANA_CONFIG_DEFAULTS.maxDispatchAttempts, { min: 1, integer: true }),
     notifyWebhookUrl,
+    notifyWebhookToken: readRaw(env, "NOTIFY_WEBHOOK_TOKEN"),
+    notifyAllowLogOnly: allowLogOnlyRaw === "1",
     logLevel: logLevelRaw as SolanaKeeperConfig["logLevel"],
     baseRpcUrl,
     baseRouterAddress: baseRouterRaw as `0x${string}` | undefined,
@@ -263,6 +290,7 @@ export function describeSolanaConfig(c: SolanaKeeperConfig): Record<string, unkn
   return {
     chain: "solana",
     rpc: c.rpcUrl,
+    notify: c.notifyWebhookUrl ? { webhook: "set", token: c.notifyWebhookToken ? "set" : "unset" } : c.notifyAllowLogOnly ? "log-only (NOTIFY_ALLOW_LOG_ONLY=1)" : null,
     program: c.programId.toBase58(),
     mode: c.keeperKeypairPath ? "keeper" : "observe-only",
     priceSource: c.priceSource,

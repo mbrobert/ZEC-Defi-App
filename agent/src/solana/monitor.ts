@@ -156,7 +156,8 @@ export class SolanaMonitor {
     } catch (e) {
       this.d.log.error("escalation hook threw", { error: errMsg(e) });
     }
-    await this.emit({ kind, severity: "critical", account, reasons, detail: { streak } });
+    // The owner rides on every account event, so whatever receives the webhook can route by owner (2026-11-23).
+    await this.emit({ kind, severity: "critical", account, owner: this.d.store.getAccount(account)?.owner, reasons, detail: { streak } });
   }
 
   private fatal(e: unknown): boolean {
@@ -489,6 +490,7 @@ export class SolanaMonitor {
   private dispatchIntent(record: Disp, l: Logger): SolanaDispatchIntent {
     return {
       record,
+      owner: this.d.store.getAccount(record.account)?.owner,
       persistBeforeSend: this.preSend(record),
       persistBeforeBurn: this.preSendBurn(record),
       onGrantRead: (g) => {

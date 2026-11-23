@@ -4,6 +4,10 @@
  * when unset, and never a secret in the loggable description.
  */
 import { describe, it } from "node:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { memorySink } from "../src/log.js";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { CCTP_FINALITY_POLICY_DEFAULTS, SOLANA_CLUSTER } from "@zyo/shared";
@@ -74,5 +78,47 @@ describe("the Solana keeper pins the cluster it runs on (AUDIT-2026-11-22 harden
     assert.match(clusterRefusal(MAINNET, c)!, /not the SOLANA_EXPECTED_GENESIS_HASH EtWTRABZ/);
     assert.match(clusterRefusal(LOCAL, c)!, /not the cluster the keeper was configured for/);
     assert.throws(() => loadSolanaConfig({ ...BASE_ENV, SOLANA_EXPECTED_GENESIS_HASH: "not-base58!" }), (e: unknown) => e instanceof ConfigError && /SOLANA_EXPECTED_GENESIS_HASH/.test(String(e)));
+  });
+});
+
+describe("the Solana keeper's notifications are at parity with the Base keeper's, and it holds one key (2026-11-23)", () => {
+  it("NOTIFY_WEBHOOK_URL is validated, its token is read, and the description says only whether one is set", () => {
+    assert.throws(() => loadSolanaConfig({ ...BASE_ENV, NOTIFY_WEBHOOK_URL: "not a url" }), (e: unknown) => e instanceof ConfigError && /NOTIFY_WEBHOOK_URL/.test(String(e)));
+    assert.throws(() => loadSolanaConfig({ ...BASE_ENV, NOTIFY_WEBHOOK_URL: "ftp://hooks.example/k" }), /must be http\(s\)/);
+    const c = loadSolanaConfig({ ...BASE_ENV, NOTIFY_WEBHOOK_URL: "https://hooks.example/keeper", NOTIFY_WEBHOOK_TOKEN: "tok-123" });
+    assert.equal(c.notifyWebhookToken, "tok-123");
+    assert.deepEqual(describeSolanaConfig(c).notify, { webhook: "set", token: "set" });
+    assert.ok(!JSON.stringify(describeSolanaConfig(c)).includes("tok-123"), "the token never reaches the log");
+  });
+
+  it("NOTIFY_ALLOW_LOG_ONLY is 0 or 1, off by default", () => {
+    assert.equal(loadSolanaConfig({ ...BASE_ENV }).notifyAllowLogOnly, false);
+    assert.equal(loadSolanaConfig({ ...BASE_ENV, NOTIFY_ALLOW_LOG_ONLY: "1" }).notifyAllowLogOnly, true);
+    assert.throws(() => loadSolanaConfig({ ...BASE_ENV, NOTIFY_ALLOW_LOG_ONLY: "yes" }), /NOTIFY_ALLOW_LOG_ONLY/);
+  });
+
+  it("a Base keeper key in the Solana keeper's environment is refused unless both-in-one-process was decided by name", () => {
+    const withBase = { ...BASE_ENV, KEEPER_PRIVATE_KEY: "present" };
+    assert.throws(() => loadSolanaConfig(withBase), (e: unknown) => e instanceof ConfigError && /one keeper key per process/.test(String(e)));
+    assert.doesNotThrow(() => loadSolanaConfig({ ...withBase, KEEPER_ALLOW_BOTH_KEYS: "1" }));
+  });
+});
+
+describe("the Solana keeper refuses to start with no person-facing channel (2026-11-23)", () => {
+  const runEnv = (extra: Record<string, string> = {}) => ({
+    ...BASE_ENV,
+    SOLANA_PRICE_SOURCE: "scope-only",
+    SOLANA_STORE_PATH: join(mkdtempSync(join(tmpdir(), "sol-notify-")), "k.json"),
+    ...extra,
+  });
+  // a cluster that is not mainnet (scope-only is localnet-only) and a program that exists
+  const connection = { getGenesisHash: async () => Keypair.generate().publicKey.toBase58(), getAccountInfo: async () => ({ executable: true, owner: Keypair.generate().publicKey, lamports: 1, data: Buffer.alloc(0) }) };
+
+  it("no webhook and no NOTIFY_ALLOW_LOG_ONLY → a ConfigError naming NOTIFY_WEBHOOK_URL, before any tick", async () => {
+    const { runSolanaKeeper } = await import("../src/solana/keeper.js");
+    await assert.rejects(
+      () => runSolanaKeeper(runEnv(), { maxTicks: 1, independent: null, sink: memorySink().sink, makeConnection: () => connection as never }),
+      (e: unknown) => e instanceof ConfigError && /no person-facing notification channel/.test(String(e)),
+    );
   });
 });

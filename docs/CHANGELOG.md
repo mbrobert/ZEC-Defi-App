@@ -4,6 +4,29 @@ Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
 
+
+## 2026-11-23 — The remaining engineering items: the Scope sale price, the perps entry at its worst fill, Base's sequencer, CI installers, delivery costs, the cbZEC probe, and the keeper's notifications
+
+`AUDIT-2026-11-22.md`, "Sixth batch". One implementer per item in its own worktree, two independent reviewers per
+diff, a repair round; merged and re-run here. LP = liquidity provision; CI = continuous integration.
+
+- **Solana program.** The keeper's sale floor prices ZEC only from the ZEC reserve's own Scope feed, through its
+  single-index chain, no older than the reserve's own maximum age; three errors appended (6031–6033).
+- **Perps venue (SC-2).** `open` measures the entry from the worst fill its band allows, not the mark.
+- **Oracle adapter.** `ChainlinkOracleAdapter` refuses a price while Base's sequencer is down or inside a grace period
+  after recovery (feed in `VERIFIED-BASE-FACTS.md` Addendum 22). **The grace period is a new founder parameter**
+  beside `maxAge` (D-1).
+- **CI.** Aderyn and Agave are downloaded, checked against pinned SHA-256 digests, then used. Aderyn is retired
+  upstream and was already failing CI; whether to keep it is the founder's call.
+- **Keeper.** Every CCTP delivery's cost to the keeper is read back and recorded (O-3, accounting only). The Solana
+  keeper's notifications match the Base keeper's — URL validated, token sent, no silent start without a person
+  channel — and its events carry the owner. Each keeper refuses the other's key in its environment unless
+  `KEEPER_ALLOW_BOTH_KEYS=1`.
+- **Web.** The cbZEC B20 policy probe runs before a new position that moves cbZEC; `/onboard`'s cbZEC row follows
+  the direct venue.
+- **Proof:** contracts **617** passed / 14 skipped; ABI bundle 568 (unchanged); shared 168; yield 208; keeper 531;
+  web 341; Solana seams 22; program unit 30; localnet **65 passing**; the new fork test 1/1 alone.
+
 ## 2026-11-23 — Fourth batch of the attacker's-view list: the web's missing hardening, a prunable exit list, a deploy check for the keeper's price guard, and the perps venue under attack
 
 `docs/AUDIT-2026-11-22.md`, "Fourth batch". A content security policy; the test wallet out of production bundles;

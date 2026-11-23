@@ -266,6 +266,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     throw new ConfigError("BASE_RPC_URL", "must be http(s)");
   }
 
+  // One key per process (2026-11-23): the Solana keeper's key does not belong in the Base keeper's environment.
+  if (readRaw(env, "KEEPER_SOLANA_KEYPAIR") !== undefined && readRaw(env, "KEEPER_ALLOW_BOTH_KEYS") !== "1") {
+    throw new ConfigError("KEEPER_SOLANA_KEYPAIR", "is set in the Base keeper's environment: one keeper key per process (set KEEPER_ALLOW_BOTH_KEYS=1 only if running both keys in one process is a decision that was made)");
+  }
   const keyRaw = readRaw(env, "KEEPER_PRIVATE_KEY");
   let keeperPrivateKey: Hex | undefined;
   if (keyRaw !== undefined) {

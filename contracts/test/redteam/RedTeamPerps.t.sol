@@ -56,7 +56,7 @@ contract RedTeamPerpsTest is PerpVenueRig {
     uint64 constant MARK = 15_389_417;
     uint64 constant SZ = 500;
     int64 constant A0 = 3_900_000_000;
-    uint32 constant HF0 = 17_699;
+    uint32 constant HF0 = 17_699; // the LIVE HF at the mark; the open RECORDS 17_550 (SC-2: worst fill of its 50 bp band)
     uint64 constant MARK_10 = 16_928_359;
     int64 constant A_10 = 3_130_529_000;
     uint64 constant MARK_20 = 18_467_300;
@@ -312,7 +312,9 @@ contract RedTeamPerpsTest is PerpVenueRig {
     /// PV-2 keeps the previous ladder when an owner's reduce lands under 1.10. Try to use that kept ladder to grow
     /// risk: every risk-growing path re-checks the floor against LIVE health and is refused.
     function test_PV2_keptLadder_cannotBeUsedToGrowRisk() public {
-        _scene(10_000_000, 0, 5_000_000_000);
+        // SC-2: open measures from the worst fill its 50 bp band allows, A - ceil(10_000e6 x 50 / 10^4) = A - 50e6;
+        // A = 5_050e6 leaves 5_000e6, the same d 4285 / HF 1.7497 this scene recorded at the mark with A = 5_000e6.
+        _scene(10_000_000, 0, 5_050_000_000);
         _open(1_000);
         _scene(10_000_000, -1_000, 1_000_000_000);
         _reduce(250);
@@ -421,8 +423,10 @@ contract RedTeamPerpsTest is PerpVenueRig {
         }
         _scene(MARK_10, -int64(SZ), A_10);
         assertEq(_hf(), 14_378);
+        // SC-2: setUp's open records HF 1.7550 (worst fill of its 50 bp band; HyperliquidPerpVenue.t.sol HF_OPEN), so
+        // derisk = round100(10^6 + 7550 x 36) = 12_700 and emergency = round100(10^6 + 7550 x 9) = 10_700.
         vm.prank(keeper);
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.RungNotCrossed.selector, PerpHealthLib.RUNG_DERISK, uint256(14_378), uint256(12_800)));
+        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.RungNotCrossed.selector, PerpHealthLib.RUNG_DERISK, uint256(14_378), uint256(12_700)));
         acct.execAsKeeper(_protectCall(PerpHealthLib.RUNG_DERISK, 0, 67));
         vm.prank(keeper);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.RungNotCrossed.selector, PerpHealthLib.RUNG_EMERGENCY, uint256(14_378), uint256(10_700)));

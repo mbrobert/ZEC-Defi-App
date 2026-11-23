@@ -162,6 +162,8 @@ describe("keeper agent (localnet, the real reader/dispatcher/monitor against the
       KEEPER_MAX_SALE_USDC: (5_000n * ONE_USDC).toString(),
       HEALTH_POLL_MS: "500",
       LOG_LEVEL: "debug",
+      // No webhook on localnet: the keeper now refuses to start without a person-facing channel unless told (2026-11-23).
+      NOTIFY_ALLOW_LOG_ONLY: "1",
       ...(o.observeOnly ? { SOLANA_SIM_PAYER: keeper.publicKey.toBase58() } : { KEEPER_SOLANA_KEYPAIR: keeperKeyPath }),
     };
     await stamp();

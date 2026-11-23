@@ -14,6 +14,7 @@ import { ownerHistoryChannel } from "../notify/ownerNotifier.js";
 import { sleep, withDeadline } from "../services/deadline.js";
 import { BASE58_ID_CODEC, KeeperStore } from "../store/keeperStore.js";
 import { ProgressWatchdog } from "../watchdog.js";
+import { ConfigError } from "../config.js";
 import { clusterRefusal, describeSolanaConfig, loadSolanaConfig, type SolanaKeeperConfig } from "./config.js";
 import { createPublicClient, http } from "viem";
 import { KeeperSolanaDispatcher, SolanaObserveOnlyDispatcher, type BaseBurner, type SolanaDispatcher } from "./dispatcher.js";
@@ -124,9 +125,21 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
   await store.open();
 
   const channels: Channel[] = [logChannel(log), ownerHistoryChannel(store)];
-  if (config.notifyWebhookUrl) channels.push(webhookChannel({ url: config.notifyWebhookUrl, fetchImpl: opts.fetchImpl ?? fetch }));
-  if (opts.notifyChannel) channels.push(opts.notifyChannel);
+  if (config.notifyWebhookUrl) channels.push(webhookChannel({ url: config.notifyWebhookUrl, token: config.notifyWebhookToken, fetchImpl: opts.fetchImpl ?? fetch }));
+  if (opts.notifyChannel) channels.push({ ...opts.notifyChannel, reachesAPerson: opts.notifyChannel.reachesAPerson ?? true });
   const notifier: Notifier = opts.notifier ?? new MultiNotifier(log, channels, config.notifyDeadlineMs);
+  if (!notifier.hasPersonChannel) {
+    // As the Base keeper (agent/src/keeper.ts): the log and the store accept every event and reach nobody. The Solana
+    // keeper used to start like this silently, so every warning was LOGGED_ONLY with nobody told (2026-11-23).
+    const msg =
+      "NO PERSON-FACING NOTIFICATION CHANNEL: set NOTIFY_WEBHOOK_URL. Rung warnings and escalations would reach this log and the keeper's own store and nothing else";
+    if (!config.notifyAllowLogOnly) {
+      log.error(msg + " (set NOTIFY_ALLOW_LOG_ONLY=1 to run anyway; warnings are then recorded LOGGED_ONLY, never NOTIFIED)");
+      await store.close();
+      throw new ConfigError("NOTIFY_WEBHOOK_URL", "no person-facing notification channel; set it, or NOTIFY_ALLOW_LOG_ONLY=1 to run log-only");
+    }
+    log.warn(msg + " — NOTIFY_ALLOW_LOG_ONLY=1: running log-only; warnings are recorded LOGGED_ONLY, never NOTIFIED");
+  }
 
   // The Base side of the pair, read-only: which accounts are linked (§14.7). Never signs anything.
   let pair: PairReader | null = opts.pair ?? null;

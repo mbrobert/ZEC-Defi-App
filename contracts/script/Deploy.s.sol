@@ -55,7 +55,7 @@ library BaseAddresses {
     /// `SEQUENCER_FEED` a `ChainlinkOracleAdapter` deploy takes. Source: docs.chain.link/data-feeds/
     /// l2-sequencer-feeds ("BASE Mainnet"), read 2026-11-22; probed the same day at block 61,101,561
     /// (code present, description "L2 Sequencer Uptime Status Feed", decimals 0, answer 0, startedAt
-    /// 1782491507). Recorded in `VERIFIED-BASE-FACTS.md` Addendum 21.
+    /// 1782491507). Recorded in `VERIFIED-BASE-FACTS.md` Addendum 22.
     address internal constant CHAINLINK_L2_SEQUENCER_UPTIME = 0xBCF85224fc0756B9Fa45aA7892530B47e10b6433;
 
     address internal constant PYTH = 0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a;

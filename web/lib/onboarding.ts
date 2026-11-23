@@ -146,7 +146,7 @@ export function cbZecLpCapability(lpVenueDirect: string | null | undefined): { a
   if (lpVenueDirect) {
     return {
       available: true,
-      note: "The USDC/cbZEC pool on Aerodrome, held through Oilskin's own direct venue (not the LP engine, which lists no cbZEC pool). Its AERO emissions exist only in weeks the Aerodrome vote sends them; the forecast reads the gauge live.",
+      note: "The USDC/cbZEC pool on Aerodrome, held through Oilskin's own direct venue (not the LP engine, which lists no cbZEC pool). Aerodrome's gauges, this one included, stopped paying rewards on 2026-10-22, when Aerodrome became Aero, so the position earns swap fees only; the forecast says so before you sign.",
     };
   }
   return {

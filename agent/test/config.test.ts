@@ -199,3 +199,10 @@ describe("config — describeConfig never leaks", () => {
     assert.equal(JSON.stringify(describeConfig(loadConfig(BASE_ENV))).includes("observe-only"), true);
   });
 });
+
+describe("one key per process", () => {
+  it("one keeper key per process (2026-11-23): the Solana keeper's keypair in the Base keeper's environment is refused unless decided by name", () => {
+  assert.throws(() => loadConfig({ ...BASE_ENV, KEEPER_SOLANA_KEYPAIR: "/abs/k.json" }), /one keeper key per process/);
+  assert.doesNotThrow(() => loadConfig({ ...BASE_ENV, KEEPER_SOLANA_KEYPAIR: "/abs/k.json", KEEPER_ALLOW_BOTH_KEYS: "1" }));
+});
+});
