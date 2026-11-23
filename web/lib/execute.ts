@@ -57,6 +57,8 @@ export type StepEvent =
   | { type: "submitted"; step: number; hash: Hex }
   | { type: "quoted"; step: number; quote: QuotedSwap }
   | { type: "done"; step: number; hash?: Hex }
+  /** A planned step the chain showed was not needed at sign time (reduction 1: the Permit2 allowance already covers it). */
+  | { type: "skipped"; step: number }
   | { type: "failed"; step: number; error: string };
 
 export type Emit = (e: StepEvent) => void;
@@ -148,16 +150,33 @@ export async function runOpen(
     emit({ type: "blocked", step: 1, reason: "No live deployment configured." });
     return null;
   }
+  // Before ANY prompt: the approve's guardedWrite used to be the first thing to run and refused a wrong chain.
+  // Now that the approve can be skipped, the Permit2 signature could otherwise be the first prompt, unchecked.
+  if (ctx.wallet.chainId !== CHAIN_ID) {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `Your wallet is on chain ${ctx.wallet.chainId ?? "?"}; switch it to Base (${CHAIN_ID}) first.` });
+    return null;
+  }
   const asset = { address: BASE_TOKENS[input.collateral].address, decimals: BASE_TOKENS[input.collateral].decimals };
   let permit: PermitSig | null = null;
 
   for (const c of calls) {
-    if (!c.required) continue;
     if (c.kind === "approve") {
+      // Reduction 1 (FLOWS.md §9): the approve is decided by the allowance read NOW, not by the plan's
+      // read — a stale "enough" must not leave the open to fail on the Permit2 pull, and a stale "short"
+      // must not cost a needless prompt. An unreadable allowance asks (the same safe direction as the plan).
+      const allowance = await readPermit2Allowance(ctx.read, asset.address, ctx.owner);
+      const needed = allowance === undefined || allowance < toAtomic(input.collateralAmount, asset.decimals);
+      if (!needed) {
+        emit({ type: "skipped", step: c.step });
+        continue;
+      }
       const spec: WriteSpec = { address: asset.address, abi: ERC20_ABI, functionName: "approve", args: [PERMIT2, 2n ** 256n - 1n], data: c.data as Hex };
       const hash = await guardedWrite(ctx, c.step, spec, emit);
       if (!hash) return null;
-    } else if (c.kind === "permit-signature") {
+      continue;
+    }
+    if (!c.required) continue;
+    if (c.kind === "permit-signature") {
       const amount = toAtomic(input.collateralAmount, asset.decimals);
       const nonce = randomNonce();
       const deadline = BigInt(input.deadline);
@@ -207,6 +226,16 @@ export async function runOpen(
     }
   }
   return { account: input.predictedAccount };
+}
+
+/** The wallet's ERC-20 allowance to Permit2 for `token`; undefined when it cannot be read (never guessed). */
+export async function readPermit2Allowance(read: ReadClient, token: Address, owner: Address): Promise<bigint | undefined> {
+  try {
+    const v = await read.readContract({ address: token, abi: ERC20_ABI, functionName: "allowance", args: [owner, PERMIT2] });
+    return typeof v === "bigint" ? v : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** True only for the chain refusing the call (a revert), never for a transport failure (timeout, HTTP, rate limit). */

@@ -206,6 +206,14 @@ test("encodeOpenWrite refuses without a live deployment or account", () => {
   assert.throws(() => encodeOpenWrite({ ...base, predictedAccount: null }, { nonce: 1n, deadline: 1n, signature: SIG }, BAND));
 });
 
+test("reduction 1: the approve step no longer promises '(one time)' without reading — it says when it is skipped", () => {
+  const short = buildOpenPlan({ ...base, permit2Allowance: 0n });
+  assert.ok(!short[0].title.includes("(one time)"), short[0].title);
+  assert.ok(/once per token/.test(short[0].title), short[0].title);
+  assert.equal(short[0].required, true);
+  assert.equal(buildOpenPlan({ ...base, permit2Allowance: 2n ** 256n - 1n })[0].required, false);
+});
+
 test("unwind: not signable without a REAL quote; encode = execWithCallback(router, unwind(u)) carrying the SwapQuote", () => {
   const unquoted = buildUnwindPlan({ account: ACCOUNT, positionIds: [42n], collateral: "WETH", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: null, poolLabel: "WETH/USDC" });
   assert.equal(unquoted[0].encodable, false);

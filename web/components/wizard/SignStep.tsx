@@ -60,7 +60,26 @@ export default function SignStep({
   const flowId = useRef<string>(`${flowKind}-${Date.now().toString(36)}`);
   const signable = mode === "demo" || planIsSignable(calls);
   const finished = account !== null;
-  const nextStep = calls.find((c) => c.required && states[c.step] !== "done");
+  const nextStep = calls.find((c) => c.required && states[c.step] !== "done" && states[c.step] !== "skipped");
+
+  // The plan can change after mount (reduction 1: the Permit2 allowance read lands, or is re-read on a wallet
+  // switch, and flips the approve's `required`). Steps that have not started follow it; started ones keep theirs.
+  useEffect(() => {
+    if (running) return;
+    setStates((s) => {
+      let changed = false;
+      const n = { ...s };
+      for (const c of calls) {
+        const cur = s[c.step];
+        const want: StepState = c.required ? "todo" : "skipped";
+        if ((cur === undefined || cur === "todo" || cur === "skipped") && cur !== want) {
+          n[c.step] = want;
+          changed = true;
+        }
+      }
+      return changed ? n : s;
+    });
+  }, [calls, running]);
 
   // Resume: a previous flow was interrupted (tab closed while signing / waiting).
   useEffect(() => {
@@ -112,6 +131,13 @@ export default function SignStep({
       setStates((s) => {
         const n = { ...s, [e.step]: "submitted" as StepState };
         persist(n, { ...txs, [e.step]: e.hash }, null);
+        return n;
+      });
+    }
+    if (e.type === "skipped") {
+      setStates((s) => {
+        const n = { ...s, [e.step]: "skipped" as StepState };
+        persist(n, txs, null);
         return n;
       });
     }

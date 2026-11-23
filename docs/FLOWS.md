@@ -331,9 +331,9 @@ address; ATA = associated token account; SPL = Solana's token standard.
 | 1 Get ZEC in | to Base (cbZEC via Coinbase) | described, not performed | 0 | 2 ext |
 | 2 Borrow | Solana, open (`/solana/new`) | built, not deployed | 2 | 4 |
 | 2 Borrow | Solana, close (`/solana`) | built, not deployed | 3 | 5 |
-| 2 Borrow | Base cbZEC, borrow and hold, open (`/new`) | built for cbBTC/WETH; cbZEC disabled | 3 | 4 |
+| 2 Borrow | Base cbZEC, borrow and hold, open (`/new`) | built for cbBTC/WETH; cbZEC disabled | 2 | 4 |
 | 2 Borrow | Base, borrow and hold, close | contracts only | 1 | 3 |
-| 3 Earn | Base, open leveraged LP (`/new`) | built; launch pool (D19) not built | 3 | 4 |
+| 3 Earn | Base, open leveraged LP (`/new`) | built; launch pool (D19) not built | 2 | 4 |
 | 3 Earn | Base, claim (dashboard) | built | 1 per position | 1 per position |
 | 3 Earn | Base, close LP (dashboard) | built; **unreachable live before FS-1** | 1 per position | 1 per position, +1 to sweep to the wallet (contracts only) |
 | 4 Loop | Solana → Base pool | Solana half built; Base half contracts only | 2 | 6 (contracts allow 4) |
@@ -384,8 +384,9 @@ the adapter exposes no `signAllTransactions`):
 - `transfer_out` of the leftover USDC.
 - Optionally `revoke_all`.
 
-**Base open.** The same three prompts as §1/§2 above, plus the grant:
-- `approve(Permit2, max)`.
+**Base open.** The same prompts as §1/§2 above, plus the grant:
+- `approve(Permit2, max)` — only when the wallet's allowance to Permit2 is short (reduction 1,
+  below): the first open with a token, not every open.
 - The Permit2 signature.
 - `openBorrowOnly`, through `createAccountAndExec` for a first-time user.
 - The keeper grant (§5).
@@ -402,8 +403,8 @@ when the account is short of the accrued debt.
 
 ### Row 3 — earn (LP)
 
-**Open.** `approve` → Permit2 signature → `openLeveragedLp` → grant, so 3–4 prompts on
-every open.
+**Open.** `approve` (first open with a token only) → Permit2 signature →
+`openLeveragedLp` → grant, so 2–4 prompts.
 
 **Close.** One `unwind` per position card. The collateral it withdraws lands in the
 **account**, not the wallet. A sweep to the wallet is a second transaction that no screen
@@ -518,8 +519,14 @@ The master plan's row 6 wording covers USDC only. A Solana close returns ZEC.
 
 **Reductions the contracts already allow without widening the keeper or Oilskin.** The
 founder decides which are worth building:
-1. Read the Permit2 allowance in `/new`. The approve titled "(one time)" is asked on every
-   open, because the page never passes `permit2Allowance`: −1 per open after the first.
+1. **Done 2026-11-23.** Read the Permit2 allowance in `/new`. The approve titled "(one
+   time)" was asked on every open, because the page never passed `permit2Allowance`. The page
+   now reads it, and `runOpen` reads it again at sign time and decides from that read. A
+   stale "enough" cannot leave the Permit2 pull to fail, a stale "short" costs no prompt, and
+   an unreadable allowance at either read means asking. A skipped approve is shown as "not
+   needed", never as a sent transaction. The wrong-chain refusal that the approve used to give
+   first now runs before any prompt. −1 per open after the first. Tests:
+   `web/test/execute.test.ts` (reduction 1), `web/test/new-allowance.test.ts`.
 2. Skip the grant when a matching live grant exists (`grantMatchesPlan` in
    `web/lib/keeper.ts` is unused by the wizard): −1 per open.
 3. Batch `receiveMessage` into the destination account's own batch (rows 4 and 5): −1 per
@@ -529,7 +536,8 @@ founder decides which are worth building:
 5. Claim every id of a pool in one call: −(n − 1) for n positions in one pool.
 
 **Copy that promises fewer prompts than the code takes:**
-- `/new` Simple mode's "Four choices, one transaction". The flow is 3–4 prompts.
+- `/new` Simple mode's "Four choices, one transaction". The flow is 2–4 prompts (3–4 on the
+  first open with a token).
 - The Solana sign screen's "four more signatures on two chains".
 
 Both are open; neither was changed here.

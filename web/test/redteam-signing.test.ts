@@ -42,7 +42,7 @@ const input = (over: Partial<OpenPlanInput> = {}): OpenPlanInput => ({
   ...over,
 });
 
-function ctx(over: { chainId?: number; signFails?: boolean } = {}) {
+function ctx(over: { chainId?: number; signFails?: boolean; allowance?: bigint } = {}) {
   const writes: WriteSpec[] = [];
   const typed: ReturnType<typeof permitTypedData>[] = [];
   const read: ReadClient = {
@@ -51,6 +51,8 @@ function ctx(over: { chainId?: number; signFails?: boolean } = {}) {
     },
     async readContract(c) {
       if (c.functionName === "poolSqrtPriceX96") return 2n ** 96n;
+      // Reduction 1: runOpen reads the Permit2 allowance at sign time; unanswered, it asks for the approve.
+      if (c.functionName === "allowance" && over.allowance !== undefined) return over.allowance;
       throw new Error(`unexpected ${c.functionName}`);
     },
     async getCode() {
@@ -197,7 +199,8 @@ test("attack: a wallet switched to another chain mid-flow → blocked before the
 });
 
 test("attack: a rejected permit signature still leads to an open transaction → nothing after the refusal", async () => {
-  const { c, writes } = ctx({ signFails: true });
+  // The allowance already covers the amount, so the chain confirms the approve is not needed either.
+  const { c, writes } = ctx({ signFails: true, allowance: 2n ** 256n - 1n });
   const { emit } = events();
   const i = input({ keeperProtection: false });
   await runOpen(c, i, calls(i).map((x) => (x.kind === "approve" ? { ...x, required: false } : x)), emit);

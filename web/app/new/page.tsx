@@ -13,7 +13,7 @@ import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { fromAtomic } from "@/lib/math";
 import { buildOpenPlan, deadlineFromNow, type OpenPlanInput } from "@/lib/plan";
-import { grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, runOpen, type Emit } from "@/lib/execute";
+import { grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
@@ -143,6 +143,22 @@ function Wizard() {
     // b20Key carries every input b20Subjects is built from.
   }, [b20Key, publicClient, s.mode]);
 
+  // Reduction 1 (FLOWS.md §9, 2026-11-23): the wallet's allowance to Permit2 for the chosen collateral, so the
+  // approve is planned only when it is short. Unknown (demo, no wallet, a failed read) leaves it undefined, and
+  // the plan then asks — the safe direction. runOpen reads it again at sign time and decides from that.
+  const [permit2Allowance, setPermit2Allowance] = useState<bigint | undefined>(undefined);
+  useEffect(() => {
+    setPermit2Allowance(undefined);
+    if (s.mode !== "live" || !s.connected || !publicClient) return;
+    let current = true;
+    readPermit2Allowance(publicClient as never, BASE_TOKENS[state.collateral].address, s.address).then((v) => {
+      if (current) setPermit2Allowance(v);
+    });
+    return () => {
+      current = false;
+    };
+  }, [state.collateral, s.address, s.connected, s.mode, publicClient, step]);
+
   const planInput = useMemo<OpenPlanInput | null>(() => {
     if (!review) return null;
     const lp = state.strategy?.kind === "lp" ? state.strategy.entry : null;
@@ -165,8 +181,9 @@ function Wizard() {
       // Audit wave 2, M-HIGH-2: never ask for a keeper permission the keeper cannot honour.
       keeperProtection: state.keeperProtection && !(deployment?.unsupportedVenues ?? []).includes(state.collateral),
       entryHf: review.loan.entryHf,
+      permit2Allowance: permit2Allowance,
     };
-  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline]);
+  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance]);
 
   const calls = useMemo(() => {
     if (!planInput) return [];

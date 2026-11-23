@@ -55,6 +55,8 @@ function fakeCtx(
     minOut: bigint | null;
     /** FS-2: answer estimateGas per call (the unwind's withdrawAmount decides which way the chain goes). */
     estimate: (data: Hex) => Promise<bigint>;
+    /** The wallet's ERC-20 allowance to Permit2, read at sign time; undefined = the read fails. */
+    allowance: bigint;
   }> = {},
 ) {
   const writes: WriteSpec[] = [];
@@ -90,6 +92,10 @@ function fakeCtx(
           const v = table[t];
           if (v === null || v === undefined) throw new Error("oracle unreadable");
           return v;
+        }
+        case "allowance": {
+          if (over.allowance === undefined) throw new Error("allowance unreadable");
+          return over.allowance;
         }
         case "minOutFor": {
           if (over.minOut === null) throw new Error("adapter unreadable");
@@ -190,7 +196,7 @@ test("runOpen: a reverted receipt is reported as failed; approve skipped when al
   await runOpen(ctx, openInput, buildOpenPlan(openInput), emit);
   assert.ok(events.some((e) => e.type === "failed"));
 
-  const c2 = fakeCtx();
+  const c2 = fakeCtx({ allowance: 10n ** 18n });
   const input2 = { ...openInput, permit2Allowance: 10n ** 18n };
   await runOpen(c2.ctx, input2, buildOpenPlan(input2), collect().emit);
   assert.equal(c2.writes[0].functionName, "createAccountAndExec");
@@ -563,4 +569,40 @@ test("FS-2 runUnwind: the plan said 'keeps your collateral' and the chain agrees
   assert.equal(await runUnwind(ctx, { ...UNWIND_IN, withdrawCollateral: false }, POS, ev.emit), HASH);
   assert.equal(writes.length, 1);
   assert.equal(withdrawOf(writes[0].data), 0n);
+});
+
+
+// ---- Reduction 1 (FLOWS.md §9, 2026-11-23): the Permit2 approve is asked only when the allowance is short ----
+
+test("reduction 1: the plan asked for the approve, but at sign time the allowance already covers it → no approve prompt", async () => {
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n });
+  const { events, emit } = collect();
+  await runOpen(ctx, openInput, buildOpenPlan(openInput), emit);
+  assert.notEqual(writes[0].functionName, "approve", "no approve transaction");
+  assert.equal(writes[0].functionName, "createAccountAndExec");
+  assert.ok(events.some((e) => e.type === "skipped" && e.step === 1), "the approve step is reported skipped, not as a sent transaction");
+  assert.ok(!events.some((e) => e.type === "done" && e.step === 1), "and never as done");
+});
+
+test("reduction 1: the page's read said 'allowed' but at sign time the allowance is short (revoked since) → the approve IS asked", async () => {
+  const { ctx, writes } = fakeCtx({ allowance: 0n });
+  const input = { ...openInput, permit2Allowance: 2n ** 256n - 1n };
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit);
+  assert.equal(writes[0].functionName, "approve");
+});
+
+test("reduction 1: an unreadable allowance at sign time asks — even when the page's earlier read said 'enough'", async () => {
+  const { ctx, writes } = fakeCtx();
+  const input = { ...openInput, permit2Allowance: 2n ** 256n - 1n };
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit);
+  assert.equal(writes[0].functionName, "approve");
+});
+
+test("reduction 1: with the approve skipped, a wallet on the wrong chain is still refused before ANY prompt (the Permit2 signature included)", async () => {
+  const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n, chainId: 1 });
+  const { events, emit } = collect();
+  assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit), null);
+  assert.equal(signed.length, 0, "no signature asked");
+  assert.equal(writes.length, 0, "no transaction asked");
+  assert.ok(events.some((e) => e.type === "blocked" && /switch it to Base/.test(e.reason)));
 });

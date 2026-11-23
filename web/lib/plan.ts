@@ -257,7 +257,9 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
     step: step++,
     kind: "approve",
     wallet: "transaction",
-    title: `Allow Permit2 to move your ${asset.symbol} (one time)`,
+    // "(one time)" used to be promised while /new never read the allowance, so it was asked on every open
+    // (FLOWS.md §9 reduction 1). The page now reads it, and runOpen reads it again at sign time.
+    title: `Allow Permit2 to move your ${asset.symbol} (once per token — skipped when already allowed)`,
     plain: `You are letting the standard Permit2 contract move ${asset.symbol} out of your wallet — but only when you later sign for an exact amount, so nothing moves in this step.`,
     to: asset.address,
     toLabel: `${asset.symbol} token contract`,
