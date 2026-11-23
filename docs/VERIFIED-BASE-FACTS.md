@@ -1435,3 +1435,29 @@ Probed read-only at `https://mainnet.base.org`, block **61,101,561** (timestamp 
 while the sequencer is down, not initialised, or back up for less than the grace period. **The grace period has no
 chosen value**: Chainlink's 3,600 s appears only as a worked example in their docs and is used only in tests. It is
 a deploy-time choice beside `maxAge` (`BACKLOG.md` D-1).
+
+## Addendum 23 — 2026-11-23: Pyth on Base after its August 2026 upgrade, read for decision D20
+
+Read for the founder's choice of 2026-11-23 ("Pyth, posted per use" as the cbZEC entry guard's price,
+`MASTER-PLAN.md` D20). Chain reads are read-only `cast` against `https://mainnet.base.org`; documentation
+was read the same day by a fetch agent that returned the page for each claim.
+
+| Subject | What was read | Source |
+|---|---|---|
+| Pyth Core on Base `0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a` | Proxy, 680 bytes; implementation slot → `0x30dc7D7cE20D5fE2b365cF23901eA327eB28a86f` (24,067 bytes, not verified on Sourcify); `version()` "1.4.6"; `singleUpdateFeeInWei()` **0**; `getValidTimePeriod()` 60 | chain, block 61,366,476 |
+| Its ZEC/USD price on chain | `getPriceUnsafe(0xbe9b…bb24)` = 888.49063887 USD, publish time 1795121994 — **about 3.95 days old** at the read. No log from the contract in the 2,000 blocks before block 61,367,190 (about 67 minutes): nobody is posting prices to it on Base | chain |
+| "Pyth Core Compatible" on Base `0xbC16aee6…72F5` | 177-byte proxy; its ZEC/USD price was published at 1787307805, about 94 days before the read; no log in the same 2,000 blocks | chain; address from `docs.pyth.network/pro/contract-addresses` |
+| Pyth Pro on Base `0xACeA761c…F481` | 183-byte proxy; `getPriceUnsafe` with the 32-byte ZEC id reverts (Pyth Pro uses numeric feed ids, a different interface) | chain; same docs page |
+| The August upgrade | "Pyth Network upgraded Pyth Core on August 26, 2026 at 16:00 UTC"; "Integrations kept their address"; "The Hermes API and the contract interface did not change"; for readers of Pyth Core on EVM, the action is "Nothing" | `docs.pyth.network/pro/pyth-core-upgrade` |
+| Fees on chain | Governance proposal OP-PIP-128 (passed) set the update fee to zero on every EVM chain; "Passing `0` as `msg.value` to `updatePriceFeeds` is sufficient on every network" | forum OP-PIP-128; `docs.pyth.network/pro/on-chain-fees` |
+| **Signed prices now need a key** | "Add an API Key to Hermes … Required for everyone who calls Hermes … Without it, requests fail with authentication errors." `hermes.pyth.network` and `pyth.dourolabs.app/hermes` serve the same API, key in an `Authorization: Bearer` header. Confirmed: `GET hermes.pyth.network/v2/updates/price/latest?ids[]=<ZEC id>` answered **HTTP 401 "unauthorized"** on 2026-11-22 and 2026-11-23; the feed list (`/v2/price_feeds`) still answers 200 | `docs.pyth.network/pro/pyth-core-upgrade`; direct read |
+| **What a key costs** | Free plan: "No Pyth API access". Starter: **$500/month**, "Pyth API access with API Key", up to 1 s updates. Pro: "Starting at $2,500/month". A "no-credit-card API trial" exists; its length is not stated. `pyth.network/pricing` redirects to this page | `app.pyth.com/plans` |
+| Governance | OP-PIP-132 ("Pyth Core Deprecation (EVM)", passed) repointed 33 EVM deployments at the upgraded data source and a Wormhole receiver with a 3-of-5 guardian set; "Legacy Pythnet updates stop verifying". Whether Base is among the 33 is not stated | forum OP-PIP-132 |
+
+**Not established:** whether ZEC/USD is offered under a Starter key (the feed table did not render; the
+plans page says "Access to all crypto symbols" without naming ZEC); the trial's length; whether a key's
+terms allow serving signed prices to an app's end users.
+
+**What follows for the guard.** Pyth can give a price seconds old, and the on-chain cost is zero, but
+every entry needs a signed price fetched from Pyth's paid service by the web app (or a relay Oilskin
+runs), so Oilskin would hold a subscription from the first user. The contract never sees the key.

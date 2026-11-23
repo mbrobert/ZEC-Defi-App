@@ -42,9 +42,10 @@ possible, or bring closer to a real ZEC holder?**
 | D17 | **The ZEC scope wins over the 2026-12-11 freeze.** That date no longer binds. | The founder sets a new freeze date once stage 1's facts passes are in. Both audit firms get a scope note. |
 | D18 | **cbZEC becomes collateral on Base through the existing Morpho Blue market**, once its oracle is read and recorded. Oilskin still creates no market of its own. | Replaces D3's "stays disabled" (its condition, an outside market listing cbZEC, is met). `MorphoBlueVenue` returns to the audited scope, reversing that part of D12. The facts pass is done (`VERIFIED-BASE-FACTS.md` Addenda 20 and 21): the market's oracle is immutable, prices ZEC rather than cbZEC and does not check its price's age. Oilskin cannot change it, so entry goes through `GuardedMorphoBlueVenue`, which refuses a supply or borrow while a fresh-price-and-peg guard (`ChainlinkOracleAdapter`) is tripped or the market's oracle has moved away from it; exits are never gated. Built and tested 2026-11-22, not wired into the deploy script. The switch is flipped only after the founder sets the guard's four numbers (§6). |
 | D19 | **The launch pool is USDC/cbZEC on Aero, integrated directly**, one pool, fixed wide range. | Option B of `AERO-MIGRATION-2026-11-22.md`, cut down. Settles the open LP decision; the engine route is not used at launch. Aero's contracts were one month old on this date, and the venue code is new: both are stated in `RISKS.md` when it is built. |
+| D20 | **The cbZEC entry guard reads Pyth, posted by the user's own transaction** (founder, 2026-11-23). | The guard is `PythOracleAdapter`: the batch a user signs first posts a Pyth price seconds old, then supplies and borrows; an entry with no fresh post is refused; leaving needs no post (tests in `GuardedMorphoBlueVenue.t.sol`). Read the same day (`VERIFIED-BASE-FACTS.md` Addendum 23): the on-chain fee is zero, but since 2026-08-26 Pyth's signed prices need an API key, and API access starts at $500 a month. **Asked of the founder again with that cost in front of him (§6); nothing depends on it yet.** The market's own Chainlink oracle is unchanged and still decides liquidations. |
 
-Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18 and
-D19 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
+Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18,
+D19 and D20 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
 refusals and the launch limits (D8) are untouched.
 
 ## 4 · What a ZEC holder can do at launch (the MVP, D15)
@@ -83,8 +84,9 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
 2. Facts pass on the cbZEC Morpho market: done, `VERIFIED-BASE-FACTS.md`
    Addenda 20 and 21.
 3. In-app bridge-in and bridge-out built on item 1 (D16).
-4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18): venue built;
-   deploy wiring, the web and keeper reads of `checkEntry`, and the switch remain.
+4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18), guarded by Pyth (D20): venue
+   built and proven with both adapters; the Pyth key, deploy wiring, the web app fetching and
+   posting the price inside the user's batch, and the switch remain.
 5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`).
 
 **Stage 2 — Earn (row 3).**
@@ -113,11 +115,16 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
+**Pyth's cost (D20).** Posting a Pyth price per use needs a Pyth API key: $500 a month on the
+lowest plan that has one (Addendum 23). Keep D20 and subscribe, or guard with Chainlink's free
+ZEC/USD feed instead (an age limit near its 24-hour heartbeat; its 0.5 % deviation trigger keeps a
+running feed within about 0.5 % of the market whatever its age, so age measures a stalled network,
+not drift).
+
 **The cbZEC guard's four numbers (D18).** The oldest ZEC price an entry may use; how far the
 cbZEC/USDC pool average may sit from the ZEC price; the window that average is taken over; and how
-far the market's own oracle may sit from the guard. Chainlink's ZEC/USD feed updates on a 0.5 % move
-and otherwise only every 24 hours, so a short maximum age refuses entries in a quiet market unless
-the price source is Pyth, whose price is posted in the user's own transaction. Also open: whether to
+far the market's own oracle may sit from the guard. With Pyth the age can be about a minute (the
+user posts it); the gap to the market's Chainlink oracle must allow for Chainlink's 0.5 % lag. Also open: whether to
 ask a Morpho vault curator to fund a second cbZEC market that uses the guard as its oracle — the
 only way a liquidation, not just an entry, would run on the stricter price.
 
