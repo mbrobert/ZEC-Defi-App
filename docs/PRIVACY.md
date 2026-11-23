@@ -64,7 +64,14 @@ talks to:
   cache path (`/v1/account/{owner}`) would carry one, and the yield service
   does not serve it yet;
 - the CoW Protocol order book (quotes and orders carry your address, by
-  design — it is the order's owner).
+  design — it is the order's owner);
+- **no font host on load.** The site's fonts are copied in at build time
+  (`next/font`), and the Solana wallet adapter's stylesheet is served
+  without the Google Fonts import it ships with (`web/styles/`,
+  `AUDIT-2026-11-23.md` WB-1; until 2026-11-23 every page fetched it, so
+  Google saw every visitor's IP). WalletConnect's modal still loads one
+  Google Fonts stylesheet when you open a WalletConnect wallet, which sends
+  your IP to Google at that moment.
 
 It stores in your browser's `localStorage`, and nowhere else: the Simple /
 Advanced mode (`lib/mode.tsx`) and the in-flight state of an unfinished

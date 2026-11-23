@@ -12,10 +12,12 @@
  *    API and the yield service URL are all set per deploy. Outside production it also allows localhost.
  *  - img-src allows https: for token and wallet icons.
  *  - frame-src is limited to WalletConnect's verification frames.
- *  - style-src and font-src name Google Fonts' two hosts and nothing else. WalletConnect's modal
- *    (@walletconnect/ethereum-provider, @reown/appkit-ui) loads one stylesheet from fonts.googleapis.com at run
- *    time; the browser suite caught the policy blocking it (2026-11-22). Without the allowance the modal still
- *    works in a fallback face, at the price of a console error on every page.
+ *  - style-src and font-src name Google Fonts' two hosts and nothing else. The site's own fonts are self-hosted
+ *    (next/font copies them in at build), and the Solana wallet adapter's stylesheet is served without its Google
+ *    import (next.config.mjs, AUDIT-2026-11-23 WB-1), so no page fetches from Google on load. The allowance is for
+ *    WalletConnect's modal (@walletconnect/ethereum-provider, @reown/appkit-ui), which loads one stylesheet from
+ *    fonts.googleapis.com when a WalletConnect wallet is opened; the browser suite caught the policy blocking it
+ *    (2026-11-22). Without the allowance the modal still works in a fallback face, with a console error.
  * What is strict: object-src, base-uri, form-action and frame-ancestors are closed, and production upgrades
  * any http: request to https:.
  *

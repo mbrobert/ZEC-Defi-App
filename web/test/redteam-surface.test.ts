@@ -23,7 +23,7 @@ const rel = (p: string) => p.slice(WEB.length + 1);
 
 async function config(): Promise<{ headers: () => Promise<{ source: string; headers: { key: string; value: string }[] }[]>; productionBrowserSourceMaps?: boolean; poweredByHeader?: boolean }> {
   const m = await import(pathToFileURL(join(WEB, "next.config.mjs")).href);
-  return m.default;
+  return m.default("phase-production-build"); // what `next build` passes, and so what ships
 }
 
 test("attack (RT-2): frame the app on another origin and clickjack 'Continue to sign' or 'Revoke' → refused by frame-ancestors and X-Frame-Options on every path", async () => {

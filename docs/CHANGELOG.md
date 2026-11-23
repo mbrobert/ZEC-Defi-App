@@ -3,6 +3,25 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-23 — The production web bundle, inspected: no page fetches from Google, and the shipped CSP no longer depends on NODE_ENV
+
+`AUDIT-2026-11-23.md`, "The production web bundle". CSP = Content-Security-Policy. A `next build` with no
+`.env`, read by three inspectors (leaks, dev-only code, headers), with a skeptic per finding. 37 checks came
+back clean: no secret, source map or build path ships, the mock wallet and the localhost default are
+unreachable, and no analytics beacon loads.
+
+- **WB-1:** the Solana wallet adapter's stylesheet opened with a Google Fonts `@import`, so every page sent
+  every visitor's IP to Google. `next.config.mjs` now serves `web/styles/solana-wallet-adapter.css`, the same
+  file without that line, and a test fails if the installed package drifts from it. `PRIVACY.md` §3 says
+  which fonts load from where.
+- **WB-2:** the shipped CSP is chosen by Next's build phase, not by `NODE_ENV`. A build run with
+  `NODE_ENV=test` had frozen the development policy (`unsafe-eval`, localhost) into the production headers.
+- For the founder: **WB-4**, Android's in-browser Solana wallet connection (Mobile Wallet Adapter) is
+  refused by the production CSP. Allowing `ws://localhost:*` or saying it is unsupported is his call.
+
+Run: web 353 (+3); web typecheck clean; `next build` with `NODE_ENV=test` ships the production CSP and no
+stylesheet mentions `googleapis`.
+
 ## 2026-11-23 — Stage 0 closed: ZEC leads every surface, and the copy stops promising Aerodrome rewards
 
 `MASTER-PLAN.md` §5 stage 0 asked for the landing page, onboarding and navigation to lead with ZEC (D14),
