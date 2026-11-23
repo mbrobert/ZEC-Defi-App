@@ -37,10 +37,7 @@ function ZecExitStepOpen() {
   return (
     <section className="card p-5" data-testid="zec-exit">
       <h2 className="text-[16px]">Send it out as ZEC instead?</h2>
-      <p className="mt-1 text-[13.5px] text-oil-ink2">
-        Your USDC is in your own account. You can leave it there, or send it out as ZEC to a Zcash address you control. This happens after every
-        contract call is finished — it is a choice about where money you have already withdrawn goes.
-      </p>
+      <p className="mt-1 text-[13.5px] text-oil-ink2">Your USDC is in your own account. Leave it, or send it out as ZEC to a Zcash address you control.</p>
 
       {/* The risk before the button, and the same block Door 2 shows on the way in. */}
       <div className="mt-4">

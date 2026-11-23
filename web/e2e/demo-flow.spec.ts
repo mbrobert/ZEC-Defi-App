@@ -53,6 +53,9 @@ test.describe("Oilskin demo mode", () => {
     await page.getByRole("link", { name: "Borrow", exact: true }).click();
     await page.getByTestId("borrow-bring-in").click();
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Where is your ZEC?");
+    // The question first; the Coinbase check appears only for someone whose ZEC is on an exchange.
+    await expect(page.getByTestId("jurisdiction")).toHaveCount(0);
+    await page.getByTestId("zec-origin").locator('[data-origin="exchange"]').click();
     const jur = page.getByTestId("jurisdiction");
     await jur.locator("#country").selectOption("US");
     await jur.locator("#state").selectOption("NY");
@@ -64,12 +67,10 @@ test.describe("Oilskin demo mode", () => {
     await jur.locator("#country").selectOption("GB");
     await expect(page.getByTestId("eligibility")).toHaveAttribute("data-status", "unverified");
 
-    const steps = page.getByTestId("steps");
-    await expect(steps.getByRole("heading", { level: 3 })).toHaveCount(3);
-    await expect(steps).toContainText("KYC");
-    await expect(steps).toContainText("transparent");
-    await expect(steps).toContainText("Send ZEC on Base");
-    // Never type an address by hand: the wallet-address helper sits under step 2
+    // The Coinbase route is a short numbered list, with the wallet-address helper beside it.
+    const coinbase = page.locator('[data-route="exchange-to-cbzec"]');
+    await expect(coinbase.getByTestId("route-steps").getByRole("listitem")).toHaveCount(3);
+    await expect(coinbase.getByTestId("route-steps")).toContainText("Send ZEC on Base");
     await expect(page.getByTestId("wallet-address-card")).toContainText("Connect your wallet first");
 
     const card = page.getByTestId("cbzec-card");
@@ -80,8 +81,9 @@ test.describe("Oilskin demo mode", () => {
     await card.locator("#cbzec-check").fill(PINNED_CBZEC.toLowerCase());
     await expect(page.getByTestId("cbzec-verdict")).toHaveAttribute("data-verdict", "genuine");
 
-    await expect(page.getByTestId("already-on-base")).toContainText("Already on Base?");
-    await expect(page.getByTestId("disclosures-onboard")).toContainText("Jurisdiction");
+    await page.getByTestId("zec-origin").locator('[data-origin="base"]').click();
+    await expect(page.getByTestId("already-on-base")).toContainText("Already on Base");
+    await expect(page.getByTestId("cbzec-address")).toHaveText(PINNED_CBZEC);
     expect(errors).toEqual([]);
   });
 
@@ -94,25 +96,27 @@ test.describe("Oilskin demo mode", () => {
     await page.goto("/onboard");
     const picker = page.getByTestId("zec-origin");
     await expect(picker.locator("[data-origin]")).toHaveCount(4);
-    // Nothing is chosen yet, so the Coinbase door is still written out below.
-    await expect(page.getByTestId("jurisdiction")).toBeVisible();
+    // Nothing is chosen yet, so no route and no jurisdiction form is shown.
+    await expect(page.getByTestId("zec-routes")).toHaveCount(0);
 
     await picker.locator('[data-origin="zcash-address"]').click();
     const routes = page.getByTestId("zec-routes");
     await expect(routes).toHaveAttribute("data-origin", "zcash-address");
     const bridged = routes.getByTestId("zec-route").first();
     await expect(bridged).toHaveAttribute("data-outcome", "reaches-a-lending-venue");
+    await expect(bridged.getByTestId("route-steps").getByRole("listitem")).toHaveCount(3);
     await expect(bridged).toContainText("Kamino");
     // Nothing is deployed on any chain, and the route says so rather than implying a live ladder.
-    await expect(bridged).toContainText("is not deployed on Solana");
+    await expect(bridged).toContainText("not deployed yet");
+    await expect(bridged.getByTestId("route-next")).toHaveAttribute("href", "/solana/new");
     // The one shared disclosure block, and the mechanism rather than an adjective.
     const custody = bridged.getByTestId("bridge-custody");
     await expect(custody).toHaveAttribute("data-direction", "in");
     await expect(custody).toContainText("transparent Zcash address");
-    await expect(custody).toContainText("Oilskin does not build or sign any part of this transfer");
+    await expect(custody).toContainText("not Oilskin");
     // Step Z1 has not run, so the unread questions are shown rather than a plausible number.
     const unread = bridged.getByTestId("route-unverified");
-    await expect(unread).toContainText("What the bridge charges");
+    await expect(unread).toContainText("What the bridge charges"); // inside the route's one Details
     await expect(unread).toContainText("OmniBridge signer set");
     // A jurisdiction form for a door this user is not walking through is noise in front of the
     // one they are.
@@ -369,13 +373,14 @@ test.describe("Oilskin demo mode", () => {
     expect(errors).toEqual([]);
   });
 
-  test("spot: gated in Simple; Advanced shows the demo quote, cbZEC pin, slippage guard, disclosures", async ({ page }) => {
+  test("spot: a Simple user can swap; shows the demo quote, cbZEC pin, slippage guard, one-line disclosure", async ({ page }) => {
     const { errors } = watchConsole(page);
     await page.goto("/spot");
     await setMode(page, "simple");
-    await expect(page.getByTestId("spot-simple-gate")).toBeVisible();
-    await page.getByTestId("spot-switch-advanced").click();
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("CoW");
+    await expect(page.getByTestId("spot-simple-gate")).toHaveCount(0);
+    await expect(page.getByTestId("sell-amount")).toBeVisible();
+    await expect(page.getByTestId("spot-risk")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Swap");
     await expect(page.getByTestId("quote")).toContainText("Expected to receive");
     await expect(page.getByText(PINNED_CBZEC).first()).toBeVisible();
     await expect(page.getByTestId("sign-order-btn")).toHaveCount(0);

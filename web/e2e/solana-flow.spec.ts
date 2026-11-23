@@ -34,7 +34,7 @@ test("solana wizard: Kamino's words → amount with the pool view → the slider
   await expect(page.getByTestId("sol-entry-hf")).toHaveText("1.63");
   const slider = page.getByTestId("sol-hf-slider");
   await expect(slider).toHaveAttribute("data-binding", "venue_max_ltv");
-  await expect(page.getByText(/Kamino's own 40 % loan-to-value cap/).first()).toBeVisible();
+  await expect(page.getByTestId("sol-hf-slider")).toHaveAttribute("data-min-hf", /^1\.6/);
   await expect(page.getByTestId("sol-mark-sheltered")).toBeDisabled();
   await expect(page.getByTestId("sol-plan")).toContainText("Liquidation begins at");
   await expect(page.getByTestId("sol-rate-after")).toContainText("%");
@@ -50,15 +50,15 @@ test("solana wizard: Kamino's words → amount with the pool view → the slider
   await expect(page.getByTestId("sol-loop-keep")).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("sol-wizard-next").click();
 
-  await expect(page.getByTestId("sol-review")).toContainText("Entry health factor");
+  await expect(page.getByTestId("sol-review")).toContainText("Health factor");
   await expect(page.getByTestId("sol-review-loop")).toContainText("stays in your Oilskin account on Solana");
-  await expect(page.getByText("The way out is through the Oilskin program")).toBeVisible();
-  await expect(page.getByText("Circle can freeze USDC")).toBeVisible();
+  await expect(page.getByTestId("sol-risk-liquidation")).toContainText(/If ZEC falls about \d+ %, Kamino can liquidate/);
   await expect(page.getByTestId("sol-wizard-next")).toBeDisabled();
   await page.getByTestId("sol-ack-review").check();
   await page.getByTestId("sol-wizard-next").click();
 
   await expect(page.getByTestId("sol-step-deposit")).toContainText("simulated");
+  await expect(page.getByTestId("sol-sign-risk")).toContainText("Kamino can liquidate");
   await expect(page.getByText(/Connect a Solana wallet to sign/)).toBeVisible();
   expect(errors, errors.join("\n")).toEqual([]);
 });
@@ -74,7 +74,7 @@ test("solana review, Advanced: whether the keeper may sell ZEC is the owner's ch
   await page.getByTestId("sol-wizard-next").click();
   await page.getByTestId("sol-wizard-next").click();
   await page.getByTestId("sol-wizard-next").click();
-  await expect(page.getByTestId("sol-review")).toContainText("Entry health factor");
+  await expect(page.getByTestId("sol-review")).toContainText("Health factor");
   // the default: the keeper may sell, and the risk list says so
   const control = page.getByTestId("sol-keeper-sell");
   await expect(control).toBeVisible();
@@ -84,7 +84,7 @@ test("solana review, Advanced: whether the keeper may sell ZEC is the owner's ch
   // no: the card swaps for the one that says what it costs, and the acknowledgment is still required
   await page.getByTestId("sol-keeper-sell-no").click();
   await expect(page.getByTestId("sol-keeper-sell-no")).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("sol-risk-keeper-no-sell")).toContainText("the keeper may not sell your ZEC");
+  await expect(page.getByTestId("sol-risk-keeper-no-sell")).toContainText("The keeper may not sell your ZEC");
   await expect(page.getByTestId("sol-risk-keeper-no-sell")).toContainText("liquidates at a health factor of 1");
   await expect(page.getByTestId("sol-risk-keeper-sells")).toHaveCount(0);
   await expect(page.getByTestId("sol-wizard-next")).toBeDisabled();
@@ -143,11 +143,11 @@ test("solana deploy: the loop's forecast is Kamino-priced; a chosen pool needs t
   expect(errors, errors.join("\n")).toEqual([]);
 });
 
-test("solana positions page: demo says the build names no program, lists the risks, links to a new position", async ({ page }) => {
+test("solana positions page: demo says the build names no program, links to the risks page and a new position", async ({ page }) => {
   const errors = await collectErrors(page);
   await page.goto("/solana");
   await expect(page.getByText(/names no Solana program/)).toBeVisible();
-  await expect(page.getByText("The keeper may sell your ZEC")).toBeVisible();
+  await expect(page.getByTestId("sol-docs-link")).toHaveAttribute("href", "/docs");
   await expect(page.getByTestId("sol-new")).toHaveAttribute("href", "/solana/new");
   expect(errors, errors.join("\n")).toEqual([]);
 });

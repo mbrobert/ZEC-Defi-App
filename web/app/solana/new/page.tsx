@@ -7,7 +7,7 @@ import Steps from "@/components/Steps";
 import BridgedZecStep from "@/components/solana/wizard/BridgedZecStep";
 import AmountStep from "@/components/solana/wizard/AmountStep";
 import HfStep from "@/components/solana/wizard/HfStep";
-import SolanaReviewStep from "@/components/solana/wizard/SolanaReviewStep";
+import SolanaReviewStep, { liquidationRisk } from "@/components/solana/wizard/SolanaReviewStep";
 import DeployStep from "@/components/solana/wizard/DeployStep";
 import { useLoopForecast } from "@/lib/solana/hooks";
 import { crossingSteps, DEFAULT_LOOP_CHOICE, planLoop, type LoopChoice } from "@/lib/solana/loop";
@@ -112,7 +112,7 @@ function SolanaWizard() {
     <div className="mx-auto max-w-[760px] space-y-6">
       <BlurFade>
         <h1 className="text-[24px]">ZEC on Solana → USDC on Kamino</h1>
-        <p className="mt-1 text-[13.5px] text-oil-ink2">Six screens, one decision each. Every number is read from Solana and shown with its slot before you sign anything. {s.mode === "demo" ? "Demo mode: the market is a labelled snapshot and nothing can be signed." : ""}</p>
+        {s.mode === "demo" && <p className="mt-1 text-[13.5px] text-oil-ink2">Demo mode: the market is a snapshot and nothing can be signed.</p>}
       </BlurFade>
       <Steps steps={[...SOLANA_WIZARD_STEPS]} current={step} />
       <div className="card p-6">
@@ -123,7 +123,7 @@ function SolanaWizard() {
         {step === 2 && plan && bounds && <HfStep plan={plan} bounds={bounds} view={view} entryHf={hf} onChange={onHf} acknowledged={ackHf} onAcknowledge={setAckHf} keeperProtection={s.keeperConfigured} />}
         {step === 3 && plan && loopPlan && <DeployStep plan={plan} forecast={loopForecast} loading={loopLoading} choice={loop} loop={loopPlan} onChoice={onLoop} acknowledged={ackLoop} onAcknowledge={setAckLoop} />}
         {step === 4 && plan && <SolanaReviewStep plan={plan} view={view} steps={steps} loop={loopPlan} acknowledged={ackReview} onAcknowledge={setAckReview} mode={s.mode} productMode={productMode} keeperMaySell={keeperMaySell} onKeeperMaySell={setKeeperMaySell} />}
-        {step === 5 && plan && <SolanaSignStep steps={steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} />}
+        {step === 5 && plan && <SolanaSignStep riskLine={liquidationRisk(plan)} steps={steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} />}
         </BlurFade>
         {!viewOk && step >= 4 && (
           <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-stale-view">{priceProblem ?? SOLANA_STALE_VIEW_WORDS}</p>

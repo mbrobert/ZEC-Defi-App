@@ -1,7 +1,7 @@
 "use client";
 
 import { HF_LADDER } from "@zyo/shared";
-import { fmtAgo, fmtPct, fmtUsd } from "@/lib/format";
+import { fmtPct, fmtUsd } from "@/lib/format";
 import { hfBand } from "@/lib/math";
 import { grantRemaining, type SolanaPosition } from "@/lib/solana/reads";
 import type { SolanaBorrowView } from "@/lib/solana/yield";
@@ -54,31 +54,32 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
           <dd className="num text-[15px]" data-testid="sol-hf">
             {hf === null ? (debtUsdc > 0 ? "unreadable" : "∞") : hf.toFixed(3)}
           </dd>
-          <dd className="num text-[12px] text-oil-ink3">{p.obligation?.cachedHf !== null && p.obligation?.cachedHf !== undefined ? `Kamino cached ${p.obligation.cachedHf.toFixed(3)} at slot ${p.obligation.slot.toLocaleString()}` : ""}</dd>
         </div>
         <div>
           <dt className="text-oil-ink3">Liquidation begins at</dt>
           <dd className="num text-[15px]">{liq !== null ? `${fmtUsd(liq)} / ZEC` : "—"}</dd>
-          <dd className="num text-[12px] text-oil-ink3">{price !== null ? `ZEC ${fmtUsd(price)} now (${view.source === "live" ? fmtAgo(view.sampledAt ?? new Date().toISOString()) : "snapshot"})` : ""}</dd>
+          <dd className="num text-[12px] text-oil-ink3">{price !== null ? `ZEC ${fmtUsd(price)} now${view.source === "live" ? "" : " (snapshot)"}` : ""}</dd>
         </div>
       </dl>
       <div>
-        <div className="text-[13px] font-semibold">Keeper protection</div>
         {grant && p.grant ? (
-          <p className="mt-1 text-[13px] text-oil-ink2">
-            {grant.live ? <Chip kind="good">live</Chip> : <Chip kind="warn">not live</Chip>} until {new Date(Number(p.grant.expiryTs) * 1000).toISOString().slice(0, 10)} · left this period: {fmtUsd(fromUnits(grant.repayLeft, 6))} USDC to repay{p.grant.sellZecPerPeriod === 0n ? " · repay-only: the keeper may not sell your ZEC (your choice; re-grant to change it)" : `, ${fromUnits(grant.sellLeft, 8)} ZEC to sell · allowance ${fmtPct(p.grant.maxSellSlippageBps / 100)} under the oracle`}.
+          <p className="text-[13px] text-oil-ink2">
+            Keeper {grant.live ? <Chip kind="good">live</Chip> : <Chip kind="warn">not live</Chip>} until {new Date(Number(p.grant.expiryTs) * 1000).toISOString().slice(0, 10)}{p.grant.sellZecPerPeriod === 0n ? " · repay-only: it may not sell your ZEC" : ""}.
           </p>
         ) : (
-          <p className="mt-1 text-[13px] text-oil-ink2">No keeper permission on this account. Only the first rung — a message — exists; you act yourself.</p>
+          <p className="text-[13px] text-oil-ink2">No keeper permission: you get a message only and act yourself.</p>
         )}
-        <ol className="mt-2 space-y-1 text-[12.5px] text-oil-ink2">
-          {HF_LADDER.map((r) => (
-            <li key={r.id}>
-              <span className="num text-oil-ink3">HF {r.hf.toFixed(2)}</span> — {solanaRungPlain(r)}
-            </li>
-          ))}
-        </ol>
-        <p className="mt-1 text-[12px] text-oil-ink3">The keeper reads the shared ladder for every Solana position today; a per-position ladder from the entry you chose comes with the next program version.</p>
+        <details className="mt-2 text-[12.5px] text-oil-ink2">
+          <summary className="chev cursor-pointer">Details</summary>
+          {grant && p.grant && <p className="mt-2">Left this period: {fmtUsd(fromUnits(grant.repayLeft, 6))} USDC to repay{p.grant.sellZecPerPeriod === 0n ? "" : `, ${fromUnits(grant.sellLeft, 8)} ZEC to sell · allowance ${fmtPct(p.grant.maxSellSlippageBps / 100)} under the oracle`}.</p>}
+          <ol className="mt-2 space-y-1">
+            {HF_LADDER.map((r) => (
+              <li key={r.id}>
+                <span className="num text-oil-ink3">HF {r.hf.toFixed(2)}</span> — {solanaRungPlain(r)}
+              </li>
+            ))}
+          </ol>
+        </details>
       </div>
       <div className="flex flex-wrap gap-3">
         <button type="button" className="btn btn-brass" onClick={onClose} disabled={busy || (debtUsdc === 0 && collateralZec === 0 && p.accountZec.amount === 0n && p.accountUsdc.amount === 0n)} data-testid="sol-close">

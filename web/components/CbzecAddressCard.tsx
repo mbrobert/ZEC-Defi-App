@@ -30,7 +30,7 @@ export default function CbzecAddressCard() {
     <div className="card p-5" data-testid="cbzec-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-[15px]">The real cbZEC on Base</h3>
-        <Chip kind="brass">pinned · 8 decimals · B20</Chip>
+        <Chip kind="brass">pinned</Chip>
       </div>
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <code className="mono select-all rounded-lg border border-oil-line bg-oil-bg2 px-3 py-2 text-brass" data-testid="cbzec-address">
@@ -49,11 +49,11 @@ export default function CbzecAddressCard() {
           Basescan ↗
         </a>
       </div>
-      <div className="note note-warn mt-4" role="note">
-        <b className="text-oil-ink">Counterfeit warning.</b> A cluster of fake &ldquo;ZEC&rdquo; tokens shares the <code className="mono">{COUNTERFEIT_PREFIX}…</code> prefix. Only the address above is Coinbase Wrapped ZEC. Check every character — the prefix alone proves nothing.
+      <div className="note note-warn mt-3" role="note">
+        <b className="text-oil-ink">Counterfeit warning.</b> Fake &ldquo;ZEC&rdquo; tokens share the <code className="mono">{COUNTERFEIT_PREFIX}…</code> prefix. Check every character.
       </div>
-      <label className="label mt-4" htmlFor="cbzec-check">
-        Paste the token address your wallet shows
+      <label className="label mt-3" htmlFor="cbzec-check">
+        Paste your wallet's token address
       </label>
       <input
         id="cbzec-check"

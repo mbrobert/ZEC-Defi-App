@@ -36,6 +36,7 @@ test.describe("Base Sepolia rehearsal (live chain, read-only, no wallet)", () =>
     await expect(page.getByTestId("demo-banner")).toHaveCount(0); // a live build, not the snapshot
     await page.getByRole("link", { name: "Borrow", exact: true }).click();
     await page.getByTestId("borrow-bring-in").click();
+    await page.getByTestId("zec-origin").locator('[data-origin="base"]').click();
     await expect(page.getByTestId("cbzec-address")).toHaveText(dep!.cbzec);
     const link = page.locator('a[href^="https://sepolia.basescan.org/token/"]').first();
     await expect(link).toHaveAttribute("href", `https://sepolia.basescan.org/token/${dep!.cbzec}`);

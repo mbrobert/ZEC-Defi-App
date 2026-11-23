@@ -6,7 +6,6 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import SolanaPositionCard from "@/components/solana/SolanaPositionCard";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
-import { SOLANA_RISKS } from "@/lib/solana/copy";
 import { SOLANA_ENV } from "@/lib/solana/env";
 import { closeSteps, runSolanaClose, runSolanaRevokeAll, type SolanaStepEvent } from "@/lib/solana/execute";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/solana/hooks";
@@ -53,7 +52,7 @@ export default function SolanaPage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <BlurFade>
           <h1 className="text-[24px]">ZEC on Solana</h1>
-          <p className="mt-1 text-[13.5px] text-oil-ink2">Bridged ZEC as collateral on Kamino&rsquo;s ZCASH market, USDC borrowed, protected by the same ladder as Base — from an account your wallet owns and only the Oilskin program can operate.</p>
+          <p className="mt-1 text-[13.5px] text-oil-ink2">Your ZEC on Kamino, with a keeper watching its health.</p>
         </BlurFade>
         <div className="flex items-center gap-3">
           <SolanaWalletButton />
@@ -64,7 +63,7 @@ export default function SolanaPage() {
       </div>
       {!s.configured && (
         <div className="card p-4 text-[13px] text-oil-ink2">
-          <Chip kind="mute">demo</Chip> This build names no Solana program (<code>NEXT_PUBLIC_SOLANA_CLUSTER</code>, <code>NEXT_PUBLIC_OILSKIN_SOLANA_PROGRAM</code>), so the Solana surfaces run on a labelled snapshot of Kamino&rsquo;s market. The program is built and proven on a local copy of the market; it is not deployed.
+          <Chip kind="mute">demo</Chip> This build names no Solana program, so these pages run on a snapshot of Kamino&rsquo;s market.
         </div>
       )}
       {s.configured && !s.connected && <div className="card p-4 text-[13px] text-oil-ink2">Connect a Solana wallet to see your position.</div>}
@@ -84,7 +83,7 @@ export default function SolanaPage() {
       )}
       {position && position.exists && events.length === 0 && !busy && (
         <div className="card p-4 text-[12.5px] text-oil-ink3">
-          Closing signs {closeSteps(position).length} transaction{closeSteps(position).length === 1 ? "" : "s"}: {closeSteps(position).map((x) => x.title.toLowerCase()).join("; ")}.
+          Closing signs {closeSteps(position).length} transaction{closeSteps(position).length === 1 ? "" : "s"}.
         </div>
       )}
       {events.length > 0 && (
@@ -99,14 +98,9 @@ export default function SolanaPage() {
           ))}
         </ol>
       )}
-      <div className="space-y-3">
-        {SOLANA_RISKS.filter((r) => s.mode === "demo" || r.id !== "demo").map((r) => (
-          <details key={r.id} className="card p-4">
-            <summary className="chev cursor-pointer text-[14px] font-semibold">{r.title}</summary>
-            <p className="mt-2 text-[13px] text-oil-ink2">{r.body}</p>
-          </details>
-        ))}
-      </div>
+      <Link href="/docs" className="text-[13px] underline" data-testid="sol-docs-link">
+        Risks and how it works
+      </Link>
     </div>
   );
 }
