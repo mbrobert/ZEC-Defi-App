@@ -269,7 +269,7 @@ function Wizard() {
       <BlurFade>
       <h1 className="text-[22px]">New position</h1>
       <p className="mt-1 text-[14px] text-oil-ink2">
-        {mode === "simple" ? "Four choices, then your wallet asks you to sign: an approval, a signature, and the one transaction that opens the position, plus the keeper's permission if you keep protection on. Every number is read live and every step is explained before you sign anything." : "Supply → borrow → deploy in one transaction from your wallet, after an approval and a Permit2 signature; the keeper grant is a separate, optional transaction. Nothing moves before you have seen every number."}
+        {mode === "simple" ? "Four choices, then your wallet asks you to sign: an approval (only the first time you use this token), a signature, and the one transaction that opens the position, plus the keeper's permission if you keep protection on. Every number is read live and every step is explained before you sign anything." : "Supply → borrow → deploy in one transaction from your wallet, after a Permit2 signature (and, the first time with this token, an approval); the keeper grant is a separate, optional transaction. Nothing moves before you have seen every number."}
       </p>
       <p className="mt-1 text-[13px] text-oil-ink3" data-testid="new-zec-pointer">
         Collateral here is cbBTC or WETH on Base today; cbZEC is not enabled yet. Holding ZEC? <Link href="/onboard" className="text-brass">Start from where your ZEC is</Link>.
