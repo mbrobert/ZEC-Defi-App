@@ -12,13 +12,16 @@ import Disclosures from "@/components/Disclosures";
 import Chip from "@/components/Chip";
 import { useMode } from "@/lib/mode";
 
-export default function ReviewStep({ state, d, calls, marketSource, onAcknowledge }: { state: WizardState; d: ReviewDerivation; calls: PlannedCall[]; marketSource: "live" | "snapshot"; onAcknowledge?: (v: boolean) => void }) {
+export default function ReviewStep({ state, d, calls, marketSource, onAcknowledge, grantWontProtect }: { state: WizardState; d: ReviewDerivation; calls: PlannedCall[]; marketSource: "live" | "snapshot"; onAcknowledge?: (v: boolean) => void; grantWontProtect?: string | null }) {
   const y = d.yieldPlan;
   const { mode } = useMode();
   const strategyKind = state.strategy?.kind ?? "hold";
   const ack = acknowledgmentText({ strategy: strategyKind, collateral: d.asset.symbol, cell: d.cell, borrowAprPct: d.borrowAprPct, drawdownToLiquidationPct: d.loan.liquidationDropPct });
   const disclosureIds: ForecastDisclosureId[] = d.cell?.disclosures.length ? d.cell.disclosures : ["forecast_not_advice", "borrow_rate_moves", "liquidation_at_chosen_hf"];
 
+  // Reduction 2: a live grant that covers this open is planned as not needed (required false, still encodable).
+  const grantCall = calls.find((c) => c.kind === "grant");
+  const grantKept = !!grantCall && grantCall.encodable && !grantCall.required;
   return (
     <div className="space-y-5" data-testid="review">
       <div>
@@ -63,11 +66,15 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
         <Row
           k="Keeper permission"
           v={
-            state.keeperProtection
-              ? `included below — StrategyRouter.unwind only, per-day token budgets, expires in ${KEEPER_GRANT_EXPIRY_DAYS} days unless renewed, revocable at any time`
-              : "not included — nobody will reduce or close this position for you; you would have to act yourself"
+            !state.keeperProtection
+              ? "not included — nobody will reduce or close this position for you; you would have to act yourself"
+              : grantWontProtect
+                ? `not possible for this pool (${grantWontProtect}) — the position opens WITHOUT keeper protection, and nobody will reduce or close it for you`
+                : grantKept
+                ? "your live permission is kept, not asked for again — StrategyRouter.unwind only, its own per-day budgets (each at least what your loan after this open needs) and its own expiry (more than a week left), revocable at any time"
+                : `included below — StrategyRouter.unwind only, per-day token budgets, expires in ${KEEPER_GRANT_EXPIRY_DAYS} days unless renewed, revocable at any time`
           }
-          tone={state.keeperProtection ? "good" : "crit"}
+          tone={state.keeperProtection && !grantWontProtect ? "good" : "crit"}
         />
 
         <Sec>Strategy</Sec>

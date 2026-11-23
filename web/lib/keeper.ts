@@ -21,6 +21,8 @@
 import type { Address, Hex } from "viem";
 import { HF_LADDER, type HfRung } from "@zyo/shared";
 import { BASE_TOKENS } from "./chain";
+import { KEEPER_GRANT_PERIOD_S } from "./plan";
+import type { AccountRead } from "./reads";
 
 export interface KeeperTokenBudget {
   token: Address;
@@ -44,6 +46,8 @@ export interface KeeperGrantRead {
   allowCallback: boolean;
   tokens: KeeperTokenBudget[];
   readAt: string;
+  /** False when the token list or a budget row could not be read: the lines above are then not the whole grant. */
+  complete?: boolean;
 }
 
 /**
@@ -207,6 +211,30 @@ export function grantMatchesPlan(grant: KeeperGrantRead | null, expected: { rout
   );
 }
 
+/**
+ * Reduction 2 (FLOWS.md §9, 2026-11-23): may an open skip asking for the keeper grant because the account's
+ * live one already covers it? Only when ALL hold — anything less and the user is asked, re-sized:
+ * - it is the grant this build asks for (`grantMatchesPlan`, no ETH budget) with the same budget window, read in full;
+ * - it lapses after the keeper's own warning window (`GRANT_EXPIRY_WARN_DAYS`), not under the new position;
+ * - every line this open sizes (`needed`, from the debt AFTER the open) has a line at least as large.
+ * A re-grant inside a live period does not refill spend, so a covering grant loses nothing by not being re-signed.
+ */
+export function grantCoversOpen(
+  grant: KeeperGrantRead | null,
+  expected: { router: Address; selector: Hex; keeper: Address },
+  needed: readonly { token: Address; amountPerPeriod: bigint }[],
+  nowSeconds: number,
+): boolean {
+  if (!grant || !grantMatchesPlan(grant, expected) || grant.complete === false) return false;
+  if (grant.maxValuePerPeriod !== 0n) return false;
+  if (grant.period !== KEEPER_GRANT_PERIOD_S) return false;
+  if (grant.expiry <= nowSeconds + GRANT_EXPIRY_WARN_DAYS * 86_400) return false;
+  return needed.every((n) => {
+    const have = grant.tokens.find((t) => t.token.toLowerCase() === n.token.toLowerCase());
+    return !!have && have.amountPerPeriod >= n.amountPerPeriod;
+  });
+}
+
 /** What the keeper does at each rung, phrased for someone who has never used DeFi. */
 export function rungPlain(rung: HfRung, collateral: string): string {
   switch (rung.action) {
@@ -219,4 +247,47 @@ export function rungPlain(rung: HfRung, collateral: string): string {
     case "emergency-unwind":
       return `the position is closed, the loan repaid and your ${collateral} returned to you`;
   }
+}
+
+/** `OilskinAccount.MAX_TOKEN_LIMITS` (contracts/src/account/OilskinAccount.sol:73): a grant carries at most 8 lines. */
+export const MAX_GRANT_TOKEN_LINES = 8;
+
+/**
+ * The account's debt, in USD, that a keeper grant must be sized for — or why it cannot be known. One read for
+ * every page that signs a grant (`/new`'s open, the dashboard's re-grant): `account.grant` REPLACES the lines,
+ * so a grant sized from a debt read as 0 shrinks the keeper's budget under the real loan (AUDIT-2026-11-22 FS-4).
+ * Refused only when a debt figure is actually missing; a price or HF disagreement with every debt read is not.
+ */
+export function grantDebtUsd(account: AccountRead | null, usdcPriceUsd: number): { usd: number } | { refused: string } {
+  if (!account) return { refused: "your account has not been read yet" };
+  if (!account.deployed) return { usd: 0 };
+  if (!account.aave) return { refused: "the Aave pool did not answer with your debt" };
+  const v = account.venues;
+  if (v && v.venues.length === 0 && v.unreadableReason) return { refused: `the lending venues could not be read (${v.unreadableReason})` };
+  if (v && v.venues.some((x) => x.debtUsdc === null)) return { refused: "a lending venue did not answer with your debt" };
+  return { usd: account.aave.totalDebtUsd + (v?.otherDebtUsdc ?? 0) * usdcPriceUsd };
+}
+
+/**
+ * A re-grant's lines: this sizing wins for every token it lists (sized from the whole debt after the change, so
+ * an outdated larger line is not re-signed with a fresh expiry). A live line it does NOT list is carried forward
+ * as it is only while the sizing is incomplete (`carryUnlisted`: a position whose pool or token this app cannot
+ * read or price) — when every position was sized, an unlisted line serves no position and is dropped. `account.grant` deletes every line it is not given, so a re-grant sized only for the new
+ * position would drop the budget another position's unwind needs (TokenNotBudgeted). Past the contract's cap
+ * it refuses by name rather than drop a line.
+ */
+export function mergeGrantLines(
+  needed: readonly { token: Address; amountPerPeriod: bigint }[],
+  live: readonly KeeperTokenBudget[],
+  carryUnlisted = true,
+): { token: Address; amountPerPeriod: bigint }[] | Error {
+  const out = needed.map((l) => ({ ...l }));
+  for (const t of carryUnlisted ? live : []) {
+    if (out.some((l) => l.token.toLowerCase() === t.token.toLowerCase())) continue;
+    if (t.amountPerPeriod > 0n) out.push({ token: t.token, amountPerPeriod: t.amountPerPeriod });
+  }
+  if (out.length > MAX_GRANT_TOKEN_LINES) {
+    return new Error(`the keeper would need ${out.length} token budgets for this account's positions, and a grant holds at most ${MAX_GRANT_TOKEN_LINES}`);
+  }
+  return out;
 }

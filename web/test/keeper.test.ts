@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BASE_TOKENS, HF_LADDER } from "@zyo/shared";
 import { DEMO_KEEPER_GRANT } from "../lib/demo";
-import { GRANT_EXPIRY_WARN_DAYS, RUNGS_SERVED_BY_UNWIND, describeGrant, grantMatchesPlan, rungPlain, type KeeperGrantRead } from "../lib/keeper";
+import { GRANT_EXPIRY_WARN_DAYS, MAX_GRANT_TOKEN_LINES, RUNGS_SERVED_BY_UNWIND, describeGrant, grantCoversOpen, grantDebtUsd, grantMatchesPlan, mergeGrantLines, rungPlain, type KeeperGrantRead } from "../lib/keeper";
 import { DEMO_DEPLOYMENT, KEEPER_GRANT_EXPIRY_DAYS, UNWIND_SELECTOR } from "../lib/plan";
 
 const NOW = 1_800_000_000;
@@ -191,4 +191,103 @@ test("the grant the web asks users to sign is exactly the grant the keeper plans
   const built = describeGrant(grant(), { keeperConfigured: true, nowSeconds: NOW });
   assert.equal(built.kind, "active");
   assert.equal(grantMatchesPlan(grant(), { router: LIVE.router, selector: UNWIND_SELECTOR, keeper: LIVE.keeper }), true);
+});
+
+
+// ---- Reduction 2 (FLOWS.md §9, 2026-11-23): an open re-uses a live grant only when it covers THIS open ----
+
+const EXPECTED = { router: LIVE.router, selector: UNWIND_SELECTOR, keeper: LIVE.keeper };
+const NEED = [
+  { token: BASE_TOKENS.USDC.address, amountPerPeriod: 1_000_000n },
+  { token: BASE_TOKENS.WETH.address, amountPerPeriod: 5n },
+];
+const covering = (over: Partial<KeeperGrantRead> = {}) =>
+  grant({
+    expiry: NOW + 20 * 86_400,
+    tokens: [
+      { token: BASE_TOKENS.USDC.address, symbol: "USDC", amountPerPeriod: 1_000_000n, spent: 0n },
+      { token: BASE_TOKENS.WETH.address, symbol: "WETH", amountPerPeriod: 9n, spent: 0n },
+    ],
+    ...over,
+  });
+
+test("reduction 2: a live grant of the right shape whose every line covers the new sizing, not about to lapse → re-used", () => {
+  assert.equal(grantCoversOpen(covering(), EXPECTED, NEED, NOW), true);
+});
+
+test("reduction 2: a budget line smaller than this open needs (the debt grew) → asked again", () => {
+  assert.equal(grantCoversOpen(covering({ tokens: [{ token: BASE_TOKENS.USDC.address, symbol: "USDC", amountPerPeriod: 999_999n, spent: 0n }, { token: BASE_TOKENS.WETH.address, symbol: "WETH", amountPerPeriod: 9n, spent: 0n }] }), EXPECTED, NEED, NOW), false);
+});
+
+test("reduction 2: a token this open needs that the grant has no line for (a new pool's other leg) → asked again", () => {
+  assert.equal(grantCoversOpen(covering({ tokens: [{ token: BASE_TOKENS.USDC.address, symbol: "USDC", amountPerPeriod: 2_000_000n, spent: 0n }] }), EXPECTED, NEED, NOW), false);
+});
+
+test("reduction 2: a grant inside the keeper's own expiry-warning window → asked again (it would lapse under the new position)", () => {
+  assert.equal(grantCoversOpen(covering({ expiry: NOW + GRANT_EXPIRY_WARN_DAYS * 86_400 }), EXPECTED, NEED, NOW), false);
+  assert.equal(grantCoversOpen(covering({ expiry: NOW + GRANT_EXPIRY_WARN_DAYS * 86_400 + 1 }), EXPECTED, NEED, NOW), true);
+});
+
+test("reduction 2: wrong shape, inactive, no callback, a different period, or nothing read → asked again", () => {
+  assert.equal(grantCoversOpen(covering({ active: false }), EXPECTED, NEED, NOW), false);
+  assert.equal(grantCoversOpen(covering({ allowCallback: false }), EXPECTED, NEED, NOW), false);
+  assert.equal(grantCoversOpen(covering({ keeper: "0x1111111111111111111111111111111111111111" }), EXPECTED, NEED, NOW), false);
+  assert.equal(grantCoversOpen(covering({ period: 3_600 }), EXPECTED, NEED, NOW), false);
+  assert.equal(grantCoversOpen(null, EXPECTED, NEED, NOW), false);
+});
+
+
+// ---- Review of reduction 2 (2026-11-23): one nullable debt read, and a re-grant that never drops a line ----
+
+const acct = (over: Record<string, unknown> = {}) =>
+  ({ deployed: true, aave: { totalDebtUsd: 10_000 }, venues: { venues: [{ debtUsdc: 0 }], otherDebtUsdc: 500, unreadableReason: null }, ...over }) as never;
+
+test("grantDebtUsd: Aave debt + every other venue's, in USD; 0 for an account not yet deployed", () => {
+  assert.deepEqual(grantDebtUsd(acct(), 1), { usd: 10_500 });
+  assert.deepEqual(grantDebtUsd(acct({ deployed: false, aave: null }), 1), { usd: 0 });
+  assert.deepEqual(grantDebtUsd(acct({ venues: null }), 1), { usd: 10_000 });
+});
+
+test("grantDebtUsd refuses, by name, whenever a debt figure is actually missing — never sizes from 0", () => {
+  assert.ok("refused" in grantDebtUsd(null, 1));
+  assert.ok("refused" in grantDebtUsd(acct({ aave: null }), 1));
+  assert.ok("refused" in grantDebtUsd(acct({ venues: { venues: [], otherDebtUsdc: 0, unreadableReason: "registry unreadable" } }), 1));
+  assert.ok("refused" in grantDebtUsd(acct({ venues: { venues: [{ debtUsdc: null }], otherDebtUsdc: 0, unreadableReason: "debt row failed" } }), 1));
+});
+
+test("grantDebtUsd: a price or HF disagreement with every debt read is NOT a missing debt", () => {
+  assert.deepEqual(grantDebtUsd(acct({ venues: { venues: [{ debtUsdc: 500 }], otherDebtUsdc: 500, unreadableReason: "prices disagree" } }), 1), { usd: 10_500 });
+});
+
+test("mergeGrantLines: the new sizing wins for every token it lists; every live line it does not list is kept", () => {
+  const U = BASE_TOKENS.USDC.address, W = BASE_TOKENS.WETH.address, C = BASE_TOKENS.cbBTC.address;
+  const merged = mergeGrantLines([{ token: U, amountPerPeriod: 100n }, { token: C, amountPerPeriod: 7n }], [
+    { token: U, symbol: "USDC", amountPerPeriod: 300n, spent: 0n },
+    { token: W, symbol: "WETH", amountPerPeriod: 9n, spent: 0n },
+  ]);
+  assert.ok(!(merged instanceof Error));
+  const by = Object.fromEntries((merged as { token: string; amountPerPeriod: bigint }[]).map((l) => [l.token, l.amountPerPeriod]));
+  // An outdated larger USDC line is NOT re-signed with a fresh expiry; the WETH line of another position survives.
+  assert.deepEqual(by, { [U]: 100n, [C]: 7n, [W]: 9n });
+});
+
+test("grantCoversOpen: a grant read only in part, or one with an ETH budget, never covers", () => {
+  assert.equal(grantCoversOpen(covering({ complete: false }), EXPECTED, NEED, NOW), false);
+  assert.equal(grantCoversOpen(covering({ maxValuePerPeriod: 1n }), EXPECTED, NEED, NOW), false);
+});
+
+test("mergeGrantLines refuses by name past the contract's MAX_TOKEN_LIMITS instead of dropping a line", () => {
+  assert.equal(MAX_GRANT_TOKEN_LINES, 8);
+  const many = Array.from({ length: 9 }, (_, i) => ({ token: `0x${(i + 1).toString(16).padStart(40, "0")}` as `0x${string}`, amountPerPeriod: 1n }));
+  assert.ok(mergeGrantLines(many, []) instanceof Error);
+});
+
+
+test("mergeGrantLines: once every position was sized, a live line no position needs is dropped, not renewed", () => {
+  const U = BASE_TOKENS.USDC.address, W = BASE_TOKENS.WETH.address;
+  const live = [{ token: W, symbol: "WETH", amountPerPeriod: 9n, spent: 0n }];
+  const complete = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], live, false) as { token: string }[];
+  assert.deepEqual(complete.map((l) => l.token), [U]);
+  const partial = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], live, true) as { token: string }[];
+  assert.deepEqual(partial.map((l) => l.token), [U, W]);
 });

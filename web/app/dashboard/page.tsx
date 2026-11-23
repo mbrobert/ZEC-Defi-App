@@ -26,6 +26,9 @@ import Disclosures from "@/components/Disclosures";
 import Chip from "@/components/Chip";
 import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
+import { grantDebtUsd, mergeGrantLines } from "@/lib/keeper";
+import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
+import { readKeeperGrant } from "@/lib/reads";
 import ZecExitStep from "@/components/ZecExitStep";
 
 const ACTION_TITLE = { claim: "Claim rewards", unwind: "Unwind position", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
@@ -283,6 +286,22 @@ export default function DashboardPage() {
     }
     if (action.kind === "grant") {
       const sym = primary?.symbol ?? "cbBTC";
+      // Budgets are sized from prices: never from the bundled snapshot the market hook falls back to.
+      if (!canSignWithMarketSource(source, s.mode)) {
+        emit({ type: "blocked", step: 1, reason: `The keeper permission was not built, and nothing was signed: ${BASE_STALE_MARKET_WORDS}` });
+        return null;
+      }
+      // FS-4: the same nullable debt read /new uses. A grant REPLACES the lines, so one sized from a debt read
+      // as 0 (a failed Aave leg, an unanswered venue) would shrink the keeper's budget under the real loan.
+      const debt = grantDebtUsd(account ?? null, market.reserves.USDC?.priceUsd ?? 1);
+      if ("refused" in debt) {
+        emit({ type: "blocked", step: 1, reason: `The keeper permission was not built, and nothing was signed: ${debt.refused}, so its daily budgets cannot be sized for your loan. Try again in a minute.` });
+        return null;
+      }
+      if (account?.deployed && account.lpUnreadable) {
+        emit({ type: "blocked", step: 1, reason: "The keeper permission was not built, and nothing was signed: your positions could not be read, so its budgets cannot be sized to cover them. Try again in a minute." });
+        return null;
+      }
       const r = market.reserves[sym];
       // The re-grant used to carry NO pool-token line, so an LP whose other leg is not the
       // collateral could never be closed by the keeper (audit wave 2, G-HIGH-1). Size every token
@@ -294,12 +313,32 @@ export default function DashboardPage() {
           c.read,
           view.positions.flatMap((p) => (p.pool?.poolAddress ? [{ poolAddress: p.pool.poolAddress as Address, token0: p.pool.token0, token1: p.pool.token1 }] : [])),
         );
-        limits = grantTokenLimits(view.debtUsd, { address: BASE_TOKENS[sym].address, symbol: sym, decimals: BASE_TOKENS[sym].decimals, priceUsd: r?.priceUsd ?? NaN }, grantPoolTokenPricing(livePoolSymbols, market, implied));
+        limits = grantTokenLimits(debt.usd, { address: BASE_TOKENS[sym].address, symbol: sym, decimals: BASE_TOKENS[sym].decimals, priceUsd: r?.priceUsd ?? NaN }, grantPoolTokenPricing(livePoolSymbols.filter((t) => t in BASE_TOKENS), market, implied));
       } catch (e) {
         emit({ type: "blocked", step: 1, reason: `The keeper permission was not built: ${(e as Error).message}` });
         return null;
       }
-      const hash = await runGrant(c, { account: view.accountAddr, deployment, tokenLimits: limits }, emit);
+      // account.grant deletes every line it is not given: read the live grant IN FULL and carry forward every
+      // line this sizing does not list (another position's leg), or refuse — never re-grant on a partial read.
+      let live: Awaited<ReturnType<typeof readKeeperGrant>> = null;
+      try {
+        live = deployment.keeper ? await readKeeperGrant(c.read, view.accountAddr, deployment.keeper, deployment.router) : null;
+      } catch {
+        live = null;
+      }
+      if (account?.deployed && (!live || live.complete === false)) {
+        emit({ type: "blocked", step: 1, reason: "The keeper permission was not built, and nothing was signed: your current permission could not be read in full, so a new one could delete budgets it holds. Try again in a minute." });
+        return null;
+      }
+      const nowS = Math.floor(Date.now() / 1000);
+      // A live line no listed position needs is dropped only when every position's pool is known (and so sized).
+      const sizedAll = view.positions.every((p) => !!p.pool);
+      const merged = mergeGrantLines(limits, live && live.active && live.expiry > nowS ? live.tokens : [], !sizedAll);
+      if (merged instanceof Error) {
+        emit({ type: "blocked", step: 1, reason: `The keeper permission was not built, and nothing was signed: ${merged.message}.` });
+        return null;
+      }
+      const hash = await runGrant(c, { account: view.accountAddr, deployment, tokenLimits: merged }, emit);
       if (hash) refetchGrant();
       return hash ? { account: view.accountAddr } : null;
     }

@@ -36,9 +36,11 @@ import {
   type QuotedSwap,
   type UnwindPlanInput,
   type WriteSpec,
+  UNWIND_SELECTOR,
 } from "./plan";
 import { QuoteRefused, quoteUnwindSwap } from "./quote";
-import { safeMulticall, type MarketRead, type ReadClient } from "./reads";
+import { readKeeperGrant, safeMulticall, type MarketRead, type ReadClient } from "./reads";
+import { grantCoversOpen, mergeGrantLines, type KeeperGrantRead } from "./keeper";
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
 import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tickmath";
 import { toAtomic } from "./math";
@@ -159,6 +161,46 @@ export async function runOpen(
   const asset = { address: BASE_TOKENS[input.collateral].address, decimals: BASE_TOKENS[input.collateral].decimals };
   let permit: PermitSig | null = null;
 
+  // The keeper grant is decided BEFORE any prompt (reduction 2 and its review): a grant that cannot be sized is
+  // refused now, not after the position is open; a live grant that covers this open is not asked again; and a
+  // re-grant carries every live line forward (account.grant deletes the lines it is not given).
+  const grantStep = calls.find((c) => c.kind === "grant");
+  let grantDecision: { skip: true } | { lines: { token: Address; amountPerPeriod: bigint }[] } | null = null;
+  // A pool token this app cannot know is permanent, not a failed read: the open goes ahead and its grant is
+  // refused by name after it (the plan said so before the button). Every other sizing failure stops here.
+  if (grantStep && d.keeper && grantLimits !== undefined && !(grantLimits instanceof GrantTokenUnknown)) {
+    const firstStep = calls.find((c) => c.required)?.step ?? grantStep.step;
+    if (grantLimits instanceof Error) {
+      emit({ type: "blocked", step: firstStep, reason: `The keeper permission cannot be sized, so nothing was signed and nothing is open: ${grantLimits.message}. If a read failed, try again in a minute; in Advanced mode you can also open without keeper protection.` });
+      return null;
+    }
+    // An account not yet deployed can hold no grant. A deployed one's grant must be read IN FULL: a re-grant
+    // built on a partial read would delete the lines it could not see.
+    let live: KeeperGrantRead | null = null;
+    if (input.accountDeployed) {
+      try {
+        live = await readKeeperGrant(ctx.read, input.predictedAccount, d.keeper, d.router);
+      } catch {
+        live = null;
+      }
+      if (!live || live.complete === false) {
+        emit({ type: "blocked", step: firstStep, reason: "Your account's current keeper permission could not be read in full, so a new one could delete budgets it holds for your other positions. Nothing was signed and nothing is open. Try again in a minute." });
+        return null;
+      }
+    }
+    const now = ctx.nowSeconds();
+    if (grantCoversOpen(live, { router: d.router, selector: UNWIND_SELECTOR, keeper: d.keeper }, grantLimits, now)) {
+      grantDecision = { skip: true };
+    } else {
+      const merged = mergeGrantLines(grantLimits, live && live.active && live.expiry > now ? live.tokens : [], input.grantSizingComplete !== true);
+      if (merged instanceof Error) {
+        emit({ type: "blocked", step: firstStep, reason: `The keeper permission cannot be built, so nothing was signed: ${merged.message}.` });
+        return null;
+      }
+      grantDecision = { lines: merged };
+    }
+  }
+
   for (const c of calls) {
     if (c.kind === "approve") {
       // Reduction 1 (FLOWS.md §9): the approve is decided by the allowance read NOW, not by the plan's
@@ -175,7 +217,8 @@ export async function runOpen(
       if (!hash) return null;
       continue;
     }
-    if (!c.required) continue;
+    // A grant the plan called not needed still goes out when the sign-time read says it no longer covers.
+    if (!c.required && !(c.kind === "grant" && grantDecision)) continue;
     if (c.kind === "permit-signature") {
       const amount = toAtomic(input.collateralAmount, asset.decimals);
       const nonce = randomNonce();
@@ -210,19 +253,30 @@ export async function runOpen(
       if (!hash) return null;
     } else if (c.kind === "grant") {
       if (!d.keeper) continue;
+      if (grantDecision && "skip" in grantDecision) {
+        emit({ type: "skipped", step: c.step });
+        continue;
+      }
+      // From here the position is OPEN: a grant that fails must not return null, or SignStep's
+      // "Try again from where it stopped" re-runs the whole flow and opens a second position.
+      const opened = { account: input.predictedAccount };
       if (grantLimits instanceof Error) {
         emit({ type: "blocked", step: c.step, reason: `The keeper permission was not built: ${grantLimits.message}. Your position is open; you can grant it later from the dashboard.` });
-        return null;
+        return opened;
       }
       let spec: WriteSpec;
       try {
-        spec = encodeGrantWrite({ account: input.predictedAccount, deployment: d, tokenLimits: grantLimits ?? [], nowSeconds: ctx.nowSeconds() });
+        spec = encodeGrantWrite({ account: input.predictedAccount, deployment: d, tokenLimits: grantDecision ? grantDecision.lines : (grantLimits ?? []), nowSeconds: ctx.nowSeconds() });
       } catch (e) {
         emit({ type: "blocked", step: c.step, reason: `The keeper permission could not be built: ${(e as Error).message} Your position is open; you can grant it later from the dashboard.` });
-        return null;
+        return opened;
       }
-      const hash = await guardedWrite(ctx, c.step, spec, emit);
-      if (!hash) return null;
+      try {
+        await guardedWrite(ctx, c.step, spec, emit);
+      } catch (e) {
+        emit({ type: "failed", step: c.step, error: `${shortenRevert((e as Error).message ?? String(e))} Your position is open; you can grant the keeper permission later from the dashboard.` });
+      }
+      return opened;
     }
   }
   return { account: input.predictedAccount };
@@ -415,7 +469,7 @@ export function grantTokenLimits(debtUsdc: number, collateral: GrantTokenPricing
   const atLeastOne = (x: bigint) => (x > 0n ? x : 1n);
   const line = (t: GrantTokenPricing): bigint => {
     if (!Number.isFinite(t.priceUsd) || !(t.priceUsd > 0)) {
-      throw new Error(`no USD price for ${t.symbol} — its keeper budget cannot be sized; grant the permission later from the dashboard once a price is available`);
+      throw new Error(`no USD price for ${t.symbol}, so its keeper budget cannot be sized`);
     }
     return atLeastOne(BigInt(Math.ceil(((debt * 2) / t.priceUsd) * 10 ** t.decimals)));
   };
@@ -440,10 +494,18 @@ export function grantTokenLimits(debtUsdc: number, collateral: GrantTokenPricing
  * refused by name — the keeper budget for it cannot be sized, so no grant is
  * built rather than a wrong one.
  */
+/**
+ * A pool token this app does not know (not in BASE_TOKENS: LINK, USDT, cbETH): a permanent fact about the pool,
+ * not a failed read. Its keeper line can never be sized, so retrying does not help. An open into such a pool
+ * goes ahead and its grant is refused by name after it (the plan says so first); a HELD position in such a pool
+ * is skipped when sizing, and any live line for it is carried forward.
+ */
+export class GrantTokenUnknown extends Error {}
+
 export function grantPoolTokenPricing(symbols: readonly string[], market: MarketRead, poolImplied: Readonly<Partial<Record<string, number>>> = {}): GrantTokenPricing[] {
   return symbols.map((sym) => {
     const t = (BASE_TOKENS as Record<string, { address: Address; decimals: number } | undefined>)[sym];
-    if (!t) throw new Error(`pool token ${sym} is not a token this app knows (BASE_TOKENS) — refusing to size a keeper budget for it`);
+    if (!t) throw new GrantTokenUnknown(`pool token ${sym} is not a token this app knows (BASE_TOKENS) — refusing to size a keeper budget for it`);
     const aave = (market.reserves as Record<string, { priceUsd: number } | null | undefined>)[sym]?.priceUsd;
     // Audit wave 3, W3-MED-1: cbZEC has no Aave reserve, so a cbZEC/USDC position could never get a
     // keeper grant (its cbZEC line — the pool-direct callback's payment — could not be sized) and

@@ -222,6 +222,17 @@ export interface OpenPlanInput {
   lpParams: LpParams;
   /** Current allowance of the collateral token to Permit2, if known. */
   permit2Allowance?: bigint;
+  /**
+   * Reduction 2 (FLOWS.md §9): the account's live keeper grant already covers this open (`grantCoversOpen`:
+   * right shape, not about to lapse, every line at least the new sizing). The grant step is then planned as
+   * not needed; `runOpen` reads the grant again at sign time and asks if it no longer covers.
+   */
+  existingGrantCovers?: boolean;
+  /**
+   * Every position the account holds was sized for the grant (all pools and tokens known). Only then may a
+   * re-grant drop a live line it does not list; otherwise that line is carried forward (`mergeGrantLines`).
+   */
+  grantSizingComplete?: boolean;
   deployment: Deployment | null;
   /** Unix seconds. */
   deadline: number;
@@ -356,7 +367,7 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
   });
 
   if (i.keeperProtection) {
-    calls.push(grantCall(step++, d, account, asset, i.deadline, i.enginePoolId));
+    calls.push(grantCall(step++, d, account, asset, i.deadline, i.enginePoolId, i.existingGrantCovers === true));
   }
   return calls;
 }
@@ -368,6 +379,7 @@ function grantCall(
   asset: (typeof COLLATERAL_ASSETS)[CollateralSymbol],
   nowSeconds: number,
   enginePoolId?: `0x${string}`,
+  coveredByLiveGrant = false,
 ): PlannedCall {
   const keeper = d?.keeper ?? null;
   const expiry = nowSeconds + KEEPER_GRANT_EXPIRY_DAYS * 86_400;
@@ -375,8 +387,10 @@ function grantCall(
     step,
     kind: "grant",
     wallet: "transaction",
-    title: "Let the Oilskin keeper protect this position (revocable)",
-    plain: `You are allowing the Oilskin keeper to make ONE kind of call on your account — StrategyRouter.unwind, which reduces or closes this position — for ${KEEPER_GRANT_EXPIRY_DAYS} days (until ${utc(expiry)}), and you can revoke it at any time.`,
+    title: "Let the Oilskin keeper protect the positions on your account (revocable)",
+    plain: coveredByLiveGrant
+      ? "Your account's live keeper permission already covers this position: the same single call (StrategyRouter.unwind), every daily budget at least what this position needs, and more than a week left before it lapses. It is not asked for again. If that is no longer true when you sign, you are asked, with budgets re-sized."
+      : `You are allowing the Oilskin keeper to make ONE kind of call on your account — StrategyRouter.unwind, which reduces or closes your positions — for ${KEEPER_GRANT_EXPIRY_DAYS} days (until ${utc(expiry)}), and you can revoke it at any time.`,
     to: account,
     toLabel: `your Oilskin account (${account ? short(account) : "…"})`,
     functionName: "grant",
@@ -384,11 +398,16 @@ function grantCall(
       { name: "keeper", value: keeper ? `Oilskin keeper (${short(keeper)})` : "Oilskin keeper (address not configured — step disabled)" },
       { name: "target · selector", value: `StrategyRouter.unwind only (${d ? short(d.router) : "router"} · ${UNWIND_SELECTOR}) — the keeper cannot open, borrow, sweep, claim or call a token directly` },
       { name: "which collateral", value: `${asset.symbol} only — the collateral you open through Oilskin. The router refuses a keeper's unwind that names any asset you have not opened or allowed yourself.` },
-      { name: "token limits per day", value: `USDC (repay), ${asset.symbol} / pool tokens (swap), AERO — these cap DIRECT transfers and approvals the keeper's call tree makes in each token, per day` },
+      { name: "token limits per day", value: `USDC (repay), ${asset.symbol} and the tokens of every pool your account holds (swap), AERO — sized for your whole loan, not this position alone; any line your current permission holds for another token is kept. These cap DIRECT transfers and approvals the keeper's call tree makes in each token, per day` },
       { name: "what the limits do NOT cap", value: "value moved by Aave or the Snuggle engine inside that call (an Aave withdraw, an engine withdrawal) — those are protocol internals the budget cannot see" },
       { name: "allowCallback", value: "true — required: the router must act back on your account to close, repay and withdraw. Only you, the owner, can set this." },
       { name: "what it could still do", value: "an unwind can also withdraw collateral. The Oilskin keeper's own plans set that amount to zero, but this permission does not force it to — the limit is the router's exit health-factor floor, not the grant." },
-      { name: "period · expiry", value: `${KEEPER_GRANT_PERIOD_S / 3600} h budget windows · expires ${utc(expiry)} (${KEEPER_GRANT_EXPIRY_DAYS} days)` },
+      {
+        name: "period · expiry",
+        value: coveredByLiveGrant
+          ? "unchanged — your live permission keeps its own budgets and its own expiry"
+          : `${KEEPER_GRANT_PERIOD_S / 3600} h budget windows · expires ${utc(expiry)} (${KEEPER_GRANT_EXPIRY_DAYS} days)`,
+      },
       { name: "ETH per period", value: "0" },
     ],
     note:
@@ -396,7 +415,7 @@ function grantCall(
       "Every DIRECT token transfer or approval in the call tree is charged to the budget; the movers the budget cannot parse (Permit2 batch transferFrom, permitTransferFrom, ERC-777 send, ERC-677 transferAndCall) are refused outright on the keeper path with UnbudgetableSelector. " +
       "Re-granting inside a live period does NOT refill the budget — spend carries forward per token, listed again or not. " +
       `The grant expires on its own; nothing renews it silently. Pool id ${enginePoolId ? short(enginePoolId) : "—"}.`,
-    required: !!keeper,
+    required: !!keeper && !coveredByLiveGrant,
     encodable: !!keeper && !!account && !!d && !d.demo,
   };
 }

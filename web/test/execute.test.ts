@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Address, Hex } from "viem";
 import { BASE_TOKENS, CHAIN_ID, PERMIT2 } from "@zyo/shared";
-import { decideUnwindWithdraw, grantPoolTokenPricing, grantTokenLimits, isExecutionRevert, poolImpliedUsdPrices, runClaim, runGrant, runOpen, runRevokeAll, runUnwind, type RunContext, type StepEvent } from "../lib/execute";
+import { decideUnwindWithdraw, GrantTokenUnknown, grantPoolTokenPricing, grantTokenLimits, isExecutionRevert, poolImpliedUsdPrices, runClaim, runGrant, runOpen, runRevokeAll, runUnwind, type RunContext, type StepEvent } from "../lib/execute";
 import { decodeFunctionData } from "viem";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 import { MAX_QUOTE_DIVERGENCE } from "../lib/quote";
@@ -57,6 +57,8 @@ function fakeCtx(
     estimate: (data: Hex) => Promise<bigint>;
     /** The wallet's ERC-20 allowance to Permit2, read at sign time; undefined = the read fails. */
     allowance: bigint;
+    /** Reduction 2: the account's live unwind grant (per-token per-day lines); undefined = unreadable. */
+    grant: { active: boolean; expiry: number; lines: Record<string, bigint> };
   }> = {},
 ) {
   const writes: WriteSpec[] = [];
@@ -92,6 +94,17 @@ function fakeCtx(
           const v = table[t];
           if (v === null || v === undefined) throw new Error("oracle unreadable");
           return v;
+        }
+        case "grantOf": {
+          if (!over.grant) throw new Error("grant unreadable");
+          return [over.grant.active, 0n, 0n, 86_400, over.grant.expiry, 1_700_000_000, true];
+        }
+        case "grantTokens":
+          if (!over.grant) throw new Error("grant unreadable");
+          return Object.keys(over.grant.lines);
+        case "tokenBudgetOf": {
+          const t = String(a.args?.[3] ?? "");
+          return [over.grant?.lines[t] ?? 0n, 0n];
         }
         case "allowance": {
           if (over.allowance === undefined) throw new Error("allowance unreadable");
@@ -605,4 +618,92 @@ test("reduction 1: with the approve skipped, a wallet on the wrong chain is stil
   assert.equal(signed.length, 0, "no signature asked");
   assert.equal(writes.length, 0, "no transaction asked");
   assert.ok(events.some((e) => e.type === "blocked" && /switch it to Base/.test(e.reason)));
+});
+
+
+// ---- Reduction 2 (FLOWS.md §9, 2026-11-23): a live grant that covers this open is not asked for again ----
+
+const LIMITS = grantTokenLimits(15926.178, { address: BASE_TOKENS.cbBTC.address, symbol: "cbBTC", decimals: 8, priceUsd: 79630.89 }, []);
+const linesFrom = (scale: bigint) => Object.fromEntries(LIMITS.map((l) => [l.token, l.amountPerPeriod * scale]));
+
+test("reduction 2: the account's live grant covers every line this open sizes → no grant prompt, the step is reported skipped", async () => {
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: linesFrom(2n) } });
+  const { events, emit } = collect();
+  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true };
+  const res = await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS);
+  assert.ok(res);
+  assert.ok(!writes.some((w) => w.functionName === "grant"), writes.map((w) => w.functionName).join(","));
+  const g = buildOpenPlan(input).find((c) => c.kind === "grant")!;
+  assert.ok(events.some((e) => e.type === "skipped" && e.step === g.step));
+});
+
+test("reduction 2: the page said 'covered' but at sign time a line is short → the grant IS asked, re-sized", async () => {
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { ...linesFrom(1n), [BASE_TOKENS.USDC.address]: 1n } } });
+  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true };
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS);
+  assert.ok(writes.some((w) => w.functionName === "grant"));
+});
+
+test("reduction 2: a deployed account's grant cannot be read at sign time → refused before ANY prompt (a re-grant could delete lines it cannot see)", async () => {
+  const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n });
+  const { events, emit } = collect();
+  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true };
+  assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS), null);
+  assert.equal(writes.length + signed.length, 0);
+  assert.ok(events.some((e) => e.type === "blocked" && /could not be read in full/.test(e.reason)));
+});
+
+test("reduction 2: a first-time account holds no grant, so nothing is read and the grant is asked", async () => {
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n });
+  await runOpen(ctx, openInput, buildOpenPlan(openInput), collect().emit, LIMITS);
+  assert.ok(writes.some((w) => w.functionName === "grant"));
+});
+
+
+// ---- Review of reduction 2: no line dropped, no refusal after the open, no duplicate open on retry ----
+
+test("a re-grant at open carries forward a live line this open does not size (another position's WETH) — the keeper keeps its budget", async () => {
+  const WETH = BASE_TOKENS.WETH.address;
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { [BASE_TOKENS.USDC.address]: 1n, [WETH]: 12_345n } } });
+  const input = { ...openInput, accountDeployed: true };
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS);
+  const g = writes.find((w) => w.functionName === "grant")!;
+  assert.ok(g, "the grant is asked (the USDC line was short)");
+  const perm = (g.args as unknown[])[1] as { tokenLimits: { token: string; amountPerPeriod: bigint }[] };
+  const weth = perm.tokenLimits.find((l) => l.token.toLowerCase() === WETH.toLowerCase());
+  assert.equal(weth?.amountPerPeriod, 12_345n, "the WETH line survives the re-grant");
+});
+
+test("a grant that cannot be sized is refused BEFORE any prompt — never after the position is open", async () => {
+  const { ctx, writes, signed } = fakeCtx({ allowance: 0n });
+  const { events, emit } = collect();
+  assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, new Error("your existing loan could not be read")), null);
+  assert.equal(writes.length, 0);
+  assert.equal(signed.length, 0);
+  assert.ok(events.some((e) => e.type === "blocked" && /existing loan could not be read/.test(e.reason)));
+});
+
+test("a grant the user rejects AFTER the open landed returns the account, so 'try again' cannot open a second position", async () => {
+  let n = 0;
+  const { ctx } = fakeCtx({ allowance: 2n ** 256n - 1n });
+  const wallet = ctx.wallet;
+  ctx.wallet = { ...wallet, writeContract: async (spec) => { if (spec.functionName === "grant") throw new Error("User rejected the request."); n++; return wallet.writeContract(spec); } };
+  const res = await runOpen(ctx, openInput, buildOpenPlan(openInput), collect().emit, LIMITS).catch(() => "threw");
+  assert.equal(n, 1, "the open went out once");
+  assert.ok(res && res !== "threw" && "account" in (res as object), `got ${String(res)}`);
+});
+
+
+test("a pool token this app cannot know is permanent: the open goes ahead, and its grant is refused by name after it", async () => {
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n });
+  const { events, emit } = collect();
+  const res = await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, new GrantTokenUnknown("pool token LINK is not a token this app knows"));
+  assert.ok(res, "the open's account is returned");
+  assert.ok(writes.some((w) => w.functionName === "createAccountAndExec"), "the open went out");
+  assert.ok(!writes.some((w) => w.functionName === "grant"));
+  assert.ok(events.some((e) => e.type === "blocked" && /LINK/.test(e.reason) && /Your position is open/.test(e.reason)));
+});
+
+test("grantPoolTokenPricing throws the permanent kind for an unknown token", () => {
+  assert.throws(() => grantPoolTokenPricing(["LINK"], DEMO_MARKET), GrantTokenUnknown);
 });

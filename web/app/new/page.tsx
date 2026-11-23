@@ -7,13 +7,14 @@ import type { Address } from "viem";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { ENTRY_HF_FLOOR, isCollateralSymbol, lpPoolId, type CollateralSymbol } from "@zyo/shared";
 import { BASE_TOKENS, CHAIN_ID, COLLATERAL_ASSETS } from "@/lib/chain";
-import { useAccountRead, useDeployment, useForecast, useGate, useMarket, useSession } from "@/lib/hooks";
+import { useAccountRead, useDeployment, useForecast, useGate, useKeeperGrant, useMarket, useSession } from "@/lib/hooks";
+import { grantCoversOpen, grantDebtUsd } from "@/lib/keeper";
 import { gateForDeployment } from "@/lib/gate";
 import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { fromAtomic } from "@/lib/math";
-import { buildOpenPlan, deadlineFromNow, type OpenPlanInput } from "@/lib/plan";
-import { grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
+import { buildOpenPlan, deadlineFromNow, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
+import { GrantTokenUnknown, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
@@ -159,6 +160,87 @@ function Wizard() {
     };
   }, [state.collateral, s.address, s.connected, s.mode, publicClient, step]);
 
+  // The keeper grant asked for at open is sized from the debt the account will carry AFTER the open, and covers
+  // every pool the account already holds, not only this open's (a held collateral is only withdrawn, which the
+  // account never charges to a budget; any line the live grant holds is carried forward by runOpen): account.grant REPLACES the lines,
+  // so a grant sized for this position alone shrank the keeper's budget under the rest (AUDIT-2026-11-22 FS-4).
+  // The debt comes from the one nullable read the dashboard's grant uses too (grantDebtUsd): a debt that cannot
+  // be read refuses to size, by name, before anything is signed.
+  const sizeOpenGrant = async (borrowUsdc: number): Promise<ReturnType<typeof grantTokenLimits> | Error> => {
+    const debt = s.mode === "demo" ? { usd: 0 } : grantDebtUsd(account ?? null, market.reserves.USDC?.priceUsd ?? 1);
+    if ("refused" in debt) return new Error(`${debt.refused}, so the keeper's daily budgets cannot be sized for the debt this account will carry`);
+    if (s.mode === "live" && account?.deployed && account.lpUnreadable) return new Error("your existing positions could not be read, so the keeper's budgets cannot be sized to cover them");
+    try {
+      const r = market.reserves[state.collateral];
+      const lpPool = state.strategy?.kind === "lp" ? state.strategy.entry.pool : null;
+      const heldPools = s.mode === "live" && account?.deployed ? account.lpPositions.flatMap((p) => (p.pool ? [p.pool] : [])) : [];
+      const pools = [...heldPools, ...(lpPool ? [lpPool] : [])];
+      // A HELD pool's token this app cannot know is skipped (any live line for it is carried forward); the NEW
+      // pool's tokens are all priced, so an unknown one there refuses by name (GrantTokenUnknown).
+      const heldSymbols = heldPools.flatMap((p) => [p.token0, p.token1]).filter((sym) => sym in BASE_TOKENS);
+      const symbols = [...new Set([...heldSymbols, ...(lpPool ? [lpPool.token0, lpPool.token1] : [])])];
+      // A pool token Aave does not list (cbZEC) is sized at the pool's own USDC price (W3-MED-1).
+      const withAddress = pools.filter((p) => p.poolAddress);
+      const implied = withAddress.length && publicClient ? await poolImpliedUsdPrices(publicClient as never, withAddress.map((p) => ({ poolAddress: p.poolAddress as Address, token0: p.token0, token1: p.token1 }))) : {};
+      return grantTokenLimits(
+        debt.usd + borrowUsdc,
+        { address: BASE_TOKENS[state.collateral].address, symbol: state.collateral, decimals: BASE_TOKENS[state.collateral].decimals, priceUsd: r?.priceUsd ?? NaN },
+        grantPoolTokenPricing(symbols, market, implied),
+      );
+    } catch (e) {
+      return e as Error;
+    }
+  };
+
+  // Reduction 2 (FLOWS.md §9): does the account's live keeper grant already cover this open? Only then is the
+  // grant planned as not needed. runOpen reads the grant again at sign time and decides from that read.
+  const { grant: liveGrant } = useKeeperGrant(s.mode === "live" && account?.deployed ? account.account : null, deployment);
+  const [grantCovered, setGrantCovered] = useState<boolean | undefined>(undefined);
+  // Why the grant cannot be sized, shown on the review step before Start (runOpen refuses the same case, before any prompt).
+  const [grantSizingError, setGrantSizingError] = useState<string | null>(null);
+  // A permanent reason (a pool token this app cannot know): the open goes ahead without keeper protection, said first.
+  const [grantWontProtect, setGrantWontProtect] = useState<string | null>(null);
+  const borrowForGrant = review?.loan.borrowUsdc ?? 0;
+  // The grant is asked for only when protection is on AND the keeper can watch this collateral (M-HIGH-2).
+  const keeperWanted = state.keeperProtection && !(deployment?.unsupportedVenues ?? []).includes(state.collateral);
+  // Every held position's pool is known (its known tokens are then sized; an unknown token can never have had a
+  // line): only then may a re-grant drop an unlisted live line instead of carrying it forward.
+  const grantSizingComplete = s.mode !== "live" || !account?.deployed || (!account.lpUnreadable && account.lpPositions.every((p) => !!p.pool));
+  useEffect(() => {
+    if (s.mode !== "live" || !keeperWanted || !deployment?.keeper) {
+      setGrantCovered(undefined);
+      setGrantSizingError(null);
+      setGrantWontProtect(null);
+      return;
+    }
+    // The account read reloads every minute; while it does, the previous answers stay (no flicker).
+    if (!account) return;
+    const keeper = deployment.keeper;
+    let current = true;
+    sizeOpenGrant(borrowForGrant).then((limits) => {
+      if (!current) return;
+      if (limits instanceof GrantTokenUnknown) {
+        setGrantWontProtect(limits.message);
+        setGrantSizingError(null);
+        setGrantCovered(undefined);
+        return;
+      }
+      if (limits instanceof Error) {
+        setGrantSizingError(limits.message);
+        setGrantWontProtect(null);
+        setGrantCovered(undefined);
+        return;
+      }
+      setGrantSizingError(null);
+      setGrantWontProtect(null);
+      setGrantCovered(liveGrant ? grantCoversOpen(liveGrant, { router: deployment.router, selector: UNWIND_SELECTOR, keeper }, limits, Math.floor(Date.now() / 1000)) : false);
+    });
+    return () => {
+      current = false;
+    };
+    // sizeOpenGrant reads account, market, state.collateral, state.strategy and publicClient: all listed.
+  }, [liveGrant, s.mode, deployment, keeperWanted, state.collateral, state.strategy, borrowForGrant, account, market, publicClient]);
+
   const planInput = useMemo<OpenPlanInput | null>(() => {
     if (!review) return null;
     const lp = state.strategy?.kind === "lp" ? state.strategy.entry : null;
@@ -182,8 +264,10 @@ function Wizard() {
       keeperProtection: state.keeperProtection && !(deployment?.unsupportedVenues ?? []).includes(state.collateral),
       entryHf: review.loan.entryHf,
       permit2Allowance: permit2Allowance,
+      existingGrantCovers: grantCovered,
+      grantSizingComplete,
     };
-  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance]);
+  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, grantSizingComplete]);
 
   const calls = useMemo(() => {
     if (!planInput) return [];
@@ -206,7 +290,7 @@ function Wizard() {
       case 2:
         return !!state.strategy;
       case 3:
-        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk;
+        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk && !grantSizingError;
       default:
         return false;
     }
@@ -222,22 +306,7 @@ function Wizard() {
   const run = async (emit: Emit) => {
     if (!planInput || !publicClient) return null;
     if (!marketOk) throw new Error(BASE_STALE_MARKET_WORDS);
-    const r = market.reserves[state.collateral];
-    // Every token in ITS OWN units at ITS OWN price; a token that cannot be priced blocks the
-    // grant step with the reason instead of signing a wrong line (audit wave 2, G-HIGH-1).
-    let limits: ReturnType<typeof grantTokenLimits> | Error;
-    try {
-      const lpPool = state.strategy?.kind === "lp" ? state.strategy.entry.pool : null;
-      // A pool token Aave does not list (cbZEC) is sized at the pool's own USDC price (W3-MED-1).
-      const implied = lpPool?.poolAddress ? await poolImpliedUsdPrices(publicClient as never, [{ poolAddress: lpPool.poolAddress as Address, token0: lpPool.token0, token1: lpPool.token1 }]) : {};
-      limits = grantTokenLimits(
-        planInput.borrowUsdc,
-        { address: BASE_TOKENS[state.collateral].address, symbol: state.collateral, decimals: BASE_TOKENS[state.collateral].decimals, priceUsd: r?.priceUsd ?? NaN },
-        lpPool ? grantPoolTokenPricing([lpPool.token0, lpPool.token1], market, implied) : [],
-      );
-    } catch (e) {
-      limits = e as Error;
-    }
+    const limits = await sizeOpenGrant(planInput.borrowUsdc);
     return runOpen(
       {
         wallet: {
@@ -269,7 +338,7 @@ function Wizard() {
       <BlurFade>
       <h1 className="text-[22px]">New position</h1>
       <p className="mt-1 text-[14px] text-oil-ink2">
-        {mode === "simple" ? "Four choices, then your wallet asks you to sign: an approval (only the first time you use this token), a signature, and the one transaction that opens the position, plus the keeper's permission if you keep protection on. Every number is read live and every step is explained before you sign anything." : "Supply → borrow → deploy in one transaction from your wallet, after a Permit2 signature (and, the first time with this token, an approval); the keeper grant is a separate, optional transaction. Nothing moves before you have seen every number."}
+        {mode === "simple" ? "Four choices, then your wallet asks you to sign: an approval (only the first time you use this token), a signature, and the one transaction that opens the position, plus the keeper's permission if you keep protection on (unless the one you already gave covers this position). Every number is read live and every step is explained before you sign anything." : "Supply → borrow → deploy in one transaction from your wallet, after a Permit2 signature (and, the first time with this token, an approval); the keeper grant is a separate, optional transaction. Nothing moves before you have seen every number."}
       </p>
       <p className="mt-1 text-[13px] text-oil-ink3" data-testid="new-zec-pointer">
         Collateral here is cbBTC or WETH on Base today; cbZEC is not enabled yet. Holding ZEC? <Link href="/onboard" className="text-brass">Start from where your ZEC is</Link>.
@@ -309,7 +378,7 @@ function Wizard() {
           {step === 2 && (
             <StrategyStep forecast={forecast} state={state} ltvBps={review?.loan.ltvBps ?? 0} borrowAprPct={market.usdcBorrowAprPct} onChange={patch} unsupportedVenues={deployment?.unsupportedVenues ?? []} />
           )}
-          {step === 3 && review && <ReviewStep state={state} d={review} calls={calls} marketSource={source} onAcknowledge={acknowledge} />}
+          {step === 3 && review && <ReviewStep state={state} d={review} calls={calls} marketSource={source} onAcknowledge={acknowledge} grantWontProtect={grantWontProtect} />}
           {step === 3 && b20Subjects.length > 0 && (
             <div className="note note-brass mt-4 text-[12.5px] text-oil-ink2" data-testid="b20-probe">
               {s.mode === "demo" ? (
@@ -335,6 +404,17 @@ function Wizard() {
           )}
           </BlurFade>
 
+          {grantWontProtect && step === 3 && (
+            <div className="note note-warn" data-testid="grant-wont-protect">
+              This position will open WITHOUT keeper protection: {grantWontProtect}. Nobody will reduce or close it for you if its health factor falls; the keeper&rsquo;s permission step after the open will say so and stop there.
+            </div>
+          )}
+          {grantSizingError && step === 3 && (
+            <div className="note note-warn" data-testid="grant-sizing-refused">
+              The keeper&rsquo;s permission cannot be sized, so this position cannot be opened with protection yet: {grantSizingError}. If a read failed, it usually clears within a minute.
+              {mode === "advanced" ? " You can also untick keeper protection and open without it." : ""}
+            </div>
+          )}
           {!marketOk && step === 3 && (
             <p className="mt-4 text-[13px] text-oil-crit" data-testid="market-stale">{BASE_STALE_MARKET_WORDS}</p>
           )}

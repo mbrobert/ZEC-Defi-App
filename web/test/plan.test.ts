@@ -206,6 +206,15 @@ test("encodeOpenWrite refuses without a live deployment or account", () => {
   assert.throws(() => encodeOpenWrite({ ...base, predictedAccount: null }, { nonce: 1n, deadline: 1n, signature: SIG }, BAND));
 });
 
+test("reduction 2: a live keeper grant that covers this open is planned as not needed, and the plan says why", () => {
+  const plan = buildOpenPlan({ ...base, keeperProtection: true, existingGrantCovers: true });
+  const g = plan.find((c) => c.kind === "grant")!;
+  assert.equal(g.required, false);
+  assert.match(g.plain, /already covers/);
+  const fresh = buildOpenPlan({ ...base, keeperProtection: true }).find((c) => c.kind === "grant")!;
+  assert.equal(fresh.required, true);
+});
+
 test("reduction 1: the approve step no longer promises '(one time)' without reading — it says when it is skipped", () => {
   const short = buildOpenPlan({ ...base, permit2Allowance: 0n });
   assert.ok(!short[0].title.includes("(one time)"), short[0].title);

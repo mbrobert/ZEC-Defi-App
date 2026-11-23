@@ -642,6 +642,7 @@ export async function readKeeperGrant(client: ReadClient, account: Address, keep
         tokenList.map((t) => ({ address: account, abi: ACCOUNT_ABI, functionName: "tokenBudgetOf", args: [keeper, router, selector, t] })),
       )
     : [];
+  const complete = Array.isArray(toks) && tokenList.every((_, i) => Array.isArray(budgets[i]));
   const tokens = tokenList.map((t, i) => {
     const b = budgets[i];
     const [amountPerPeriod, spent] = Array.isArray(b) ? (b as [bigint, bigint]) : [0n, 0n];
@@ -660,6 +661,7 @@ export async function readKeeperGrant(client: ReadClient, account: Address, keep
     allowCallback: allowCallback === true,
     tokens,
     readAt: new Date().toISOString(),
+    complete,
   };
 }
 

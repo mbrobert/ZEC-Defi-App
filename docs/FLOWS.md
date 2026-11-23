@@ -389,7 +389,8 @@ the adapter exposes no `signAllTransactions`):
   below): the first open with a token, not every open.
 - The Permit2 signature.
 - `openBorrowOnly`, through `createAccountAndExec` for a first-time user.
-- The keeper grant (§5).
+- The keeper grant (§5) — not asked again when the account's live grant already covers this
+  open (reduction 2, below).
 
 cbZEC needs more than the registry switch before this opens with it (D18):
 - `MorphoBlueVenue`'s market list is fixed at construction, so a new venue must be
@@ -527,8 +528,30 @@ founder decides which are worth building:
    needed", never as a sent transaction. The wrong-chain refusal that the approve used to give
    first now runs before any prompt. −1 per open after the first. Tests:
    `web/test/execute.test.ts` (reduction 1), `web/test/new-allowance.test.ts`.
-2. Skip the grant when a matching live grant exists (`grantMatchesPlan` in
-   `web/lib/keeper.ts` is unused by the wizard): −1 per open.
+2. **Done 2026-11-23.** Skip the grant when the account's live grant already covers this
+   open (`grantCoversOpen` in `web/lib/keeper.ts`). That means the same call, keeper and
+   callback flag this build asks for, the same daily window, more than the keeper's 7-day warning left before it
+   lapses, and every budget line at least what this open sizes. `/new` decides it for the
+   plan, and `runOpen` reads the grant again at sign time; an unreadable grant, a short line
+   or a near expiry means asking, with budgets re-sized.
+
+   **It rarely saves a prompt.** The USDC line is exactly 2× the debt it was sized for, so
+   any open that adds debt outgrows the live grant and is asked again. It saves one only
+   when the debt after the open is no more than the debt the live grant was sized for: after
+   a repay, or a closed position. The change's real weight is FS-4 below.
+
+   Building this found **FS-4** (`AUDIT-2026-11-22.md`). `/new` sized the grant from this
+   position's borrow and this position's tokens alone, and `account.grant` replaces the
+   lines, so a returning user's open shrank the keeper's budget under the rest of the
+   account. Now:
+   - the grant is sized from the debt after the open, over every held pool;
+   - the new sizing wins for every token it lists; a live line it does not list is carried
+     forward only while some held position could not be sized, here and on the dashboard;
+   - a held pool with a token this app does not know is skipped, never a reason to block; a
+     new one opens without protection, said on the review step first;
+   - a live grant that cannot be read in full refuses, since a re-grant would delete what it
+     could not see;
+   - a debt that cannot be read refuses, by name, before any prompt.
 3. Batch `receiveMessage` into the destination account's own batch (rows 4 and 5): −1 per
    crossing.
 4. Batch `setSolanaRecipient` with `openLpOnly`, and put it in `loop.ts`'s list, without
