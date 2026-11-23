@@ -7,6 +7,7 @@ import {IChainlinkAggregator} from "../../src/interfaces/IChainlinkAggregator.so
 import {IAerodromeCLPool} from "../../src/interfaces/IAerodromeCLPool.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {MockChainlinkFeed} from "../mocks/MockChainlinkFeed.sol";
+import {MockSequencerUptimeFeed} from "../mocks/MockSequencerUptimeFeed.sol";
 import {MockCLPool} from "../mocks/MockCLPool.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 import {MockB20} from "../mocks/MockB20.sol";
@@ -24,6 +25,7 @@ contract RedTeamOracleTest is Test {
     uint256 constant MAX_AGE = 6180;
     uint256 constant MAX_DEV_BPS = 300;
     uint32 constant WINDOW = 1800;
+    uint256 constant GRACE = 3600; // Chainlink's worked example; the deployed value is the founder's
     int256 constant LIVE_18DP = 1_097_340_468_259_499_400_000;
 
     function setUp() public {
@@ -33,8 +35,11 @@ contract RedTeamOracleTest is Test {
         pool = new MockCLPool(address(usdc), address(cbzec), 200, 2000, TickMath.getSqrtRatioAtTick(TICK));
         pool.setTwapTick(TICK);
         vm.warp(1_789_310_355);
+        MockSequencerUptimeFeed seq = new MockSequencerUptimeFeed();
+        seq.setStatus(0, block.timestamp - 30 days);
         oracle = new ChainlinkOracleAdapter(
-            IChainlinkAggregator(address(feed)), IAerodromeCLPool(address(pool)), address(cbzec), address(usdc), MAX_AGE, MAX_DEV_BPS, WINDOW
+            IChainlinkAggregator(address(feed)), IAerodromeCLPool(address(pool)), address(cbzec), address(usdc), MAX_AGE, MAX_DEV_BPS, WINDOW,
+            IChainlinkAggregator(address(seq)), GRACE
         );
         feed.setAnswer(LIVE_18DP, block.timestamp);
     }

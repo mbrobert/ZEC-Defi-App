@@ -833,4 +833,22 @@ contract BaseForkTest is Test {
         console2.log("ZEC/USD normalised (E8)", feedE8);
         console2.log("ZEC/USD age at the pinned block (s)", block.timestamp - updatedAt);
     }
+
+    /// The other input `ChainlinkOracleAdapter.price()` gates on: Chainlink's L2 Sequencer Uptime Feed
+    /// for Base, at the address Chainlink's documentation lists. What a fork proves is the shape the
+    /// adapter's `_checkSequencer` assumes: a status of 0 (up) or 1 (down), a nonzero `startedAt` not
+    /// in the future, and the description Chainlink gives the feed. Whether the grace period has
+    /// passed is logged, not asserted — it depends on the block and the founder's chosen period.
+    function test_fork_chainlinkSequencerUptimeFeedIsLive() public onlyForked {
+        IChainlinkAggregator seq = IChainlinkAggregator(BaseAddresses.CHAINLINK_L2_SEQUENCER_UPTIME);
+        assertGt(address(seq).code.length, 0, "the documented proxy has code");
+        assertEq(seq.description(), "L2 Sequencer Uptime Status Feed", "the pinned proxy is the uptime feed");
+        assertEq(seq.decimals(), 0, "a status feed, not a price");
+        (, int256 status, uint256 startedAt,,) = seq.latestRoundData();
+        assertTrue(status == 0 || status == 1, "status is 0 (up) or 1 (down)");
+        assertGt(startedAt, 0, "initialised: startedAt is set");
+        assertLe(startedAt, block.timestamp, "the status change is not stamped in the future");
+        console2.log("sequencer status (0 = up)", uint256(status));
+        console2.log("seconds since the last status change", block.timestamp - startedAt);
+    }
 }

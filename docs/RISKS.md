@@ -119,11 +119,18 @@ while Chainlink quoted $1,097.34.
 now holds on every path rather than depending on Aave having no market).
 **Plan (v1.1):** `ChainlinkOracleAdapter.price()` reverts `PegBreak` when the
 pool TWAP and Chainlink ZEC/USD diverge beyond `maxDeviationBps` — built,
-tested (19 unit tests + 1 fork test against the live feed), **not deployed and
+tested (unit tests and fork tests against the live feeds), **not deployed and
 not used**. The breaker matters more under Chainlink, not less: the feed's
 aggregator reports `minAnswer` 1 and an effectively unbounded `maxAnswer`, so
 it is no circuit breaker of its own. `PythOracleAdapter` is superseded and
 stays in the tree unused; `maxAge` is unpinned (Addendum 16's correction).
+**Added 2026-11-22:** `price()` also refuses to answer while Base's sequencer
+is down or within a grace period after it comes back up (Chainlink's L2
+Sequencer Uptime Feed, `0xBCF8…6433`, from docs.chain.link), and when that
+feed reports an uninitialised `startedAt` of 0 — the window in which a
+Chainlink price can be stale while still looking fresh. The feed address and
+the grace period are constructor parameters; like `maxAge`, the grace period
+has no chosen value yet and is the founder's to pick before any deploy.
 
 **Does not.** Spot buyers of cbZEC and cbZEC LP holders carry the peg risk in
 full; nothing in the product hedges it.

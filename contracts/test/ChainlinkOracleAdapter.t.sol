@@ -7,6 +7,7 @@ import {IChainlinkAggregator} from "../src/interfaces/IChainlinkAggregator.sol";
 import {IAerodromeCLPool} from "../src/interfaces/IAerodromeCLPool.sol";
 import {TickMath} from "../src/libraries/TickMath.sol";
 import {MockChainlinkFeed} from "./mocks/MockChainlinkFeed.sol";
+import {MockSequencerUptimeFeed} from "./mocks/MockSequencerUptimeFeed.sol";
 import {MockCLPool} from "./mocks/MockCLPool.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockB20} from "./mocks/MockB20.sol";
@@ -17,6 +18,7 @@ import {MockB20} from "./mocks/MockB20.sol";
 /// switch because the feed prices ZEC and the market holds cbZEC.
 contract ChainlinkOracleAdapterTest is Test {
     MockChainlinkFeed feed; // 18 decimals, like the live Base ZEC/USD proxy
+    MockSequencerUptimeFeed seq;
     MockCLPool pool;
     MockERC20 usdc;
     MockB20 cbzec;
@@ -26,6 +28,9 @@ contract ChainlinkOracleAdapterTest is Test {
     uint256 constant MAX_AGE = 6180; // the keeper's buildFeedPolicies rule over the measured max gap
     uint256 constant MAX_DEV_BPS = 300; // 3 %
     uint32 constant WINDOW = 1800;
+    /// Chainlink's worked example (docs.chain.link/data-feeds/l2-sequencer-feeds, GRACE_PERIOD_TIME);
+    /// the deployed value is a founder parameter, not this.
+    uint256 constant GRACE = 3600;
     /// The live answer read on 2026-09-13 at block 51,260,504: $1,097.340468259499400000, 18 dp.
     int256 constant LIVE_18DP = 1_097_340_468_259_499_400_000;
     /// The same price with 8 decimals, which is what every OTHER Chainlink feed here reports.
@@ -38,6 +43,8 @@ contract ChainlinkOracleAdapterTest is Test {
         pool = new MockCLPool(address(usdc), address(cbzec), 200, 2000, TickMath.getSqrtRatioAtTick(TICK));
         pool.setTwapTick(TICK);
         vm.warp(1_789_310_355); // the tip timestamp of the verifying read
+        seq = new MockSequencerUptimeFeed();
+        seq.setStatus(0, block.timestamp - 30 days); // up, long settled
         oracle = _deploy(feed);
         feed.setAnswer(LIVE_18DP, block.timestamp);
     }
@@ -50,7 +57,9 @@ contract ChainlinkOracleAdapterTest is Test {
             address(usdc),
             MAX_AGE,
             MAX_DEV_BPS,
-            WINDOW
+            WINDOW,
+            IChainlinkAggregator(address(seq)),
+            GRACE
         );
     }
 
@@ -74,7 +83,9 @@ contract ChainlinkOracleAdapterTest is Test {
             address(usdc),
             MAX_AGE,
             MAX_DEV_BPS,
-            WINDOW
+            WINDOW,
+            IChainlinkAggregator(address(seq)),
+            GRACE
         );
         vm.expectRevert(ChainlinkOracleAdapter.ZeroAddress.selector);
         new ChainlinkOracleAdapter(
@@ -84,7 +95,9 @@ contract ChainlinkOracleAdapterTest is Test {
             address(usdc),
             MAX_AGE,
             MAX_DEV_BPS,
-            WINDOW
+            WINDOW,
+            IChainlinkAggregator(address(seq)),
+            GRACE
         );
         vm.expectRevert(ChainlinkOracleAdapter.InvalidConfig.selector); // maxAge 0
         new ChainlinkOracleAdapter(
@@ -94,7 +107,9 @@ contract ChainlinkOracleAdapterTest is Test {
             address(usdc),
             0,
             MAX_DEV_BPS,
-            WINDOW
+            WINDOW,
+            IChainlinkAggregator(address(seq)),
+            GRACE
         );
         vm.expectRevert(ChainlinkOracleAdapter.InvalidConfig.selector); // deviation at/over 100 %
         new ChainlinkOracleAdapter(
@@ -104,7 +119,9 @@ contract ChainlinkOracleAdapterTest is Test {
             address(usdc),
             MAX_AGE,
             10_000,
-            WINDOW
+            WINDOW,
+            IChainlinkAggregator(address(seq)),
+            GRACE
         );
     }
 
@@ -117,6 +134,95 @@ contract ChainlinkOracleAdapterTest is Test {
         MockChainlinkFeed huge = new MockChainlinkFeed(19, "ZEC / USD");
         vm.expectRevert(ChainlinkOracleAdapter.InvalidConfig.selector);
         _deploy(huge);
+    }
+
+    // ------------------------------------------------------------ L2 sequencer
+
+    function _deployWith(address seqFeed, uint256 grace) internal returns (ChainlinkOracleAdapter) {
+        return new ChainlinkOracleAdapter(
+            IChainlinkAggregator(address(feed)),
+            IAerodromeCLPool(address(pool)),
+            address(cbzec),
+            address(usdc),
+            MAX_AGE,
+            MAX_DEV_BPS,
+            WINDOW,
+            IChainlinkAggregator(seqFeed),
+            grace
+        );
+    }
+
+    function test_constructorValidatesSequencerFeedAndGracePeriod() public {
+        vm.expectRevert(ChainlinkOracleAdapter.ZeroAddress.selector);
+        _deployWith(address(0), GRACE);
+        vm.expectRevert(ChainlinkOracleAdapter.InvalidConfig.selector); // grace 0
+        _deployWith(address(seq), 0);
+        uint256 maxGrace = oracle.MAX_GRACE_PERIOD();
+        vm.expectRevert(ChainlinkOracleAdapter.InvalidConfig.selector); // over the typo guard
+        _deployWith(address(seq), maxGrace + 1);
+        ChainlinkOracleAdapter o = _deployWith(address(seq), maxGrace);
+        assertEq(address(o.SEQUENCER_FEED()), address(seq));
+        assertEq(o.gracePeriod(), maxGrace);
+    }
+
+    /// Sequencer down (answer 1): no price, however fresh the ZEC/USD round looks.
+    function test_sequencerDownReverts() public {
+        seq.setStatus(1, block.timestamp - 10);
+        vm.expectRevert(abi.encodeWithSelector(ChainlinkOracleAdapter.SequencerDown.selector, int256(1)));
+        oracle.price();
+    }
+
+    /// Any status other than 0 is treated as down, not as up.
+    function test_unknownSequencerStatusIsDown() public {
+        seq.setStatus(2, block.timestamp - 30 days);
+        vm.expectRevert(abi.encodeWithSelector(ChainlinkOracleAdapter.SequencerDown.selector, int256(2)));
+        oracle.price();
+    }
+
+    /// Just back up: inside the grace period, including exactly at it, the price is still refused.
+    function test_sequencerJustRecoveredInsideGraceReverts() public {
+        uint256 startedAt = block.timestamp - 60;
+        seq.setStatus(0, startedAt);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChainlinkOracleAdapter.SequencerGracePeriodNotOver.selector, startedAt, block.timestamp, GRACE
+            )
+        );
+        oracle.price();
+        startedAt = block.timestamp - GRACE; // the boundary: Chainlink's `<=` refuses it
+        seq.setStatus(0, startedAt);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChainlinkOracleAdapter.SequencerGracePeriodNotOver.selector, startedAt, block.timestamp, GRACE
+            )
+        );
+        oracle.price();
+    }
+
+    /// One second past the grace period, the price answers again.
+    function test_sequencerRecoveredPastGraceAnswers() public {
+        seq.setStatus(0, block.timestamp - GRACE - 1);
+        assertEq(oracle.price(), uint256(LIVE_8DP) * 1e26);
+    }
+
+    /// Chainlink documents `startedAt == 0` for an uninitialised feed: refused, never read as "up for
+    /// ever".
+    function test_sequencerFeedUninitializedReverts() public {
+        seq.setStatus(0, 0);
+        vm.expectRevert(ChainlinkOracleAdapter.SequencerFeedUninitialized.selector);
+        oracle.price();
+    }
+
+    /// A status stamped in the future cannot be measured against the grace period: refused, not
+    /// an arithmetic panic.
+    function test_sequencerStartedAtInTheFutureReverts() public {
+        seq.setStatus(0, block.timestamp + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ChainlinkOracleAdapter.SequencerGracePeriodNotOver.selector, block.timestamp + 1, block.timestamp, GRACE
+            )
+        );
+        oracle.price();
     }
 
     // ---------------------------------------------------------- the 10^10 hazard

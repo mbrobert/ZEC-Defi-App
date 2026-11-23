@@ -51,6 +51,12 @@ library BaseAddresses {
     /// Live since 2026-09-13 (`VERIFIED-BASE-FACTS.md` Addendum 16). **18 decimals**, unlike every
     /// constant above it, and it prices ZEC rather than cbZEC — see `ChainlinkOracleAdapter`.
     address internal constant CHAINLINK_ZEC_USD = 0x69e5BC4988a9AF30Ec827C5609c0D41028446ec0;
+    /// Chainlink's L2 Sequencer Uptime Feed proxy for Base mainnet (answer 0 = up, 1 = down), the
+    /// `SEQUENCER_FEED` a `ChainlinkOracleAdapter` deploy takes. Source: docs.chain.link/data-feeds/
+    /// l2-sequencer-feeds ("BASE Mainnet"), read 2026-11-22; probed the same day at block 61,101,561
+    /// (code present, description "L2 Sequencer Uptime Status Feed", decimals 0, answer 0, startedAt
+    /// 1782491507). Recorded in `VERIFIED-BASE-FACTS.md` Addendum 21.
+    address internal constant CHAINLINK_L2_SEQUENCER_UPTIME = 0xBCF85224fc0756B9Fa45aA7892530B47e10b6433;
 
     address internal constant PYTH = 0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a;
     bytes32 internal constant PYTH_ZEC_USD = 0xbe9b59d178f0d6a97ab4c343bff2aa69caa1eaae3e9048a65788c529b125bb24;
