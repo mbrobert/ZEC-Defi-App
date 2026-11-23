@@ -9,15 +9,16 @@ import Chip from "./Chip";
 import ModeToggle from "./ModeToggle";
 import WalletConnect from "./WalletConnect";
 import { motion } from "motion/react";
-import { useMode } from "@/lib/mode";
 
+/**
+ * Four tabs, one per thing a ZEC holder does (`docs/MASTER-PLAN.md` §4). Each tab is a small chooser page;
+ * the step-by-step flows sit behind them. `match` lists the flow routes that keep the tab lit.
+ */
 const TABS = [
-  // ZEC first; the Base cbBTC / WETH flow is the side door (`docs/MASTER-PLAN.md` D14).
-  { href: "/onboard", label: "Your ZEC", advancedOnly: false },
-  { href: "/solana", label: "ZEC on Solana", advancedOnly: false },
-  { href: "/dashboard", label: "Dashboard", advancedOnly: false },
-  { href: "/new", label: "cbBTC / WETH", advancedOnly: false },
-  { href: "/spot", label: "Spot", advancedOnly: true },
+  { href: "/borrow", label: "Borrow", match: ["/borrow", "/onboard", "/solana/new", "/new"] },
+  { href: "/earn", label: "Earn", match: ["/earn"] },
+  { href: "/trade", label: "Trade", match: ["/trade", "/spot"] },
+  { href: "/dashboard", label: "Positions", match: ["/dashboard", "/solana"] },
 ];
 
 export function OilskinMark({ size = 30 }: { size?: number }) {
@@ -34,7 +35,6 @@ export default function Nav() {
   const path = usePathname();
   const s = useSession();
   const { switchChain, isPending } = useSwitchChain();
-  const { mode } = useMode();
 
   return (
     <nav className="sticky top-0 z-40 border-b border-white/10 bg-oil-bg/85 backdrop-blur-md">
@@ -47,8 +47,8 @@ export default function Nav() {
             tabs + controls. Below that they take their own full-width row: sharing it squeezed the
             strip to a scrollable sliver and left "ZEC on Solana" off-screen with no affordance. */}
         <div className="isolate order-3 flex w-full gap-1 overflow-x-auto xl:order-none xl:w-auto xl:flex-1">
-          {TABS.filter((t) => mode === "advanced" || !t.advancedOnly).map((t) => {
-            const on = path === t.href || path.startsWith(`${t.href}/`);
+          {TABS.map((t) => {
+            const on = t.match.some((m) => (m === "/solana" ? path === m : path === m || path.startsWith(`${m}/`)));
             return (
               <Link
                 key={t.href}

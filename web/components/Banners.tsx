@@ -32,8 +32,8 @@ export default function Banners() {
       <div className="border-b border-brass/25 bg-brass/10" data-testid="demo-banner">
         <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] sm:px-6">
           <span className="font-semibold text-brass">Demo mode — no wallet connected.</span>
-          <span className="text-oil-ink2">
-            Illustrative positions. Nothing is signed, no funds move. Market numbers are a snapshot of chain reads from {DEMO_SNAPSHOT_AT.slice(0, 10)} ({DEMO_SNAPSHOT_SOURCE}); connect a wallet for live reads.
+          <span className="text-oil-ink2" title={`Snapshot of chain reads from ${DEMO_SNAPSHOT_AT.slice(0, 10)} (${DEMO_SNAPSHOT_SOURCE})`}>
+            Nothing is signed and no funds move.
           </span>
         </div>
       </div>

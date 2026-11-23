@@ -43,12 +43,15 @@ test.describe("Oilskin demo mode", () => {
     await page.goto("/");
     await expect(page.getByTestId("demo-banner")).toContainText("Demo mode");
     await expect(page.getByRole("heading", { level: 1 })).toContainText("your ZEC");
-    await expect(page.getByText("Lowest health factor").first()).toBeVisible();
+    // The home page is the order of steps and three actions; the fine print is one click away on /docs.
+    await expect(page.getByTestId("home-steps").getByRole("listitem")).toHaveCount(3);
+    await expect(page.getByTestId("docs-link")).toBeVisible();
     await expect(page.getByTestId("mode-simple")).toHaveAttribute("aria-checked", "true");
 
     // Client-side navigation, as a user would: a hard `goto` here would abort the Coinbase SDK's
     // in-flight COOP HEAD probe and log a spurious "Failed to fetch" console error.
-    await page.getByRole("link", { name: "Your ZEC", exact: true }).click();
+    await page.getByRole("link", { name: "Borrow", exact: true }).click();
+    await page.getByTestId("borrow-bring-in").click();
     await expect(page.getByRole("heading", { level: 1 })).toContainText("Where is your ZEC?");
     const jur = page.getByTestId("jurisdiction");
     await jur.locator("#country").selectOption("US");
@@ -398,7 +401,7 @@ test.describe("Oilskin demo mode", () => {
       expect(overflow, `${label} overflows by ${overflow}px`).toBeLessThanOrEqual(1);
     };
     for (const mode of ["simple", "advanced"] as const) {
-      for (const path of ["/", "/onboard", "/dashboard", "/spot"]) {
+      for (const path of ["/", "/borrow", "/earn", "/trade", "/docs", "/onboard", "/dashboard", "/spot"]) {
         await page.goto(path);
         await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
         await setMode(page, mode);

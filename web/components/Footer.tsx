@@ -1,27 +1,17 @@
-import { FEES } from "@zyo/shared";
-import { FOOTER_LINES, risksFor } from "@/lib/copy";
+import Link from "next/link";
 
+/**
+ * One line and one button. Everything a careful reader wants — the risks, how the keeper works, fees, who holds
+ * what — is on /docs, one click away, instead of under every page.
+ */
 export default function Footer() {
-  const risks = risksFor("footer");
   return (
-    <footer className="mt-10 border-t border-white/10 py-6 text-[12.5px] text-oil-ink3">
-      <div className="mx-auto max-w-[1180px] space-y-2 px-4 sm:px-6">
-        {FOOTER_LINES.map((l) => (
-          <p key={l}>{l}</p>
-        ))}
-        <p>
-          Performance fee {FEES.performanceBps / 100}% of realised yield (on-chain cap {FEES.maxPerformanceBps / 100}%); no orchestration fee in v1.
-        </p>
-        <details>
-          <summary className="chev cursor-pointer text-oil-ink2">Risks in one paragraph each ({risks.length})</summary>
-          <ul className="mt-2 space-y-1.5">
-            {risks.map((r) => (
-              <li key={r.id}>
-                <b className="text-oil-ink2">{r.title}.</b> {r.body}
-              </li>
-            ))}
-          </ul>
-        </details>
+    <footer className="mt-12 border-t border-white/10 py-6">
+      <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-3 px-4 text-[13px] text-oil-ink3 sm:px-6">
+        <span>Your positions sit in an account your wallet owns.</span>
+        <Link href="/docs" className="btn-ghost" data-testid="docs-link">
+          Docs &amp; risks
+        </Link>
       </div>
     </footer>
   );
