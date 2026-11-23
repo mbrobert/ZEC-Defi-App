@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Address, Hex } from "viem";
 import { BASE_TOKENS, CHAIN_ID, PERMIT2 } from "@zyo/shared";
-import { grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, runClaim, runGrant, runOpen, runRevokeAll, runUnwind, type RunContext, type StepEvent } from "../lib/execute";
+import { decideUnwindWithdraw, grantPoolTokenPricing, grantTokenLimits, isExecutionRevert, poolImpliedUsdPrices, runClaim, runGrant, runOpen, runRevokeAll, runUnwind, type RunContext, type StepEvent } from "../lib/execute";
+import { decodeFunctionData } from "viem";
+import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 import { MAX_QUOTE_DIVERGENCE } from "../lib/quote";
 import { buildOpenPlan, DEMO_DEPLOYMENT, type Deployment, type OpenPlanInput } from "../lib/plan";
 import { assessGas, estimateForWrite } from "../lib/gas";
@@ -51,6 +53,8 @@ function fakeCtx(
     oracle: Record<string, bigint | null>;
     poolSqrtP: bigint;
     minOut: bigint | null;
+    /** FS-2: answer estimateGas per call (the unwind's withdrawAmount decides which way the chain goes). */
+    estimate: (data: Hex) => Promise<bigint>;
   }> = {},
 ) {
   const writes: WriteSpec[] = [];
@@ -114,7 +118,8 @@ function fakeCtx(
     },
     read: read as never,
     gas: {
-      estimateGas: async () => {
+      estimateGas: async (a: { data: Hex }) => {
+        if (over.estimate) return over.estimate(a.data);
         if (over.estimateThrows) throw new Error(over.estimateThrows);
         return 500_000n;
       },
@@ -485,4 +490,77 @@ test("W3-MED-1: poolImpliedUsdPrices reads the pool's slot0 and token order; an 
   ]);
   assert.ok(prices.cbZEC !== undefined && Math.abs(prices.cbZEC - 1_075.5) < 1, `pool-implied cbZEC price ${prices.cbZEC}`);
   assert.equal(prices.WETH, undefined, "an unreadable pool contributes nothing — the grant refuses that token by name");
+});
+
+
+// ---- FS-2 (2026-11-23): the Close's withdrawal is decided by the chain, not by the page ----
+
+const MAX = 2n ** 256n - 1n;
+/** The withdrawAmount inside an encoded execWithCallback(router, unwind(...)). */
+function withdrawOf(data: Hex): bigint {
+  const outer = decodeFunctionData({ abi: ACCOUNT_ABI, data });
+  const u = decodeFunctionData({ abi: ROUTER_ABI, data: outer.args[2] as Hex });
+  return (u.args[0] as { withdrawAmount: bigint }).withdrawAmount;
+}
+const reverted = (name: string) => Object.assign(new Error(`Execution reverted with reason: ${name}()`), { name: "EstimateGasExecutionError", cause: { name: "ExecutionRevertedError", message: `execution reverted: ${name}` } });
+const QUOTED_IN = { ...UNWIND_IN, quote: { quotedIn: 10n ** 18n, quotedOut: 2_453_450_000n, maxSlippageBps: 100, routeData: ("0x" + "0".repeat(62) + "64") as Hex, minOutForQuotedIn: 2_428_915_500n, tickSpacing: 100, tokenSymbol: "WETH", source: "pool" as const, crossCheckDelta: 0.001, quotedAt: 1_700_000_000 } } as never;
+const A_BAND = { minSqrtPriceX96: 1n, maxSqrtPriceX96: 2n ** 150n };
+
+test("FS-2 decide: max passes → the Close returns the collateral (max)", async () => {
+  const seen: bigint[] = [];
+  const { ctx } = fakeCtx({ estimate: async (d) => (seen.push(withdrawOf(d)), 500_000n) });
+  assert.deepEqual(await decideUnwindWithdraw(ctx, QUOTED_IN, A_BAND), { withdraw: true });
+  assert.deepEqual(seen, [MAX], "max is tried first and 0 is never needed");
+});
+
+test("FS-2 decide: the chain REVERTS max (ExitHfTooLow — another position still owes) and accepts 0 → 0, with the reason", async () => {
+  const { ctx } = fakeCtx({ estimate: async (d) => { if (withdrawOf(d) === MAX) throw reverted("ExitHfTooLow"); return 500_000n; } });
+  const r = await decideUnwindWithdraw(ctx, QUOTED_IN, A_BAND);
+  assert.equal(r.withdraw, false);
+  assert.ok(!r.withdraw && /ExitHfTooLow/.test(r.reason), JSON.stringify(r));
+});
+
+test("FS-2 decide: a TRANSPORT failure on max is never read as a refusal — max stays (0 here would strand the collateral)", async () => {
+  const seen: bigint[] = [];
+  const { ctx } = fakeCtx({ estimate: async (d) => { seen.push(withdrawOf(d)); if (withdrawOf(d) === MAX) throw Object.assign(new Error("HTTP request failed. Status: 429"), { name: "HttpRequestError" }); return 500_000n; } });
+  assert.deepEqual(await decideUnwindWithdraw(ctx, QUOTED_IN, A_BAND), { withdraw: true });
+  assert.deepEqual(seen, [MAX]);
+});
+
+test("FS-2 decide: max and 0 both revert → max stays, so guardedWrite reports the real refusal", async () => {
+  const { ctx } = fakeCtx({ estimate: async () => { throw reverted("SwapBelowFloor"); } });
+  assert.deepEqual(await decideUnwindWithdraw(ctx, QUOTED_IN, A_BAND), { withdraw: true });
+});
+
+test("FS-2 decide: a disputed venue price keeps the collateral (residual (b)) without asking the chain to move it", async () => {
+  const seen: bigint[] = [];
+  const { ctx } = fakeCtx({ estimate: async (d) => (seen.push(withdrawOf(d)), 500_000n) });
+  const r = await decideUnwindWithdraw(ctx, { ...(QUOTED_IN as object), withdrawRefusedReason: "venue 0xdddd reports HF 2.50 but prices imply 1.72" } as never, A_BAND);
+  assert.ok(!r.withdraw && /disputed/.test(r.reason) && /1\.72/.test(r.reason), JSON.stringify(r));
+  assert.deepEqual(seen, [], "no max simulation for a refused withdrawal");
+});
+
+test("isExecutionRevert: viem's revert shapes yes, transport shapes no", () => {
+  assert.equal(isExecutionRevert(reverted("NothingToWithdraw")), true);
+  assert.equal(isExecutionRevert({ code: 3, message: "execution reverted" }), true);
+  assert.equal(isExecutionRevert(new Error("The request took too long to respond.")), false);
+  assert.equal(isExecutionRevert(Object.assign(new Error("HTTP request failed."), { name: "HttpRequestError" })), false);
+});
+
+test("FS-2 runUnwind: the plan said 'returns your collateral' but the chain now refuses it → nothing signed, the page is told", async () => {
+  const { ctx, writes } = fakeCtx({ estimate: async (d) => { if (withdrawOf(d) === MAX) throw reverted("ExitHfTooLow"); return 500_000n; } });
+  const ev = collect();
+  const decisions: unknown[] = [];
+  assert.equal(await runUnwind(ctx, { ...UNWIND_IN, withdrawCollateral: true }, POS, ev.emit, (d) => decisions.push(d)), null);
+  assert.equal(writes.length, 0);
+  assert.equal(decisions.length, 1);
+  assert.ok(ev.events.some((e) => e.type === "blocked" && /not what the plan you read said/.test(e.reason)), ev.events.map((e) => e.type).join(","));
+});
+
+test("FS-2 runUnwind: the plan said 'keeps your collateral' and the chain agrees → signs withdrawAmount 0", async () => {
+  const { ctx, writes } = fakeCtx({ estimate: async (d) => { if (withdrawOf(d) === MAX) throw reverted("NothingToWithdraw"); return 500_000n; } });
+  const ev = collect();
+  assert.equal(await runUnwind(ctx, { ...UNWIND_IN, withdrawCollateral: false }, POS, ev.emit), HASH);
+  assert.equal(writes.length, 1);
+  assert.equal(withdrawOf(writes[0].data), 0n);
 });

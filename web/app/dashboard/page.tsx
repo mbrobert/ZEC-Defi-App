@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Address } from "viem";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { feeBreakdown, shortAddress, type CollateralSymbol, ladderForRecorded } from "@zyo/shared";
@@ -11,8 +11,10 @@ import { useMode } from "@/lib/mode";
 import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
 import { accountHf, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
 import { fromDemo, mergePositions, type PositionView } from "@/lib/positions";
-import { buildClaimPlan, buildGrantPlan, buildRevokeAllPlan, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type PlannedCall, type QuotedSwap } from "@/lib/plan";
-import { grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, runClaim, runGrant, runRevokeAll, runUnwind, type Emit, type RunContext } from "@/lib/execute";
+import { buildClaimPlan, buildGrantPlan, buildRevokeAllPlan, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
+import { QuoteRefused, quoteUnwindSwap } from "@/lib/quote";
+import type { PositionView as UnwindPosition } from "@/lib/positions";
+import { decideUnwindWithdraw, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
 import { fmtAgo, fmtAmount, fmtHf, fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import StatTile from "@/components/StatTile";
 import HealthBand from "@/components/HealthBand";
@@ -28,9 +30,12 @@ import ZecExitStep from "@/components/ZecExitStep";
 
 const ACTION_TITLE = { claim: "Claim rewards", unwind: "Unwind position", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
 const ACTION_DONE_TITLE = { claim: "Rewards sent to your wallet", unwind: "Position closed", grant: "Keeper protection granted", revoke: "Every permission revoked" } as const;
+// FS-2: the Close that kept the collateral (the chain refused to return it in the same transaction).
+const UNWIND_DONE_KEPT =
+  "The LP position was closed and what it returned went to your loan: all of it if that covered it, otherwise as much as it did. No collateral was withdrawn — it stays at the lending venue, backing whatever is still owed. Your Oilskin account stays yours for next time.";
 const ACTION_DONE_BODY = {
   claim: "The AERO rewards were collected into your Oilskin account, the performance fee came off, and the rest was moved to your wallet. If the engine had already re-numbered one of your positions, that id is reported and skipped rather than failing the whole thing — check the position list and claim again if a reward is still showing.",
-  unwind: "The LP position was closed, the loan repaid and your collateral returned to your wallet. Your Oilskin account stays yours for next time.",
+  unwind: "The LP position was closed, the loan repaid in full and your collateral returned to your Oilskin account (not your wallet). Your Oilskin account stays yours for next time.",
   grant: "The Oilskin keeper may now reduce or close this position for you, within the daily budgets shown, until the expiry date shown. You can revoke it at any time.",
   revoke: "Every permission on your Oilskin account is cancelled. Nobody but your own wallet can make it do anything — which also means nobody will act for you if your health factor falls.",
 } as const;
@@ -49,6 +54,11 @@ export default function DashboardPage() {
   const indexed = useIndexed(s.mode === "live" ? s.address : undefined, s.mode === "live");
   const [action, setAction] = useState<Action>(null);
   const [lastQuote, setLastQuote] = useState<QuotedSwap | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  // FS-2: the chain's answer to "may this Close return the collateral?", fetched with the quote.
+  const [withdrawDecision, setWithdrawDecision] = useState<UnwindWithdrawDecision | null>(null);
+  // Bumped by "Quote again" and by runUnwind when the chain's answer changed at sign time.
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const { grant, refetch: refetchGrant } = useKeeperGrant(s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null), deployment);
   const pendingVenues = usePendingVenues(deployment);
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
@@ -162,6 +172,26 @@ export default function DashboardPage() {
   // Demo mode pins "now" to the snapshot so the grant's remaining days never drift.
   const nowSeconds = s.mode === "demo" ? Math.floor(Date.parse(DEMO_SNAPSHOT_AT) / 1000) : Math.floor(Date.now() / 1000);
 
+  // The unwind's inputs, built in one place for the plan shown, the prefetch and the run (they used to
+  // differ: the run carried no withdrawRefusedReason).
+  const unwindInputFor = (p: UnwindPosition): Omit<UnwindPlanInput, "quote" | "withdrawCollateral" | "withdrawKeptReason"> => ({
+    account: view.accountAddr,
+    positionIds: p.positionId !== undefined ? [p.positionId] : [],
+    collateral: primary?.symbol ?? "cbBTC",
+    deployment,
+    deadline: deadlineFromNow(),
+    bandToleranceBps: DEFAULT_BAND_TOLERANCE_BPS,
+    positionVenue: p.venue,
+    earlyPenalty: p.earlyPenalty ?? null,
+    // How many lending venues hold the collateral right now: one Close returns it from all of
+    // them (RISKS §8 "two-book Close", 2026-09-11), and the plain sentence says so when > 1.
+    collateralPlaces: new Set((account?.collateral ?? []).map((c) => (c.venueKind === "other" ? (c.venue ?? "other") : "aave"))).size || 1,
+    poolLabel: p.pool ? `${p.pool.token0}/${p.pool.token1}` : "the position",
+    // RISKS §8 residual (b): collateral does not leave a venue whose price is disputed; such a Close
+    // repays without withdrawing (decideUnwindWithdraw), and says why.
+    withdrawRefusedReason: view.venues?.venues.map((v) => v.priceDisagreement).filter((r): r is string => typeof r === "string").join("; ") || null,
+  });
+
   // ---- Action plans (claim / unwind) ----
   const actionPlan: PlannedCall[] = useMemo(() => {
     if (!action) return [];
@@ -184,26 +214,15 @@ export default function DashboardPage() {
       });
     }
     return buildUnwindPlan({
-      account: view.accountAddr,
-      positionIds: ids,
-      collateral: primary?.symbol ?? "cbBTC",
-      deployment,
-      deadline: deadlineFromNow(),
-      bandToleranceBps: DEFAULT_BAND_TOLERANCE_BPS,
-      positionVenue: p.venue,
-      earlyPenalty: p.earlyPenalty ?? null,
-      // How many lending venues hold the collateral right now: one Close returns it from all of
-      // them (RISKS §8 "two-book Close", 2026-09-11), and the plain sentence says so when > 1.
-      collateralPlaces: new Set((account?.collateral ?? []).map((c) => (c.venueKind === "other" ? (c.venue ?? "other") : "aave"))).size || 1,
-      // The swap is quoted live at sign time — until then the plan says so and
-      // is NOT signable. There is no fallback minimum.
+      ...unwindInputFor(p),
+      // The swap is quoted, and the withdrawal decided, by the effect below when the panel opens —
+      // until then the plan says so and is NOT signable. There is no fallback minimum.
       quote: lastQuote,
-      poolLabel: label,
-      // RISKS §8 residual (b): a venue whose price is disputed keeps its collateral — the Close
-      // that would withdraw it is refused, with the reason, until the prices agree.
-      withdrawRefusedReason: view.venues?.venues.map((v) => v.priceDisagreement).filter((r): r is string => typeof r === "string").join("; ") || null,
+      withdrawCollateral: withdrawDecision ? withdrawDecision.withdraw : true,
+      withdrawKeptReason: withdrawDecision && !withdrawDecision.withdraw ? withdrawDecision.reason : null,
     });
-  }, [action, view.accountAddr, view.venues, deployment, primary, lastQuote]);
+    // unwindInputFor reads view, account, deployment and primary: all listed.
+  }, [action, view, account, deployment, primary, lastQuote, withdrawDecision]);
 
   const ctx = (): RunContext | null =>
     publicClient
@@ -221,6 +240,37 @@ export default function DashboardPage() {
           nowSeconds: () => Math.floor(Date.now() / 1000),
         }
       : null;
+
+  // FS-1 (2026-11-23): the Close is signable only once a swap quote exists, and SignStep's Start stays
+  // disabled until it is — so the quote must be fetched here, when the panel opens. It used to be fetched
+  // only inside runUnwind, which only Start can reach: the live Close could never begin.
+  // FS-2: the same pass asks the chain whether this Close may return the collateral (decideUnwindWithdraw),
+  // so the plan states the answer before the button. runUnwind re-quotes and re-asks at sign time.
+  useEffect(() => {
+    setLastQuote(null);
+    setWithdrawDecision(null);
+    setQuoteError(null);
+    if (action?.kind !== "unwind" || s.mode !== "live" || !deployment || deployment.demo) return;
+    const p = action.position!;
+    const c = ctx();
+    if (!c || !p.enginePoolId || !p.pool?.poolAddress) return;
+    const enginePoolId = p.enginePoolId;
+    let current = true;
+    (async () => {
+      const quote = await quoteUnwindSwap({ read: c.read, deployment, poolAddress: p.pool!.poolAddress as Address, maxSlippageBps: DEFAULT_BAND_TOLERANCE_BPS });
+      const band = await quoteBand(c.read, lpVenueFor(deployment, p.venue), enginePoolId, DEFAULT_BAND_TOLERANCE_BPS);
+      const decision = await decideUnwindWithdraw(c, { ...unwindInputFor(p), quote }, band);
+      if (!current) return;
+      setWithdrawDecision(decision);
+      setLastQuote(quote);
+    })().catch((e) => {
+      if (current) setQuoteError(e instanceof QuoteRefused ? e.plain : `The swap could not be quoted, so the Close cannot be signed yet: ${(e as Error).message}`);
+    });
+    return () => {
+      current = false;
+    };
+    // ctx and unwindInputFor are rebuilt every render from the values listed here.
+  }, [action, s.mode, publicClient, deployment, quoteAttempt]);
 
   const runAction = async (emit: Emit) => {
     const c = ctx();
@@ -279,10 +329,11 @@ export default function DashboardPage() {
     if (!p.enginePoolId || !p.pool?.poolAddress) return null;
     const hash = await runUnwind(
       c,
-      { account: view.accountAddr, positionIds: ids, collateral: primary?.symbol ?? "cbBTC", deployment, deadline: deadlineFromNow(), bandToleranceBps: DEFAULT_BAND_TOLERANCE_BPS, poolLabel: p.pool ? `${p.pool.token0}/${p.pool.token1}` : undefined, positionVenue: p.venue, earlyPenalty: p.earlyPenalty ?? null },
+      { ...unwindInputFor(p), withdrawCollateral: withdrawDecision ? withdrawDecision.withdraw : true },
       { enginePoolId: p.enginePoolId, poolAddress: p.pool.poolAddress as Address, venue: p.venue },
       emit,
-      setLastQuote,
+      // The chain's answer changed between the plan and the signature: refresh the plan, sign nothing.
+      () => setQuoteAttempt((n) => n + 1),
     );
     if (hash) refetch();
     return hash ? { account: view.accountAddr } : null;
@@ -395,6 +446,14 @@ export default function DashboardPage() {
                       ✕
                     </button>
                   </div>
+                  {action.kind === "unwind" && quoteError && (
+                    <div className="note note-warn" data-testid="unwind-quote-error">
+                      {quoteError}{" "}
+                      <button className="btn-quiet" onClick={() => setQuoteAttempt((n) => n + 1)} data-testid="unwind-quote-retry">
+                        Quote again
+                      </button>
+                    </div>
+                  )}
                   <SignStep
                     key={`${action.kind}-${action.position?.id ?? "account"}`}
                     calls={actionPlan}
@@ -405,7 +464,7 @@ export default function DashboardPage() {
                     demoAccount={DEMO_ACCOUNT}
                     run={runAction}
                     doneTitle={ACTION_DONE_TITLE[action.kind]}
-                    doneBody={ACTION_DONE_BODY[action.kind]}
+                    doneBody={action.kind === "unwind" && withdrawDecision && !withdrawDecision.withdraw ? UNWIND_DONE_KEPT : ACTION_DONE_BODY[action.kind]}
                   />
                   {/* Door 1's destination step, at the end of an unwind and nowhere else — the USDC
                       is in the user's own account by then, so this is a choice about money already

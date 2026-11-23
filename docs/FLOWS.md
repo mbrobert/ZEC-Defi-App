@@ -1,5 +1,7 @@
 # Flows — the exact calls the user signs
 
+Per-action signature counts for the six ZEC holder actions are in §9.
+
 Every flow below is what `web/lib/plan.ts` builds and `web/lib/execute.ts`
 runs, encoded from `contracts/abi/oilskin-abi.json` (`web/test/abi.test.ts`
 compares the outer *and* inner selectors of every write against the compiled
@@ -127,9 +129,20 @@ never a smaller number.
 execWithCallback(router, 0, unwind({
   collateralAsset, positionIds: [ids in one pool], band,
   swap: { quotedIn, quotedOut, maxSlippageBps ≤ 500, routeData: abi.encode(int24 tickSpacing) },
-  repayAmount: max, withdrawAmount: max, deadline
+  repayAmount: max, withdrawAmount: max or 0 (below), deadline
 }))
 ```
+
+**`withdrawAmount` is decided by the chain, not the page** (FS-2, §9;
+`decideUnwindWithdraw` in `web/lib/execute.ts`). The Close is simulated with
+`max`. Only if the chain *reverts* that — for example `ExitHfTooLow` because
+another position still owes, or `NothingToWithdraw` because an earlier Close
+already took everything — and accepts the same Close with `0`, does it go with
+`0`, and the plan says why before the button. A transport error (timeout, rate
+limit) is never read as a refusal: `max` stays. A disputed venue price
+(residual (b) below) sends `0` without trying `max`. The same question is asked
+again at sign time; if the answer changed since the plan was shown, nothing is
+signed and the plan is refreshed.
 
 On chain (`StrategyRouter.unwind`): the batch's pool is derived from the first
 id the account **actually owns** → `SnuggleLpVenue.closeMany(ids, band)` — each
@@ -284,3 +297,239 @@ calls, granting those targets nothing. The property
 `contracts/test/invariant/Invariants.t.sol` probes it under snapshot after
 random sequences, a glitching engine, a disabled asset, and token donations to
 every peripheral.
+
+## 9 · Signatures per ZEC holder action (counted from the code, 2026-11-23)
+
+`MASTER-PLAN.md` §5 ("Signatures and friction") asks for this count before anyone tries
+to reduce it. It was counted at `origin/main` `bb3ba2e`: six counters, one per §4 row,
+each followed by an independent recount told to assume the first count was wrong. Every
+row below survived the recount, with its corrections applied.
+
+**What counts as a prompt.** Every approval the user's wallet asks for:
+- a Base, HyperEVM or Solana **transaction**;
+- an off-chain **EIP-712 signature** (EIP = Ethereum Improvement Proposal), such as
+  Permit2's `PermitTransferFrom`;
+- an **external send** the user makes outside Oilskin, in a Zcash wallet, an exchange or
+  the Coinbase app. These are marked *ext*.
+
+Connecting a wallet, switching chain and waiting are friction, not prompts, so they are
+left out. What the keeper sends with its own key is not a user signature either: it is
+listed so that no future reduction comes from widening the keeper's grant (§5 of the
+master plan, D16).
+
+**min** is a returning user with every conditional prompt false. **max** is a first-time
+user with every conditional prompt true. *contracts only* means no screen drives the flow
+yet; the number is what the shipped contracts and program require of the owner, at the
+fewest prompts they allow (batched in one `execBatch` wherever the account permits it).
+
+Other abbreviations: CCTP = Circle's Cross-Chain Transfer Protocol; PDA = program-derived
+address; ATA = associated token account; SPL = Solana's token standard.
+
+| §4 row | Lane | State | min | max |
+|---|---|---|---|---|
+| 1 Get ZEC in | to Solana (bridged ZEC) | described, not performed | 0 | 2 ext |
+| 1 Get ZEC in | to Base (cbZEC via Coinbase) | described, not performed | 0 | 2 ext |
+| 2 Borrow | Solana, open (`/solana/new`) | built, not deployed | 2 | 4 |
+| 2 Borrow | Solana, close (`/solana`) | built, not deployed | 3 | 5 |
+| 2 Borrow | Base cbZEC, borrow and hold, open (`/new`) | built for cbBTC/WETH; cbZEC disabled | 3 | 4 |
+| 2 Borrow | Base, borrow and hold, close | contracts only | 1 | 3 |
+| 3 Earn | Base, open leveraged LP (`/new`) | built; launch pool (D19) not built | 3 | 4 |
+| 3 Earn | Base, claim (dashboard) | built | 1 per position | 1 per position |
+| 3 Earn | Base, close LP (dashboard) | built; **unreachable live before FS-1** | 1 per position | 1 per position, +1 to sweep to the wallet (contracts only) |
+| 4 Loop | Solana → Base pool | Solana half built; Base half contracts only | 2 | 6 (contracts allow 4) |
+| 4 Loop | Base pool → Solana (owner) | contracts only | 2 | 3 |
+| 5 Long/short | Base → HyperEVM, fund and open | contracts only, **short only** | 1 | 5 |
+| 5 Long/short | adjust an open short | contracts only | 1 | 4 |
+| 5 Long/short | close and bring USDC to Base | contracts only | 3 | 4 |
+| 5 Long/short | keeper grant on its own | contracts only | 2 | 2 |
+| 6 Get ZEC out | Base: close, then USDC → native ZEC | close built; Door 1 off and not a transfer | 1 + route | 3 + 1 ext |
+| 6 Get ZEC out | Solana: close, then bridged ZEC → native ZEC | close built; bridge-out not built | 2 + 1 ext | 4 + 2 ext |
+
+### Row 1 — get ZEC in
+
+**What the app does.** `/onboard` asks where the ZEC is and renders the routes in
+`packages/shared/src/zecRoutes.ts` (`ZecRouteCard`, `BridgeCustodyNote`, and the Coinbase
+door in `web/lib/onboarding.ts`). Nothing on that path signs, fetches a quote or a
+deposit address, or tracks arrival.
+
+**The external prompts.**
+- To Solana: an exchange withdrawal to the user's own Zcash address (if the ZEC starts on
+  an exchange), then a Zcash send to the bridge's deposit address.
+- To Base: a Zcash send into Coinbase, then "Send ZEC on Base" in the Coinbase app. The
+  app's advice to send a small test amount first would add one more; it is advice, so it
+  is not counted.
+
+**Unknown until the route facts are read.** Whether NEAR Intents or OmniBridge adds its
+own prompts (a NEAR account, a signed intent, creating the recipient's ATA). This is
+`VERIFIED-ZEC-ROUTES` work, stage 1 item 1. D16's in-app bridge-in (stage 1 item 3)
+starts from these numbers.
+
+### Row 2 — borrow USDC against ZEC
+
+**Solana open.** Each step is its own `wallet.sendTransaction` (`web/lib/solana/execute.ts`;
+the adapter exposes no `signAllTransactions`):
+- `init_account` — only when the page does not know the account exists. That includes a
+  position read still loading or failed, which then asks a returning user to sign an init
+  that fails on chain.
+- `deposit`.
+- `borrow`.
+- `grant` — whenever the build names a Solana keeper and the borrow is above zero. The
+  Solana wizard offers no way to untick it; the Base wizard does in Advanced mode.
+
+**Solana close.**
+- A USDC top-up from the wallet — the normal case, because accrued interest exceeds what
+  sits in the account.
+- `close_position`.
+- `transfer_out` of the ZEC.
+- `transfer_out` of the leftover USDC.
+- Optionally `revoke_all`.
+
+**Base open.** The same three prompts as §1/§2 above, plus the grant:
+- `approve(Permit2, max)`.
+- The Permit2 signature.
+- `openBorrowOnly`, through `createAccountAndExec` for a first-time user.
+- The keeper grant (§5).
+
+cbZEC needs more than the registry switch before this opens with it (D18):
+- `MorphoBlueVenue`'s market list is fixed at construction, so a new venue must be
+  deployed.
+- `collateral.ts` names Aave for cbZEC.
+- `CollateralStep` needs an Aave reserve read.
+
+**Base close of a hold-only position.** No screen exists: the unwind plan refuses empty
+`positionIds`. The contracts allow one `execBatch([unwind, sweep])`, plus a USDC top-up
+when the account is short of the accrued debt.
+
+### Row 3 — earn (LP)
+
+**Open.** `approve` → Permit2 signature → `openLeveragedLp` → grant, so 3–4 prompts on
+every open.
+
+**Close.** One `unwind` per position card. The collateral it withdraws lands in the
+**account**, not the wallet. A sweep to the wallet is a second transaction that no screen
+offers.
+
+**Claim.** One `execBatch([claim, sweep])` per position. The contracts take every id of
+one pool in a single claim.
+
+The pools this code points at are the Aerodrome ones whose rewards ended 2026-10-22; the
+launch pool (D19, USDC/cbZEC on Aero) has no venue yet.
+
+### Row 4 — loop across chains
+
+**Deploy direction, Solana → Base pool.**
+- `set_base_account` — first loop only.
+- `deposit_for_burn`.
+- On Base: `receiveMessage`, `openLpOnly`, `setSolanaRecipient` (first loop only) and the
+  `closeLpAndBurn` grant (if cross-chain protection is chosen).
+
+Both burns name `destinationCaller` zero. The user's own account can therefore deliver
+the message inside the same `execBatch` / `createAccountAndExec` as `openLpOnly` and
+`setSolanaRecipient`, so:
+- **a returning crossing is 2 prompts** (one per chain);
+- **a first one is 4 at the contracts' floor**;
+- **6 if every call goes alone**.
+
+The Solana sign screen says "four more signatures on two chains", and `loop.ts` lists four
+steps without `setSolanaRecipient`. Neither matches the code.
+
+**Return direction, Base → Solana, owner-started.**
+- `closeLpAndBurn`.
+- `receive_message` on Solana.
+- `setSolanaRecipient` if it was never set.
+
+No screen drives this yet. The keeper delivers only its own burns.
+
+### Row 5 — long or short (perps)
+
+**As built the venue opens only a short.** `open` sends `isBuy = false` and the health
+library refuses a long (`NotAShort`). §4's "long or short" is therefore not yet true in
+code.
+
+**First open, at the contracts' floor:**
+- A wallet → Base-account USDC transfer — no router function pulls from the wallet.
+- One Base batch: `setPerpRecipient` + `burnToPerp`.
+- One HyperEVM batch: `receiveMessage` + `fundCore`. The account is created here if needed.
+- One HyperEVM batch: `open` + `setPerpGrant` + `setBaseRecipient`.
+- `account.grant(keeper, protect)`.
+
+That makes **5 prompts and a chain switch**. The grant must come from the owner directly,
+so it never batches.
+
+**Exit.**
+- `reduce`.
+- `withdrawToEvm`.
+- `burnToBase`.
+- Optionally one Base batch: `receiveMessage` + transfer to the wallet.
+
+The per-block owner guard keeps `reduce` and `withdrawToEvm` in separate blocks.
+
+**The wallet also needs HYPE for HyperEVM gas.** No flow says how a ZEC holder gets it.
+
+### Row 6 — get ZEC out
+
+**Base.**
+- The close (row 3), optionally a sweep.
+- The USDC send to the NEAR Intents deposit address.
+- A re-shield in the user's Zcash wallet, *ext*.
+
+`ZecExitStep` is off by default (`NEXT_PUBLIC_ZEC_EXIT_ENABLED`). With the flag on it draws
+the card and an address field but no send, and its closed-reason note can never render.
+
+Whether the route accepts a deposit sent by a contract account decides whether the close
+and the send can be one transaction. Unread: stage 1 item 1.
+
+**Solana.**
+- The row 2 close, 2–4 prompts.
+- A bridge-out of the bridged ZEC, *ext*, which Oilskin has no code for.
+- The re-shield, *ext*.
+
+The master plan's row 6 wording covers USDC only. A Solana close returns ZEC.
+
+### What the count turned up
+
+**Fixed in the same commit as this section — safety exception, master plan §2:**
+- **FS-1: the live Close could not start.** The unwind plan is signable only once a swap
+  quote exists, and SignStep's Start stays disabled until it is. The quote was fetched only
+  inside `runUnwind`, which only Start can reach. The dashboard now fetches the quote when
+  the Close panel opens (`web/app/dashboard/page.tsx`); `runUnwind` still re-quotes at sign
+  time. Pinned by `web/test/dashboard-close.test.ts`.
+- **FS-2: two positions could not be closed one at a time.** Every Close sent
+  `withdrawAmount = max`. With two positions, the first Close reverted `ExitHfTooLow`
+  whenever its proceeds did not clear the loan. When they did clear it, the second found
+  nothing to withdraw (`NothingToWithdraw` on Morpho). The only exit left was a hand-built
+  `exec`.
+
+  The fix asks the chain (§3, `decideUnwindWithdraw`): `max` unless the chain reverts it
+  and accepts `0`. A first version decided from the page's own read (is this the last
+  listed position, is collateral listed). An adversarial review rejected it: the list can
+  be 30 s stale after a keeper close, and a collateral row can fail silently. Either would
+  have sent `0` where `max` worked, stranding the collateral with no button left.
+
+  A Close that withdraws nothing is also no longer refused by a price dispute (RISKS §8
+  residual (b)), since no collateral leaves. Pinned in `web/test/execute.test.ts` (FS-2
+  cases, including a transport error that must not trigger the fallback),
+  `web/test/plan.test.ts` and `web/test/dashboard-close.test.ts`.
+- **The Close copy said the collateral returns "to your wallet".** The venues withdraw to
+  the account. The plan sentence and the done message now say so, and a Close that keeps
+  the collateral says why. That includes the case the dashboard still has no button for:
+  the last position closed with debt left, where the way out is the account's owner-only
+  `exec` (§8).
+
+**Reductions the contracts already allow without widening the keeper or Oilskin.** The
+founder decides which are worth building:
+1. Read the Permit2 allowance in `/new`. The approve titled "(one time)" is asked on every
+   open, because the page never passes `permit2Allowance`: −1 per open after the first.
+2. Skip the grant when a matching live grant exists (`grantMatchesPlan` in
+   `web/lib/keeper.ts` is unused by the wizard): −1 per open.
+3. Batch `receiveMessage` into the destination account's own batch (rows 4 and 5): −1 per
+   crossing.
+4. Batch `setSolanaRecipient` with `openLpOnly`, and put it in `loop.ts`'s list, without
+   which the pair stays half-linked: −1 on the first loop.
+5. Claim every id of a pool in one call: −(n − 1) for n positions in one pool.
+
+**Copy that promises fewer prompts than the code takes:**
+- `/new` Simple mode's "Four choices, one transaction". The flow is 3–4 prompts.
+- The Solana sign screen's "four more signatures on two chains".
+
+Both are open; neither was changed here.

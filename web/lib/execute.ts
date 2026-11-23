@@ -209,26 +209,69 @@ export async function runOpen(
   return { account: input.predictedAccount };
 }
 
+/** True only for the chain refusing the call (a revert), never for a transport failure (timeout, HTTP, rate limit). */
+export function isExecutionRevert(e: unknown): boolean {
+  for (let cur = e as { name?: string; code?: number; message?: string; details?: string; cause?: unknown } | undefined, i = 0; cur && i < 8; cur = cur.cause as typeof cur, i++) {
+    if (cur.name === "ExecutionRevertedError" || cur.name === "ContractFunctionRevertedError") return true;
+    if (cur.code === 3) return true; // JSON-RPC "execution reverted" with revert data
+    if (/execution reverted|reverted with/i.test(`${cur.message ?? ""} ${cur.details ?? ""}`)) return true;
+  }
+  return false;
+}
+
+export type UnwindWithdrawDecision = { withdraw: true } | { withdraw: false; reason: string };
+
+/**
+ * FS-2 (2026-11-23): does this Close take the collateral back? Asked of the chain, not of the page.
+ *
+ * The dashboard closes one position at a time. `withdrawAmount = max` on every Close made an account with two
+ * positions unclosable: the first Close reverted `ExitHfTooLow` when its proceeds did not clear the loan, and
+ * once they did, the next found nothing to withdraw (`NothingToWithdraw` on Morpho). Deciding from what the page
+ * had read was tried and rejected: the page's list can be 30 s stale (the keeper may have closed a position) and
+ * a collateral row can fail silently — both would have sent 0 on a Close where max worked, stranding collateral.
+ *
+ * So: simulate max. If it passes → max. Only if the chain REVERTS max (not a transport error) AND accepts the
+ * same Close with 0 → 0, with the revert as the stated reason. If 0 fails too, keep max and let guardedWrite
+ * report the real refusal. A disputed venue price (RISKS §8 residual (b)) means no collateral leaves: 0.
+ */
+export async function decideUnwindWithdraw(ctx: RunContext, input: UnwindPlanInput, band: PriceBand): Promise<UnwindWithdrawDecision> {
+  const estimate = (spec: WriteSpec) => ctx.gas.estimateGas({ account: ctx.owner, to: spec.address, data: spec.data });
+  const keep = encodeUnwindWrite({ ...input, withdrawCollateral: false }, band);
+  if (input.withdrawRefusedReason) {
+    return { withdraw: false, reason: `collateral does not leave a lending venue whose price is disputed: ${input.withdrawRefusedReason}` };
+  }
+  try {
+    await estimate(encodeUnwindWrite({ ...input, withdrawCollateral: true }, band));
+    return { withdraw: true };
+  } catch (e) {
+    if (!isExecutionRevert(e)) return { withdraw: true };
+    try {
+      await estimate(keep);
+    } catch {
+      return { withdraw: true };
+    }
+    return { withdraw: false, reason: shortenRevert((e as Error).message ?? String(e)) };
+  }
+}
+
 /**
  * Unwind: fetch a REAL swap quote from the pool (cross-checked against the
  * Aave oracle) and read the floor the adapter will enforce, quote the price
- * band, then one execWithCallback. No quote → no transaction.
+ * band, decide the withdrawal from the chain (FS-2), then one execWithCallback. No quote → no transaction.
+ *
+ * `input.withdrawCollateral` is what the plan SHOWED the user. If the chain's answer differs at sign time,
+ * nothing is signed: `onDecision` hands the new answer back so the page can show it, and the user presses again.
  */
 export async function runUnwind(
   ctx: RunContext,
   input: Omit<UnwindPlanInput, "quote">,
   position: { enginePoolId: `0x${string}`; poolAddress: Address; venue?: "engine" | "direct" },
   emit: Emit,
-  onQuote?: (q: QuotedSwap) => void,
+  onDecision?: (d: UnwindWithdrawDecision) => void,
 ): Promise<Hex | null> {
   const d = input.deployment;
   if (!d || d.demo || !input.account) {
     emit({ type: "blocked", step: 1, reason: "No live deployment configured." });
-    return null;
-  }
-  if (input.withdrawRefusedReason) {
-    // RISKS §8 residual (b): a Close withdraws collateral, and a venue whose price is disputed keeps it.
-    emit({ type: "blocked", step: 1, reason: `Close is refused while a lending venue's price is disputed — nothing was signed: ${input.withdrawRefusedReason}` });
     return null;
   }
   let quote: QuotedSwap;
@@ -239,7 +282,6 @@ export async function runUnwind(
     return null;
   }
   emit({ type: "quoted", step: 1, quote });
-  onQuote?.(quote);
 
   let band: PriceBand;
   try {
@@ -248,7 +290,19 @@ export async function runUnwind(
     emit({ type: "blocked", step: 1, reason: shortenRevert((e as Error).message) });
     return null;
   }
-  const spec = encodeUnwindWrite({ ...input, quote }, band);
+  const decision = await decideUnwindWithdraw(ctx, { ...input, quote }, band);
+  if (input.withdrawCollateral !== undefined && decision.withdraw !== input.withdrawCollateral) {
+    onDecision?.(decision);
+    emit({
+      type: "blocked",
+      step: 1,
+      reason: decision.withdraw
+        ? "The chain now accepts this Close with your collateral returned, which is not what the plan you read said. Nothing was signed; the plan has been updated — read it and press again."
+        : `The chain now refuses to return your collateral in this Close (${decision.reason}), which is not what the plan you read said. Nothing was signed; the plan has been updated — read it and press again.`,
+    });
+    return null;
+  }
+  const spec = encodeUnwindWrite({ ...input, quote, withdrawCollateral: decision.withdraw, withdrawKeptReason: decision.withdraw ? null : decision.reason }, band);
   return guardedWrite(ctx, 1, spec, emit);
 }
 

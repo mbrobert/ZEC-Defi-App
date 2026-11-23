@@ -87,6 +87,13 @@ fuzz to them surfaced two things, neither a safety defect, both pinned by a test
 
 **Closed 2026-09-20** — T-1 moved to the Done table below with its evidence. Nothing waits here.
 
+## 8 · The dashboard's Close, from `AUDIT-2026-11-22.md` fifth batch (2026-11-23)
+
+| # | What | Why it waits |
+|---|---|---|
+| **W-1** | No dashboard button returns collateral when no LP position is left. That covers a Close that kept it (the chain refused the withdrawal, FS-2) and a borrow-and-hold position, which has no Close at all (`buildUnwindPlan` refuses empty `positionIds`). The owner's raw `exec` of `StrategyRouter.unwind` with empty `positionIds` works (`FLOWS.md` §8) | A new screen, not a fix: it needs the accrued-interest top-up the Solana close already has. The Close that keeps the collateral says so before the button |
+| **W-2** | Claim sends one position per call (`ids = [p.positionId]`), so n positions in one pool take n signatures; the contracts take them all in one | A signature reduction (`FLOWS.md` §9 item 5). The gauges these positions sit in have paid nothing since 2026-10-22, so it waits for the D19 pool |
+
 ---
 
 ## Done — removed from the lists above, kept here so the record is not just an absence

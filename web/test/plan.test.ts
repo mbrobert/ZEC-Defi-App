@@ -236,6 +236,32 @@ test("unwind: not signable without a REAL quote; encode = execWithCallback(route
   assert.equal(p.withdrawAmount, 2n ** 256n - 1n);
 });
 
+test("FS-2 (2026-11-23): a Close that leaves another LP position open repays but withdraws NOTHING — the collateral still backs the rest of the loan", () => {
+  const quoted = { account: ACCOUNT, positionIds: [42n], collateral: "WETH" as const, deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: QUOTE };
+  const keep = buildUnwindPlan({ ...quoted, withdrawCollateral: false });
+  assert.equal(keep[0].encodable, true);
+  assert.ok(keep[0].args.some((a) => a.name === "withdrawAmount" && a.value.startsWith("0 —")), JSON.stringify(keep[0].args));
+  assert.ok(/stays? where it is/.test(keep[0].plain), keep[0].plain);
+  assert.ok(!keep[0].plain.includes("to your wallet"), keep[0].plain);
+  const u = decodeFunctionData({ abi: ROUTER_ABI, data: decodeFunctionData({ abi: ACCOUNT_ABI, data: encodeUnwindWrite({ ...quoted, withdrawCollateral: false }, BAND).data }).args[2] as Hex });
+  const p = u.args[0] as Record<string, unknown>;
+  assert.equal(p.withdrawAmount, 0n);
+  assert.equal(p.repayAmount, 2n ** 256n - 1n);
+  // The last position's Close still takes everything back, as before.
+  const last = decodeFunctionData({ abi: ROUTER_ABI, data: decodeFunctionData({ abi: ACCOUNT_ABI, data: encodeUnwindWrite({ ...quoted, withdrawCollateral: true }, BAND).data }).args[2] as Hex });
+  assert.equal((last.args[0] as Record<string, unknown>).withdrawAmount, 2n ** 256n - 1n);
+});
+
+test("FS-2 + residual (b): a Close that withdraws nothing is NOT refused by a price dispute — only collateral leaving is", () => {
+  const reason = "venue 0xdddd…dddd reports HF 2.50 but the prices this app reads imply at most 1.72";
+  const quoted = { account: ACCOUNT, positionIds: [42n], collateral: "WETH" as const, deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: QUOTE };
+  const plan = buildUnwindPlan({ ...quoted, withdrawRefusedReason: reason, withdrawCollateral: false, withdrawKeptReason: "collateral does not leave a lending venue whose price is disputed" });
+  assert.equal(plan[0].encodable, true);
+  assert.ok(plan[0].args.some((a) => a.name === "withdrawAmount" && a.value.startsWith("0 —") && a.value.includes("disputed")), JSON.stringify(plan[0].args));
+  const u = decodeFunctionData({ abi: ROUTER_ABI, data: decodeFunctionData({ abi: ACCOUNT_ABI, data: encodeUnwindWrite({ ...quoted, withdrawRefusedReason: reason, withdrawCollateral: false }, BAND).data }).args[2] as Hex });
+  assert.equal((u.args[0] as Record<string, unknown>).withdrawAmount, 0n);
+});
+
 test("residual (b): a Close that would withdraw collateral is refused while a venue's price is disputed — not signable, says why, and encode throws by name", () => {
   const reason = "venue 0xdddd…dddd reports HF 2.50 but the prices this app reads imply at most 1.72 — its oracle values the collateral higher";
   const quoted = { account: ACCOUNT, positionIds: [42n], collateral: "WETH" as const, deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: QUOTE };

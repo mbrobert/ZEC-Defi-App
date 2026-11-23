@@ -310,7 +310,7 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
           name: "poolId",
           value:
             i.poolVenue === "direct"
-              ? `${i.poolLabel ?? "pool"} — held directly on Aerodrome Slipstream through Oilskin's own venue (pool id = the pool address ${short(i.enginePoolId ?? ZERO32)}): the borrowed USDC is part-swapped through the pool itself, minted as a two-sided range centred on the price, and staked in the pool's gauge`
+              ? `${i.poolLabel ?? "pool"} — held directly on Aerodrome Slipstream through Oilskin's own venue (pool id = the pool address ${short(i.enginePoolId ?? ZERO32)}): the borrowed USDC is part-swapped through the pool itself, minted as a two-sided range centred on the price, and staked in the pool's gauge only while Aerodrome's Voter says that gauge is alive. It said not alive when last read (2026-11-16; Aerodrome's emissions stopped on 2026-10-22), so today the position is held unstaked: it earns the pool's swap fees and no AERO`
               : `${i.poolLabel ?? "pool"} — engine pool id ${short(i.enginePoolId ?? ZERO32)}`,
         },
         { name: "rangeWidthBps", value: `${chainLp.rangeWidthBps} (total tick span; on-chain bounds ${RANGE_WIDTH_BOUNDS.min}–${RANGE_WIDTH_BOUNDS.max})` },
@@ -528,12 +528,23 @@ export interface UnwindPlanInput {
    * before the button; it does not block the Close (the principal is unaffected).
    */
   earlyPenalty?: { bps: number; until: string } | null;
+  /**
+   * FS-2 (2026-11-23): whether this Close takes the collateral back (`withdrawAmount = max`) or leaves it
+   * where it is (`0`). Decided by `decideUnwindWithdraw` (execute.ts) from the chain, never from what the
+   * page believes: max unless the chain refuses max AND accepts 0. Undefined = true, the old behaviour.
+   */
+  withdrawCollateral?: boolean;
+  /** Why this Close keeps the collateral (the chain's refusal of max, or the price dispute) — shown before the button. */
+  withdrawKeptReason?: string | null;
 }
 
 export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
+  const withdraw = i.withdrawCollateral !== false;
   const asset = COLLATERAL_ASSETS[i.collateral];
   const d = i.deployment;
-  const refused = i.withdrawRefusedReason ?? null;
+  // Residual (b) is about collateral LEAVING a venue whose price is disputed; a Close that withdraws
+  // nothing is not refused by it.
+  const refused = withdraw ? (i.withdrawRefusedReason ?? null) : null;
   const places = i.collateralPlaces ?? 1;
   const twoPlaces =
     places > 1
@@ -562,8 +573,13 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
       step: 1,
       kind: "unwind",
       wallet: "transaction",
-      title: "Close the position, repay the loan, get your collateral back — one transaction",
-      plain: `One transaction that closes ${i.poolLabel ?? "the position"}, turns everything back into USDC at a price floor you can see below (a leftover too small for that floor to price — a few wei of the other token — stays in your account instead of failing the close), repays your Aave loan in full and returns your ${asset.symbol} to your wallet; the performance fee is taken only on the rewards it collects.${twoPlaces}${penalty}`,
+      title: withdraw
+        ? "Close the position, repay the loan, get your collateral back — one transaction"
+        : "Close this position and repay — your collateral stays until your last position closes",
+      // The withdrawal lands in the Oilskin account, not the wallet (FLOWS.md §3): the copy used to say "to your wallet".
+      plain: withdraw
+        ? `One transaction that closes ${i.poolLabel ?? "the position"}, turns everything back into USDC at a price floor you can see below (a leftover too small for that floor to price — a few wei of the other token — stays in your account instead of failing the close), repays your Aave loan in full and returns your ${asset.symbol} to your Oilskin account (not your wallet); the performance fee is taken only on the rewards it collects.${twoPlaces}${penalty}`
+        : `One transaction that closes ${i.poolLabel ?? "the position"}, turns everything back into USDC at a price floor you can see below (a leftover too small for that floor to price — a few wei of the other token — stays in your account instead of failing the close) and repays your Aave loan with it: all of it if that covers it, otherwise as much as it does. Your ${asset.symbol} stays where it is, because taking it back in this same transaction would be refused${i.withdrawKeptReason ? ` (${i.withdrawKeptReason})` : ""}. Typically that is because the loan is not fully repaid while another position is still open; the Close that leaves nothing owed can return it. If no other position is open after this one, the dashboard has no button yet to take the collateral back, and the way out is the account's owner-only exec. The performance fee is taken only on the rewards it collects.${penalty}`,
       to: i.account,
       toLabel: `your Oilskin account (${i.account ? short(i.account) : "…"})`,
       functionName: "execWithCallback → StrategyRouter.unwind",
@@ -583,7 +599,9 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
           name: "withdrawAmount",
           value: refused
             ? `refused — ${refused}`
-            : `max (all collateral, from ${places > 1 ? `every one of the ${places} venues holding it` : "the venue holding it"}; refused if debt would remain with that venue's health factor below the floor)`,
+            : !withdraw
+              ? `0 — nothing is withdrawn: the chain refuses this Close with a withdrawal${i.withdrawKeptReason ? ` (${i.withdrawKeptReason})` : ""} and accepts it without one`
+              : `max (all collateral, from ${places > 1 ? `every one of the ${places} venues holding it` : "the venue holding it"}; refused if debt would remain with that venue's health factor below the floor)`,
         },
         { name: "deadline", value: utc(i.deadline) },
       ],
@@ -599,7 +617,7 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
 export function encodeUnwindWrite(i: UnwindPlanInput, band: PriceBand): WriteSpec {
   const d = i.deployment;
   if (!d || d.demo || !i.account) throw new Error("no deployment / account");
-  if (i.withdrawRefusedReason) throw new Error(`withdraw refused — ${i.withdrawRefusedReason}`);
+  if (i.withdrawRefusedReason && i.withdrawCollateral !== false) throw new Error(`withdraw refused — ${i.withdrawRefusedReason}`);
   if (!i.quote) throw new Error("the swap must be quoted before an unwind can be encoded");
   const errs = validateSwapQuote(i.quote);
   if (errs.length) throw new Error(errs.join(" "));
@@ -619,7 +637,7 @@ export function encodeUnwindWrite(i: UnwindPlanInput, band: PriceBand): WriteSpe
           routeData: i.quote.routeData,
         },
         repayAmount: maxUint256,
-        withdrawAmount: maxUint256,
+        withdrawAmount: i.withdrawCollateral === false ? 0n : maxUint256,
         deadline: BigInt(i.deadline),
       },
     ],
