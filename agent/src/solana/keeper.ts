@@ -12,7 +12,7 @@ import { Logger, stdoutSink, type LogSink } from "../log.js";
 import { logChannel, MultiNotifier, webhookChannel, type Channel, type KeeperEvent, type Notifier } from "../notify/notifier.js";
 import { ownerHistoryChannel } from "../notify/ownerNotifier.js";
 import { sleep, withDeadline } from "../services/deadline.js";
-import { BASE58_ID_CODEC, KeeperStore } from "../store/keeperStore.js";
+import { BASE58_ID_CODEC, KeeperStore, StoreIdentityError } from "../store/keeperStore.js";
 import { ProgressWatchdog } from "../watchdog.js";
 import { ConfigError } from "../config.js";
 import { clusterRefusal, describeSolanaConfig, loadSolanaConfig, type SolanaKeeperConfig } from "./config.js";
@@ -123,6 +123,16 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
 
   const store = new KeeperStore<string, string>(config.storePath, { idCodec: BASE58_ID_CODEC });
   await store.open();
+  // K-5: this store belongs to one Solana cluster (its genesis hash) and one program. A store from another chain, another program, or one asked to
+  // discover from an earlier block than it was, is refused here, with the lock released.
+  try {
+    const bound = await store.bindIdentity({ keeper: "solana", chain: genesisHash, anchors: { program: config.programId.toBase58() } });
+    if (bound.adopted) log.info("store identity recorded", { path: config.storePath });
+  } catch (e) {
+    await store.close();
+    if (e instanceof StoreIdentityError) throw new ConfigError("SOLANA_STORE_PATH", `${e.message} — point SOLANA_STORE_PATH at a new store, or put the configuration back`);
+    throw e;
+  }
 
   const channels: Channel[] = [logChannel(log), ownerHistoryChannel(store)];
   if (config.notifyWebhookUrl) channels.push(webhookChannel({ url: config.notifyWebhookUrl, token: config.notifyWebhookToken, fetchImpl: opts.fetchImpl ?? fetch }));

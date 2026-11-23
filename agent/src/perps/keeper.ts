@@ -16,7 +16,7 @@ import { logChannel, MultiNotifier, webhookChannel, type Channel, type KeeperEve
 import { ownerHistoryChannel } from "../notify/ownerNotifier.js";
 import { sleep } from "../services/deadline.js";
 import { AccountDiscovery } from "../services/discovery.js";
-import { KeeperStore } from "../store/keeperStore.js";
+import { KeeperStore, StoreIdentityError } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
 import { ProgressWatchdog, type TickHandle } from "../watchdog.js";
 import { ConfigError } from "../config.js";
@@ -120,6 +120,16 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
 
   const store = new KeeperStore<Address, Hex>(config.storePath);
   await store.open();
+  // K-5: this store belongs to one HyperEVM chain, one account factory and one venue. A store from another chain, another factory or venue, or one asked to
+  // discover from an earlier block than it was, is refused here, with the lock released.
+  try {
+    const bound = await store.bindIdentity({ keeper: "perps", chain: String(chainId), anchors: { factory: config.factoryAddress.toLowerCase(), venue: config.venueAddress.toLowerCase() }, discoveryFromBlock: config.discoveryFromBlock.toString() });
+    if (bound.adopted) log.info("store identity recorded", { path: config.storePath });
+  } catch (e) {
+    await store.close();
+    if (e instanceof StoreIdentityError) throw new ConfigError("PERPS_STORE_PATH", `${e.message} — point PERPS_STORE_PATH at a new store, or put the configuration back`);
+    throw e;
+  }
 
   const channels: Channel[] = [logChannel(log), ownerHistoryChannel(store)];
   if (config.notifyWebhookUrl) channels.push(webhookChannel({ url: config.notifyWebhookUrl, token: config.notifyWebhookToken, fetchImpl: opts.fetchImpl ?? fetch }));

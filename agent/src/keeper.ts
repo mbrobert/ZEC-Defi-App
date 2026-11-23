@@ -17,7 +17,7 @@ import { sleep } from "./services/deadline.js";
 import { AccountDiscovery } from "./services/discovery.js";
 import { RouterEntryHfReader } from "./services/entryHf.js";
 import { UnsupportedVenueError, VenueReader } from "./services/venues.js";
-import { KeeperStore } from "./store/keeperStore.js";
+import { KeeperStore, StoreIdentityError } from "./store/keeperStore.js";
 import { ProgressWatchdog, type TickHandle } from "./watchdog.js";
 import type { Address } from "./types/evm.js";
 
@@ -199,6 +199,16 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
     log.error("STORE RECOVERED FROM BACKUP — the primary store was unreadable; episode/idempotency state may be behind", {
       path: config.storePath,
     });
+  }
+  // K-5: this store belongs to one Base chain and one account factory. A store from another chain, another factory, or one asked to
+  // discover from an earlier block than it was, is refused here, with the lock released.
+  try {
+    const bound = await store.bindIdentity({ keeper: "base", chain: String(chainId), anchors: { factory: config.factoryAddress.toLowerCase() }, discoveryFromBlock: config.discoveryFromBlock.toString() });
+    if (bound.adopted) log.info("store identity recorded", { path: config.storePath });
+  } catch (e) {
+    await store.close();
+    if (e instanceof StoreIdentityError) throw new ConfigError("STORE_PATH", `${e.message} — point STORE_PATH at a new store, or put the configuration back`);
+    throw e;
   }
   log.info("store open", { path: config.storePath, accounts: store.listAccounts().length, counters: store.counters });
 

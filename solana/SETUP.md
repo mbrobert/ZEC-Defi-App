@@ -81,11 +81,15 @@ above, after `npm run build -w @zyo/agent`:
 # observe-only: nothing is signed; rungs are recorded, warnings delivered, every action REFUSED by name
 SOLANA_RPC_URL=http://127.0.0.1:8899 \
 OILSKIN_SOLANA_PROGRAM_ID=Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog \
-SOLANA_STORE_PATH=/tmp/oilskin-solana-store.json \
+SOLANA_STORE_PATH=$(mktemp -d)/store.json \
 SOLANA_SIM_PAYER=<any funded localnet pubkey> \
 SOLANA_PRICE_SOURCE=scope-only \
 npm run dev:solana -w @zyo/agent
 ```
+
+A store belongs to one cluster: it records the genesis hash on first open, and a keeper on another cluster
+is refused (BACKLOG K-5). `localnet.sh` starts the validator with `--reset`, a new genesis hash each time, so
+each localnet session takes a new store path, as above.
 
 With a key: `KEEPER_SOLANA_KEYPAIR=/abs/path/to/a-throwaway-keypair.json` instead of `SOLANA_SIM_PAYER`
 (the CLI's default `~/.config/solana/id.json` is refused by name), and `KEEPER_MAX_SALE_USDC=<base units>` to

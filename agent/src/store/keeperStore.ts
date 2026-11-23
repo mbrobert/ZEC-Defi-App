@@ -321,6 +321,35 @@ export interface StoreState<Id extends string = Address, Tx extends string = Hex
    * registration. Additive, no version bump (audit wave 2, N-MED-1).
    */
   deferredNotify?: Record<string, OwnerNotifyEntry[]>;
+  /**
+   * What this store belongs to, written on first open (BACKLOG K-5, 2026-11-23). Every record in it — episodes,
+   * dispatches, nonces, the discovery cursor — means something only on that chain, against that factory or
+   * program. A keeper pointed at a store from another chain, factory or venue is refused at startup; so is one
+   * asked to discover from a block earlier than the store's, which a persisted cursor would silently skip.
+   * Additive, no version bump; a store from before it adopts the keeper's identity on its next open.
+   */
+  identity?: StoreIdentity;
+}
+
+/** See `StoreState.identity`. `anchors` are the addresses or ids the records depend on, by name. */
+export interface StoreIdentity {
+  keeper: "base" | "solana" | "perps";
+  /** The chain id (EVM) or the cluster's genesis hash (Solana). */
+  chain: string;
+  anchors: Record<string, string>;
+  /** The first block discovery scans, where the keeper has a cursor. */
+  discoveryFromBlock?: string;
+}
+
+/** A keeper pointed at a store that belongs to something else. `field` names what differs. */
+export class StoreIdentityError extends Error {
+  constructor(
+    readonly field: string,
+    msg: string
+  ) {
+    super(`store: ${msg}`);
+    this.name = "StoreIdentityError";
+  }
 }
 
 export function emptyState<Id extends string = Address, Tx extends string = Hex>(codec: IdCodec = EVM_ID_CODEC): StoreState<Id, Tx> {
@@ -419,6 +448,19 @@ export function validateState<Id extends string = Address, Tx extends string = H
     throw new StoreError("counters malformed");
   }
   if (!Array.isArray(doc.accounts) || !Array.isArray(doc.dispatches)) throw new StoreError("accounts/dispatches must be arrays");
+  if (doc.identity !== undefined) {
+    const id = doc.identity;
+    const strings = (o: unknown) => isRecord(o) && Object.values(o).every((v) => typeof v === "string");
+    if (
+      !isRecord(id) ||
+      !["base", "solana", "perps"].includes(id.keeper as string) ||
+      typeof id.chain !== "string" ||
+      !strings(id.anchors) ||
+      (id.discoveryFromBlock !== undefined && !(typeof id.discoveryFromBlock === "string" && /^\d+$/.test(id.discoveryFromBlock)))
+    ) {
+      throw new StoreError("identity malformed");
+    }
+  }
 
   const accountIds = new Set<string>();
   for (const a of doc.accounts as unknown[]) {
@@ -935,6 +977,54 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
    * handed to `fn` is the live object — return normally to commit, throw to
    * roll back (the in-memory copy is restored from the last persisted JSON).
    */
+  /** What this store belongs to, if it has been told. */
+  get identity(): StoreIdentity | null {
+    const i = this.snapshot().identity;
+    return i ? structuredClone(i) : null;
+  }
+
+  /**
+   * Tie this store to the keeper opening it (K-5). On a store with no identity, the expected one is written
+   * (`adopted`); otherwise every field is compared and the first difference throws `StoreIdentityError` naming it.
+   * An anchor the store does not record yet is added, never compared. The discovery start follows the cursor:
+   * while nothing has been scanned (no cursor), discovery starts where it is configured, so the record follows
+   * the configuration either way (RI-keepers-1 — a record that drifted from what was scanned let a later run
+   * skip blocks unseen). Once a cursor exists, a LATER start changes nothing (the cursor is past it) and an
+   * EARLIER one is refused, because the cursor would skip the blocks between. Call it right after `open()`,
+   * and close the store if it throws.
+   */
+  async bindIdentity(expected: StoreIdentity): Promise<{ adopted: boolean }> {
+    const have = this.snapshot().identity;
+    if (have) {
+      if (have.keeper !== expected.keeper) throw new StoreIdentityError("keeper", `${this.path} is the ${have.keeper} keeper's store; this is the ${expected.keeper} keeper`);
+      if (have.chain !== expected.chain) throw new StoreIdentityError("chain", `${this.path} belongs to chain ${have.chain}; this keeper is on ${expected.chain}`);
+      for (const [k, v] of Object.entries(expected.anchors)) {
+        const was = have.anchors[k];
+        if (was !== undefined && was !== v) throw new StoreIdentityError(k, `${this.path} belongs to ${k} ${was}; this keeper is configured with ${v}`);
+      }
+      const scanned = this.snapshot().cursor;
+      if (scanned !== null && have.discoveryFromBlock !== undefined && expected.discoveryFromBlock !== undefined && BigInt(expected.discoveryFromBlock) < BigInt(have.discoveryFromBlock)) {
+        throw new StoreIdentityError(
+          "discoveryFromBlock",
+          `${this.path} has discovered from block ${have.discoveryFromBlock} up to ${scanned.lastScannedBlock}; asked to start at ${expected.discoveryFromBlock}, its cursor would never scan the blocks between`
+        );
+      }
+      const added = Object.keys(expected.anchors).filter((k) => have.anchors[k] === undefined);
+      const fromAdded =
+        expected.discoveryFromBlock !== undefined && (have.discoveryFromBlock === undefined || (scanned === null && have.discoveryFromBlock !== expected.discoveryFromBlock));
+      if (added.length === 0 && !fromAdded) return { adopted: false };
+      await this.mutate((s) => {
+        for (const k of added) s.identity!.anchors[k] = expected.anchors[k]!;
+        if (fromAdded) s.identity!.discoveryFromBlock = expected.discoveryFromBlock;
+      });
+      return { adopted: false };
+    }
+    await this.mutate((s) => {
+      s.identity = structuredClone(expected);
+    });
+    return { adopted: true };
+  }
+
   mutate<T>(fn: (s: StoreState<Id, Tx>) => T): Promise<T> {
     const run = async (): Promise<T> => {
       if (this.fatalError) throw this.fatalError;

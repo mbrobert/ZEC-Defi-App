@@ -29,6 +29,8 @@ after(async () => {
 let n = 0;
 
 /** The fake on a chain id of our choosing, answering `eth_getCode` (the mock chain has no such method). */
+const OTHER_FACTORY = "0x5e000000000000000000000000000000000000fb";
+
 function fake(chainId: number, factoryHasCode = true) {
   const evm = new FakeHyperEvm();
   evm.chain.chainId = chainId;
@@ -36,7 +38,8 @@ function fake(chainId: number, factoryHasCode = true) {
   evm.chain.request = async (args: { method: string; params?: unknown }) => {
     if (args.method === "eth_getCode") {
       const [addr] = (args.params ?? []) as [string];
-      const known = addr.toLowerCase() === PERPS_FACTORY.toLowerCase() ? factoryHasCode : addr.toLowerCase() === VENUE.toLowerCase();
+      const a = addr.toLowerCase();
+      const known = a === PERPS_FACTORY.toLowerCase() ? factoryHasCode : a === OTHER_FACTORY || a === VENUE.toLowerCase();
       return known ? "0x6080604052" : "0x";
     }
     return orig(args as never);
@@ -106,5 +109,19 @@ describe("runPerpsKeeper — startup refusals, by name", () => {
     assert.equal(r.ticks, 1);
     assert.ok(seen.length >= 1, "a rung fired and was delivered");
     assert.ok(seen.every((s) => s.url === "https://hooks.example/perps" && s.auth === "Bearer tok-7"));
+  });
+
+  it("K-5: the same store under another factory, or asked to discover from an earlier block, is refused by name, with the lock released", async () => {
+    const evm = fake(998);
+    const first = env(evm, { NOTIFY_ALLOW_LOG_ONLY: "1" });
+    assert.equal((await run(evm, first)).ticks, 1); // records the identity and scans: the cursor is set
+    await assert.rejects(run(evm, { ...first, PERPS_FACTORY_ADDRESS: OTHER_FACTORY }), (e: unknown) => e instanceof ConfigError && /PERPS_STORE_PATH/.test(e.message) && /belongs to factory/.test(e.message));
+    const earlier = String(BigInt(first.PERPS_DISCOVERY_FROM_BLOCK!) - 1n);
+    await assert.rejects(run(evm, { ...first, PERPS_DISCOVERY_FROM_BLOCK: earlier }), (e: unknown) => e instanceof ConfigError && /would never scan the blocks between/.test(e.message));
+    const again = new KeeperStore<Address, Hex>(first.PERPS_STORE_PATH!);
+    await again.open(); // the lock was released on each refusal
+    assert.equal(again.identity?.keeper, "perps");
+    await again.close();
+    assert.equal((await run(evm, first)).ticks, 1, "the configuration put back: it runs");
   });
 });

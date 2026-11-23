@@ -33,13 +33,12 @@ Add to it from a pass; remove from it when the thing is done, naming the commit.
 
 ## 1c · The keeper's perps path, from `AUDIT-2026-11-22.md` fourth batch (2026-11-23)
 
-Eight observations the pass could have fixed and chose not to. Six are closed (K-1, K-2, K-3, K-6, K-7, K-8; see the Done table); K-4 and K-5 wait. None of them can lose funds the way the
+Eight observations the pass could have fixed and chose not to. Seven are closed (K-1, K-2, K-3, K-5, K-6, K-7, K-8; see the Done table). K-4 waits on the founder. None of them can lose funds the way the
 fixed rows could. Each is either fail-closed already, or told to a person, or a product choice.
 
 | # | What | Why it waits |
 |---|---|---|
 | **K-4** | A gap down onto a rung the grant excludes is refused permanently, and the milder allowed rungs it skipped are latched without being sent (`agent/src/perps/policy.ts`) | The owner is told (`grant-misconfigured`). Acting at the most severe allowed rung instead is a policy choice about what a narrow grant means |
-| **K-5** | The perps store is not tied to its chain, factory or venue, and a persisted discovery cursor silently overrides `PERPS_DISCOVERY_FROM_BLOCK` | An operator error, not an attack. The Base and Solana stores have the same shape, so the fix belongs to all three at once |
 
 ## 2 · The ladder and the entry record, from Part 3
 
@@ -99,6 +98,7 @@ docs/BACKLOG.md` finds it, and `git log -S` on the regression test's name finds 
 | # | Was | Closed | Regression test |
 |---|---|---|---|
 | **O-3** | The keeper paid each CCTP delivery's Solana fee and rent for the user with no accounting | **2026-11-23.** Accounting, not reimbursement: every delivery's cost to the keeper is read back from the chain and persisted (`bridge.deliveryCostLamports`), totalled per account by `KeeperStore.deliveryCosts()`; an unreadable cost is unknown, never guessed. Who pays, and a fee model, remain the founder's decision before more than 25 addresses | `agent/test/delivery-cost.test.ts` |
+| **K-5** | No keeper store was tied to its chain, factory, program or venue, and a persisted cursor silently overrode a changed discovery start | **2026-11-23.** Each store records what it belongs to on first open (`StoreState.identity`: Base chain id and factory; Solana genesis hash and program; perps chain id, factory and venue; the discovery start where there is a cursor). A keeper pointed at a store from anything else is refused at startup by its store-path variable, with the lock released. While nothing has been scanned, the recorded start follows the configuration; after that, an earlier start is refused. An older store adopts the identity on its next open | `agent/test/store-identity.test.ts`; `perps-keeper-startup.test.ts`, K-5 |
 | **K-2** | `runPerpsKeeper`'s startup refusals had no end-to-end test | **2026-11-23.** Run end to end over the HyperEVM fake: no independent mark on chain 999 (before the first RPC), a codeless factory, no person-facing channel (the store's lock released after it), log-only by name, the webhook's token on the request. `AUDIT-2026-11-23.md`, the perps keeper's last rows | `agent/test/perps-keeper-startup.test.ts` |
 | **K-3** | A keeper `protect` could be planned inside an owner action's CoreWriter window, against the position before the owner's action | **2026-11-23.** The dispatcher reads the venue's own `lastOwnerActionBlock(account)` and waits (not an attempt) until `actionDelayBlocks` have passed — the delay `confirm` already waits after a keeper send, so no new number. A failed read fails closed | `agent/test/redteam-perps-keeper.test.ts`, K-3 |
 | **K-6** | `PERPS_FACTORY_ADDRESS` was never probed: a codeless factory made discovery find no one, silently | **2026-11-23.** `getCode` at startup; no code is refused by name. A wrong address that *has* code still passes — the deploy record is where that is caught | `agent/test/perps-keeper-startup.test.ts`, K-6 |
