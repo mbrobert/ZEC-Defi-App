@@ -30,6 +30,12 @@ export interface PerpsValuationParams {
   oracleDeviationBps: number;
   /** false ONLY on testnet without an API; the keeper says so loudly at startup. */
   requireIndependent: boolean;
+  /**
+   * The oldest chain head acted on, seconds by the host clock; applied only when the caller passes `hostNowS`.
+   * Without it a frozen RPC's head (every precompile read at an old block) passed P3, because the independent
+   * mark's age was taken as chain time minus host time and came out negative (AUDIT-2026-11-22 fourth batch, PK-6).
+   */
+  maxHeadAgeS?: number;
 }
 
 export type PerpsValuation =
@@ -64,9 +70,15 @@ export function spotToE6(totalWei: bigint, weiDecimals: number, evmDecimals: num
   return totalWei / 10n ** BigInt(weiDecimals - evmDecimals);
 }
 
-export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams): PerpsValuation {
+export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNowS?: number): PerpsValuation {
   const reasons: string[] = [];
   const { params } = s;
+
+  // P3a the head itself is recent: the precompiles answer at the head the RPC serves, however old it is
+  if (hostNowS !== undefined && p.maxHeadAgeS !== undefined) {
+    const headAge = hostNowS - Number(s.nowS);
+    if (headAge > p.maxHeadAgeS) reasons.push(`P3 the chain head (block ${s.blockNumber}) is ${headAge}s old by this host's clock (max ${p.maxHeadAgeS}s): every precompile read is that old — either the RPC lags or this host's clock runs fast`);
+  }
 
   // P0 every read answered
   for (const f of s.readFailures) {
@@ -97,7 +109,9 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams): PerpsV
   if (p.requireIndependent) {
     if (!s.independent) reasons.push(`P3 no independent mark${s.readFailures.find((f) => f.what.startsWith("independent"))?.reason ? ` (${s.readFailures.find((f) => f.what.startsWith("independent"))!.reason})` : ""}`);
     else {
-      const age = Number(s.nowS) - s.independent.atS;
+      // Host time against host time: `atS` is when this process fetched it; chain time minus host time
+      // went negative under a lagging head and passed every bound.
+      const age = (hostNowS ?? Number(s.nowS)) - s.independent.atS;
       if (age > p.independentMaxAgeS) reasons.push(`P3 independent mark (${s.independent.source}) is ${age}s old (max ${p.independentMaxAgeS}s)`);
       if (s.markRaw > 0n && s.independent.markRaw > 0n) {
         const a = s.markRaw > s.independent.markRaw ? s.markRaw : s.independent.markRaw;

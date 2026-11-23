@@ -36,6 +36,12 @@ export interface PerpsKeeperConfig {
   priceSource: "api" | "precompile-only";
   infoApiUrl: string;
   independentMaxAgeS: number;
+  /**
+   * The oldest chain head the valuation will act on, seconds by the HOST clock (AUDIT-2026-11-22, fourth batch,
+   * PK-6). A lagging or frozen RPC answers every precompile read at an old block; the independent mark is
+   * fetched now, so without this bound a stale head passed as fresh. A design choice, not a chain fact.
+   */
+  maxHeadAgeS: number;
   /** Precompile mark versus the API's mark, bps. The venue's own mark-versus-oracle bound is read from the venue. */
   oracleDeviationBps: number;
   /**
@@ -56,6 +62,10 @@ export interface PerpsKeeperConfig {
   unknownEscalationStreak: number;
   maxDispatchAttempts: number;
   notifyWebhookUrl?: string;
+  /** Bearer token for the webhook (the Base keeper's NOTIFY_WEBHOOK_TOKEN). */
+  notifyWebhookToken?: string;
+  /** Run with no person-facing channel, by name (the Base keeper's rule, audit wave 2 N-MED-1). */
+  notifyAllowLogOnly: boolean;
   logLevel: "debug" | "info" | "warn" | "error";
 }
 
@@ -65,6 +75,7 @@ export const PERPS_CONFIG_DEFAULTS = {
   priceSource: "api" as const,
   infoApiUrl: HYPERLIQUID.infoApi,
   independentMaxAgeS: 120,
+  maxHeadAgeS: 120,
   oracleDeviationBps: 200,
   actionDelayBlocks: 10,
   deriskFractionBps: 3_333,
@@ -144,6 +155,11 @@ export function loadPerpsConfig(env: NodeJS.ProcessEnv = process.env): PerpsKeep
 
   const priceSourceRaw = readRaw(env, "PERPS_PRICE_SOURCE") ?? PERPS_CONFIG_DEFAULTS.priceSource;
   if (priceSourceRaw !== "api" && priceSourceRaw !== "precompile-only") throw new ConfigError("PERPS_PRICE_SOURCE", 'must be "api" or "precompile-only"');
+  // P3 is the only check of the precompile's mark against anything outside it: on mainnet it is not optional (PK-7).
+  if (priceSourceRaw === "precompile-only" && chainId === HYPERLIQUID.chainId) throw new ConfigError("PERPS_PRICE_SOURCE", `"precompile-only" has no independent mark and is for the testnet (${HYPERLIQUID.testnet.chainId}) only`);
+
+  const allowLogOnlyRaw = readRaw(env, "NOTIFY_ALLOW_LOG_ONLY") ?? "0";
+  if (allowLogOnlyRaw !== "0" && allowLogOnlyRaw !== "1") throw new ConfigError("NOTIFY_ALLOW_LOG_ONLY", 'must be "0" or "1"');
 
   const rpcDeadlineMs = num(env, "RPC_DEADLINE_MS", PERPS_CONFIG_DEFAULTS.rpcDeadlineMs, { min: 1, integer: true });
   const watchdogStallMs = num(env, "WATCHDOG_STALL_MS", PERPS_CONFIG_DEFAULTS.watchdogStallMs, { min: 1, integer: true });
@@ -166,6 +182,7 @@ export function loadPerpsConfig(env: NodeJS.ProcessEnv = process.env): PerpsKeep
     priceSource: priceSourceRaw,
     infoApiUrl: httpUrl(env, "PERPS_INFO_API_URL", PERPS_CONFIG_DEFAULTS.infoApiUrl)!,
     independentMaxAgeS: num(env, "PERPS_INDEPENDENT_MAX_AGE_S", PERPS_CONFIG_DEFAULTS.independentMaxAgeS, { min: 1, integer: true }),
+    maxHeadAgeS: num(env, "PERPS_MAX_HEAD_AGE_S", PERPS_CONFIG_DEFAULTS.maxHeadAgeS, { min: 1, integer: true }),
     oracleDeviationBps: num(env, "PERPS_ORACLE_DEVIATION_BPS", PERPS_CONFIG_DEFAULTS.oracleDeviationBps, { min: 1, max: 5000, integer: true }),
     actionDelayBlocks: num(env, "PERPS_ACTION_DELAY_BLOCKS", PERPS_CONFIG_DEFAULTS.actionDelayBlocks, { min: 1, max: 10_000, integer: true }),
     deriskFractionBps: num(env, "PERPS_DERISK_FRACTION_BPS", PERPS_CONFIG_DEFAULTS.deriskFractionBps, { min: 1, max: 10_000, integer: true }),
@@ -177,7 +194,9 @@ export function loadPerpsConfig(env: NodeJS.ProcessEnv = process.env): PerpsKeep
     watchdogStallMs,
     unknownEscalationStreak: num(env, "UNKNOWN_ESCALATION_STREAK", PERPS_CONFIG_DEFAULTS.unknownEscalationStreak, { min: 1, integer: true }),
     maxDispatchAttempts: num(env, "MAX_DISPATCH_ATTEMPTS", PERPS_CONFIG_DEFAULTS.maxDispatchAttempts, { min: 1, integer: true }),
-    notifyWebhookUrl: readRaw(env, "NOTIFY_WEBHOOK_URL"),
+    notifyWebhookUrl: httpUrl(env, "NOTIFY_WEBHOOK_URL"),
+    notifyWebhookToken: readRaw(env, "NOTIFY_WEBHOOK_TOKEN"),
+    notifyAllowLogOnly: allowLogOnlyRaw === "1",
     logLevel: logLevelRaw as PerpsKeeperConfig["logLevel"],
   };
 }
@@ -200,6 +219,8 @@ export function describePerpsConfig(c: PerpsKeeperConfig): Record<string, unknow
     priceSource: c.priceSource,
     oracleDeviationBps: c.oracleDeviationBps,
     independentMaxAgeS: c.independentMaxAgeS,
+    maxHeadAgeS: c.maxHeadAgeS,
+    notify: c.notifyWebhookUrl ? (c.notifyWebhookToken ? "webhook (token)" : "webhook") : c.notifyAllowLogOnly ? "log-only (NOTIFY_ALLOW_LOG_ONLY=1)" : "none",
     actionDelayBlocks: c.actionDelayBlocks,
     deriskFractionBps: c.deriskFractionBps,
     planMarginBps: c.planMarginBps,

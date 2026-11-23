@@ -67,7 +67,9 @@ describe("the perps keeper config", () => {
     bad({ WATCHDOG_STALL_MS: "1000", RPC_DEADLINE_MS: "2000" }, /WATCHDOG_STALL_MS.*exceed/);
     bad({ HYPEREVM_RPC_URL: "   " }, /HYPEREVM_RPC_URL.*whitespace/);
     bad({ PERPS_STORE_PATH: "relative/store.json" }, /PERPS_STORE_PATH.*absolute/);
-    const c = loadPerpsConfig({ ...BASE_ENV, PERPS_ACTION_DELAY_BLOCKS: "25", PERPS_DERISK_FRACTION_BPS: "2500", PERPS_PRICE_SOURCE: "precompile-only" });
+    // AUDIT-2026-11-22 fourth batch, PK-7: no independent mark is a testnet-only setting, refused on chain 999
+    bad({ PERPS_PRICE_SOURCE: "precompile-only" }, /PERPS_PRICE_SOURCE.*testnet \(998\) only/);
+    const c = loadPerpsConfig({ ...BASE_ENV, HYPEREVM_CHAIN_ID: "998", PERPS_ACTION_DELAY_BLOCKS: "25", PERPS_DERISK_FRACTION_BPS: "2500", PERPS_PRICE_SOURCE: "precompile-only" });
     assert.equal(c.actionDelayBlocks, 25);
     assert.equal(c.deriskFractionBps, 2_500);
     assert.equal(c.priceSource, "precompile-only");

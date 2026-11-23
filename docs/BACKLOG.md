@@ -32,6 +32,22 @@ Add to it from a pass; remove from it when the thing is done, naming the commit.
 |---|---|---|
 | **O-9** | `chooseCctpFinality` tests the allowance against the *need*, which is the floor of what an emergency burn sends (everything) (`agent/src/solana/baseBurner.ts`) | Documented where it is decided; the cost of being wrong is one Fast fee on a transfer Circle degrades to Standard anyway. The exact amount is not known until `planBurn` has priced the ids |
 
+## 1c · The keeper's perps path, from `AUDIT-2026-11-22.md` fourth batch (2026-11-23)
+
+Eight observations the pass could have fixed and chose not to. None of them can lose funds the way the
+fixed rows could. Each is either fail-closed already, or told to a person, or a product choice.
+
+| # | What | Why it waits |
+|---|---|---|
+| **K-1** | The Solana keeper also starts with no person-facing channel and drops `NOTIFY_WEBHOOK_TOKEN` (`agent/src/solana/keeper.ts`). The perps keeper was fixed (PK-5) | Out of that batch's claimed files. It is the same few lines as the Base and perps guards, and the next session working in `agent/src/solana/` should carry it over |
+| **K-2** | `runPerpsKeeper`'s startup refusals (no person channel, no independent mark on chain 999) have no end-to-end test. The config half and the monitor/valuation wiring do | A test needs the fake chain to stand in for the venue's immutables on chain 999. The refusals are a few lines each and were read in review |
+| **K-3** | A keeper `protect` can be planned inside an owner action's CoreWriter window, against a position the owner's action has not yet changed (`agent/src/perps/dispatcher.ts`) | The venue's own `lastOwnerActionBlock` exists, but the window's length in blocks is not a verified fact (`VERIFIED-PERPS-FACTS-2026-09-14.md` says "a few seconds"). The overshoot is bounded by the rung's own sizing |
+| **K-4** | A gap down onto a rung the grant excludes is refused permanently, and the milder allowed rungs it skipped are latched without being sent (`agent/src/perps/policy.ts`) | The owner is told (`grant-misconfigured`). Acting at the most severe allowed rung instead is a policy choice about what a narrow grant means |
+| **K-5** | The perps store is not tied to its chain, factory or venue, and a persisted discovery cursor silently overrides `PERPS_DISCOVERY_FROM_BLOCK` | An operator error, not an attack. The Base and Solana stores have the same shape, so the fix belongs to all three at once |
+| **K-6** | `PERPS_FACTORY_ADDRESS` is never probed: a wrong or codeless factory makes discovery return nothing, silently | `CLAUDE.md` rule 3 applies at deploy time: the founder's runbook reads the address from the deploy. One `getCode` at startup would close it |
+| **K-7** | Keeper mode never checks at startup that its key is the keeper users granted. A wrong key shows up only when a protect rung fires (`grant-misconfigured`, permanent) | Told to a person when it matters. A standing check is a periodic grant read per account |
+| **K-8** | Restarting in observe-only turns keeper-mode in-flight records into permanent refusals, so after switching back those rungs stay fired for the episode | Switching modes mid-episode is an operator action. The refusals are escalated by name |
+
 ## 2 · The ladder and the entry record, from Part 3
 
 | # | What | Why it waits |

@@ -19,6 +19,7 @@ import { AccountDiscovery } from "../services/discovery.js";
 import { KeeperStore } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
 import { ProgressWatchdog, type TickHandle } from "../watchdog.js";
+import { ConfigError } from "../config.js";
 import { describePerpsConfig, loadPerpsConfig, type PerpsKeeperConfig } from "./config.js";
 import { KeeperPerpsDispatcher, PerpsObserveOnlyDispatcher, type PerpsDispatcher } from "./dispatcher.js";
 import { PerpsMonitor, perpLadderRungs, type PerpsTickReport } from "./monitor.js";
@@ -89,6 +90,7 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
   if (opts.independent !== undefined) independent = opts.independent;
   else if (config.priceSource === "api") independent = infoApiPriceSource(config.infoApiUrl, HYPERLIQUID.zec.index, HYPERLIQUID.zec.coin, opts.fetchImpl ?? fetch);
   else independent = null;
+  if (!independent && config.chainId === HYPERLIQUID.chainId) throw new ConfigError("PERPS_PRICE_SOURCE", "no independent mark on HyperEVM mainnet (chain 999): the precompile's mark would be trusted alone");
   if (!independent) log.warn("NO INDEPENDENT MARK: valuation trusts the precompile alone. Testnet only — never run this against chain 999.");
 
   const reader = new PerpsReader(client, config.venueAddress, { deadlineMs: config.rpcDeadlineMs, onProgress, independent });
@@ -96,13 +98,14 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
   // Chain identity, then the venue's immutables, before anything else: a wrong RPC or venue must not populate a store.
   const chainId = await reader.chainId();
   if (chainId !== config.chainId) throw new Error(`RPC reports chain id ${chainId}, config expects ${config.chainId}`);
+  if (!independent && chainId === HYPERLIQUID.chainId) throw new ConfigError("PERPS_PRICE_SOURCE", "the RPC is HyperEVM mainnet (chain 999) and there is no independent mark");
   const params = await reader.venueParams();
   const diffs = checkVenueAgainstFacts(params, chainId);
   if (diffs.length && chainId === HYPERLIQUID.chainId) throw new Error(`PERPS_VENUE_ADDRESS ${config.venueAddress} is not the venue the shared facts describe: ${diffs.join("; ")}`);
   if (diffs.length) log.warn("the venue's immutables differ from the shared (mainnet) facts — allowed on the testnet", { diffs });
   log.info("venue", { ...params, maxNotionalE6: params.maxNotionalE6.toString() });
 
-  const valuationParams: PerpsValuationParams = { independentMaxAgeS: config.independentMaxAgeS, oracleDeviationBps: config.oracleDeviationBps, requireIndependent: independent !== null };
+  const valuationParams: PerpsValuationParams = { independentMaxAgeS: config.independentMaxAgeS, oracleDeviationBps: config.oracleDeviationBps, requireIndependent: independent !== null, maxHeadAgeS: config.maxHeadAgeS };
   const floorLadder: readonly LadderRung[] = perpLadderRungs(params.minEntryDistanceBps);
 
   const watchdog = new ProgressWatchdog({
@@ -115,9 +118,20 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
   await store.open();
 
   const channels: Channel[] = [logChannel(log), ownerHistoryChannel(store)];
-  if (config.notifyWebhookUrl) channels.push(webhookChannel({ url: config.notifyWebhookUrl, fetchImpl: opts.fetchImpl ?? fetch }));
+  if (config.notifyWebhookUrl) channels.push(webhookChannel({ url: config.notifyWebhookUrl, token: config.notifyWebhookToken, fetchImpl: opts.fetchImpl ?? fetch }));
   if (opts.notifyChannel) channels.push(opts.notifyChannel);
   const notifier: Notifier = opts.notifier ?? new MultiNotifier(log, channels, config.notifyDeadlineMs);
+  if (!notifier.hasPersonChannel) {
+    // The Base keeper's rule (audit wave 2, N-MED-1), carried here (AUDIT-2026-11-22 fourth batch, PK-5): the
+    // keeper's own log and store reach nobody, and every escalation this keeper raises is addressed to a person.
+    const msg = "NO PERSON-FACING NOTIFICATION CHANNEL: set NOTIFY_WEBHOOK_URL. Rung warnings and escalations would reach this log and the keeper's own store and nothing else";
+    if (!config.notifyAllowLogOnly) {
+      log.error(msg + " (set NOTIFY_ALLOW_LOG_ONLY=1 to run anyway; warnings are then recorded LOGGED_ONLY, never NOTIFIED)");
+      await store.close();
+      throw new ConfigError("NOTIFY_WEBHOOK_URL", "no person-facing notification channel; set it, or NOTIFY_ALLOW_LOG_ONLY=1 to run log-only");
+    }
+    log.warn(msg + " — NOTIFY_ALLOW_LOG_ONLY=1: running log-only; warnings are recorded LOGGED_ONLY, never NOTIFIED");
+  }
 
   const discovery = new AccountDiscovery(client, { factory: config.factoryAddress, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: config.discoveryChunkBlocks, deadlineMs: config.rpcDeadlineMs, onProgress });
 

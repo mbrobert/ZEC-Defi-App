@@ -280,6 +280,13 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
     sziBefore: string;
     spotE6Before: string;
   };
+  /**
+   * When this record began to wait on something only time clears (perps: its own send still settling,
+   * another protect for the account in flight, a send with no receipt). Cleared by any other result. A
+   * wait is neither counted nor capped, so it is measured from here and a person is told each time it
+   * outlasts another interval (AUDIT-2026-11-22 fourth batch, RV-send-4).
+   */
+  waitingSince?: string;
 }
 
 /** One venue's book for the account at dispatch time; bigints as decimal strings (JSON). */

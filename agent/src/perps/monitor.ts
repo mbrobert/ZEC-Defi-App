@@ -41,6 +41,12 @@ export interface PerpsMonitorConfig {
   dispatchDeadlineMs: number;
   maxRungRefires: number;
   discoveryFromBlock: bigint;
+  /**
+   * A record that has only waited (a send of its own still settling, another protect for the account in flight,
+   * a transaction with no receipt) is not capped, so it must not be silent: past this many seconds a person is
+   * told. Default 600 — a design choice, not a chain fact.
+   */
+  waitingEscalateS?: number;
 }
 
 export interface PerpsMonitorDeps {
@@ -171,17 +177,21 @@ export class PerpsMonitor {
       report.resumed = await this.resumePending(handle, log);
       handle.bump();
 
-      let head: { number: bigint; timestamp: bigint };
+      let head: { number: bigint; timestamp: bigint; hostAtReadS: number };
       try {
-        head = await this.d.reader.head(handle.signal);
+        // The host time the head was READ at: the head-age rule judges RPC lag, not how long this tick has run
+        // (discovery after downtime, a crash with many accounts dispatching) — RV-tests-1.
+        head = { ...(await this.d.reader.head(handle.signal)), hostAtReadS: Math.floor(this.now().getTime() / 1000) };
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         log.error("head read failed — no evaluation this tick", { error: errMsg(e) });
         return report;
       }
       report.head = head.number;
-      const drift = Math.abs(Number(head.timestamp) - Math.floor(this.now().getTime() / 1000));
-      if (drift > 300) log.warn("host clock drifts from the chain", { driftS: drift });
+      const drift = Math.abs(Number(head.timestamp) - head.hostAtReadS);
+      // At or under the head-age bound, so a fast host clock is named before the bound turns every account UNKNOWN.
+      const driftWarnS = Math.min(300, this.d.valuationParams.maxHeadAgeS ?? 300);
+      if (drift > driftWarnS) log.warn("host clock drifts from the chain — the RPC lags or this host's clock is off", { driftS: drift, warnAboveS: driftWarnS });
       handle.bump();
 
       try {
@@ -252,6 +262,7 @@ export class PerpsMonitor {
           continue;
         }
         if (rec.attempts >= this.d.config.maxDispatchAttempts && rec.rung !== this.lastResortRung.id) {
+          // (the last resort is never abandoned here: recordResult keeps it retrying and tells a person)
           await this.setStatus(rec, "ABANDONED", `gave up after ${rec.attempts} attempts: ${rec.error ?? "?"}`, l);
           l.error("dispatch ABANDONED — human intervention required", { attempts: rec.attempts, lastError: rec.error });
           await this.escalate(rec.account, [`dispatch ${rec.key} abandoned: ${rec.error ?? "?"}`], rec.attempts);
@@ -261,7 +272,7 @@ export class PerpsMonitor {
       let result: PerpsDispatchResult;
       try {
         result = await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
-          rec.status === "SENT" ? this.d.dispatcher.confirm(rec, handle.signal) : this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal)
+          rec.status === "SENT" ? this.d.dispatcher.confirm(rec, handle.signal) : Promise.resolve(this.otherInFlight(rec)).then((other) => other ?? this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal))
         );
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
@@ -308,7 +319,7 @@ export class PerpsMonitor {
 
   // ---- 4/5. evaluate one account -------------------------------------------
 
-  private async evaluateOne(rec: Rec, head: { number: bigint; timestamp: bigint }, handle: TickHandle, log: Logger): Promise<PerpsAccountOutcome> {
+  private async evaluateOne(rec: Rec, head: { number: bigint; timestamp: bigint; hostAtReadS: number }, handle: TickHandle, log: Logger): Promise<PerpsAccountOutcome> {
     const l = log.child({ account: rec.account });
     const nowIso = this.now().toISOString();
     let valuation: PerpsValuation;
@@ -316,7 +327,7 @@ export class PerpsMonitor {
     try {
       const snap = await this.d.reader.snapshot(rec.account, head, handle.signal);
       entry = snap.entry;
-      valuation = evaluatePerps(snap, this.d.valuationParams);
+      valuation = evaluatePerps(snap, this.d.valuationParams, head.hostAtReadS);
     } catch (e) {
       if (e instanceof AbortedError || handle.signal.aborted) throw e;
       valuation = { kind: "UNKNOWN", reasons: [`read failed: ${errMsg(e)}`] };
@@ -341,7 +352,12 @@ export class PerpsMonitor {
 
     if (!step.fire) {
       const patch: Partial<Rec> = { ladder: step.next, lastHf: Number.isFinite(hf) ? hf : null, lastValuation: storeKind, lastEvaluatedAt: nowIso, unknownStreak: 0, rungRefires: refires, entryHf };
-      if (step.episodeEnded) patch.episode = null;
+      // The refire bound is per episode (Base audit C-MED-2): carried over, a rung capped once stayed capped
+      // in every later episode and an unfilled de-risk stopped re-arming for good (PK-9).
+      if (step.episodeEnded) {
+        patch.episode = null;
+        patch.rungRefires = {};
+      }
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — the short is clear of every rung", { episode: rec.episode });
       await this.bookkeep(rec.account, patch, l);
@@ -364,8 +380,13 @@ export class PerpsMonitor {
         const seq = s.counters.dispatchSeq;
         const key = `${rec.account}:${a.episode}:${seq}:${fire.action}`;
         if (s.dispatches.some((d) => d.key === key)) throw new DuplicateIdError("dispatch", key);
+        // A milder fire never supersedes a more severe unfinished record: with the last resort kept alive (PK-1)
+        // and milder rungs re-armed by PK-3, a derisk fire used to replace a live emergency record and latch the
+        // last resort for the episode with no one told (RV-state-1).
+        const sev = new Map(ladder.map((r) => [r.id, r.severity]));
+        const firing = sev.get(fire.id) ?? Number.POSITIVE_INFINITY;
         for (const d of s.dispatches) {
-          if (d.account === rec.account && RESUMABLE.has(d.status) && d.status !== "SENT") {
+          if (d.account === rec.account && RESUMABLE.has(d.status) && d.status !== "SENT" && (sev.get(d.rung) ?? Number.NEGATIVE_INFINITY) <= firing) {
             d.status = "SUPERSEDED";
             d.error = `superseded by ${key}`;
             d.updatedAt = nowIso;
@@ -406,9 +427,12 @@ export class PerpsMonitor {
 
     let result: PerpsDispatchResult;
     try {
-      result = await withDeadline(`dispatch ${record.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
-        this.d.dispatcher.dispatch(this.dispatchIntent(record, l), handle.signal)
-      );
+      const other = this.otherInFlight(record);
+      result = other
+        ? other
+        : await withDeadline(`dispatch ${record.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
+            this.d.dispatcher.dispatch(this.dispatchIntent(record, l), handle.signal)
+          );
     } catch (e) {
       if (e instanceof AbortedError || handle.signal.aborted) throw e;
       if (e instanceof DeadlineError) {
@@ -435,13 +459,34 @@ export class PerpsMonitor {
     const inFlight = this.d.store.listDispatches({ account: rec.account }).some((d) => d.status === "PENDING" || d.status === "SENT");
     if (inFlight) return { ladder: rec.ladder, refires, rearmedIds };
     const fired = [...rec.ladder.fired];
+    // The most severe rung with a live (retrying) record this episode: nothing milder re-arms beside it (RV-state-1).
+    const sev = new Map(ladder.map((r) => [r.id, r.severity]));
+    const liveSeverity = Math.max(
+      Number.NEGATIVE_INFINITY,
+      ...this.d.store
+        .listDispatches({ account: rec.account })
+        .filter((d) => d.episode === rec.episode && RESUMABLE.has(d.status))
+        .map((d) => sev.get(d.rung) ?? Number.NEGATIVE_INFINITY)
+    );
     for (const rung of ladder) {
       if (!fired.includes(rung.id) || !(hf < rung.hf)) continue;
+      if (rung.severity < liveSeverity) continue;
       const last = this.d.store
         .listDispatches({ account: rec.account })
         .filter((d) => d.rung === rung.id && d.episode === rec.episode)
         .sort((a, b) => b.seq - a.seq)[0];
-      if (!last || last.status !== "CONFIRMED") continue;
+      if (!last) continue;
+      if (last.status === "SUPERSEDED" && PerpsMonitor.supersededByWorld(last)) {
+        // The venue (or the dispatcher's pre-check) said the rung was not crossed at chain time — HF had come
+        // back inside the hysteresis band. The ladder kept the rung fired, and only a CONFIRMED record re-armed,
+        // so when HF fell under the trigger again nothing was sent: at the emergency rung, no close before
+        // liquidation (PK-3). No action was taken, so it is not an ineffective action: not counted as a refire.
+        fired.splice(fired.indexOf(rung.id), 1);
+        rearmedIds.push(rung.id);
+        l.warn("rung re-armed: its last dispatch found it not crossed at chain time, and it is crossed now", { rung: rung.id, hf, lastNote: last.error });
+        continue;
+      }
+      if (last.status !== "CONFIRMED") continue;
       const n = refires[rung.id] ?? 0;
       if (n >= this.d.config.maxRungRefires) {
         if (rung.id === this.lastResortRung.id) {
@@ -466,6 +511,7 @@ export class PerpsMonitor {
   private dispatchIntent(record: Disp, l: Logger): PerpsDispatchIntent {
     return {
       record,
+      sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs,
       persistBeforeSend: async ({ nonce, perp }) => {
         await this.d.store.mutate((s) => {
           const d = s.dispatches.find((x) => x.key === record.key);
@@ -481,6 +527,23 @@ export class PerpsMonitor {
     };
   }
 
+  /** SUPERSEDED because the world moved (not crossed, already above the disarm, no position) — not by a newer record or an ended episode. */
+  static supersededByWorld(d: Disp): boolean {
+    const e = d.error ?? "";
+    return !e.startsWith("superseded by ") && !e.startsWith("episode ended");
+  }
+
+  /**
+   * Another protect for this account was broadcast and has not been judged (SENT): planning a second against a
+   * snapshot that send has not changed counts the reserve twice and charges budget for a top-up HyperCore then
+   * rejects (PK-8). Wait — not an attempt — until `confirm` has judged it.
+   */
+  private otherInFlight(rec: Disp): PerpsDispatchResult | null {
+    if (rec.action === "notify") return null;
+    const other = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key !== rec.key && d.status === "SENT");
+    return other ? { status: "FAILED", waiting: true, error: `another protect for this account is in flight (${other.key}) — waiting for it to be judged before planning this one` } : null;
+  }
+
   private async setStatus(rec: Disp, status: "SUPERSEDED" | "ABANDONED", error: string, l: Logger): Promise<void> {
     await this.d.store.mutate((s) => {
       const d = s.dispatches.find((x) => x.key === rec.key);
@@ -494,7 +557,14 @@ export class PerpsMonitor {
 
   private async recordResult(rec: Disp, result: PerpsDispatchResult, l: Logger): Promise<void> {
     const nowIso = this.now().toISOString();
-    const attempts = rec.attempts + 1;
+    // A wait that only time clears is retried but is not an attempt (the Base keeper's rule, PK-1): counted, a
+    // record whose own send was still settling was ABANDONED with that send in flight and nobody confirming it.
+    const waiting = result.status === "FAILED" && result.waiting === true && !result.permanent;
+    // A SENT record re-confirmed (no receipt yet, or the CoreWriter delay still running) made no new attempt:
+    // counted, a send that sat a few ticks was ABANDONED the moment confirm found it dropped (RV-state-3).
+    const reconfirm = rec.status === "SENT" && result.status === "SENT";
+    const attempts = waiting || reconfirm ? rec.attempts : rec.attempts + 1;
+    const isLastResort = rec.rung === this.lastResortRung.id;
     const hash = "txHash" in result ? result.txHash : undefined;
     const patch: Partial<Disp> = { attempts, updatedAt: nowIso, txHash: hash ?? rec.txHash };
     let escalation: string | null = null;
@@ -518,16 +588,39 @@ export class PerpsMonitor {
           patch.status = "ABANDONED";
           patch.error = `permanent: ${msg}`;
           escalation = `dispatch abandoned — retrying cannot fix this: ${msg}`;
-        } else if (attempts >= this.d.config.maxDispatchAttempts) {
+        } else if (attempts >= this.d.config.maxDispatchAttempts && !isLastResort && !waiting) {
           patch.status = "ABANDONED";
           patch.error = `after ${attempts} attempts: ${msg}`;
           escalation = `dispatch abandoned after ${attempts} attempts: ${msg}`;
         } else {
+          // The last resort is never abandoned while the account is below it (Base C-MED-4, carried here in
+          // PK-1): ABANDONED is not resumable and only a CONFIRMED record re-arms, so abandoning it ended
+          // protection for the episode — a budget that refilled a period later was never used. It keeps
+          // retrying, and a person is told on its first failure and every time it reaches the cap again.
+          if (isLastResort && !waiting && (attempts === 1 || attempts % this.d.config.maxDispatchAttempts === 0)) {
+            escalation = `emergency dispatch ${rec.key} failed ${attempts === 1 ? "" : `${attempts} times `}— still retrying: ${msg}`;
+          }
           patch.status = result.status;
           patch.error = msg;
         }
         break;
       }
+    }
+    // Neither a wait nor an unmined send is capped, so neither may be silent. Measured from when THIS wait
+    // began (not the record's creation: a last resort can live long before it starts to wait), and a person is
+    // told each time it outlasts another `waitingEscalateS` (RV-state-4 / RV-send-4).
+    const unmined = result.status === "SENT" && result.note === "no receipt yet";
+    if (waiting || unmined) {
+      const since = rec.waitingSince ?? nowIso;
+      patch.waitingSince = since;
+      const limit = this.d.config.waitingEscalateS ?? 600;
+      const waitedS = Math.floor((Date.parse(nowIso) - Date.parse(since)) / 1000);
+      const beforeS = rec.waitingSince ? Math.floor((Date.parse(rec.updatedAt) - Date.parse(since)) / 1000) : -1;
+      if (!escalation && Math.floor(waitedS / limit) > Math.max(0, Math.floor(beforeS / limit)) && waitedS >= limit) {
+        escalation = unmined ? `transaction ${hash ?? rec.txHash} for ${rec.key} has had no receipt for ${waitedS} s — the protect may never land` : `dispatch ${rec.key} has waited ${waitedS} s: ${(result as { error: string }).error}`;
+      }
+    } else {
+      patch.waitingSince = undefined;
     }
     await this.d.store.mutate((s) => {
       const d = s.dispatches.find((x) => x.key === rec.key);
