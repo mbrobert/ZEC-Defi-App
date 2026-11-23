@@ -117,6 +117,11 @@ export interface AccountRecord<Id extends string = Address> {
   /** Times a rung was re-armed because the action it fired did not clear it. */
   rungRefires?: Record<string, number>;
   /**
+   * The grant expiry (seconds) a person was last told is near (perps K-7). Kept apart from `grant`, which every
+   * grant read overwrites — inferring "already told" from it let a dispatch's read cancel the warning (RK-grant-1).
+   */
+  grantExpiryToldFor?: number;
+  /**
    * The entry health factor the router recorded for this account (`StrategyRouter.entryHfWad`,
    * BUILD-PLAN-2026-09-12 D7 / A4), as last read — the ladder the account runs on derives from it
    * (`ladderFor` in packages/shared). `null` = nothing recorded (opened before the record existed,

@@ -172,6 +172,8 @@ export interface FakePerpAccount {
   grant: FakePerpGrant | null;
   epoch: bigint;
   isolated?: boolean;
+  /** The venue's SC-1 record of the last HyperCore-moving owner action (0 = none). */
+  lastOwnerActionBlock?: bigint;
   /** A scripted revert for the next simulated / sent `protect`, by the venue's error name. */
   revertNext?: { name: string; args: readonly unknown[] } | null;
 }
@@ -352,6 +354,10 @@ export class FakeHyperEvm {
         const a = this.accounts.get((args as [Address])[0].toLowerCase());
         const e = a?.entry;
         return res(e ? [e.distanceBps, e.hfBps, e.sz, e.reserveE6, BigInt(e.at)] : [0, 0, 0n, 0n, 0n]);
+      }
+      case "lastOwnerActionBlock": {
+        const a = this.accounts.get((args as [Address])[0].toLowerCase());
+        return res(a?.lastOwnerActionBlock ?? 0n);
       }
       case "perpGrantOf": {
         const a = this.accounts.get((args as [Address])[0].toLowerCase());

@@ -74,6 +74,10 @@ export interface PerpsDispatchIntent {
 }
 
 export interface PerpsDispatcher {
+  /** Which process this is. The monitor re-arms a rung that an observe-only process refused, once a keeper runs (K-8). */
+  readonly mode?: "keeper" | "observe-only";
+  /** The account's grants as `protect` would judge them now — the keeper's standing check (K-7). Keeper mode only. */
+  grantFor?(account: Address, head: { number: bigint; timestamp: bigint }, signal?: AbortSignal): Promise<PerpsGrantSnapshot>;
   dispatch(intent: PerpsDispatchIntent, signal?: AbortSignal): Promise<PerpsDispatchResult>;
   confirm(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<PerpsDispatchResult>;
 }
@@ -151,6 +155,7 @@ export interface KeeperPerpsDispatcherDeps {
 }
 
 export class KeeperPerpsDispatcher implements PerpsDispatcher {
+  readonly mode = "keeper" as const;
   private readonly now: () => Date;
   /**
    * Nonce allocation, the pre-send write and the broadcast run one at a time (PK-4): the monitor dispatches
@@ -175,6 +180,10 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     return Math.floor(this.now().getTime() / 1000);
   }
 
+  async grantFor(account: Address, head: { number: bigint; timestamp: bigint }, signal?: AbortSignal): Promise<PerpsGrantSnapshot> {
+    return perpGrantBounds(await this.d.reader.grants(account, this.d.keeper, head.number, signal), this.d.keeper, head.timestamp);
+  }
+
   private call<T>(label: string, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
     return withDeadline(label, this.d.deadlineMs, signal, work);
   }
@@ -192,6 +201,19 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     const head = await this.d.reader.head(signal);
     const inFlight = await this.replayGuard(record, head.number, signal, log);
     if (inFlight) return { status: "FAILED", error: inFlight.error, waiting: inFlight.waiting };
+    // An owner action (addMargin, reduce, withdrawToEvm) sent in the last `actionDelayBlocks` may not have landed on
+    // HyperCore: the precompiles still show the position before it, and a plan sized against that closes more of
+    // the short (or moves more reserve) than the owner left (K-3). The same delay `confirm` waits after a keeper send.
+    let ownerAt: bigint;
+    try {
+      ownerAt = await this.d.reader.lastOwnerActionBlock(account, head.number, signal);
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return { status: "FAILED", error: `the venue's last owner action could not be read (fail closed): ${errMsg(e)}` };
+    }
+    if (ownerAt > 0n && head.number - ownerAt < BigInt(this.d.actionDelayBlocks)) {
+      return { status: "FAILED", waiting: true, error: `the owner acted on this account at block ${ownerAt}; its CoreWriter action may not have landed (${this.d.actionDelayBlocks} block(s)) — waiting rather than planning against the position before it` };
+    }
     const snap = await this.d.reader.snapshot(account, head, signal);
     const valuation: PerpsValuation = evaluatePerps(snap, this.d.valuationParams, this.hostNowS());
     if (valuation.kind === "NO_POSITION") return { status: "SUPERSEDED", reason: "no short left to protect" };
@@ -443,8 +465,12 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
   }
 }
 
+export const OBSERVE_ONLY_SENT_NOTE = "observe-only process: left SENT for a keeper-mode process to confirm";
+const LEFT_FOR_KEEPER: PerpsDispatchResult = { status: "FAILED", waiting: true, error: "observe-only process: a keeper-mode send of this record may already be out — left for a keeper-mode process to confirm or replay" };
+
 /** Observe-only: the ladder runs and every firing is recorded; `notify` is delivered; every action is REFUSED by name. */
 export class PerpsObserveOnlyDispatcher implements PerpsDispatcher {
+  readonly mode = "observe-only" as const;
   constructor(
     private readonly log: Logger,
     private readonly notifier?: Notifier,
@@ -466,9 +492,15 @@ export class PerpsObserveOnlyDispatcher implements PerpsDispatcher {
       this.log.warn("NOTIFY: health warning", { account: record.account, rung: record.rung, hf: record.hf, key: record.key });
       return { status: "NOTIFIED" };
     }
+    // A record a keeper-mode process already sent (or may have): it is not this process's to judge or refuse.
+    // Refused permanently, it was ABANDONED and its rung stayed fired after the keeper came back (K-8). Left
+    // waiting, the keeper-mode process's replay guard picks it up where it stopped.
+    if (record.sentNonce !== undefined || record.txHash !== undefined) return LEFT_FOR_KEEPER;
     return { status: "REFUSED", permanent: true, reason: "observe-only mode: no KEEPER_PERPS_PRIVATE_KEY configured" };
   }
-  async confirm(): Promise<PerpsDispatchResult> {
-    return { status: "REFUSED", permanent: true, reason: "observe-only mode: nothing was ever sent" };
+  async confirm(record: PerpsDispatchRecord): Promise<PerpsDispatchResult> {
+    // Still SENT: every in-flight guard keys on it. Turned FAILED, a later fire superseded it and the keeper,
+    // back, sent a second protect beside the first (RK-wait-1). A re-confirm is not an attempt.
+    return { status: "SENT", txHash: record.txHash!, note: OBSERVE_ONLY_SENT_NOTE };
   }
 }

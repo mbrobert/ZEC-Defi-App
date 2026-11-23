@@ -736,6 +736,8 @@ export const hyperliquidPerpVenueAbi = [
   { type: "function", name: "perpGrantOf", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "", ...perpGrantStruct }] },
   { type: "function", name: "reserveMultipleBps", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "multipleBps", type: "uint256" }] },
   { type: "function", name: "baseRecipient", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "recipient", type: "bytes32" }] },
+  // the block of the account's last HyperCore-moving owner action (SC-1); the keeper waits out its CoreWriter window (K-3)
+  { type: "function", name: "lastOwnerActionBlock", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "", type: "uint256" }] },
   {
     type: "function",
     name: "health",

@@ -281,6 +281,15 @@ export class PerpsReader {
     }
   }
 
+  /**
+   * The block of the account's last HyperCore-moving owner action (`addMargin`, `reduce`, `withdrawToEvm`, … — the
+   * venue's SC-1 record). Its CoreWriter action lands blocks later; until then the precompiles show the position
+   * the owner has already changed. Throws: an unreadable record is not "no action".
+   */
+  async lastOwnerActionBlock(account: Address, blockNumber: bigint, signal?: AbortSignal): Promise<bigint> {
+    return this.dl(`lastOwnerActionBlock(${account})`, () => this.client.readContract({ address: this.venue, abi: hyperliquidPerpVenueAbi, functionName: "lastOwnerActionBlock", args: [account], blockNumber }), signal);
+  }
+
   /** The two grants as `execAsKeeper` → `protect` will judge them, read at one block. Throws: a grant that cannot be read is not a grant. */
   async grants(account: Address, keeper: Address, blockNumber: bigint, signal?: AbortSignal): Promise<PerpsGrantReads> {
     const selector = PERP_GRANT_SELECTORS["HyperliquidPerpVenue.protect"];

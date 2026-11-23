@@ -27,7 +27,7 @@ import { ConfigError } from "../src/config.js";
 import { Logger, memorySink } from "../src/log.js";
 import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import { loadPerpsConfig } from "../src/perps/config.js";
-import { KeeperPerpsDispatcher, type PerpsDispatchIntent, type PerpsDispatchRecord, type PerpsDispatchResult, type PerpsDispatcher } from "../src/perps/dispatcher.js";
+import { KeeperPerpsDispatcher, OBSERVE_ONLY_SENT_NOTE, PerpsObserveOnlyDispatcher, type PerpsGrantSnapshot, type PerpsDispatchIntent, type PerpsDispatchRecord, type PerpsDispatchResult, type PerpsDispatcher } from "../src/perps/dispatcher.js";
 import { PerpsMonitor, perpLadderRungs, type PerpsMonitorConfig } from "../src/perps/monitor.js";
 import { PerpsReader } from "../src/perps/reader.js";
 import { evaluatePerps, type PerpsValuationParams } from "../src/perps/valuation.js";
@@ -65,13 +65,17 @@ class RecordingNotifier implements Notifier {
 // ---- the monitor, against a scripted dispatcher ---------------------------------------------------------
 
 class ScriptedDispatcher implements PerpsDispatcher {
+  mode?: "keeper" | "observe-only";
+  grant: PerpsGrantSnapshot | null = null;
+  grantReads = 0;
   calls: PerpsDispatchIntent[] = [];
   confirms: PerpsDispatchRecord[] = [];
-  script: ((i: PerpsDispatchIntent) => PerpsDispatchResult)[] = [];
+  script: ((i: PerpsDispatchIntent) => PerpsDispatchResult | Promise<PerpsDispatchResult>)[] = [];
   confirmScript: ((r: PerpsDispatchRecord) => PerpsDispatchResult)[] = [];
   default: (i: PerpsDispatchIntent) => PerpsDispatchResult = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "CONFIRMED", txHash: hashOf(i.record.key) });
   async dispatch(intent: PerpsDispatchIntent): Promise<PerpsDispatchResult> {
     this.calls.push(intent);
+    if (this.grant && intent.record.action !== "notify") intent.onGrantRead?.(this.grant);
     const fn = this.script.shift();
     return fn ? fn(intent) : this.default(intent);
   }
@@ -79,6 +83,11 @@ class ScriptedDispatcher implements PerpsDispatcher {
     this.confirms.push(record);
     const fn = this.confirmScript.shift();
     return fn ? fn(record) : { status: "CONFIRMED", txHash: record.txHash! };
+  }
+  async grantFor(): Promise<PerpsGrantSnapshot> {
+    this.grantReads += 1;
+    if (!this.grant) throw new Error("no grant scripted");
+    return this.grant;
   }
   rungCalls(rung: HfRungId): number {
     return this.calls.filter((c) => c.record.rung === rung).length;
@@ -549,6 +558,196 @@ describe("RV-tests-2 · the head-age rule is wired through the monitor and the d
       const t = await r.tick();
       assert.equal(t.outcomes[0]!.valuation, "UNKNOWN");
       assert.equal(r.fake.calls.length, 0);
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+// ---- the backlog's K rows, closed 2026-11-23 --------------------------------------------------------------
+
+describe("K-3 · an owner action's CoreWriter window is waited out", () => {
+  it("an owner action at the head: the protect waits (not an attempt); actionDelayBlocks later it goes", async () => {
+    const { evm, d } = dispatcherRig();
+    const a = evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    evm.scene(PERP_ACCOUNT_A, 10);
+    a.lastOwnerActionBlock = evm.chain.blockNumber;
+    const r1 = await d.dispatch({ record: rec(PERP_ACCOUNT_A, "repay") });
+    assert.equal(r1.status, "FAILED");
+    assert.equal((r1 as { waiting?: boolean }).waiting, true);
+    assert.match((r1 as { error: string }).error, /the owner acted on this account at block/);
+    assert.equal(evm.sent.length, 0);
+    evm.advance(5n);
+    const r2 = await d.dispatch({ record: rec(PERP_ACCOUNT_A, "repay") });
+    assert.equal(r2.status, "SENT");
+  });
+});
+
+describe("K-7 · the keeper checks its grants without waiting for a rung", () => {
+  const live = (expiry: number): PerpsGrantSnapshot => ({ live: true, expiry, allowedRungs: 0b1110, topUpLeft: 1n, reduceLeft: 1n, reduceAllowed: true, maxSlippageBps: 50 });
+  it("a key no one granted is told once; the check runs at most every interval; an expiry inside the window is told once", async () => {
+    let t = Date.parse("2026-11-23T00:00:00Z");
+    const r = await monitorRig({ grantCheckEveryS: 3_600, grantExpiryWarnS: 72 * 3_600 }, { now: () => new Date(t) });
+    try {
+      r.fake.mode = "keeper";
+      r.fake.grant = { live: false, why: "the PerpGrant names another keeper (0x9999…)", expiry: 0, allowedRungs: 0, topUpLeft: 0n, reduceLeft: 0n, reduceAllowed: false, maxSlippageBps: 0 };
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B); // a healthy short: no rung fires
+      const told = () => r.escalations.filter((e) => /cannot protect this short/.test(e.reasons.join(";"))).length;
+      const expiring = () => r.escalations.filter((e) => /grant for this short expires in/.test(e.reasons.join(";"))).length;
+      await r.tick();
+      assert.equal(r.fake.grantReads, 1);
+      assert.equal(told(), 1, "told without a rung firing");
+      assert.equal(r.store.getAccount(A)!.grant?.active, false);
+      t += 600_000;
+      await r.tick();
+      assert.equal(r.fake.grantReads, 1, "not re-read inside the interval");
+      t += 3_600_000;
+      await r.tick();
+      assert.equal(r.fake.grantReads, 2);
+      assert.equal(told(), 1, "still not live: not told again");
+      // re-granted, with 30 days left: quiet
+      r.fake.grant = live(Math.floor(t / 1000) + 30 * 86_400);
+      t += 3_600_000;
+      await r.tick();
+      assert.equal(expiring(), 0);
+      // the same grant, now 48 h from its expiry: told once
+      const exp = Math.floor(t / 1000) + 50 * 3_600;
+      r.fake.grant = live(exp);
+      t += 3_600_000;
+      await r.tick();
+      assert.equal(expiring(), 1);
+      t += 3_600_000;
+      await r.tick();
+      assert.equal(expiring(), 1, "once per expiry");
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("a dispatcher with no grantFor (observe-only) is never asked for one", async () => {
+    const r = await monitorRig();
+    try {
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
+      const noGrant = r.fake as unknown as { grantFor?: unknown };
+      noGrant.grantFor = undefined;
+      await r.tick();
+      assert.equal(r.fake.grantReads, 0);
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe("K-8 · a switch between observe-only and keeper mode loses no rung", () => {
+  it("the observe-only dispatcher leaves a keeper-mode send for a keeper; a fresh action is still refused by name", async () => {
+    const d = new PerpsObserveOnlyDispatcher(new Logger(memorySink().sink, "debug", { svc: "test" }));
+    const sent = await d.dispatch({ record: rec(PERP_ACCOUNT_A, "repay", { sentNonce: 3 }) });
+    assert.equal(sent.status, "FAILED");
+    assert.equal((sent as { waiting?: boolean }).waiting, true);
+    const fresh = await d.dispatch({ record: rec(PERP_ACCOUNT_A, "repay") });
+    assert.equal(fresh.status, "REFUSED");
+    const conf = await d.confirm(rec(PERP_ACCOUNT_A, "repay", { status: "SENT", txHash: hashOf("out"), sentNonce: 3 }));
+    assert.equal(conf.status, "SENT", "left SENT, so every in-flight guard still sees it (RK-wait-1)");
+    assert.equal((conf as { note?: string }).note, OBSERVE_ONLY_SENT_NOTE);
+    assert.equal((d as PerpsDispatcher).grantFor, undefined, "observe-only reads no grant (RK-tests-2)");
+  });
+
+  it("a rung an observe-only process refused re-arms once a keeper runs, and the keeper acts on it", async () => {
+    const r = await monitorRig();
+    try {
+      r.fake.mode = "observe-only";
+      const noGrant = r.fake as unknown as { grantFor?: unknown };
+      noGrant.grantFor = undefined;
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      r.fake.script.push(() => ({ status: "REFUSED", permanent: true, reason: "observe-only mode: no KEEPER_PERPS_PRIVATE_KEY configured" }));
+      await r.tick(); // refused permanently
+      await r.tick(); // resume: ABANDONED
+      assert.equal(r.records("emergency")[0]!.status, "ABANDONED");
+      assert.equal(r.fake.rungCalls("emergency"), 1);
+      r.fake.mode = "keeper"; // the keeper is back
+      await r.tick();
+      assert.equal(r.fake.rungCalls("emergency"), 2, "the emergency close is sent");
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe("RK-grant-1 · the expiry warning survives the dispatcher's own grant reads", () => {
+  it("rungs firing every tick (each dispatch re-reads the grant): one unchanged grant drifts into the window and is told once", async () => {
+    let t = Date.parse("2026-11-23T00:00:00Z");
+    const r = await monitorRig({ grantCheckEveryS: 3_600, grantExpiryWarnS: 72 * 3_600, maxRungRefires: 100 }, { now: () => new Date(t) });
+    try {
+      r.fake.mode = "keeper";
+      const E = Math.floor(t / 1000) + 73 * 3_600; // one expiry throughout
+      r.fake.grant = { live: true, expiry: E, allowedRungs: 0b1110, topUpLeft: 1n, reduceLeft: 1n, reduceAllowed: true, maxSlippageBps: 50 };
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B, { spotE6: 0n });
+      r.evm.scene(PERP_ACCOUNT_A, 20); // derisk fires and, the scripted world unchanged, re-fires every tick
+      r.fake.default = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "CONFIRMED", txHash: hashOf(i.record.key), note: "the reduce-only IOC did not fill" });
+      const expiring = () => r.escalations.filter((e) => /grant for this short expires in/.test(e.reasons.join(";"))).length;
+      for (let k = 0; k < 4; k++) {
+        await r.tick();
+        t += 30 * 60_000;
+      }
+      assert.equal(expiring(), 1, "crossed 72 h left between reads: told once");
+      for (let k = 0; k < 4; k++) {
+        await r.tick();
+        t += 30 * 60_000;
+      }
+      assert.equal(expiring(), 1, "not again for the same expiry");
+      assert.equal(r.store.getAccount(A)!.grantExpiryToldFor, E);
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe("RK-wait-1 · a keeper's send left SENT across an observe-only spell is never sent beside", () => {
+  it("SENT, then observe-only ticks with a deeper rung firing, then the keeper back: no second protect until the first is judged", async () => {
+    const r = await monitorRig();
+    try {
+      r.fake.mode = "keeper";
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
+      r.evm.scene(PERP_ACCOUNT_A, 20);
+      r.fake.script.push((i) => ({ status: "SENT", txHash: hashOf(i.record.key) }));
+      await r.tick(); // derisk SENT
+      const r1 = r.records("derisk")[0]!;
+      r.fake.mode = "observe-only";
+      r.fake.confirmScript.push((rc) => ({ status: "SENT", txHash: rc.txHash!, note: OBSERVE_ONLY_SENT_NOTE }));
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      await r.tick(); // observe-only: R1 stays SENT; emergency fires and waits behind it
+      assert.equal(r.store.getDispatch(r1.key)!.status, "SENT");
+      assert.equal(r.fake.rungCalls("emergency"), 0);
+      r.fake.mode = "keeper";
+      r.fake.confirmScript.push((rc) => ({ status: "SENT", txHash: rc.txHash!, note: "no receipt yet" }));
+      await r.tick(); // keeper back, R1 still unmined
+      assert.equal(r.store.getDispatch(r1.key)!.status, "SENT", "never superseded");
+      assert.equal(r.fake.rungCalls("emergency"), 0, "nothing planned beside an unjudged send");
+      await r.tick(); // R1 confirmed (default) → the emergency goes
+      assert.ok(r.fake.rungCalls("emergency") >= 1);
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("a FAILED record that carries its send's nonce is in flight too: not superseded, nothing sent beside it", async () => {
+    const r = await monitorRig();
+    try {
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
+      r.evm.scene(PERP_ACCOUNT_A, 20);
+      r.fake.script.push(async (i) => {
+        await i.persistBeforeSend?.({ nonce: 7, perp: { rung: 2, topUpE6: "0", reduceSz: "1", sziBefore: "-500", spotE6Before: "0" }, plan: {} as never });
+        return { status: "FAILED", error: "send failed: timeout" };
+      });
+      r.fake.script.push(() => ({ status: "FAILED", waiting: true, error: "a transaction under the persisted nonce 7 is still unmined" }));
+      await r.tick();
+      const r1 = r.records("derisk")[0]!;
+      assert.equal(r1.sentNonce, 7);
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      await r.tick();
+      assert.notEqual(r.store.getDispatch(r1.key)!.status, "SUPERSEDED");
+      assert.equal(r.fake.rungCalls("emergency"), 0);
     } finally {
       await r.close();
     }

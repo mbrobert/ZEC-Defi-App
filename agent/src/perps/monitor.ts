@@ -26,7 +26,7 @@ import type { AccountDiscovery } from "../services/discovery.js";
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
-import type { PerpsDispatchIntent, PerpsDispatchResult, PerpsDispatcher } from "./dispatcher.js";
+import { OBSERVE_ONLY_SENT_NOTE, type PerpsDispatchIntent, type PerpsDispatchResult, type PerpsDispatcher } from "./dispatcher.js";
 import type { PerpsEntry, PerpsReader } from "./reader.js";
 import { evaluatePerps, type PerpsValuation, type PerpsValuationParams } from "./valuation.js";
 
@@ -47,6 +47,14 @@ export interface PerpsMonitorConfig {
    * told. Default 600 — a design choice, not a chain fact.
    */
   waitingEscalateS?: number;
+  /**
+   * Keeper mode: how often each account holding a short has its grants re-read and judged as `protect` would
+   * (K-7). A key no user granted, a revoked or expired grant, used to surface only when a protect rung fired.
+   * Default 3600 s — a design choice, not a chain fact.
+   */
+  grantCheckEveryS?: number;
+  /** A live grant this close to its expiry is told to a person, once per expiry. Default 72 h — a design choice. */
+  grantExpiryWarnS?: number;
 }
 
 export interface PerpsMonitorDeps {
@@ -85,6 +93,16 @@ export interface PerpsTickReport {
 }
 
 const RESUMABLE = new Set<Disp["status"]>(["PENDING", "SENT", "FAILED", "REFUSED", "LOGGED_ONLY"]);
+
+/**
+ * A record whose send is, or may be, out: SENT, or any unfinished record carrying the nonce it was sent under (a
+ * replay waiting on its own send, a dropped send the replay guard has not resolved). It is never superseded, and
+ * nothing else for the account is planned beside it — a second protect queued behind it would land as well
+ * (RK-wait-1, PK-8).
+ */
+function sendMayBeOut(d: Disp): boolean {
+  return d.status === "SENT" || (RESUMABLE.has(d.status) && d.sentNonce !== undefined);
+}
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e);
@@ -342,6 +360,8 @@ export class PerpsMonitor {
       return { account: rec.account, valuation: "UNKNOWN", hf: null, distanceBps: null, fired: null, dispatch: null };
     }
 
+    if (valuation.kind === "OK") await this.checkGrant(rec, head, handle, l);
+
     // A short with no position is "no debt": everything re-arms. The store's kind for that is NO_DEBT.
     const storeKind = valuation.kind === "OK" ? "OK" : "NO_DEBT";
     const hf = valuation.kind === "OK" ? valuation.hf : Number.POSITIVE_INFINITY;
@@ -386,7 +406,7 @@ export class PerpsMonitor {
         const sev = new Map(ladder.map((r) => [r.id, r.severity]));
         const firing = sev.get(fire.id) ?? Number.POSITIVE_INFINITY;
         for (const d of s.dispatches) {
-          if (d.account === rec.account && RESUMABLE.has(d.status) && d.status !== "SENT" && (sev.get(d.rung) ?? Number.NEGATIVE_INFINITY) <= firing) {
+          if (d.account === rec.account && RESUMABLE.has(d.status) && !sendMayBeOut(d) && (sev.get(d.rung) ?? Number.NEGATIVE_INFINITY) <= firing) {
             d.status = "SUPERSEDED";
             d.error = `superseded by ${key}`;
             d.updatedAt = nowIso;
@@ -456,7 +476,7 @@ export class PerpsMonitor {
   private async reArmIneffective(rec: Rec, hf: number, l: Logger, ladder: readonly LadderRung[]): Promise<{ ladder: LadderState; refires: Record<string, number>; rearmedIds: string[] }> {
     const refires: Record<string, number> = { ...(rec.rungRefires ?? {}) };
     const rearmedIds: string[] = [];
-    const inFlight = this.d.store.listDispatches({ account: rec.account }).some((d) => d.status === "PENDING" || d.status === "SENT");
+    const inFlight = this.d.store.listDispatches({ account: rec.account }).some((d) => d.status === "PENDING" || sendMayBeOut(d));
     if (inFlight) return { ladder: rec.ladder, refires, rearmedIds };
     const fired = [...rec.ladder.fired];
     // The most severe rung with a live (retrying) record this episode: nothing milder re-arms beside it (RV-state-1).
@@ -484,6 +504,14 @@ export class PerpsMonitor {
         fired.splice(fired.indexOf(rung.id), 1);
         rearmedIds.push(rung.id);
         l.warn("rung re-armed: its last dispatch found it not crossed at chain time, and it is crossed now", { rung: rung.id, hf, lastNote: last.error });
+        continue;
+      }
+      if ((last.status === "REFUSED" || last.status === "ABANDONED") && this.d.dispatcher.mode === "keeper" && (last.error ?? "").includes("observe-only mode")) {
+        // Refused by an observe-only process that ran before this keeper (K-8): no action was ever taken, and the
+        // keeper can take it now. Not a refire.
+        fired.splice(fired.indexOf(rung.id), 1);
+        rearmedIds.push(rung.id);
+        l.warn("rung re-armed: an observe-only process refused it, and this process is a keeper", { rung: rung.id, hf });
         continue;
       }
       if (last.status !== "CONFIRMED") continue;
@@ -522,9 +550,59 @@ export class PerpsMonitor {
         });
       },
       onGrantRead: (g) => {
+        void this.warnExpiry(record.account, g, l).catch(() => undefined);
         void this.bookkeep(record.account, { grant: { target: this.d.reader.venue, selector: `protect rungs:${g.allowedRungs.toString(2)}${g.live ? "" : ` (${g.why})`}`, active: g.live, allowCallback: true, expiry: g.expiry, checkedAt: this.now().toISOString() } }, l);
       },
     };
+  }
+
+  /**
+   * The keeper's standing grant check (K-7), at most every `grantCheckEveryS` per account holding a short: the
+   * grants read as `protect` will judge them. A grant that is not live — never given to this key, revoked,
+   * expired, a stale epoch — is told to a person when it is first seen not live, and a live one nearing its
+   * expiry once per expiry. A failed read is logged and retried on the next tick; it never stops the ladder.
+   */
+  private async checkGrant(rec: Rec, head: { number: bigint; timestamp: bigint }, handle: TickHandle, l: Logger): Promise<void> {
+    const grantFor = this.d.dispatcher.grantFor?.bind(this.d.dispatcher);
+    if (!grantFor) return;
+    const nowS = Math.floor(this.now().getTime() / 1000);
+    const prev = rec.grant;
+    const every = this.d.config.grantCheckEveryS ?? 3_600;
+    if (prev && nowS - Math.floor(Date.parse(prev.checkedAt) / 1000) < every) return;
+    let g: Awaited<ReturnType<NonNullable<PerpsDispatcher["grantFor"]>>>;
+    try {
+      g = await grantFor(rec.account, head, handle.signal);
+    } catch (e) {
+      if (e instanceof AbortedError || handle.signal.aborted) throw e;
+      l.warn("grant check failed — retried next tick", { error: errMsg(e) });
+      return;
+    }
+    handle.bump();
+    await this.bookkeep(rec.account, { grant: { target: this.d.reader.venue, selector: `protect rungs:${g.allowedRungs.toString(2)}${g.live ? "" : ` (${g.why})`}`, active: g.live, allowCallback: true, expiry: g.expiry, checkedAt: this.now().toISOString() } }, l);
+    if (!g.live) {
+      if (!prev || prev.active) await this.escalate(rec.account, [`the keeper cannot protect this short: ${g.why} — only the owner can re-grant`], 0, "grant-misconfigured");
+      return;
+    }
+    await this.warnExpiry(rec.account, g, l);
+  }
+
+  /** Accounts and expiries told this process, set before the first await so two readers cannot both tell. */
+  private readonly expiryTold = new Set<string>();
+
+  /**
+   * A live grant inside `grantExpiryWarnS` of its expiry is told to a person once per expiry (K-7), from either
+   * grant read — the standing check or a dispatch's. The dispatch's read also resets the check's clock, so while
+   * rungs keep firing only it sees the grant (RK-grant-1). Persisted, so a restart does not tell again.
+   */
+  private async warnExpiry(account: Address, g: { live: boolean; expiry: number }, l: Logger): Promise<void> {
+    if (!g.live) return;
+    const left = g.expiry - Math.floor(this.now().getTime() / 1000);
+    if (left > (this.d.config.grantExpiryWarnS ?? 72 * 3_600)) return;
+    const key = `${account}:${g.expiry}`;
+    if (this.expiryTold.has(key) || this.d.store.getAccount(account)?.grantExpiryToldFor === g.expiry) return;
+    this.expiryTold.add(key);
+    await this.escalate(account, [`the keeper's grant for this short expires in ${Math.max(0, Math.floor(left / 3_600))} h — after that nothing protects it until the owner re-grants`], 0, "grant-misconfigured");
+    await this.bookkeep(account, { grantExpiryToldFor: g.expiry }, l);
   }
 
   /** SUPERSEDED because the world moved (not crossed, already above the disarm, no position) — not by a newer record or an ended episode. */
@@ -540,7 +618,7 @@ export class PerpsMonitor {
    */
   private otherInFlight(rec: Disp): PerpsDispatchResult | null {
     if (rec.action === "notify") return null;
-    const other = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key !== rec.key && d.status === "SENT");
+    const other = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key !== rec.key && sendMayBeOut(d));
     return other ? { status: "FAILED", waiting: true, error: `another protect for this account is in flight (${other.key}) — waiting for it to be judged before planning this one` } : null;
   }
 
@@ -609,7 +687,7 @@ export class PerpsMonitor {
     // Neither a wait nor an unmined send is capped, so neither may be silent. Measured from when THIS wait
     // began (not the record's creation: a last resort can live long before it starts to wait), and a person is
     // told each time it outlasts another `waitingEscalateS` (RV-state-4 / RV-send-4).
-    const unmined = result.status === "SENT" && result.note === "no receipt yet";
+    const unmined = result.status === "SENT" && (result.note === "no receipt yet" || result.note === OBSERVE_ONLY_SENT_NOTE);
     if (waiting || unmined) {
       const since = rec.waitingSince ?? nowIso;
       patch.waitingSince = since;

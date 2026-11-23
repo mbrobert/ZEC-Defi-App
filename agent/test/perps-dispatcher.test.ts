@@ -320,7 +320,7 @@ describe("the notify rung and observe-only", () => {
     assert.equal(e.detail?.copy, "your short is 37.50 % from liquidation");
   });
 
-  it("observe-only refuses every action permanently, by name, and confirms nothing", async () => {
+  it("observe-only refuses every new action permanently, by name, and leaves a keeper-mode send for a keeper (K-8)", async () => {
     const sink = memorySink();
     const notifier = new RecordingNotifier();
     const d = new PerpsObserveOnlyDispatcher(new Logger(sink.sink, "debug", { svc: "test" }), notifier);
@@ -328,7 +328,8 @@ describe("the notify rung and observe-only", () => {
     assert.equal(r.status, "REFUSED");
     assert.match((r as { reason: string }).reason, /observe-only mode: no KEEPER_PERPS_PRIVATE_KEY/);
     assert.equal((r as { permanent?: boolean }).permanent, true);
-    assert.equal((await d.confirm()).status, "REFUSED");
+    const c = await d.confirm(record(PERP_ACCOUNT_A, "repay", { status: "SENT", txHash: ("0x" + "ab".repeat(32)) as Hex, sentNonce: 1 }));
+    assert.equal(c.status, "SENT", "a keeper-mode send: left SENT for a keeper to confirm, never refused");
     const n = await d.dispatch({ record: record(PERP_ACCOUNT_A, "warn", { hf: 1.5 }) });
     assert.equal(n.status, "LOGGED_ONLY");
     assert.equal(notifier.events[0]!.detail?.mode, "observe-only");

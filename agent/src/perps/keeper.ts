@@ -99,6 +99,10 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
   const chainId = await reader.chainId();
   if (chainId !== config.chainId) throw new Error(`RPC reports chain id ${chainId}, config expects ${config.chainId}`);
   if (!independent && chainId === HYPERLIQUID.chainId) throw new ConfigError("PERPS_PRICE_SOURCE", "the RPC is HyperEVM mainnet (chain 999) and there is no independent mark");
+  // The factory is where discovery reads `AccountCreated`: a wrong or codeless address finds nothing, and the
+  // keeper watches no one without saying so (K-6). An unreadable answer stops startup too.
+  const factoryCode = await client.getCode({ address: config.factoryAddress });
+  if (!factoryCode || factoryCode === "0x") throw new ConfigError("PERPS_FACTORY_ADDRESS", `${config.factoryAddress} has no code on chain ${chainId} — discovery would find no account, silently`);
   const params = await reader.venueParams();
   const diffs = checkVenueAgainstFacts(params, chainId);
   if (diffs.length && chainId === HYPERLIQUID.chainId) throw new Error(`PERPS_VENUE_ADDRESS ${config.venueAddress} is not the venue the shared facts describe: ${diffs.join("; ")}`);
