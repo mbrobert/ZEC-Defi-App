@@ -503,7 +503,7 @@ test("/v1/exit-quote refuses: the facts file that would unblock Door 1 does not 
     assert.equal(r.body.blockedBy, "facts-missing");
     assert.ok(String(r.body.reason).includes(ZEC_EXIT_FACTS_DOC), "the refusal names the document that would unblock it");
     // What is missing is shown, not hidden behind a grey button — Step Z1's checklist.
-    assert.ok(Array.isArray(r.body.openQuestions) && r.body.openQuestions.length >= 9);
+    assert.ok(Array.isArray(r.body.openQuestions) && r.body.openQuestions.length >= 8);
     assert.deepEqual(r.body.openQuestions, [...ZEC_EXIT_OPEN_QUESTIONS]);
 
     // The operator's switch is not the precondition: turning it on changes nothing while the
@@ -529,7 +529,13 @@ test("zecRouteFactsPresent: shut until a docs/VERIFIED-ZEC-ROUTES-<date>.md decl
     assert.equal(zecRouteFactsPresent(dir), false, "a facts file without the readiness line stays shut");
     writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), `# Step Z1\nThe readiness line is \`${ZEC_EXIT_FACTS_READY_LINE}\` and this file does not carry it yet.\n`);
     assert.equal(zecRouteFactsPresent(dir), false, "the line quoted inside a sentence is not the line");
-    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), `# Step Z1\n\n  ${ZEC_EXIT_FACTS_READY_LINE}\n`);
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), `# Step Z1\n\n\`\`\`\n${ZEC_EXIT_FACTS_READY_LINE}\n\`\`\`\n`);
+    assert.equal(zecRouteFactsPresent(dir), false, "the line quoted in a code block is not the line (ZX-4)");
+    // Only an exactly dated name is read: a template or draft carrying the line opens nothing (ZX-4).
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-TEMPLATE.md"), `${ZEC_EXIT_FACTS_READY_LINE}\n`);
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01-draft.md"), `${ZEC_EXIT_FACTS_READY_LINE}\n`);
+    assert.equal(zecRouteFactsPresent(dir), false, "a file that is not VERIFIED-ZEC-ROUTES-<yyyy-mm-dd>.md is not read");
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-10-01.md"), `# Step Z1\n\n${ZEC_EXIT_FACTS_READY_LINE}\n`);
     assert.equal(zecRouteFactsPresent(dir), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });

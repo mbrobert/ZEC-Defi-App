@@ -18,3 +18,4 @@ export * from "./zecRoutes.js";
 export * from "./zecExit.js";
 export * from "./cctp.js";
 export * from "./perps.js";
+export * from "./zcashAddress.js";

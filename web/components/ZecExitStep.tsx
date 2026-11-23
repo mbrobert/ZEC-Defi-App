@@ -9,13 +9,15 @@
  *
  * When the flag is on, what is drawn is the disclosure and the destination field, in that order —
  * the risk before the button, and the same `BridgeCustodyNote` Door 2 uses, with `direction="out"`.
+ * The pasted address is decoded in full (`checkZecExitDestination`): the user's wallet signs only the
+ * USDC transfer and never sees it, so this field is the one place a mistyped address is caught.
  * The quote itself comes from the yield service, which refuses while Step Z1's facts file is
  * missing; this component prints that refusal verbatim rather than hiding it behind a spinner.
  */
 "use client";
 
-import { useState } from "react";
-import { describeZecAddress, zecAddressShape } from "@zyo/shared";
+import { useMemo, useState } from "react";
+import { ZCASH_ADDRESS_MAX_INPUT, ZEC_EXIT_TRANSPARENT_ONLY, checkZecExitDestination } from "@zyo/shared";
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
 import { zecExitClosedReason, zecExitOffered } from "@/lib/exit";
@@ -28,7 +30,8 @@ export default function ZecExitStep() {
 
 function ZecExitStepOpen() {
   const [destination, setDestination] = useState("");
-  const shape = zecAddressShape(destination);
+  // Decoded once per change of the text, not on every render (ZX-5).
+  const check = useMemo(() => checkZecExitDestination(destination), [destination]);
   const closed = zecExitClosedReason();
 
   return (
@@ -44,6 +47,11 @@ function ZecExitStepOpen() {
         <BridgeCustodyNote direction="out" />
       </div>
 
+      {/* The route's one hard rule, before the field rather than after a refusal. */}
+      <p className="note mt-4" data-testid="zec-exit-transparent-only">
+        {ZEC_EXIT_TRANSPARENT_ONLY}
+      </p>
+
       <div className="mt-4">
         <label className="label" htmlFor="zec-destination">
           Your Zcash address
@@ -53,14 +61,20 @@ function ZecExitStepOpen() {
           className="input mono"
           value={destination}
           onChange={(e) => setDestination(e.target.value)}
-          placeholder="the address you want the ZEC to arrive at"
+          placeholder="a transparent Zcash address, starting t1 or t3"
+          maxLength={ZCASH_ADDRESS_MAX_INPUT}
           spellCheck={false}
           autoComplete="off"
         />
         {destination.trim().length > 0 && (
-          <p className="mt-2 flex flex-wrap items-start gap-2 text-[12.5px] text-oil-ink2" data-testid="zec-destination-note" data-shape={shape}>
-            <Chip kind={shape === "unrecognised" ? "warn" : "info"}>{shape === "unrecognised" ? "Not recognised" : shape}</Chip>
-            <span>{describeZecAddress(destination)}</span>
+          <p
+            className="mt-2 flex flex-wrap items-start gap-2 text-[12.5px] text-oil-ink2"
+            data-testid="zec-destination-note"
+            data-kind={check.kind ?? "none"}
+            data-accepted={check.accepted ? "yes" : "no"}
+          >
+            <Chip kind={check.accepted ? "good" : "warn"}>{check.label}</Chip>
+            <span>{check.sentence}</span>
           </p>
         )}
       </div>

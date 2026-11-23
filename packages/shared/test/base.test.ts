@@ -149,7 +149,10 @@ test("counterfeit detection pins the real cbZEC and flags every other 0xb2000 ad
 
 test("no NEAR / Rhea / 1-Click / Zcash-address exports survive", () => {
   const names = Object.keys(shared);
-  const banned = /^(ONE_CLICK|INTENTS_|RHEA|ZCASH_|classifyZcash|describeZcash|WALLET_SHIELD|ZEC_DECIMALS|PLATFORM_FEE)/;
+  // The Zcash names are the regex-based address guesser removed with the NEAR leg (ZCASH_ADDRESS_PATTERNS,
+  // classifyZcashAddress, describeZcashAddress). D16 (2026-11-22) brings bridging back in-app, and real
+  // address decoding with it (zcashAddress.ts, AUDIT-2026-11-23 ZX-2), so only the old names stay banned.
+  const banned = /^(ONE_CLICK|INTENTS_|RHEA|ZCASH_ADDRESS_PATTERNS$|classifyZcash|describeZcash|WALLET_SHIELD|ZEC_DECIMALS|PLATFORM_FEE)/;
   for (const n of names) assert.doesNotMatch(n, banned, `leaked export ${n}`);
   // and the whole surface has no NEAR-ish strings in its values
   const dump = JSON.stringify(Object.fromEntries(names.filter((n) => typeof (shared as any)[n] !== "function").map((n) => [n, (shared as any)[n]])), (_k, v) => (typeof v === "bigint" ? v.toString() : v));

@@ -3,6 +3,31 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-23 — Door 1 decodes the Zcash address it pays, and its first lock reads a line, not a name
+
+`AUDIT-2026-11-23.md`, ZX-1 to ZX-5. UA = unified address; TEX = transparent-source-only address;
+EVM = Ethereum Virtual Machine; ZIP = Zcash Improvement Proposal.
+
+- **ZX-2:** `packages/shared/src/zcashAddress.ts` decodes every Zcash address kind in full: Base58Check
+  t-addresses and Sprout, Bech32 Sapling, Bech32m UAs (ZIP 316, F4Jumble, padding, every receiver rule)
+  and TEX (ZIP 320). It is tested against the 143 official vectors of `zcash-test-vectors`, librustzcash's
+  strings, and one constructed case per MUST-reject rule. The primary sources are in
+  `ZEC-ROUTES-PARTIAL-2026-11-22.md` §5. It replaces `zecAddressShape`, which read two characters.
+  The wallet that signs Door 1 is an EVM or Solana wallet and never sees the Zcash address, so nothing
+  else checked it.
+- `checkZecExitDestination` accepts only a mainnet t1 or t3 address with a correct checksum, because
+  NEAR Intents pays transparent addresses only (routes pass §2). `web/lib/exit.ts` refuses any other
+  before a quote is requested and sends the decoded address. The screen states the rule before the field.
+- **ZX-1** (`b927f3c`) and **ZX-4:** the "route has been read" lock opens only on
+  `ZEC_EXIT_FACTS_READY_LINE`, written at the start of a line outside code blocks and comments, in a
+  file named exactly `VERIFIED-ZEC-ROUTES-<yyyy-mm-dd>.md`. A partial pass or a template under that
+  name stays shut.
+- **ZX-3, ZX-5:** only ASCII whitespace is trimmed, and input is capped at 2,048 characters. Both
+  came from three adversarial reviewers, with a skeptic re-running each finding.
+- `@noble/hashes` (already in the tree at 1.8.0 through viem) is now a declared dependency of
+  `@zyo/shared`, for SHA-256 and BLAKE2b.
+
+Run: shared 185 (+17, on 168); yield 208; web 343 (+2, on 341); web typecheck clean.
 
 
 ## 2026-11-23 — The remaining engineering items: the Scope sale price, the perps entry at its worst fill, Base's sequencer, CI installers, delivery costs, the cbZEC probe, and the keeper's notifications
@@ -41,6 +66,7 @@ directly on the venue).
 - **Proof:** contracts 598 / 0 / 13 skipped (the full run on the merged tree had 597 + the one perps test fixed after,
   re-run alone 24 / 24); ABI bundle 568 and the web copy re-synced; keeper 493; web 324; shared 167; web e2e 24 passed
   / 6 skipped earlier in the batch, one run with a network-timeout flake (23 + 1).
+
 
 ## 2026-11-22 — Twenty-one more: a fresh pass over code no audit had covered, and the rest of the open list
 

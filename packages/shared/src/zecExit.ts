@@ -8,11 +8,12 @@
  *
  * WHY IT IS DARK, AND WHAT DARK MEANS HERE
  *
- * §3.3 is blunt about it: nothing about NEAR Intents is in a `docs/VERIFIED-*-FACTS.md` file. Not
- * the endpoints, not their request or response shapes, not a fee, not the signer set, not the
- * withdrawal delay, not the minimum, not what happens to an intent nobody fills.
- * `docs/VERIFIED-SOLANA-FACTS.md`'s "Not verified by this read" item 5 leaves that whole leg
- * unmeasured, and Step Z1 is the pass that measures it.
+ * §3.3 is blunt about it: the route has to be read before it is offered. A first pass on 2026-11-22
+ * (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md`) read the listed assets and the documentation, but no live
+ * quote: not a fee, not the signer set, not the withdrawal delay, not the minimum, not what happens
+ * to an intent nobody fills. It is filed under a PARTIAL name on purpose, and the first lock below
+ * also needs `ZEC_EXIT_FACTS_READY_LINE` inside a `VERIFIED-ZEC-ROUTES-<date>.md`, so it cannot open
+ * the door. Step Z1 is the pass that finishes it.
  *
  * So this module is the SHAPE of the feature and nothing else. It holds no endpoint, no rate, no
  * fee and no timing. `zecExitReadiness()` reports why it cannot run, and every caller — the yield
@@ -37,6 +38,8 @@
  *   Door 2 uses — §3.2 item 2 requires one copy block, not two that can drift.
  */
 
+import { parseZcashAddress, UA_TYPECODE, type ZcashAddressFault, type ZcashAddressKind } from "./zcashAddress.js";
+
 // ---------------------------------------------------------------------------
 // Readiness — the thing every caller asks first
 // ---------------------------------------------------------------------------
@@ -56,14 +59,46 @@ export const ZEC_EXIT_FACTS_DOC = "docs/VERIFIED-ZEC-ROUTES";
  * left only the operator's flag between a user and an unread route. A name says somebody wrote a
  * file; this line says the person who wrote it answered every question in
  * `ZEC_EXIT_OPEN_QUESTIONS`. It is matched exactly, after trimming, so quoting it inside a sentence
- * or a code span — as this comment and the facts file's own prose may — never opens anything.
+ * or a code span, a code block or an HTML comment — as this comment and a facts file's own prose may
+ * — never opens anything.
  */
 export const ZEC_EXIT_FACTS_READY_LINE = "Door 1 readiness: every Step Z1 question is answered in this file.";
 
-/** Whether a facts file's text declares Step Z1 complete (`ZEC_EXIT_FACTS_READY_LINE`, alone on a line). */
+/**
+ * Whether a facts file's text declares Step Z1 complete: `ZEC_EXIT_FACTS_READY_LINE` at the start of
+ * a line (trailing spaces allowed), outside any fenced code block and any HTML comment. An indented,
+ * fenced or commented copy is how a template or a partial pass QUOTES the line, so none of those
+ * counts (AUDIT-2026-11-23, ZX-4).
+ */
 export function zecExitFactsDeclareReady(markdown: unknown): boolean {
   if (typeof markdown !== "string") return false;
-  return markdown.split(/\r?\n/).some((line) => line.trim() === ZEC_EXIT_FACTS_READY_LINE);
+  let fence: string | null = null;
+  let inComment = false;
+  for (const raw of markdown.split(/\r?\n/)) {
+    let line = raw;
+    if (inComment) {
+      const end = line.indexOf("-->");
+      if (end < 0) continue;
+      inComment = false;
+      line = line.slice(end + 3);
+      if (line.trim() !== "") continue; // text after a comment closes is not a line of its own
+    }
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (marker) {
+      // CommonMark: a fence closes only on the same character, at least as long as the one that opened it.
+      if (fence === null) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (fence !== null) continue;
+    const open = line.indexOf("<!--");
+    if (open >= 0) {
+      if (line.indexOf("-->", open + 4) < 0) inComment = true;
+      continue;
+    }
+    if (line.replace(/[ \t]+$/, "") === ZEC_EXIT_FACTS_READY_LINE) return true;
+  }
+  return false;
 }
 
 export type ZecExitBlocker =
@@ -73,7 +108,9 @@ export type ZecExitBlocker =
    */
   | "facts-missing"
   /** The facts exist but the operator has not switched the feature on. */
-  | "flag-off";
+  | "flag-off"
+  /** The door is open, but the destination is not one the route can pay (`checkZecExitDestination`). */
+  | "destination-refused";
 
 export interface ZecExitReadiness {
   ready: boolean;
@@ -113,62 +150,114 @@ export function zecExitReadiness(input: { factsPresent: boolean; flagEnabled: bo
 // ---------------------------------------------------------------------------
 
 /**
- * What a Zcash address looks like it is. NOT validation, and the name says so.
- *
- * This reads a prefix and a character set. It does NOT check a checksum, a bech32 human-readable
- * part, or a network byte, because doing that correctly means reading ZIP 316 and the Zcash source
- * and writing the result into a facts file first — which is Step Z1's job, and is listed in
- * `ZEC_EXIT_OPEN_QUESTIONS` below. Until then, the prefixes here are marked unverified and no
- * surface may tell a user their address is valid. The strongest honest sentence is "this looks like
- * a unified address; check it in your own wallet, because we have not verified it".
- *
- * That gap is survivable only because of rule 1: Oilskin never builds or signs the transfer. The
- * user's own wallet does, and a wallet does check the checksum.
+ * What the route will pay out to. NEAR Intents' own documentation lists Zcash as "Transparent
+ * addresses only", t1 or t3 (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md` §2, a [doc]-grade read, not yet
+ * observed on a live intent). So a Sapling or unified address is refused here however well it
+ * decodes, and the screen says so before the field rather than after a failed send.
  */
-export type ZecAddressShape = "transparent" | "sapling" | "unified" | "unrecognised";
+export const ZEC_EXIT_TRANSPARENT_ONLY =
+  "This route can pay out only to a transparent Zcash address (one starting t1 or t3). If your ZEC lives at a shielded address, ask your wallet for a transparent address to receive at, and move the coin back into the shielded pool yourself once it arrives. Anything sent to a transparent address can be seen by anyone.";
+
+export type ZecExitDestination = {
+  /** True only for a mainnet t1 / t3 address whose Base58Check checksum is correct. */
+  accepted: boolean;
+  /** What the string decoded as, or null when it is not a Zcash address this build can read. */
+  kind: ZcashAddressKind | null;
+  /**
+   * The decoded address, without the whitespace a paste carries: the ONLY value to send on or to
+   * compare a quote against. Null when the string did not decode.
+   */
+  address: string | null;
+  /** A short name for the chip beside the field. */
+  label: string;
+  /** The sentence shown under the field. Never blank. */
+  sentence: string;
+};
+
+const KIND_LABEL: Record<ZcashAddressKind, string> = {
+  p2pkh: "Transparent",
+  p2sh: "Transparent",
+  sapling: "Sapling",
+  unified: "Unified",
+  tex: "TEX",
+  sprout: "Sprout",
+};
+
+const FAULT_SENTENCE: Record<ZcashAddressFault, string> = {
+  empty: "Paste the Zcash address you want the ZEC to arrive at.",
+  "bad-checksum":
+    "This is not a valid Zcash address: its checksum does not match, which almost always means a character was mistyped or lost in copying. Copy it again from your wallet.",
+  "bad-characters":
+    "This contains characters no Zcash address uses (for example 0, O, I or l in a t-address, or a mix of capital and small letters). Copy it again from your wallet.",
+  "bad-length": "This is the wrong length for a Zcash address of its kind: part of it is missing or extra. Copy it again from your wallet.",
+  "bad-padding": "This unified address was made for a different Zcash network, or was damaged in copying. Copy it again from your wallet.",
+  "bad-receivers": "This unified address is not built the way the Zcash standard (ZIP 316) requires, so Oilskin will not send to it.",
+  regtest: "This is an address on a local Zcash test chain. It cannot receive real ZEC.",
+  "unknown-format": "Oilskin does not recognise this as a Zcash address. Check that you copied a Zcash address and not one from another chain.",
+};
 
 /**
- * Prefix → shape. **UNVERIFIED.** Taken from common usage, not from a ZIP read into a facts file,
- * which is exactly the thing `CLAUDE.md` rule 3 forbids relying on — hence `zecAddressShape`
- * refusing to call itself validation, the feature shipping dark, and the entry in
- * `ZEC_EXIT_OPEN_QUESTIONS`. Step Z1 replaces this table with a read one or deletes it.
+ * Whether Door 1 may send to `candidate`, and the sentence that says why or why not.
+ *
+ * The address is decoded in full (`parseZcashAddress`): for a t1 / t3 address that is complete
+ * validation, because the payload is a hash and any 20 bytes are well formed. It cannot tell the
+ * user's own address from someone else's that is also correctly typed, which is why the accepted
+ * sentence still asks them to compare it with their wallet.
  */
-const UNVERIFIED_PREFIXES: readonly { prefix: string; shape: ZecAddressShape }[] = [
-  { prefix: "t1", shape: "transparent" },
-  { prefix: "t3", shape: "transparent" },
-  { prefix: "zs", shape: "sapling" },
-  { prefix: "u1", shape: "unified" },
-];
-
-/** Longest first, so "t1" cannot shadow a longer prefix added later. */
-const PREFIXES_BY_LENGTH = [...UNVERIFIED_PREFIXES].sort((a, b) => b.prefix.length - a.prefix.length);
-
-/**
- * A guess at what the user pasted, for the sole purpose of telling them what it looks like. Returns
- * "unrecognised" for anything this cannot place, including addresses that may be perfectly valid.
- */
-export function zecAddressShape(candidate: unknown): ZecAddressShape {
-  if (typeof candidate !== "string") return "unrecognised";
-  const v = candidate.trim();
-  // Conservative on both ends: no whitespace, no punctuation, a plausible length band, and only the
-  // characters Zcash's two encodings draw from between them. Being too strict here costs a user a
-  // second look; being too loose would let the UI nod at something it cannot read.
-  if (!/^[0-9A-Za-z]{20,120}$/.test(v)) return "unrecognised";
-  const hit = PREFIXES_BY_LENGTH.find((p) => v.startsWith(p.prefix));
-  return hit ? hit.shape : "unrecognised";
-}
-
-/** The sentence a surface shows about a pasted address. Never says "valid". */
-export function describeZecAddress(candidate: unknown): string {
-  switch (zecAddressShape(candidate)) {
-    case "transparent":
-      return "This looks like a transparent Zcash address. Anyone can see what lands there. Oilskin has not checked its checksum — confirm it in your own wallet before you send.";
+export function checkZecExitDestination(candidate: unknown): ZecExitDestination {
+  const r = parseZcashAddress(candidate);
+  if (!r.ok) return { accepted: false, kind: null, address: null, label: r.fault === "empty" ? "" : "Not valid", sentence: FAULT_SENTENCE[r.fault] };
+  const label = KIND_LABEL[r.kind];
+  const address = r.address;
+  if (r.network !== "mainnet") {
+    return { accepted: false, kind: r.kind, address, label, sentence: "This is a Zcash testnet address. Testnet ZEC has no value, and this route pays out on the main Zcash network only." };
+  }
+  switch (r.kind) {
+    case "p2pkh":
+    case "p2sh":
+      return {
+        accepted: true,
+        kind: r.kind,
+        address,
+        label,
+        sentence: "This is a transparent Zcash address and its checksum is correct. Anyone can see what lands there. Check that it matches the address your own wallet shows before you send.",
+      };
+    case "unified": {
+      const hasTransparent = (r.receivers ?? []).some((t) => t === UA_TYPECODE.p2pkh || t === UA_TYPECODE.p2sh);
+      return {
+        accepted: false,
+        kind: r.kind,
+        address,
+        label,
+        sentence: hasTransparent
+          ? "This is a unified address. It includes a transparent part, but this route can pay only an address that starts t1 or t3, and Oilskin does not take one address apart to make another. Ask your wallet for its transparent address and paste that instead."
+          : "This is a unified address with no transparent part. This route can pay only an address that starts t1 or t3. Ask your wallet for a transparent address and paste that instead.",
+      };
+    }
     case "sapling":
-      return "This looks like a Sapling address. Oilskin has not checked its checksum — confirm it in your own wallet before you send.";
-    case "unified":
-      return "This looks like a unified Zcash address. Oilskin has not checked its checksum — confirm it in your own wallet before you send.";
-    case "unrecognised":
-      return "Oilskin does not recognise this as a Zcash address. That does not make it wrong — Oilskin reads the first characters and nothing else — but check it in your own wallet before you send anything to it.";
+      return {
+        accepted: false,
+        kind: r.kind,
+        address,
+        label,
+        sentence: "This is a Sapling shielded address. This route can pay only an address that starts t1 or t3. Ask your wallet for a transparent address and paste that instead.",
+      };
+    case "tex":
+      return {
+        accepted: false,
+        kind: r.kind,
+        address,
+        label,
+        sentence: "This is a TEX address (ZIP 320), which only accepts ZEC sent from transparent addresses. This route takes addresses that start t1 or t3, and Oilskin does not rewrite one kind of address into another. Paste a t1 or t3 address instead.",
+      };
+    case "sprout":
+      return {
+        accepted: false,
+        kind: r.kind,
+        address,
+        label,
+        sentence: "This is a Sprout address, an old kind that Zcash no longer lets anyone send new funds to. Paste a t1 or t3 address instead.",
+      };
   }
 }
 
@@ -208,6 +297,12 @@ export interface ZecExitRefusal {
   reason: string;
 }
 
+/** A refusal for a destination `checkZecExitDestination` did not accept; its sentence is the reason. */
+export function zecExitDestinationRefusal(destination: ZecExitDestination): ZecExitRefusal {
+  if (destination.accepted) throw new Error("zecExitDestinationRefusal called on an accepted destination");
+  return { error: "zec_exit_unavailable", blockedBy: "destination-refused", reason: destination.sentence };
+}
+
 export function zecExitRefusal(readiness: ZecExitReadiness): ZecExitRefusal {
   if (readiness.blockedBy === null) throw new Error("zecExitRefusal called on a ready door");
   return { error: "zec_exit_unavailable", blockedBy: readiness.blockedBy, reason: readiness.reason };
@@ -219,7 +314,9 @@ export function zecExitRefusal(readiness: ZecExitReadiness): ZecExitRefusal {
 
 /**
  * Everything `docs/VERIFIED-ZEC-ROUTES-<date>.md` has to answer before this door opens, from
- * `ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.3, plus the two this module itself added by needing them.
+ * `ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.3, plus the refund question this module added by needing
+ * it. (It also added the Zcash address formats; those were read on 2026-11-22 and are decoded by
+ * `zcashAddress.ts`.)
  * Shown by the UI in the dark state, so a reader can see what is missing rather than a grey button.
  */
 export const ZEC_EXIT_OPEN_QUESTIONS: readonly string[] = [
@@ -230,6 +327,5 @@ export const ZEC_EXIT_OPEN_QUESTIONS: readonly string[] = [
   "The smallest and largest transfer the route will take.",
   "Whether any step asks who you are, measured rather than claimed.",
   "What happens to an intent no solver fills, and after how long.",
-  "The Zcash address formats themselves — the prefixes and checksum rules in ZIP 316 and the Zcash source. Until those are read, this build can only say what an address LOOKS like, never that it is valid.",
   "Whether a refund, if there is one, returns to the address the funds came from or somewhere else.",
 ];

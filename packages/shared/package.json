@@ -17,6 +17,9 @@
     "test": "npm run build && node --test \"test/**/*.test.ts\"",
     "test:only": "node --test \"test/**/*.test.ts\""
   },
+  "dependencies": {
+    "@noble/hashes": "^1.8.0"
+  },
   "devDependencies": {
     "typescript": "^5.6.0"
   },

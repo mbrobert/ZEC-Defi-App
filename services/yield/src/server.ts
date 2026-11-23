@@ -138,10 +138,9 @@ async function runBounded<T>(
 export function zecRouteFactsPresent(docsDir = new URL(new URL(".", import.meta.url).pathname.endsWith("/dist/src/") ? "../../../../docs" : "../../../docs", import.meta.url).pathname): boolean {
   try {
     if (!existsSync(docsDir)) return false;
-    const want = ZEC_EXIT_FACTS_DOC.replace(/^docs\//, "");
-    return readdirSync(docsDir).some(
-      (f) => f.startsWith(want) && f.endsWith(".md") && zecExitFactsDeclareReady(readFileSync(join(docsDir, f), "utf8")),
-    );
+    // Exactly `VERIFIED-ZEC-ROUTES-<yyyy-mm-dd>.md`: a -TEMPLATE or -DRAFT file under the name is never read.
+    const want = new RegExp(`^${ZEC_EXIT_FACTS_DOC.replace(/^docs\//, "")}-\\d{4}-\\d{2}-\\d{2}\\.md$`);
+    return readdirSync(docsDir).some((f) => want.test(f) && zecExitFactsDeclareReady(readFileSync(join(docsDir, f), "utf8")));
   } catch {
     return false;
   }
@@ -658,7 +657,8 @@ export class YieldServer {
     const readiness = zecExitReadiness({ factsPresent: zecRouteFactsPresent(), flagEnabled: this.cfg.zecExitEnabled });
     if (!readiness.ready) return { ...zecExitRefusal(readiness), openQuestions: ZEC_EXIT_OPEN_QUESTIONS, status: 503 };
     // Unreachable until Step Z1 lands AND the operator switches it on. When that happens the live
-    // proxy goes here — and `verifiedIn` on the quote is what makes it impossible to ship a shape
+    // proxy goes here, behind `checkZecExitDestination` on the `destination` parameter (refused with
+    // `zecExitDestinationRefusal`, as the web already does before it asks) — and `verifiedIn` on the quote is what makes it impossible to ship a shape
     // nobody read, the same discipline as zecForms.ts.
     return { error: "zec_exit_unimplemented", reason: "The route has been read but the live quote proxy is not built yet.", status: 501 };
   }

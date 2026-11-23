@@ -18,7 +18,14 @@
  * (`CLAUDE.md` rule 1). This module quotes and gates; the user's own wallet signs, and a deposit
  * address, if the route needs one, is shown in full and never auto-submitted.
  */
-import { zecExitReadiness, zecExitRefusal, type ZecExitQuote, type ZecExitRefusal } from "@zyo/shared";
+import {
+  checkZecExitDestination,
+  zecExitDestinationRefusal,
+  zecExitReadiness,
+  zecExitRefusal,
+  type ZecExitQuote,
+  type ZecExitRefusal,
+} from "@zyo/shared";
 import { ENV } from "@/lib/env";
 
 /**
@@ -57,10 +64,16 @@ export async function fetchExitQuote(
 ): Promise<ZecExitQuoteResult> {
   const local = zecExitReadiness({ factsPresent: true, flagEnabled: ENV.zecExitEnabled });
   if (!local.ready) return { ok: false, refusal: zecExitRefusal(local) };
+  // The wallet that signs here signs a USDC transfer and never sees the Zcash address, so this is the
+  // only place a mistyped or wrong-kind destination can be stopped. Refused before any request.
+  const destination = checkZecExitDestination(input.destination);
+  if (!destination.accepted) return { ok: false, refusal: zecExitDestinationRefusal(destination) };
 
   const url = new URL("/v1/exit-quote", ENV.yieldUrl);
   url.searchParams.set("usdcIn", input.usdcInAtomic);
-  url.searchParams.set("destination", input.destination);
+  // The decoded address, never the input: a paste can carry whitespace the decoder ignored (ZX-3).
+  const dest = destination.address as string;
+  url.searchParams.set("destination", dest);
   let body: unknown;
   try {
     const res = await fetchImpl(url.toString());
@@ -75,7 +88,7 @@ export async function fetchExitQuote(
   if (isQuote(body)) {
     // RT-5: a quote for another destination or another amount is not a quote for this request — the service
     // (or anything between it and the page) does not get to swap the address the user typed.
-    if (body.destination !== input.destination || body.usdcInAtomic !== input.usdcInAtomic) {
+    if (body.destination !== dest || body.usdcInAtomic !== input.usdcInAtomic) {
       return {
         ok: false,
         refusal: { error: "zec_exit_unavailable", blockedBy: "facts-missing", reason: "The quote service answered for a different address or amount than the one you entered. Nothing has been sent." },

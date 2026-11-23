@@ -84,3 +84,57 @@ How each row was read:
 5. **To finish this pass the founder needs a partner API key** (`partners.near-intents.org`), set as
    an environment variable the yield service reads. `CLAUDE.md` rule 2: the key is never typed into
    a session or committed. With it, the dry-run quotes in §3 can be re-run and the measured rows added.
+
+## 5 · Zcash address formats  [spec]
+
+Read 2026-11-22 for `packages/shared/src/zcashAddress.ts`, which replaced a two-character prefix
+guess (`zecAddressShape`, removed). Why it matters for both doors: the wallet that signs a bridge
+transfer is an EVM or Solana wallet and never sees the Zcash address, so nothing else checks it.
+Abbreviations: HRP = human-readable part (the text before the last `1` in a Bech32 string);
+UA = unified address; TEX = transparent-source-only address.
+
+Sources, all read on 2026-11-22: the protocol specification's TeX source
+(`github.com/zcash/zips` `protocol/protocol.tex`, history entry 2026.9.1, commit `1c3631b`, §5.6
+"Encodings of Addresses and Keys"); ZIP 173 (Final, `7b9e678`); ZIP 316 (`b50fbba`, 2026-11-04:
+Revision 0 Active, Revision 1 Withdrawn, Revision 2 Draft); ZIP 320 (`99b1f53`, 2026-11-19); zcashd
+`src/chainparams.cpp` (`8752db9`) and `src/base58.cpp`; librustzcash `components/zcash_address`
+and `components/f4jumble` (`dc6e6a1`, 2026-11-20); BIP 173 and BIP 350. The PDF could not be
+rendered on the Mac, so section numbers are from the TeX source.
+
+| Kind | Encoding | Prefix / HRP (mainnet · testnet) | Payload | Source |
+|---|---|---|---|---|
+| Transparent P2PKH | Base58Check, checksum = first 4 bytes of SHA-256(SHA-256(payload)) | bytes `1C B8` (`t1…`) · `1D 25` (`tm…`) | 20-byte hash | spec §5.6 macros; `chainparams.cpp` |
+| Transparent P2SH | Base58Check | `1C BD` (`t3…`) · `1C BA` (`t2…`) | 20-byte hash | same |
+| Sprout | Base58Check | `16 9A` (`zc…`) · `16 B6` (`zt…`) | 64 bytes | `chainparams.cpp`; ZIP 211 bars new funds into Sprout |
+| Sapling | **Bech32** (constant 1), no 90-character limit | `zs` · `ztestsapling` | 43 bytes (11-byte diversifier ‖ 32-byte pk_d); 78 / 88 characters | spec §5.6; ZIP 173 |
+| Unified, Revision 0 | **Bech32m** (constant `0x2bc830a3`), no length limit, F4Jumble, 16-byte HRP padding | `u` · `utest` | items: typecode, length (canonical compactSize, ≤ `0x2000000`), bytes | ZIP 316 |
+| Unified, Revision 2 (Draft) | as above | `zu` (no transparent items), `tu` · `zutest`, `tutest` | as above, plus expiry metadata `0xE0` (u32), `0xE1` (u64) | ZIP 316 |
+| TEX | **Bech32m**; a Bech32-only checksum MUST be rejected | `tex` · `textest` | the 20-byte P2PKH hash; 42 / 46 characters | ZIP 320 |
+
+ZIP 316 receiver typecodes: `0x00` P2PKH (20 bytes, no version prefix), `0x01` P2SH (20), `0x02`
+Sapling (43), `0x03` Orchard (43). `0xC0`–`0xFC` are metadata, never receivers; `0xE0`–`0xFC` are
+MUST-understand, refused in any Revision 0 address. A consumer MUST reject items out of ascending
+order, a repeated typecode, both P2PKH and P2SH, an address of metadata only, trailing bytes, an
+F4Jumble message outside 38 … 4,194,368 bytes, and padding that does not equal the HRP. A Revision 0
+address MUST carry a shielded item. F4Jumble is four Feistel rounds of BLAKE2b with personalisations
+`UA_F4Jumble_H` ‖ [i, 0, 0] and `UA_F4Jumble_G` ‖ [i] ‖ LE16(j).
+
+**What the decoder checks against what:** the 60 Revision 0 and 60 Revision 2 UAs, the 15 TEX pairs
+and the 8 F4Jumble pairs of `zcash/zcash-test-vectors` at `78321be` (2026-07-01), copied unmodified
+into `packages/shared/test/fixtures/zcash/`, plus librustzcash's own transparent, Sapling, Sprout,
+TEX and testnet strings. Every MUST-reject rule above has a constructed case in
+`packages/shared/test/zcashAddress.test.ts`.
+
+**What it does not check, stated rather than hidden:** a Sapling or Orchard receiver also carries a
+curve point, and the spec says an address whose point does not decode, or is the identity, is
+invalid. That needs Jubjub and Pallas arithmetic the decoder does not do, so for those kinds a
+pass means "checksum and structure correct". It does not reach money: Door 1 refuses every
+address that is not a mainnet t1 or t3 (§2 above). For t1 and t3 the decode is complete, because
+the payload is a hash and any 20 bytes are well formed.
+
+**What it settles for Door 1:** only a mainnet t1 or t3 address whose checksum is correct is
+accepted (`checkZecExitDestination`), and `web/lib/exit.ts` refuses any other before a quote is
+requested. ZIP 316 lets a sender that can pay only transparent addresses use a UA's transparent
+receiver. Oilskin does not do that on the user's behalf, because it would make public a payment
+the user may have meant for the shielded pool. Whether to offer it, with that consequence stated,
+is the founder's decision.
