@@ -25,7 +25,8 @@ const hash = createHash("sha256").update(raw).digest("hex");
 const WANT = {
   OilskinAccountFactory: { functions: ["accountOf", "isDeployed", "createAccount", "createAccountAndExec"], events: ["AccountCreated"], errors: true },
   OilskinAccount: { functions: ["owner", "exec", "execWithCallback", "execBatch", "grant", "revoke", "revokeAll", "grantOf", "grantEpoch", "grantTokens", "tokenBudgetOf", "MAX_PERIPHERAL_DEPTH", "PERMIT2", "FACTORY"], events: ["Executed", "Granted", "Revoked", "KeeperSpend"], errors: true },
-  StrategyRouter: { functions: ["openLeveragedLp", "openBorrowOnly", "unwind", "sweep", "REGISTRY", "LP_VENUE", "LP_VENUE_DIRECT", "SWAP", "SWAP_DIRECT", "PERMIT2", "USDC"], events: ["LeveragedLpOpened", "BorrowOnlyOpened", "LeveragedLpUnwound", "VenueRepaid", "VenueWithdrawn", "Swept"], errors: true },
+  // openLpOnly / setSolanaRecipient / solanaRecipient: the loop's Base arrival, one owner transaction (FLOWS.md §9 reduction 3).
+  StrategyRouter: { functions: ["openLeveragedLp", "openBorrowOnly", "openLpOnly", "setSolanaRecipient", "solanaRecipient", "unwind", "sweep", "REGISTRY", "LP_VENUE", "LP_VENUE_DIRECT", "SWAP", "SWAP_DIRECT", "PERMIT2", "USDC"], events: ["LeveragedLpOpened", "BorrowOnlyOpened", "LpOnlyOpened", "LeveragedLpUnwound", "VenueRepaid", "VenueWithdrawn", "Swept"], errors: true },
   SnuggleLpVenue: { functions: ["positionsOf", "claim", "close", "closeMany", "increase", "poolTokens", "poolOf", "ownedPool", "poolSqrtPriceX96", "performanceBps", "MIN_WIDTH_BPS", "MAX_WIDTH_BPS", "MAX_BAND_BPS", "MAX_REBALANCE_DELAY", "REWARD_TOKEN", "treasury", "ENGINE"], events: ["LpOpened", "LpClosed", "PerformanceFee"], errors: true },
   // The direct Slipstream venue over the cbZEC/USDC pool (2026-09-11): the same ILpVenue surface the
   // dashboard drives, plus the static range it shows and the pool/gauge it binds to.

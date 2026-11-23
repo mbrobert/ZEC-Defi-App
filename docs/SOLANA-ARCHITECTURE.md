@@ -632,8 +632,7 @@ but the user's own account on the other chain, whoever holds the key that trigge
 |---|---|---|---|
 | Deploy (Solana → Base) | `deposit_for_burn` | Solana | the user's wallet (owner) |
 | | Circle attests (Fast ≈ seconds; Standard = Solana finality) | — | — |
-| | `MessageTransmitterV2.receiveMessage(message, attestation)` — mints to the user's `OilskinAccount` | Base | anyone (the web, a relayer, the user); the account signs nothing |
-| | `StrategyRouter.openLpOnly` — the arrived USDC into Aerodrome | Base | the user's Base wallet (v1) |
+| | ONE owner transaction (`web/lib/crosschain.ts` `encodeLoopArrival`, 2026-11-23): `OilskinAccount.execBatch` — or `OilskinAccountFactory.createAccountAndExec` for a first-time user — of [`MessageTransmitterV2.receiveMessage(message, attestation)` as a plain call, which mints to the user's `OilskinAccount`; `StrategyRouter.setSolanaRecipient` (first loop only); `StrategyRouter.openLpOnly`, the arrived USDC into the pool]. The delivery is left out when anyone else (a relayer, another tab) has already delivered: the burn names `destinationCaller = 0` | Base | the user's Base wallet (v1) |
 | Protect (Base → Solana; rungs 3–4, and rung 2 when the reserve is short) | `StrategyRouter.closeLpAndBurn` — close ids, swap to USDC, burn to `solanaRecipient` | Base | the keeper's Base key under a grant (target router, that selector, a USDC budget) |
 | | Circle attests | — | — |
 | | `receive_message` — mints to the Account's USDC token account | Solana | anyone (the keeper's Solana key) |

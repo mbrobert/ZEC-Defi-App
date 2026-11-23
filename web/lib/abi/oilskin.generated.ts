@@ -1100,6 +1100,106 @@ export const STRATEGY_ROUTER_ABI = [
   },
   {
     "type": "function",
+    "name": "openLpOnly",
+    "inputs": [
+      {
+        "name": "p",
+        "type": "tuple",
+        "internalType": "struct StrategyRouter.LpOnlyParams",
+        "components": [
+          {
+            "name": "usdcAmount",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "poolId",
+            "type": "bytes32",
+            "internalType": "bytes32"
+          },
+          {
+            "name": "rangeWidthBps",
+            "type": "uint24",
+            "internalType": "uint24"
+          },
+          {
+            "name": "rebalanceDelay",
+            "type": "uint64",
+            "internalType": "uint64"
+          },
+          {
+            "name": "autoCompound",
+            "type": "bool",
+            "internalType": "bool"
+          },
+          {
+            "name": "band",
+            "type": "tuple",
+            "internalType": "struct PriceBand",
+            "components": [
+              {
+                "name": "minSqrtPriceX96",
+                "type": "uint160",
+                "internalType": "uint160"
+              },
+              {
+                "name": "maxSqrtPriceX96",
+                "type": "uint160",
+                "internalType": "uint160"
+              }
+            ]
+          },
+          {
+            "name": "deadline",
+            "type": "uint256",
+            "internalType": "uint256"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "positionId",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setSolanaRecipient",
+    "inputs": [
+      {
+        "name": "recipient",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "solanaRecipient",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "recipient",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "sweep",
     "inputs": [
       {
@@ -1350,6 +1450,37 @@ export const STRATEGY_ROUTER_ABI = [
       },
       {
         "name": "healthFactor",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "LpOnlyOpened",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "usdcAmount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "poolId",
+        "type": "bytes32",
+        "indexed": true,
+        "internalType": "bytes32"
+      },
+      {
+        "name": "positionId",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -5460,6 +5591,9 @@ export const SELECTORS = {
     "USDC()": "0x89a30271",
     "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256))": "0x16e05d79",
     "openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": "0x3c2639d6",
+    "openLpOnly((uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": "0x7d24b87e",
+    "setSolanaRecipient(bytes32)": "0xf182211c",
+    "solanaRecipient(address)": "0x1986f661",
     "sweep(address[])": "0x780469bb",
     "unwind((address,uint256[],(uint160,uint160),(uint256,uint256,uint16,bytes),uint256,uint256,uint256))": "0x08435e75"
   },

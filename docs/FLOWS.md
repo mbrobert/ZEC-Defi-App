@@ -336,7 +336,7 @@ address; ATA = associated token account; SPL = Solana's token standard.
 | 3 Earn | Base, open leveraged LP (`/new`) | built; launch pool (D19) not built | 2 | 4 |
 | 3 Earn | Base, claim (dashboard) | built | 1 per position | 1 per position |
 | 3 Earn | Base, close LP (dashboard) | built; **unreachable live before FS-1** | 1 per position | 1 per position, +1 to sweep to the wallet (contracts only) |
-| 4 Loop | Solana → Base pool | Solana half built; Base half contracts only | 2 | 6 (contracts allow 4) |
+| 4 Loop | Solana → Base pool | Solana half built; Base arrival encoded as one transaction, no screen yet | 2 | 4 |
 | 4 Loop | Base pool → Solana (owner) | contracts only | 2 | 3 |
 | 5 Long/short | Base → HyperEVM, fund and open | contracts only, **short only** | 1 | 5 |
 | 5 Long/short | adjust an open short | contracts only | 1 | 4 |
@@ -432,8 +432,9 @@ the message inside the same `execBatch` / `createAccountAndExec` as `openLpOnly`
 - **a first one is 4 at the contracts' floor**;
 - **6 if every call goes alone**.
 
-The Solana sign screen says "four more signatures on two chains", and `loop.ts` lists four
-steps without `setSolanaRecipient`. Neither matches the code.
+The web now encodes the floor (`encodeLoopArrival`, reduction 3), and `loop.ts` lists the
+Base receive as one transaction that also records the return address. The "four more
+signatures" line on the old Solana sign screen went with the front-end cut (`9bda4f8`).
 
 **Return direction, Base → Solana, owner-started.**
 - `closeLpAndBurn`.
@@ -552,15 +553,28 @@ founder decides which are worth building:
    - a live grant that cannot be read in full refuses, since a re-grant would delete what it
      could not see;
    - a debt that cannot be read refuses, by name, before any prompt.
-3. Batch `receiveMessage` into the destination account's own batch (rows 4 and 5): −1 per
-   crossing.
-4. Batch `setSolanaRecipient` with `openLpOnly`, and put it in `loop.ts`'s list, without
-   which the pair stays half-linked: −1 on the first loop.
+3. **Done for the loop, 2026-11-23.** Batch `receiveMessage` into the destination account's
+   own batch. `encodeLoopArrival` (`web/lib/crosschain.ts`) builds the Base arrival as one
+   owner transaction:
+   - deliver Circle's message, as a plain call that grants the transmitter nothing;
+   - record the Solana recipient, on the first loop only;
+   - `openLpOnly`, the only call with callback rights;
+   - for a first-time user, all of it through `createAccountAndExec`, which also deploys the
+     account the message minted to.
+
+   `contracts/test/LoopArrivalBatch.t.sol` proves it on the contracts, including that a
+   message minting elsewhere cannot fund the open (with no idle USDC on the account the whole
+   batch rolls back). When anyone else has already delivered the message, the batch leaves
+   the delivery out (`deliver: false`) and still records and opens in one transaction. The
+   mainnet transmitter is used only on a Base mainnet build; elsewhere it must be named. −2 Base prompts on a first loop and
+   −1 on later ones. No screen signs the crossing yet (stage 3); this is the encoding it will
+   use. The perps arrival (row 5) has the same shape and is left for stage 4.
+4. **Done with 3.** `setSolanaRecipient` rides in the same transaction, and `loop.ts` now
+   lists the receive step as one transaction that records the return address. Without the
+   recipient the pair stayed half-linked.
 5. Claim every id of a pool in one call: −(n − 1) for n positions in one pool.
 
-**Copy that promises fewer prompts than the code takes:**
-- `/new` Simple mode's "Four choices, one transaction". The flow is 2–4 prompts (3–4 on the
-  first open with a token).
-- The Solana sign screen's "four more signatures on two chains".
-
-Both are open; neither was changed here.
+**Copy that promised fewer prompts than the code takes:** none left. `/new`'s "Four
+choices, one transaction" was rewritten to name each prompt (`bc659a8`, `1c91b02`), and the
+Solana sign screen's "four more signatures on two chains" went with the front-end cut
+(`9bda4f8`).

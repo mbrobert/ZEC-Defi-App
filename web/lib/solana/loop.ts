@@ -102,9 +102,10 @@ export function crossingSteps(lp: LoopPlan): CrossingStep[] {
   if (lp.kind !== "base" || !lp.cell) return [];
   const pair = `${lp.cell.pool.token0}/${lp.cell.pool.token1}`;
   return [
-    { id: "set_base_account", title: "Record your Base account on Solana", sentence: "Writes the address of your own Oilskin account on Base into your Solana account, so a burn can only ever be pointed there." },
+    { id: "set_base_account", title: "Record your Base account on Solana", sentence: "Writes the address of your own Oilskin account on Base into your Solana account, so a burn can only be pointed there — a record only you can change." },
     { id: "deposit_for_burn", title: `Burn ${lp.crossUsdc.toFixed(2)} USDC to Base`, sentence: `Burns the USDC on Solana through Circle's CCTP with your Base account as the only possible recipient; ${lp.reserveUsdc.toFixed(2)} USDC stays behind as the reserve the program requires.` },
-    { id: "receive_and_open", title: `Receive on Base and open ${pair}`, sentence: "After Circle attests, anyone may deliver the mint to your Base account; you then sign the pool position from your Base wallet." },
+    // Reduction 3 (FLOWS.md §9): delivery, the return address and the open are ONE Base transaction (web/lib/crosschain.ts).
+    { id: "receive_and_open", title: `Receive on Base and open ${pair} — one transaction`, sentence: "After Circle attests, one transaction from your Base wallet delivers the USDC to your Base account, records your Solana USDC account as where a burn back to Solana must go — a record only you can change (the first time), and opens the pool position. A first-time account is created in the same transaction." },
     { id: "cross_chain_grant", title: "Allow the keeper to close the pool position and burn back", sentence: "A second, revocable permission on Base, bounded in USDC per day, so rungs 3 and 4 can bring USDC back to Solana to repay." },
   ];
 }
