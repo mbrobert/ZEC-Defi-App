@@ -190,7 +190,8 @@ contract PerpEntryLifetimeRegressionTest is PerpVenueRig {
         // a new open works and its record is the live one, not the stale one
         _scene(MARK, 0, 5_000_000_000);
         (uint32 d, uint32 hf) = _open(SZ);
-        uint256 wantD = PerpHealthLib.distanceBps(5_000_000_000, uint256(SZ) * MARK, MMR);
+        // from the live balance at the worst fill `_open`'s 50 bp band allows (SC-2): less ceil(ntl x 50 / 10^4)
+        uint256 wantD = PerpHealthLib.distanceBps(5_000_000_000 - int256((uint256(SZ) * MARK * 50 + 9_999) / 10_000), uint256(SZ) * MARK, MMR);
         assertEq(d, wantD, "the open's distance is computed from the live balance");
         assertEq(hf, PerpHealthLib.equivalentHfBps(wantD));
         HyperliquidPerpVenue.Entry memory fresh = _entry();

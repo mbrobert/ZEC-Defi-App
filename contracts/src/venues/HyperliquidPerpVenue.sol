@@ -315,6 +315,8 @@ contract HyperliquidPerpVenue is Peripheral {
     ///         already holds as the margin. Refuses, by name: a position already open, a venue whose parameters
     ///         moved, a mark that disagrees with the oracle, a non-positive balance, an entry under the floor, a
     ///         notional over the cap, a spot reserve short of what the ladder's top-up rung needs.
+    ///         The floor, the recorded distance / HF and the reserve are measured at the worst fill the band allows
+    ///         (account value less ceil(notional × band / 10^4), AUDIT-2026-11-22 SC-2), not at the mark.
     /// @dev Invariant: the entry record is written from the live reads and the intended size; the order lands
     ///      seconds later and may not fill — the keeper's next read is the judge (design §5).
     function open(OpenParams calldata p) external returns (uint32 distanceBps, uint32 hfBps) {
@@ -332,7 +334,11 @@ contract HyperliquidPerpVenue is Peripheral {
         uint256 ntl = PerpHealthLib.notionalE6(-int64(p.sz), l.mark, SZ_DECIMALS);
         if (ntl < HyperCoreLib.MIN_ORDER_VALUE_E6) revert OrderBelowMinimum(ntl, HyperCoreLib.MIN_ORDER_VALUE_E6);
         if (ntl > MAX_NOTIONAL_E6) revert NotionalOverCap(ntl, MAX_NOTIONAL_E6);
-        uint256 d = PerpHealthLib.distanceBps(int256(l.ms.accountValue), ntl, l.mmrBps);
+        // AUDIT-2026-11-22 SC-2: the IOC sell may fill up to the band below the mark, an immediate loss of up to
+        // ntl × band that the mark-priced notional does not show. Measure from that worst allowed fill.
+        int256 worstA = int256(l.ms.accountValue) - int256(_worstFillLossE6(ntl, p.maxSlippageBps));
+        if (worstA <= 0) revert AccountValueNotPositive(int64(worstA));
+        uint256 d = PerpHealthLib.distanceBps(worstA, ntl, l.mmrBps);
         uint256 floor_ = minEntryDistanceBps();
         if (d < floor_) revert EntryDistanceTooLow(d, floor_);
         uint256 hf = PerpHealthLib.equivalentHfBps(d);
@@ -388,7 +394,10 @@ contract HyperliquidPerpVenue is Peripheral {
         uint64 remaining = size - sz;
         if (remaining != 0) {
             uint256 ntl = PerpHealthLib.notionalE6(-int64(remaining), l.mark, SZ_DECIMALS);
-            (bool has, uint256 bd, uint256 bhf) = _ladderBasis(account, PerpHealthLib.distanceBps(int256(l.ms.accountValue), ntl, l.mmrBps));
+            // SC-2, the same rule as `open`: the IOC buy may fill up to the band above the mark, a loss of up to
+            // the bought notional × band; the recorded basis is the worst allowed fill's.
+            int256 worstA = int256(l.ms.accountValue) - int256(_worstFillLossE6(PerpHealthLib.notionalE6(-int64(sz), l.mark, SZ_DECIMALS), maxSlippageBps));
+            (bool has, uint256 bd, uint256 bhf) = _ladderBasis(account, PerpHealthLib.distanceBps(worstA, ntl, l.mmrBps));
             if (has) _record(account, bd, bhf, remaining, _reserveE6(account, ntl, bd, bhf, l.mmrBps));
         }
         emit ShortReduced(account, sz, remaining);
@@ -649,6 +658,13 @@ contract HyperliquidPerpVenue is Peripheral {
         uint256 scaled = uint256(markRaw) * (10 ** uint256(8 - (6 - SZ_DECIMALS)));
         uint256 px = up ? (scaled * (BPS + bandBps)) / BPS : (scaled * (BPS - bandBps)) / BPS;
         return HyperCoreLib.roundOrderPxE8(uint64(px), SZ_DECIMALS, !up);
+    }
+
+    /// @dev The most an IOC order of notional `ntlE6` (at the mark) can lose against the mark when it fills at the edge
+    ///      of a `bandBps` band: ceil(ntl × band / 10^4). `_toE8Px` rounds the limit INSIDE the band, so no fill is
+    ///      worse (AUDIT-2026-11-22 SC-2). Taker fees are not included.
+    function _worstFillLossE6(uint256 ntlE6, uint256 bandBps) internal pure returns (uint256) {
+        return (ntlE6 * bandBps + BPS - 1) / BPS;
     }
 
     /// @dev The venue's engine refuses an order under $10 (AUDIT-2026-09-26 P-2); refuse it here by name instead of

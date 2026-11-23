@@ -13,7 +13,9 @@ import {PerpVenueRig} from "./PerpEntryLifetime.t.sol";
 contract PerpOneOwnerActionPerBlockRegressionTest is PerpVenueRig {
     uint64 constant MARK = 10_000_000; // 1000.0000
     uint64 constant SZ = 1_000; // 10 ZEC: $10,000
-    int64 constant A = 5_000_000_000; // the floor exactly
+    // the floor exactly at the worst fill the 50 bp band allows (SC-2): $5,000 (d 4285 on $10,000) plus
+    // ceil($10,000 x 50 / 10^4) = $50
+    int64 constant A = 5_050_000_000;
 
     function _sameBlock(bytes memory data) internal returns (bool ok, bytes memory ret) {
         vm.prank(alice);

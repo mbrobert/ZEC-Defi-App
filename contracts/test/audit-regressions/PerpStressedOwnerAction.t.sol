@@ -25,7 +25,8 @@ contract PerpStressedOwnerActionRegressionTest is PerpVenueRig {
     // the audit's worked example: 10x max leverage (mmr 500 bps), $1,000 of account value against $10,000 of notional
     uint64 constant MARK = 10_000_000; // 1000.0000
     uint64 constant SZ = 1_000; // 10.00 ZEC: $10,000
-    int64 constant A_OPEN = 5_000_000_000; // the floor exactly: d 4285
+    // the floor exactly: d 4285 at the worst fill `_open`'s 50 bp band allows (SC-2), $5,000 plus ceil($10,000 x 0.005)
+    int64 constant A_OPEN = 5_050_000_000;
     int64 constant A_STRESSED = 1_000_000_000;
 
     function setUp() public override {
@@ -101,12 +102,15 @@ contract PerpStressedOwnerActionRegressionTest is PerpVenueRig {
 
     function test_atOrAboveTheMinimum_theOwnersActionStillRerecordsTheLiveNumber_D9() public {
         _openThenStress();
-        _reduce(500); // half off: $5,000 against $1,000 is HF 1.1665
+        // half off: $5,000 against $1,000 is HF 1.1665 at the mark; the record is the buy's worst allowed fill (SC-2),
+        // $1,000 less ceil($5,000 bought x 50 / 10^4) = $975 against $5,000: HF 1.1600, still over the ladder minimum
+        _reduce(500);
         HyperliquidPerpVenue.Entry memory e = _entry();
-        uint256 d = PerpHealthLib.distanceBps(A_STRESSED, 5_000e6, MMR);
-        assertEq(d, 1428);
+        assertEq(PerpHealthLib.distanceBps(A_STRESSED, 5_000e6, MMR), 1428);
+        uint256 d = PerpHealthLib.distanceBps(A_STRESSED - 25e6, 5_000e6, MMR);
+        assertEq(d, 1380);
         assertEq(e.distanceBps, d, "D9: the owner's action re-records, in both directions");
-        assertEq(e.hfBps, 11_665);
+        assertEq(e.hfBps, 11_600);
         assertEq(e.sz, 500);
     }
 

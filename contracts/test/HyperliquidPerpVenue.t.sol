@@ -106,6 +106,15 @@ contract HyperliquidPerpVenueTest is Test {
     uint32 constant D0 = 4350;
     uint32 constant HF0 = 17699;
     uint64 constant RESERVE0 = 348_979_462;
+    // the entry `open` RECORDS for the scene at its 50 bp band (AUDIT-2026-11-22 SC-2): measured from the worst fill the
+    // band allows, A0 - ceil(NTL x 50 / 10^4) = 3_900_000_000 - 38_473_543 = 3_861_526_457 -> d 4302, HF 1.7550 (the
+    // same PerpHealthLib.distanceBps / equivalentHfBps, pinned below). Its ladder (shared perpLadderFor(4302)) is
+    // 16900/14800/12700/10700, disarm 17600/15500/13400/11400; its reserve, by the venue's formula with the repay
+    // rung's 3243 -> 3548 bps band, is ceil(10^4 x NTL x 14302 x 10500 x 305 / 10^16) = 352_434_232.
+    uint64 constant SLIP_LOSS0 = 38_473_543;
+    uint32 constant D_OPEN = 4302;
+    uint32 constant HF_OPEN = 17550;
+    uint64 constant RESERVE_OPEN = 352_434_232;
     // +10 %: the repay rung; +20 %: derisk; +40 %: emergency
     uint64 constant MARK_10 = 16_928_359;
     int64 constant A_10 = 3_130_529_000;
@@ -288,6 +297,13 @@ contract HyperliquidPerpVenueTest is Test {
         assertEq(h.ntl(-int64(SZ), MARK, SZ_DEC), NTL);
         assertEq(h.distance(A0, NTL, MMR), D0);
         assertEq(h.hfEq(D0), HF0);
+        assertEq(h.distance(A0 - int64(SLIP_LOSS0), NTL, MMR), D_OPEN, "the scene's open, from its worst allowed fill (SC-2)");
+        assertEq(h.hfEq(D_OPEN), HF_OPEN);
+        assertEq(h.dForHf(14800), 3243);
+        assertEq(h.dForHf(15500), 3548);
+        assertEq(h.dForHf(13400), 2537);
+        assertEq(h.sizeFor(A_10, MARK_10, 3548, MMR), SZ - 63, "the reduce that reaches the open's repay disarm at +10 % (SC-2)");
+        assertEq(h.sizeFor(A_20, MARK_20, 2537, MMR), SZ - 96, "at +20 %, to the open's derisk disarm (SC-2)");
         assertEq(h.distance(A_10, NTL_10, MMR), 3045);
         assertEq(h.hfEq(3045), 14378);
         assertEq(h.distance(A_20, NTL_20, MMR), 1959);
@@ -390,22 +406,22 @@ contract HyperliquidPerpVenueTest is Test {
 
     function test_open_sendsTheDocumentedSellAndRecordsTheEntry() public {
         vm.expectEmit(true, false, false, true, address(venue));
-        emit HyperliquidPerpVenue.EntryRecorded(address(acct), D0, HF0, SZ, RESERVE0);
+        emit HyperliquidPerpVenue.EntryRecorded(address(acct), D_OPEN, HF_OPEN, SZ, RESERVE_OPEN);
         vm.expectEmit(true, false, false, true, address(venue));
-        emit HyperliquidPerpVenue.ShortOpened(address(acct), SZ, MARK, D0, HF0, RESERVE0);
+        emit HyperliquidPerpVenue.ShortOpened(address(acct), SZ, MARK, D_OPEN, HF_OPEN, RESERVE_OPEN);
         _open();
         assertEq(coreWriter.count(), 1);
         assertEq(coreWriter.senders(0), address(acct), "the position belongs to the ACCOUNT's address on HyperCore");
         assertEq(coreWriter.actions(0), h.order(ZEC, false, 153_130_000_000, 500_000_000, false, HyperCoreLib.TIF_IOC), "the sell's floor: mark x 0.995 = 1531.24699 rounded UP to five figures, 1531.3 (AUDIT-2026-09-26 P-1)");
         (uint32 d, uint32 hf, uint64 sz, uint64 reserve, uint40 at) = _entry();
-        assertEq(d, D0);
-        assertEq(hf, HF0);
+        assertEq(d, D_OPEN, "the worst allowed fill's distance, not the mark's 4350 (SC-2)");
+        assertEq(hf, HF_OPEN);
         assertEq(sz, SZ);
-        assertEq(reserve, RESERVE0);
+        assertEq(reserve, RESERVE_OPEN);
         assertEq(at, uint40(block.timestamp));
         PerpHealthLib.Ladder memory l = venue.ladderOf(address(acct));
-        assertEq(l.hf[1], 14900);
-        assertEq(l.disarm[1], 15600);
+        assertEq(l.hf[1], 14800);
+        assertEq(l.disarm[1], 15500);
     }
 
     function test_open_refusalsByName() public {
@@ -444,8 +460,9 @@ contract HyperliquidPerpVenueTest is Test {
         _scriptSummary(0, 0);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.AccountValueNotPositive.selector, int64(0)));
         _owner(abi.encodeCall(HyperliquidPerpVenue.open, (p)));
-        // a unit of USDC under the floor
-        _scriptSummary(3_846_777_146, 0);
+        // a unit of USDC under the floor at the worst allowed fill: the floor's account value (3_846_777_147) plus the
+        // band's worst loss (SLIP_LOSS0), less one unit (SC-2)
+        _scriptSummary(int64(3_846_777_147 + uint64(SLIP_LOSS0) - 1), 0);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.EntryDistanceTooLow.selector, 4284, 4285));
         _owner(abi.encodeCall(HyperliquidPerpVenue.open, (p)));
         _scriptSummary(A0, 0);
@@ -455,10 +472,10 @@ contract HyperliquidPerpVenueTest is Test {
         _owner(abi.encodeCall(HyperliquidPerpVenue.open, (p)));
         p.sz = SZ;
         // the reserve a wei short
-        _scriptSpot(uint64(RESERVE0) * 100 - 100);
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReserveShort.selector, RESERVE0 - 1, RESERVE0));
+        _scriptSpot(uint64(RESERVE_OPEN) * 100 - 100);
+        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReserveShort.selector, RESERVE_OPEN - 1, RESERVE_OPEN));
         _owner(abi.encodeCall(HyperliquidPerpVenue.open, (p)));
-        _scriptSpot(uint64(RESERVE0) * 100);
+        _scriptSpot(uint64(RESERVE_OPEN) * 100);
         _owner(abi.encodeCall(HyperliquidPerpVenue.open, (p)));
         assertEq(coreWriter.count(), 1, "exactly the reserve is enough");
     }
@@ -489,7 +506,8 @@ contract HyperliquidPerpVenueTest is Test {
         assertEq(coreWriter.actions(1), h.order(ZEC, true, 154_660_000_000, 100_000_000, true, HyperCoreLib.TIF_IOC), "the buy's ceiling: mark x 1.005 = 1546.63641 rounded DOWN to 1546.6");
         (uint32 d,, uint64 sz,,) = _entry();
         assertEq(sz, 400);
-        assertEq(d, h.distance(A0, h.ntl(-400, MARK, SZ_DEC), MMR));
+        // re-recorded from the buy's worst allowed fill (SC-2): A0 less ceil(ntl(1.00 ZEC) x 50 / 10^4)
+        assertEq(d, h.distance(A0 - int64(uint64((h.ntl(-100, MARK, SZ_DEC) * 50 + 9_999) / 10_000)), h.ntl(-400, MARK, SZ_DEC), MMR));
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReduceExceedsPosition.selector, 501, SZ));
         _owner(abi.encodeCall(HyperliquidPerpVenue.reduce, (501, 50, uint40(block.timestamp + 600))));
         // the whole short: the IOC may fill partly or not at all, so the record stays (AUDIT PV-1)
@@ -617,32 +635,34 @@ contract HyperliquidPerpVenueTest is Test {
         assertEq(ntl, NTL_10);
         assertEq(d, 3045);
         assertEq(hf, 14378, "under the 1.49 repay rung, above the 1.28 derisk rung");
-        // FINDING (design section 10 item 4): the 1x reserve (349 USDC) is the top-up from EXACTLY the repay rung to its
-        // disarm; a +10 % move in one tick lands 243 bps past the rung and the top-up to disarm is 482 USDC, 1.38x the
-        // reserve. With only the reserve on spot the venue refuses the full top-up by name, and the keeper's policy
-        // must top up what the reserve holds instead. Scripted here with a fuller spot so the rest of the path runs.
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReserveShort.selector, RESERVE0 + 100e6, 482_363_699));
-        _protect(keeper, PerpHealthLib.RUNG_REPAY, 482_363_699, 0);
+        // FINDING (design section 10 item 4): the 1x reserve (352 USDC) is the top-up from EXACTLY the repay rung to its
+        // disarm; a +10 % move in one tick lands at HF 1.4378, under the 1.48 rung, and the top-up to the 1.55 disarm
+        // (3548 bps; shared topUpE6ForDistance at A_10 / MARK_10) is 446 USDC, 1.27x the reserve. With only the
+        // reserve on spot the venue refuses the full top-up by name, and the keeper's policy must top up what the
+        // reserve holds instead. Scripted here with a fuller spot so the rest of the path runs.
+        _scriptSpot(uint64(RESERVE_OPEN) * 100);
+        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReserveShort.selector, RESERVE_OPEN, 445_925_406));
+        _protect(keeper, PerpHealthLib.RUNG_REPAY, 445_925_406, 0);
         _scriptSpot(1_000e8);
         vm.expectEmit(true, true, false, true, address(venue));
-        emit HyperliquidPerpVenue.Protected(address(acct), keeper, PerpHealthLib.RUNG_REPAY, 14378, 482_363_699, 0);
-        _protect(keeper, PerpHealthLib.RUNG_REPAY, 482_363_699, 0);
+        emit HyperliquidPerpVenue.Protected(address(acct), keeper, PerpHealthLib.RUNG_REPAY, 14378, 445_925_406, 0);
+        _protect(keeper, PerpHealthLib.RUNG_REPAY, 445_925_406, 0);
         assertEq(coreWriter.count(), 2);
-        assertEq(coreWriter.actions(1), h.classTransfer(482_363_699, true), "the top-up shared computes to reach the repay disarm");
+        assertEq(coreWriter.actions(1), h.classTransfer(445_925_406, true), "the top-up shared computes to reach the repay disarm");
         (uint32 ed, uint32 ehf, uint64 esz,,) = _entry();
-        assertEq(ed, D0);
-        assertEq(ehf, HF0);
+        assertEq(ed, D_OPEN);
+        assertEq(ehf, HF_OPEN);
         assertEq(esz, SZ, "D9: the keeper does not mark its own homework");
         // the budget, the spot, the rung that has not fired, a reduce where only a top-up is allowed
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.TopUpBudgetExceeded.selector, 600e6, 1_000e6 - 482_363_699));
+        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.TopUpBudgetExceeded.selector, 600e6, 1_000e6 - 445_925_406));
         _protect(keeper, PerpHealthLib.RUNG_REPAY, 600e6, 0);
         _scriptSpot(100e8);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReserveShort.selector, 100e6, 200e6));
         _protect(keeper, PerpHealthLib.RUNG_REPAY, 200e6, 0);
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.RungNotCrossed.selector, PerpHealthLib.RUNG_DERISK, 14378, 12800));
-        _protect(keeper, PerpHealthLib.RUNG_DERISK, 0, 67);
+        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.RungNotCrossed.selector, PerpHealthLib.RUNG_DERISK, 14378, 12700));
+        _protect(keeper, PerpHealthLib.RUNG_DERISK, 0, 63);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReduceNotAllowedAtRung.selector, PerpHealthLib.RUNG_REPAY));
-        _protect(keeper, PerpHealthLib.RUNG_REPAY, 0, 67);
+        _protect(keeper, PerpHealthLib.RUNG_REPAY, 0, 63);
         vm.expectRevert(HyperliquidPerpVenue.NothingToDo.selector);
         _protect(keeper, PerpHealthLib.RUNG_REPAY, 0, 0);
         // the period rolls and the budget is whole again
@@ -655,18 +675,19 @@ contract HyperliquidPerpVenueTest is Test {
         _open();
         _grantKeeper(keeper, 0x0E, 1_000e6, 200);
         _scene(MARK_20, A_20, NTL_20);
-        _protect(keeper, PerpHealthLib.RUNG_DERISK, 0, 104);
-        // the buy is shaded up by the GRANT's band (50 bps), reduce-only, IOC: mark × 1.005 in 10^8, 1.04 ZEC
-        assertEq(coreWriter.actions(1), h.order(ZEC, true, 185_590_000_000, 104_000_000, true, HyperCoreLib.TIF_IOC), "1855.96365 rounded DOWN to 1855.9");
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReduceBudgetExceeded.selector, 100, 96));
-        _protect(keeper, PerpHealthLib.RUNG_DERISK, 0, 100);
+        // 0.96 ZEC: the reduce shared computes to reach the entry's derisk disarm, 1.34 (2537 bps; SC-2's entry ladder)
+        _protect(keeper, PerpHealthLib.RUNG_DERISK, 0, 96);
+        // the buy is shaded up by the GRANT's band (50 bps), reduce-only, IOC: mark × 1.005 in 10^8, 0.96 ZEC
+        assertEq(coreWriter.actions(1), h.order(ZEC, true, 185_590_000_000, 96_000_000, true, HyperCoreLib.TIF_IOC), "1855.96365 rounded DOWN to 1855.9");
+        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReduceBudgetExceeded.selector, 105, 104));
+        _protect(keeper, PerpHealthLib.RUNG_DERISK, 0, 105);
         // a top-up is allowed at the derisk rung too
         _protect(keeper, PerpHealthLib.RUNG_DERISK, 100e6, 0);
         // +40 %: the emergency rung; the whole short needs a budget that allows it
         _scene(MARK_40, A_40, NTL_40);
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReduceBudgetExceeded.selector, SZ, 96));
+        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReduceBudgetExceeded.selector, SZ, 104));
         _protect(keeper, PerpHealthLib.RUNG_EMERGENCY, 0, SZ);
-        // a re-grant inside the period carries the 104 already spent: 1,000 − 104 remain, enough for the whole short
+        // a re-grant inside the period carries the 96 already spent: 1,000 − 96 remain, enough for the whole short
         _owner(abi.encodeCall(HyperliquidPerpVenue.setPerpGrant, (keeper, uint40(block.timestamp + 30 days), 1 days, 0x0E, 1_000e6, 1_000, 50)));
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.ReduceExceedsPosition.selector, 501, SZ));
         _protect(keeper, PerpHealthLib.RUNG_EMERGENCY, 0, 501);

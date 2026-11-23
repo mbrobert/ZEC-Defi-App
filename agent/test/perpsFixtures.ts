@@ -69,7 +69,11 @@ export const PARAMS: PerpsVenueParams = {
   defaultReserveMultipleBps: 10_000,
 };
 
-/** The entry the scene's `open` records: D0 / HF0 / SZ / RESERVE0. */
+/**
+ * The entry the scene's `open` records with a ZERO slippage band: D0 / HF0 / SZ / RESERVE0. Since AUDIT-2026-11-22 SC-2
+ * `open` measures from the worst fill its band allows, so the Foundry scene's 50 bp open records 4302 / 17550 /
+ * 352_434_232 instead (contracts/test/HyperliquidPerpVenue.t.sol D_OPEN); the keeper reads whatever was recorded.
+ */
 export const ENTRY0: PerpsEntry = { distanceBps: D0, hfBps: HF0, sz: SZ, reserveE6: RESERVE0, at: 1_789_000_000 };
 
 /** USDC 10^6 → the spot precompile's weiDecimals (10^8). */
