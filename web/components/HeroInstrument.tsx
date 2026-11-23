@@ -62,6 +62,9 @@ export default function HeroInstrument({ market, source }: { market: MarketRead;
           ))}
         </div>
       </div>
+      <p className="mt-2 text-[12px] leading-relaxed text-oil-ink3" data-testid="hero-zec-note">
+        cbZEC is not enabled as collateral yet, so this preview runs on cbBTC and WETH, the two Base assets Oilskin accepts today, with Aave v3's numbers. A ZEC loan on Solana uses the same health-factor choice and the same four keeper levels; that program is not deployed yet.
+      </p>
 
       <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4">
         <div>
@@ -116,8 +119,8 @@ export default function HeroInstrument({ market, source }: { market: MarketRead;
         <span className="text-[12px] text-oil-ink3">
           Aave v3 on Base, {source === "live" ? "read just now" : `snapshot of ${market.readAt.slice(0, 10)}`}. A preview: nothing is signed here.
         </span>
-        <Link href="/new" className="btn-brass">
-          Open a position
+        <Link href="/new" className="btn-ghost">
+          Open a cbBTC or WETH position
         </Link>
       </div>
     </div>

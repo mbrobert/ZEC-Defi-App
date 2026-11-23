@@ -17,7 +17,7 @@ const body = Hanken_Grotesk({ subsets: ["latin"], variable: "--font-body", displ
 export const metadata: Metadata = {
   title: "Oilskin",
   description:
-    "Borrow USDC against cbBTC or WETH on Base and put it to work in Aerodrome liquidity — from an account your wallet owns. cbZEC holders: spot today; as collateral it is not enabled yet.",
+    "Borrow US dollars (USDC) against your ZEC without selling it, from an account your wallet owns: bridged ZEC on Solana (built, not yet deployed), or cbZEC on Base, spot swaps today and not yet enabled as collateral. cbBTC and WETH on Base are accepted too.",
 };
 
 export const viewport: Viewport = {

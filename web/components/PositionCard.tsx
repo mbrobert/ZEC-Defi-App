@@ -86,8 +86,10 @@ export default function PositionCard({
               )}
               <div className="mt-1.5">
                 {p.venue === "direct"
-                  ? `Held directly on Aerodrome Slipstream (no engine, no engine fee), ${p.staked ? "staked in the pool's gauge: its trading fees go to veAERO voters and the position earns AERO emissions instead" : "NOT staked in the gauge: it earns the pool's trading fees, no AERO"}. The range does not move on its own.`
-                  : "While staked in the Aerodrome gauge this pool’s trading fees go to veAERO voters; the position earns AERO emissions instead. The engine keeps 15% of what it harvests before it reaches your account."}
+                  ? `Held directly on Aerodrome Slipstream (no engine, no engine fee), ${p.staked ? "staked in the pool's gauge, which Aerodrome switched off on 2026-10-22: while it stays staked it earns no AERO and no trading fees" : "NOT staked in the gauge: it earns the pool's trading fees, no AERO"}. The range does not move on its own.`
+                  : pool?.dex === "AERODROME"
+                    ? "This pool’s Aerodrome gauge was switched off on 2026-10-22: while staked there the position earns neither AERO nor trading fees. The engine keeps 15% of anything it harvests before it reaches your account."
+                    : "Held through the engine: it earns the pool's trading fees and no AERO. The engine keeps 15% of anything it harvests before it reaches your account."}
               </div>
               {p.earlyPenalty && p.earlyPenalty.bps > 0 && (
                 <div className="mt-1.5 text-oil-ink3" data-testid="early-penalty">

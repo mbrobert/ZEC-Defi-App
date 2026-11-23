@@ -9,6 +9,11 @@ import { TokenMark } from "@/components/TokenMark";
 import { BorderBeam } from "../magicui/BorderBeam";
 import Chip from "@/components/Chip";
 
+// ZEC first, disabled with its reason (`docs/MASTER-PLAN.md` D14). Display order only: the default
+// selection is cbBTC (new/page.tsx, wizard.ts defaultWizardState) and the registry checks iterate the
+// shared COLLATERAL_SYMBOLS; neither depends on this order.
+const DISPLAY_ORDER: readonly CollateralSymbol[] = ["cbZEC", ...COLLATERAL_SYMBOLS.filter((s) => s !== "cbZEC")];
+
 export default function CollateralStep({
   market,
   collateral,
@@ -34,7 +39,7 @@ export default function CollateralStep({
     <div className="space-y-5">
       <div>
         <h2 className="text-[19px]">Choose collateral</h2>
-        <p className="mt-1 text-[13.5px] text-oil-ink2">The asset you lock up to borrow against. cbBTC and WETH are accepted by Aave v3 today; cbZEC is listed but disabled, with the reason.</p>
+        <p className="mt-1 text-[13.5px] text-oil-ink2">The asset you lock up to borrow against. cbZEC is not enabled as collateral here yet; its card says why. cbBTC and WETH are accepted by Aave v3 today.</p>
       </div>
       {wrongNetwork && (
         <div className="note note-warn" role="alert" data-testid="wrong-network-note">
@@ -42,7 +47,7 @@ export default function CollateralStep({
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Collateral">
-        {COLLATERAL_SYMBOLS.map((sym) => {
+        {DISPLAY_ORDER.map((sym) => {
           const a = COLLATERAL_ASSETS[sym];
           const res = market.reserves[sym];
           const usable = a.enabled && !!res && res.usageAsCollateralEnabled && res.isActive && !res.isFrozen;

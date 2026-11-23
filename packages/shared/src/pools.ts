@@ -231,12 +231,12 @@ export const CURATED_POOLS: CuratedPool[] = [
     riskTag: "VOLATILE",
     pairClass: "UNCORRELATED",
     description:
-      "cbZEC against USDC on Aerodrome Slipstream, held directly (no engine, no engine fee): a two-sided range centred on the price and staked in the pool's gauge for AERO. The gauge's emissions are voted epoch by epoch; the pool itself (~$0.9M on 2026-09-10) is the depth.",
+      "cbZEC against USDC on Aerodrome Slipstream, held directly (no engine, no engine fee): a two-sided range centred on the price, staked in the pool's gauge only while that gauge is alive (Aerodrome switched it off on 2026-10-22, so a position is held unstaked and earns swap fees, no AERO). The pool itself (~$0.9M on 2026-09-10) is the depth.",
     poolAddress: AERODROME.pools.cbZEC_USDC.address,
     gauge: AERODROME.pools.cbZEC_USDC.gauge,
     tickSpacing: AERODROME.pools.cbZEC_USDC.tickSpacing,
     note:
-      "Emissions here exist only while the weekly Aerodrome vote sends them (first vote: the epoch of 2026-09-10; re-voted every Thursday) — the gate reads the gauge live and refuses this pool in any epoch without one. The range is static: if the price leaves it the position earns nothing until closed and re-opened. Unstaking within ten seconds of staking forfeits all AERO earned to Aerodrome's minter (gauge factory, read 2026-09-11). cbZEC is a Coinbase B20 token the issuer can pause or block.",
+      "Aerodrome switched this pool's gauge off on 2026-10-22; until then its emissions were re-voted every Thursday (first vote: the epoch of 2026-09-10). The gate reads the gauge live and refuses this pool in any epoch without emissions, and the venue stakes only into a live gauge, so a position here is held unstaked and earns the pool's swap fees only. Aero's own USDC/cbZEC pool is the planned launch pool (decision D19) and is not built. The range is static: if the price leaves it the position earns nothing until closed and re-opened. cbZEC is a Coinbase B20 token the issuer can pause or block.",
   },
 ];
 

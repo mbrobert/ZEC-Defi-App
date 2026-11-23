@@ -160,9 +160,10 @@ export function cbZecLpCapability(lpVenueDirect: string | null | undefined): { a
  *
  * `collateral` is READ from the ZEC form registry rather than written here. Until 2026-09-15 it was
  * written here, and what it said — "Planned for v1.1 behind a liquidity gate" — had been reversed by
- * decision D3 of 2026-09-12 three days earlier: Oilskin does not build cbZEC a lending market, it
- * waits for an external one to list it. A capability card is exactly the wrong place to keep a
- * copy of a promise all to itself.
+ * decision D3 of 2026-09-12 three days earlier: Oilskin does not build cbZEC a lending market. D18
+ * (2026-11-22) replaced D3: an external Morpho Blue market now lists cbZEC and Oilskin plans to use
+ * it, still without creating its own. A capability card is exactly the wrong place to keep a copy
+ * of a promise all to itself.
  */
 export const CBZEC_V1_CAPABILITIES = {
   spot: { available: true, note: "Swap cbZEC ↔ USDC via CoW on Base." },

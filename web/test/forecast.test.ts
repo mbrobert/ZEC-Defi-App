@@ -6,7 +6,9 @@ import {
   acknowledgmentText,
   bestPerPool,
   cellsFor,
+  AERODROME_REWARDS_ENDED,
   DISCLOSURE_TEXT,
+  emissionsHistoryNote,
   entryFromCell,
   findCell,
   forecastPath,
@@ -172,4 +174,19 @@ test("the refusal words name WHOSE rule stopped you: the entry floor is Oilskin'
   // venue_ltv_exceeded is the venue's ceiling and says it is a different limit from Oilskin's floor
   assert.match(refusalPlain("venue_ltv_exceeded", "kamino"), /Kamino itself allows/);
   assert.match(refusalPlain("venue_ltv_exceeded", "kamino"), /different limit from Oilskin's floor/);
+});
+
+// D19 / AERO-MIGRATION §1: every Aerodrome gauge stopped paying at 2026-10-22 00:00 UTC. A forecast
+// sampled before that shows rewards that no longer exist and must say so; one sampled after must not.
+test("a forecast sampled before Aerodrome's rewards ended is labelled as history", () => {
+  assert.equal(AERODROME_REWARDS_ENDED, "2026-10-22");
+  assert.match(emissionsHistoryNote("2026-09-13T15:00:00Z"), /history, not as today/);
+  assert.match(emissionsHistoryNote("2026-10-21T23:59:59Z"), /2026-10-22/);
+  assert.equal(emissionsHistoryNote("2026-10-22T00:00:00Z"), "");
+  assert.equal(emissionsHistoryNote("2026-11-22T12:00:00Z"), "");
+  assert.equal(emissionsHistoryNote(null), "");
+  assert.equal(emissionsHistoryNote(undefined), "");
+  // The demo snapshot predates the end, so the demo wizard carries the note.
+  assert.ok(demoForecast().emissionsSampledAt, "demo forecast has a sample time");
+  assert.notEqual(emissionsHistoryNote(demoForecast().emissionsSampledAt), "");
 });

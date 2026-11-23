@@ -158,7 +158,7 @@ export default function OnboardPage() {
             )}
             {(elig.status === "excluded" || elig.status === "unknown") && (
               <p className="mt-2 text-oil-ink">
-                You can still <Link href="/spot" className="text-brass">buy cbZEC on Base via spot</Link> (from existing supply, limited by pool depth) and use cbBTC or WETH as collateral — those paths do not go through Coinbase.
+                You can still take ZEC from your own Zcash wallet to Solana (choose &ldquo;In my own Zcash wallet&rdquo; above; that route says which part is not deployed yet), <Link href="/spot" className="text-brass">buy cbZEC on Base via spot</Link> (from existing supply, limited by pool depth), or use cbBTC or WETH as collateral. None of these go through Coinbase.
               </p>
             )}
           </div>
@@ -211,7 +211,7 @@ export default function OnboardPage() {
           {(
             [
               ["Spot", CBZEC_V1_CAPABILITIES.spot],
-              ["LP farming", cbZecLpCapability(deployment?.lpVenueDirect)],
+              ["Liquidity (LP)", cbZecLpCapability(deployment?.lpVenueDirect)],
               ["Collateral", CBZEC_V1_CAPABILITIES.collateral],
             ] as const
           ).map(([label, cap]) => (
@@ -225,7 +225,7 @@ export default function OnboardPage() {
             the ZEC form registry, not written in this page. What is worth adding is where the reason
             comes from, so a reader can check it rather than take our word for it. */}
         <p className="mt-3 text-[12.5px] text-oil-ink3">
-          Collateral status is the registry entry for {ZEC_FORMS["cbzec-base"].label}, not a plan: it changes when a Base lending market lists the token, which is not something Oilskin does for it.
+          Collateral status is read from the registry entry for {ZEC_FORMS["cbzec-base"].label}, not from a plan. A Morpho Blue market on Base already lends against cbZEC; Oilskin plans to use it rather than create its own (decision D18), and the switch that turns cbZEC on here is not built yet.
         </p>
       </section>
       </>
@@ -236,13 +236,14 @@ export default function OnboardPage() {
         <h2 className="text-[16px]">Already on Base?</h2>
         <p className="mt-1 text-[13.5px] text-oil-ink2">If your wallet already holds any of these on Base, skip Coinbase entirely.</p>
         <div className="mt-3 grid gap-2 sm:grid-cols-3">
-          {(["cbBTC", "WETH", "cbZEC"] as const).map((sym) => (
+          {(["cbZEC", "cbBTC", "WETH"] as const).map((sym) => (
             <Link key={sym} href={sym === "cbZEC" ? "/spot" : `/new?collateral=${sym}`} className="opt flex items-center gap-2.5">
               <TokenMark symbol={sym} size={26} />
               <div>
                 <div className="font-semibold">{sym}</div>
                 {/* Not "collateral in v1.1" — that promise was reversed by decision D3 of
-                    2026-09-12 and this line outlived it by three days. The registry answers. */}
+                    2026-09-12 and this line outlived it by three days. The registry answers
+                    (D18 of 2026-11-22 replaced D3; the registry still has cbZEC disabled). */}
                 <div className="text-[12px] text-oil-ink3">{sym === "cbZEC" ? (CBZEC_V1_CAPABILITIES.collateral.available ? "spot now · collateral on Base" : "spot now · not collateral on Base") : "collateral on Aave v3"}</div>
               </div>
             </Link>

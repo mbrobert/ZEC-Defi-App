@@ -362,9 +362,14 @@ export default function DashboardPage() {
             {view.readAt && <span>· {loading ? "refreshing…" : s.mode === "demo" ? `snapshot ${view.readAt.slice(0, 10)}` : `updated ${fmtAgo(view.readAt)}`}</span>}
           </div>
         </div>
-        <Link href="/new" className="btn-brass">
-          New position
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link href="/onboard" className="btn-brass">
+            Start from your ZEC
+          </Link>
+          <Link href="/new" className="btn-ghost">
+            cbBTC / WETH position
+          </Link>
+        </div>
       </BlurFade>
 
       {unsupportedVenues.length > 0 && (
@@ -387,9 +392,12 @@ export default function DashboardPage() {
       {empty ? (
         <div className="card p-10 text-center">
           <p className="text-oil-ink2">No Oilskin account for this wallet yet{account?.account ? ` (it will be created at ${shortAddress(account.account)} when you open your first position)` : ""}.</p>
-          <Link href="/new" className="btn-brass mt-4 inline-flex">
-            Open your first position
+          <Link href="/onboard" className="btn-brass mt-4 inline-flex">
+            Start from where your ZEC is
           </Link>
+          <p className="mt-3 text-[13px] text-oil-ink3">
+            Holding cbBTC or WETH on Base instead? <Link href="/new" className="font-semibold text-oil-ink2 underline">Borrow against that</Link>.
+          </p>
         </div>
       ) : (
         <>
@@ -399,7 +407,7 @@ export default function DashboardPage() {
             <StatTile label="Net value" value={fmtUsd0(netValue)} sub={`collateral ${fmtUsd0(view.collateralUsd)} + LP ${fmtUsd0(lpValue)}${view.accountUsdc > 0 ? ` + USDC ${fmtUsd0(view.accountUsdc)}` : ""} − debt ${fmtUsd0(view.debtUsd)}`} hint="Collateral + LP value + USDC held − debt. What a full unwind returns before exit costs." testId="tile-net" />
             <StatTile label="Health factor" value={fmtHf(view.hf)} sub={band.label} tone={band.kind} hint="Read from every lending venue Oilskin's registry names for your collateral; the worst one is shown. Liquidation at 1.0." testId="tile-hf" />
             <StatTile label="Borrowed" value={`${fmtUsd0(view.debtUsd)}`} sub={view.hasDebt ? `USDC · ${fmtPct(ltvBps / 100, 1)} LTV · ${fmtPct(market.usdcBorrowAprPct)} variable` : "no debt"} testId="tile-debt" />
-            <StatTile label="Claimable rewards" value={fmtUsd(claimable.net)} sub={`${fmtUsd(claimable.gross)} accrued − ${fmtUsd(claimable.performanceFee)} fee`} hint="AERO emissions accrued by your engine positions, net of the performance fee. Claimed to your wallet." testId="tile-claim" />
+            <StatTile label="Claimable rewards" value={fmtUsd(claimable.net)} sub={`${fmtUsd(claimable.gross)} accrued − ${fmtUsd(claimable.performanceFee)} fee`} hint="AERO emissions your engine positions accrued, net of the performance fee, claimed to your wallet. Aerodrome's gauges stopped paying on 2026-10-22, so nothing new accrues there." testId="tile-claim" />
           </BlurFade>
 
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">

@@ -13,6 +13,17 @@
 import { CURATED_POOLS, idleReserveFractionFor, ltvPresets, positionNetPct, type CollateralSymbol, type CuratedPool, type NamedRangePreset } from "@zyo/shared";
 import type { GateEntry, GateSettingId } from "./gate";
 
+/** Every Aerodrome gauge was switched off at 2026-10-22 00:00 UTC (`docs/AERO-MIGRATION-2026-11-22.md` §1).
+ * A forecast whose emissions were sampled before this date shows rewards that no longer exist. */
+export const AERODROME_REWARDS_ENDED = "2026-10-22";
+
+/** The suffix a forecast line carries when its emissions sample predates the end of Aerodrome's rewards. */
+export function emissionsHistoryNote(emissionsSampledAt: string | null | undefined): string {
+  return emissionsSampledAt && emissionsSampledAt < AERODROME_REWARDS_ENDED
+    ? ` · sampled before Aerodrome's rewards ended on ${AERODROME_REWARDS_ENDED}: read the reward numbers as history, not as today`
+    : "";
+}
+
 export type ForecastRefusal =
   | "entry_hf_below_floor"
   | "collateral_disabled"
@@ -150,7 +161,7 @@ export const DISCLOSURE_TEXT: Record<ForecastDisclosureId, string> = {
   forecast_not_advice: "This is a forecast from a model, not advice and not a promise. Do your own research before you put money in; the numbers can be wrong, and they will change.",
   model_uncertainty: "Two models price the same position and they disagree: the simpler one ignores the time your money spends outside the price range and is the more optimistic of the two. Both are shown; the gap between them is the model's own uncertainty.",
   no_forecast: "The model could not price this pool today, so there is no forecast to read — only the borrow cost and the liquidation math.",
-  emissions_dilutable: "The rewards are AERO emissions that Aerodrome's weekly vote can cut to zero, and that anyone else staking in the same pool dilutes.",
+  emissions_dilutable: "The rewards are AERO emissions. Aerodrome stopped paying them on 2026-10-22, so a reward figure read before that date is history; where a pool still pays them, a weekly vote can cut them to zero and anyone else staking in the same pool dilutes them.",
   borrow_rate_moves: "The borrow rate is variable. It moves with the pool's utilisation, including with your own borrow, and a position that looks one way today can look another way tomorrow.",
   liquidation_at_chosen_hf: "If your collateral falls by the drawdown shown, the lending venue liquidates the position and sells collateral at its penalty. Oilskin's keeper acts earlier only while its permission is live.",
   impermanent_loss: "A concentrated-liquidity position changes token mix as the price moves and can be worth less than holding. The model charges for that as the drag shown.",

@@ -126,13 +126,13 @@ export const RISKS: readonly RiskItem[] = [
   {
     id: "own-market",
     title: "cbZEC is not enabled as collateral",
-    body: "cbZEC cannot be collateral here yet. A Morpho Blue market on Base lends USDC against it (read 2026-11-16), but Oilskin has not reviewed that market's price oracle or listed it in its registry, and it will not create a market of its own (decided 2026-09-12). Until that review is done a ZEC holder's route is bridged ZEC on Solana, where the Oilskin program is built but not deployed.",
+    body: "cbZEC cannot be collateral here yet. A Morpho Blue market on Base lends USDC against it (read 2026-11-16), and Oilskin plans to use that market rather than create one of its own (decided 2026-11-22). Its price oracle was read on 2026-11-22: it prices ZEC, not cbZEC, and does not check how old the price is. Oilskin has not yet listed that market in its registry. Until it does, a ZEC holder's route is bridged ZEC on Solana, where the Oilskin program is built but not deployed.",
     scope: ["review"],
   },
   {
     id: "forecast",
     title: "The yield forecast is a model, not a promise",
-    body: "Every pool is shown with the numbers two models produce for it — rewards after fees, the loss from the price moving, the net on the deployed USDC and on your whole position — and you may open any of them after reading that forecast, including one the model expects to lose money. The two models disagree by a stated gap; the rewards are AERO emissions a weekly vote can cut to zero; the borrow rate moves with the pool, including with your own borrow. Nothing here is advice. Do your own research.",
+    body: "Every pool is shown with the numbers two models produce for it — rewards after fees, the loss from the price moving, the net on the deployed USDC and on your whole position — and you may open any of them after reading that forecast, including one the model expects to lose money. The two models disagree by a stated gap; the rewards are AERO emissions, and Aerodrome has paid none since it switched its gauges off on 2026-10-22, so a reward figure sampled before that date is history; the borrow rate moves with the pool, including with your own borrow. Nothing here is advice. Do your own research.",
     scope: ["review", "dashboard"],
   },
   {
@@ -168,7 +168,7 @@ export const RISKS: readonly RiskItem[] = [
   {
     id: "direct-venue",
     title: "cbZEC/USDC held directly on Aerodrome",
-    body: "The cbZEC/USDC position does not go through the engine: Oilskin's own venue mints a two-sided range centred on the price, stakes it in the pool's gauge and swaps through the pool itself, because the usual router cannot reach this pool. The range never moves on its own — if the price leaves it, the position earns nothing until you close and reopen. The AERO it earns is decided by Aerodrome's weekly vote (the first landed in the epoch of 2026-09-10) and can be zero in any week; the pool is small and is itself the exit liquidity; a fee manager Oilskin does not control sets its swap fee.",
+    body: "The cbZEC/USDC position does not go through the engine: Oilskin's own venue mints a two-sided range centred on the price and swaps through the pool itself, because the usual router cannot reach this pool. The range never moves on its own — if the price leaves it, the position earns nothing until you close and reopen. The venue stakes the position in the pool's gauge only while that gauge is live; Aerodrome switched it off on 2026-10-22, so a position opened now is held unstaked and earns the pool's swap fees and no AERO. Moving to Aero's USDC/cbZEC pool is planned and not built. The pool is small and is itself the exit liquidity; a fee manager Oilskin does not control sets its swap fee.",
     scope: ["review", "dashboard"],
   },
   {
@@ -186,7 +186,7 @@ export const RISKS: readonly RiskItem[] = [
   {
     id: "demo",
     title: "Demo mode",
-    body: "With no wallet connected the app shows illustrative positions. Nothing is signed, nothing moves. Numbers in demo mode are a snapshot of chain reads from 2026-09-13 (Base block 51,241,497) and are labelled as such.",
+    body: "With no wallet connected the app shows illustrative positions. Nothing is signed, nothing moves. Numbers in demo mode are a snapshot of chain reads from 2026-09-13 (Base block 51,241,497) and are labelled as such. That snapshot predates 2026-10-22, when Aerodrome stopped paying rewards, so its reward figures are history.",
     scope: ["review", "dashboard", "spot", "footer"],
   },
 ];

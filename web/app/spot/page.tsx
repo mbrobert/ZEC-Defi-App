@@ -330,7 +330,7 @@ export default function SpotPage() {
               <dt className="text-oil-ink2">Expires unfilled after</dt>
               <dd className="text-right">{Math.round(shown.validForSeconds / 60)} min</dd>
             </dl>
-            {s.mode === "demo" && <p className="mt-2 text-[12px] text-oil-ink3">Illustrative: {source === "live" ? "live oracle" : "snapshot"} prices for cbBTC/WETH, {fmtUsd(DEMO_CBZEC_PRICE_USDC)}/cbZEC from the Aerodrome pool tick at snapshot time. A real quote comes from the CoW order book.</p>}
+            {s.mode === "demo" && <p className="mt-2 text-[12px] text-oil-ink3">Illustrative: {fmtUsd(DEMO_CBZEC_PRICE_USDC)}/cbZEC from the Aerodrome pool tick at snapshot time, and {source === "live" ? "live oracle" : "snapshot"} prices for cbBTC/WETH. A real quote comes from the CoW order book.</p>}
           </div>
         )}
 

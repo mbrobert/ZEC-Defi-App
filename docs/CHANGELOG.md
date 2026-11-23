@@ -3,6 +3,41 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-23 — Stage 0 closed: ZEC leads every surface, and the copy stops promising Aerodrome rewards
+
+`MASTER-PLAN.md` §5 stage 0 asked for the landing page, onboarding and navigation to lead with ZEC (D14),
+and for `README.md` and `CLAUDE.md` "What this is" to match. 5af4ad0 did the landing headline and the nav;
+a sweep of every page, component and the two entry documents (four finders, each checked by a skeptic,
+then a three-lens review of the diff) found the rest. Copy and display order only: no contract, keeper or
+venue logic changed, and cbZEC is still disabled in code (D18's switch is stage 1 item 4).
+
+- **ZEC first (D14).** The site description and the wallet dialog lead with ZEC; the cbZEC card comes
+  first in the Base wizard's collateral step and in "Already on Base?", still disabled with its reason;
+  cbZEC is second in the spot dropdowns, after USDC; the nav's `/new` tab is named "cbBTC / WETH" and the
+  cbBTC-only price chip is gone; the dashboard's buttons and empty state open on `/onboard` with the
+  cbBTC/WETH flow beside them; `/new` and the home-page preview say they are the cbBTC/WETH side door and
+  point a ZEC holder to `/onboard`. The wrong-network banner no longer says "Oilskin runs on Base only".
+- **D18.** cbZEC's disabled reason, the review risk, the onboarding note, `README.md` and `CLAUDE.md` no
+  longer say the Morpho market's oracle is unreviewed or that Oilskin waits for a market to list cbZEC.
+  They say the market exists, its oracle was read (it prices ZEC and does not check age, Addendum 20), and
+  the registry switch is not built. The cbZEC risk note separates Oilskin's entry guard from the market's
+  own oracle, which decides liquidation.
+- **D19.** Every present-tense AERO reward claim is corrected. Aerodrome's gauges stopped paying on
+  2026-10-22, and `SlipstreamLpVenue` holds a new position unstaked in a dead gauge. This covers the
+  position card (Aerodrome pools only), the cbZEC/USDC pool's note and description, the forecast and
+  direct-venue risks, the dashboard's reward hint, the home page and the Solana loop step. A forecast
+  sampled before 2026-10-22, such as the demo snapshot, now says its reward numbers are history
+  (`emissionsHistoryNote`, one new web test).
+- **The Base wizard's header** no longer says "one transaction". The flow is an approval (asked on every
+  open until the allowance is read, `docs/FLOWS.md` §9), a Permit2 signature, the transaction that opens the position, and the optional keeper grant
+  (`web/lib/execute.ts`).
+- **`CLAUDE.md` "What this is"** lists the Solana module first and names all four launch capabilities
+  (D15), including long/short. It also says to start with `MASTER-PLAN.md`.
+- **Proof:** on 1009485, shared 185, web 344 and typecheck clean; on 3443831, yield 208, keeper 531,
+  browser 24/24 and prototypes 130 / 116 / 62 / 6 (the two commits between touch none of this change's files).
+- **Not done:** the prototypes' own Aerodrome prose is unchanged:
+  only the two strings they copy from the shared registry were updated.
+
 ## 2026-11-23 — Door 1 decodes the Zcash address it pays, and its first lock reads a line, not a name
 
 `AUDIT-2026-11-23.md`, ZX-1 to ZX-5. UA = unified address; TEX = transparent-source-only address;

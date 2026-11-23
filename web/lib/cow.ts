@@ -31,7 +31,8 @@ export const SLIPPAGE_WARN_BPS = 100;
 export const SLIPPAGE_MAX_BPS = 300;
 
 export type SpotToken = Extract<TokenSymbol, "USDC" | "WETH" | "cbBTC" | "cbZEC">;
-export const SPOT_TOKENS: readonly SpotToken[] = ["USDC", "WETH", "cbBTC", "cbZEC"];
+// cbZEC first after USDC (`docs/MASTER-PLAN.md` D14); both spot dropdowns list in this order.
+export const SPOT_TOKENS: readonly SpotToken[] = ["USDC", "cbZEC", "cbBTC", "WETH"];
 
 export interface SpotQuote {
   sell: SpotToken;

@@ -18,7 +18,7 @@ export default function Banners() {
         <div className="mx-auto flex max-w-[1180px] flex-wrap items-center gap-3 px-4 py-2.5 text-[13.5px] sm:px-6">
           <span className="font-semibold text-status-warn">Wrong network.</span>
           <span className="text-oil-ink2">
-            Oilskin runs on Base only (chain id {CHAIN_ID}). Your wallet is on chain {s.chainId ?? "?"}. Reads and writes are paused until you switch.
+            Oilskin's Base pages need your wallet on Base (chain id {CHAIN_ID}). Your wallet is on chain {s.chainId ?? "?"}. Base reads and writes are paused until you switch.
           </span>
           <button className="btn-brass ml-auto" onClick={() => switchChain({ chainId: CHAIN_ID })} disabled={isPending}>
             {isPending ? "Switching…" : "Switch to Base"}

@@ -56,7 +56,7 @@ const COMMITMENTS = [
   },
   {
     title: "The forecast is shown, not enforced",
-    body: "Every curated pool comes with its emissions net of every fee and net of the loss from the price moving, set against the live USDC borrow rate under both of the models we price it with. You read it and acknowledge it before you deposit, including when it is negative. What is refused is refused for safety only: a stale price feed, a paused venue, a disabled asset, a borrow the pool cannot fund.",
+    body: "Every curated pool comes with a forecast: its rewards net of every fee and of the loss from the price moving, set against the live USDC borrow rate under both of the models we price it with. Aerodrome's pools stopped paying rewards on 2026-10-22, so a forecast sampled after that date shows none for them. You read it and acknowledge it before you deposit, including when it is negative. What is refused is refused for safety only: a stale price feed, a paused venue, a disabled asset, a borrow the pool cannot fund.",
   },
   {
     title: "The keeper works inside one permission",

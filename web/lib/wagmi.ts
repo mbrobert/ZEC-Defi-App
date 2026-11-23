@@ -44,7 +44,7 @@ coinbaseWallet.preference = "all"; // EOA extension + Smart Wallet
 
 export const connectors = connectorsForWallets(walletGroups, {
   appName: APP_NAME,
-  appDescription: "Borrow USDC against cbBTC or WETH on Base and deploy it — from an account you own.",
+  appDescription: "Borrow USDC (a US-dollar token) against your ZEC from an account your wallet owns: bridged ZEC on Solana (built, not yet deployed) or cbZEC on Base (not yet enabled as collateral). cbBTC and WETH on Base work today.",
   projectId: hasWalletConnect ? ENV.walletConnectProjectId : "oilskin-no-walletconnect",
 });
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { fmtPct, fmtSignedPct, fmtUsd } from "@/lib/format";
-import { refusalPlain, unpricedPlain, type ForecastCell, type ForecastView } from "@/lib/forecast";
+import { emissionsHistoryNote, refusalPlain, unpricedPlain, type ForecastCell, type ForecastView } from "@/lib/forecast";
 import { useMode } from "@/lib/mode";
 import { SOLANA_DISCLOSURES } from "@/lib/solana/copy";
 import { SOLANA_ENV } from "@/lib/solana/env";
@@ -36,7 +36,7 @@ export default function DeployStep({ plan, forecast, loading, choice, loop, onCh
     if (!enabled || !c.allowed) return;
     onChoice({ kind: "base", poolId: c.poolId, setting: c.setting });
   };
-  const forecastLine = `Forecast: ${forecast.source === "live" ? "yield service" : "yield model, demo"}${forecast.stale ? " · SAMPLE STALE — read the numbers as history, not as today" : ""}${forecast.emissionsSampledAt ? ` · emissions sampled ${forecast.emissionsSampledAt.slice(0, 16).replace("T", " ")}Z` : ""}${forecast.volatilityAsOf ? ` · σ as of ${forecast.volatilityAsOf}` : ""} · the loan and its rate are Kamino's`;
+  const forecastLine = `Forecast: ${forecast.source === "live" ? "yield service" : "yield model, demo"}${forecast.stale ? " · SAMPLE STALE — read the numbers as history, not as today" : ""}${forecast.emissionsSampledAt ? ` · emissions sampled ${forecast.emissionsSampledAt.slice(0, 16).replace("T", " ")}Z` : ""}${emissionsHistoryNote(forecast.emissionsSampledAt)}${forecast.volatilityAsOf ? ` · σ as of ${forecast.volatilityAsOf}` : ""} · the loan and its rate are Kamino's`;
 
   return (
     <div className="space-y-5" data-testid="sol-deploy">
@@ -45,7 +45,7 @@ export default function DeployStep({ plan, forecast, loading, choice, loop, onCh
         <p className="mt-1 text-[13.5px] text-oil-ink2">
           {noBorrow
             ? "You are borrowing nothing, so there is nothing to place. Continue."
-            : `Two choices. It can stay in your Oilskin account on Solana, where it earns nothing and is ready to repay. Or it can cross to your own Oilskin account on Base through Circle and work in an Aerodrome pool — the loop. Either way ${fmtUsd(loop.reserveUsdc)} USDC (${fmtPct(loop.reserveFraction * 100)} of the debt) stays on Solana as the reserve: the one repay the keeper can make without crossing a chain.`}
+            : `Two choices. It can stay in your Oilskin account on Solana, where it earns nothing and is ready to repay. Or it can cross to your own Oilskin account on Base through Circle and go into a liquidity pool there — the loop. The pools listed below are Aerodrome's, which have paid no rewards since 2026-10-22. Either way ${fmtUsd(loop.reserveUsdc)} USDC (${fmtPct(loop.reserveFraction * 100)} of the debt) stays on Solana as the reserve: the one repay the keeper can make without crossing a chain.`}
         </p>
       </div>
 
@@ -58,7 +58,7 @@ export default function DeployStep({ plan, forecast, loading, choice, loop, onCh
         {!noBorrow && (
           <div className="card p-4" data-testid="sol-loop-base">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-[14px] font-semibold">Cross to Base and work in an Aerodrome pool</div>
+              <div className="text-[14px] font-semibold">Cross to Base and go into a liquidity pool</div>
               {!enabled && <Chip kind="mute">not in this build</Chip>}
               {loading && <Chip kind="info">updating</Chip>}
             </div>

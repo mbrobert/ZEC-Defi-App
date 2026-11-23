@@ -4,8 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSwitchChain } from "wagmi";
 import { CHAIN_ID } from "@/lib/chain";
-import { useMarket, useSession } from "@/lib/hooks";
-import { fmtUsd0 } from "@/lib/format";
+import { useSession } from "@/lib/hooks";
 import Chip from "./Chip";
 import ModeToggle from "./ModeToggle";
 import WalletConnect from "./WalletConnect";
@@ -17,7 +16,7 @@ const TABS = [
   { href: "/onboard", label: "Your ZEC", advancedOnly: false },
   { href: "/solana", label: "ZEC on Solana", advancedOnly: false },
   { href: "/dashboard", label: "Dashboard", advancedOnly: false },
-  { href: "/new", label: "New position", advancedOnly: false },
+  { href: "/new", label: "cbBTC / WETH", advancedOnly: false },
   { href: "/spot", label: "Spot", advancedOnly: true },
 ];
 
@@ -34,10 +33,8 @@ export function OilskinMark({ size = 30 }: { size?: number }) {
 export default function Nav() {
   const path = usePathname();
   const s = useSession();
-  const { market } = useMarket();
   const { switchChain, isPending } = useSwitchChain();
   const { mode } = useMode();
-  const btc = market.reserves.cbBTC?.priceUsd;
 
   return (
     <nav className="sticky top-0 z-40 border-b border-white/10 bg-oil-bg/85 backdrop-blur-md">
@@ -69,13 +66,6 @@ export default function Nav() {
         </div>
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
           <ModeToggle />
-          {btc !== undefined && (
-            <span className="num hidden items-center gap-2 rounded-full border border-oil-line bg-oil-surface px-3 py-1.5 text-[13px] lg:flex" title={`cbBTC ${market.source === "live" ? "live oracle read" : "snapshot"}`}>
-              <span className="pulse" />
-              cbBTC <b>{fmtUsd0(btc)}</b>
-              <span className="text-[11px] text-oil-ink3">{market.source === "live" ? "live" : "snapshot"}</span>
-            </span>
-          )}
           {s.mode === "demo" ? (
             <span className="hidden sm:inline-flex" title="No wallet connected — illustrative data, nothing moves">
               <Chip kind="mute">Demo</Chip>

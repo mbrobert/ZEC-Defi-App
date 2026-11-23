@@ -162,7 +162,7 @@ export const ZEC_FORMS: Readonly<Record<ZecFormId, ZecForm>> = {
     lookalikePrefix: COUNTERFEIT_PREFIX,
     enabled: false,
     disabledReason:
-      "Not enabled as collateral here yet. cbZEC is not an Aave v3 reserve. A Morpho Blue market on Base does lend USDC against it (read 2026-11-16, liquidation threshold 62.5%), but it is not listed in Oilskin's registry: its price oracle has not been reviewed, and Oilskin does not create a market of its own (decision D3, 2026-09-12). The Solana lane lends against bridged ZEC; that program is built and not yet deployed.",
+      "Not enabled as collateral here yet. cbZEC is not an Aave v3 reserve. A Morpho Blue market on Base lends USDC against it (read 2026-11-16, liquidation threshold 62.5%). Oilskin plans to use that market (decision D18, 2026-11-22, which replaced D3) and does not create a market of its own. That market's price oracle was read on 2026-11-22: it prices ZEC rather than cbZEC and does not check how old its price is. The market is not listed in Oilskin's registry yet. The Solana lane lends against bridged ZEC; that program is built and not yet deployed.",
     riskNotes: [
       "Custodial wrapper: cbZEC exists only because Coinbase holds the ZEC behind it, and getting in or out goes through a Coinbase account.",
       "B20 precompile, not a plain ERC-20: balances can rebase through a live multiplier() and transfers can be blocked, seized or paused by the issuer. Oilskin can read the multiplier and simulate a zero-amount transfer from your own address; the issuer's policy itself is not readable and can change after the read.",

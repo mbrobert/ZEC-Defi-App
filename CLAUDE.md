@@ -16,16 +16,11 @@ priority, order, cbZEC (D18) or the liquidity pool (D19), the master plan wins.
 Oilskin: a chain-agnostic, ZEC-holder-centric DeFi app (founder's direction,
 2026-09-11/12: wherever a market for ZEC exists, a ZEC holder can deploy it
 there through Oilskin). The plan of record is `docs/MASTER-PLAN.md`; the
-September decisions D1–D13 are in `docs/BUILD-PLAN-2026-09-12.md`. Two modules, both
-built in full — never a "lite" notify-only variant — and launched together:
+September decisions D1–D13 are in `docs/BUILD-PLAN-2026-09-12.md`. ZEC leads; the
+four launch capabilities (borrow, earn, the cross-chain loop, long/short — D15) live in
+the parts below, each built in full — never a "lite" notify-only variant — and launched
+together:
 
-- **Base module** (this repo today): users deposit cbBTC or WETH into their
-  OWN smart account (`OilskinAccount`, EIP-1167 clone, owner = their wallet),
-  borrow USDC on Aave v3 (or Morpho Blue, same two assets) and may deploy it
-  into Aerodrome Slipstream liquidity through the MaxFi/Snuggle engine. cbZEC
-  stays registered-disabled until a Base lending market lists it — **no
-  Morpho market is created for it** (D3). A keeper (`agent/`) protects health
-  inside a signed, scoped grant.
 - **Solana module** (program and keeper path built 2026-09-12, proven on
   localnet, not deployed): bridged ZEC (NEAR Intents / OmniBridge) as
   collateral on Kamino's ZCASH market, USDC borrowed, the same ladder run by
@@ -35,10 +30,25 @@ built in full — never a "lite" notify-only variant — and launched together:
   `docs/SOLANA-ARCHITECTURE.md`. A PDA-owned Kamino obligation cannot be
   handed to the wallet (klend refuses it); the exit is always through the
   program.
+- **Base module** (built in this repo; its ZEC lane is not switched on yet):
+  ZEC on Base is cbZEC (Coinbase's wrapped ZEC), deposited into the user's OWN
+  smart account (`OilskinAccount`, EIP-1167 clone, owner = their wallet), with
+  USDC borrowed on the existing Morpho Blue market that already lends against
+  it (D18, which replaces D3; **Oilskin creates no market of its own**). That
+  market's oracle is read (`docs/VERIFIED-BASE-FACTS.md` Addendum 20: it prices
+  ZEC, not cbZEC, and does not check staleness); `GuardedMorphoBlueVenue` is
+  built and not wired. cbZEC stays registered-disabled in code until master
+  plan stage 1 item 4 switches it on. cbBTC and WETH on Aave v3 (or Morpho
+  Blue) are the side door (D14), built and tested. The LP (liquidity provision) leg built
+  today targets Aerodrome Slipstream (through the MaxFi/Snuggle engine, and directly
+  via `SlipstreamLpVenue`), whose gauges stopped paying on 2026-10-22; the
+  launch pool is USDC/cbZEC on Aero, integrated directly (D19, not built). A
+  keeper (`agent/`) protects health inside a signed, scoped grant.
 - **Cross-chain loop** (v1, Simple and Advanced — D6): USDC borrowed on Kamino
   crosses to the user's own Base account by Circle's CCTP V2 (Cross-Chain
   Transfer Protocol; mintRecipient = the user's `OilskinAccount`) and goes
-  into Aerodrome; a Solana-side USDC reserve keeps the repay rung atomic on
+  into the Base LP leg (today the Aerodrome code; at launch the USDC/cbZEC
+  pool on Aero, D19 and master plan stage 3); a Solana-side USDC reserve keeps the repay rung atomic on
   Solana. The Base half is built (2026-09-13, A5.1: `StrategyRouter.openLpOnly`,
   `setSolanaRecipient`, `closeLpAndBurn`; design `SOLANA-ARCHITECTURE.md` §14);
   the Solana burn and reserve are built too (2026-09-13, B3.1: `set_base_account`,
@@ -48,6 +58,10 @@ built in full — never a "lite" notify-only variant — and launched together:
   (2026-09-13). What is left is the founder's: a process holding a Base key beside
   the Solana one, the address lookup table both cross-chain transactions need, and
   a run end to end on devnet ↔ Sepolia. Nothing has crossed a chain for real yet.
+- **Long/short** (launch scope, D15): one ZEC perpetual position on Hyperliquid,
+  owned by the user's account and watched by the keeper. The account and the
+  keeper path are built (`agent/src/perps/`); the wizard, the testnet crossing
+  and the audit pass are not (`docs/PERPS-DESIGN-2026-09-25.md` §12).
 
 The yield model is a **forecast, not a gate** (D4, D5): every curated pool is
 depositable in both modes after the user sees the forecast and acknowledges
@@ -66,7 +80,8 @@ A loan stays on the chain it was borrowed on — the debt, the collateral and
 the repayment never move; only the borrowed USDC may cross, by CCTP, to be
 deployed on the other chain (D6). Shared across chains: the ladder, the slider
 rules, the forecast math, the copy rules, the one website. Nothing is
-deployed yet. Start with `docs/BUILD-PLAN-2026-09-12.md`, then `README.md`
+deployed yet. Start with `docs/MASTER-PLAN.md`, then `docs/BUILD-PLAN-2026-09-12.md`
+(D1–D13; D3 and the Morpho half of D12 are replaced by D18), then `README.md`
 (prose only — it carries no counts and no dated readings), `docs/STATUS.md`
 (generated by `npm run status`: every suite's count, what is deployed, the
 forecast verdict, the audit history, the index of `docs/`), `SETUP.md`,

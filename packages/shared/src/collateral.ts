@@ -98,7 +98,7 @@ export const COLLATERAL_ASSETS: Readonly<Record<CollateralSymbol, CollateralAsse
       ...ZEC_FORMS["cbzec-base"].riskNotes,
       // The form's own notes say what cbZEC is; this one says what *this registry* does with it,
       // which is a fact about Base collateral rather than about the form, and so belongs here.
-      "Priced by Chainlink's ZEC/USD feed, which prices ZEC and not cbZEC: if the wrapper ever traded below ZEC, that feed would still quote ZEC's price and overvalue it. The on-chain oracle compares it against the Aerodrome cbZEC/USDC pool and refuses a price that has drifted too far; the feed's own aggregator has no usable circuit breaker of its own.",
+      "Priced by Chainlink's ZEC/USD feed, which prices ZEC and not cbZEC: if the wrapper ever traded below ZEC, that feed would still quote ZEC's price and overvalue it. Oilskin's oracle adapter compares that price with the Aerodrome cbZEC/USDC pool's time-weighted price and refuses one that has drifted too far, and the entry guard built for the Morpho Blue market (not wired yet) uses it to refuse a new supply or borrow. The Morpho Blue market's own oracle, which decides liquidation, makes no such comparison and does not check the price's age (VERIFIED-BASE-FACTS Addendum 20); the feed's own aggregator has no usable circuit breaker of its own.",
     ],
   },
 };

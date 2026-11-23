@@ -28,18 +28,24 @@ you picked.
 your wallet owns. It is borrow-and-hold: there is no liquidity-provision leg on
 Solana, so the loan either sits or comes home.
 
-**Base module.** Deposit **cbBTC** or **WETH** on Base, borrow **USDC** on Aave
-v3 or Morpho Blue, and — if you want — deploy that USDC into an **Aerodrome
-Slipstream** liquidity position, after seeing what the model forecasts it will
-earn or lose. **cbZEC** is spendable in spot swaps and is registered as
-collateral but **disabled**, with the reason shown: a Morpho Blue market on Base
-lends against it, and Oilskin switches the asset on once that market's price
-oracle has been read and recorded (`docs/MASTER-PLAN.md` D18).
+**Base module.** On Base, ZEC is **cbZEC** (Coinbase's wrapped ZEC). A Morpho
+Blue market on Base already lends **USDC** against it, and Oilskin is to use that
+market rather than create its own (`docs/MASTER-PLAN.md` D18). Its price oracle
+has been read (`docs/VERIFIED-BASE-FACTS.md`); the switch that turns cbZEC on as
+collateral is not built yet, so today cbZEC is spendable in spot swaps and is
+registered as collateral but **disabled**, with the reason shown. The pool
+borrowed USDC is to go into at launch is USDC/cbZEC on Aero, integrated
+directly (D19); it is not built yet. The liquidity code built today targets
+**Aerodrome Slipstream** pools, whose rewards have ended. As a side door,
+**cbBTC** or **WETH** can be deposited the same way, with USDC borrowed on Aave
+v3 or Morpho Blue and an optional liquidity position after you see what the
+model forecasts it will earn or lose.
 
 **A loan stays on the chain it was borrowed on.** The debt, the collateral and
 the repayment never move. What *may* cross is the borrowed USDC: Circle's
 Cross-Chain Transfer Protocol (CCTP) can carry it from a Solana loan to your own
-Base account and into Aerodrome, and close and burn it back the other way
+Base account and into the Base liquidity pool (at launch USDC/cbZEC on Aero,
+not built yet), and close and burn it back the other way
 (`docs/BUILD-PLAN-2026-09-12.md` D6). If that transfer stalls, the Solana loan is
 still repayable from a reserve on its own chain.
 
@@ -186,9 +192,11 @@ regression test is in its own record, and the regressions run in
 
 **Plans, not shipped:** a Base mainnet deployment; an external audit; a multisig
 registry owner with a watcher on `VenueChangeProposed`; a keeper notification
-channel that actually reaches a person; a cbZEC collateral market and the Pyth
-oracle adapter in use; moving cbBTC/WETH from Aave to Morpho Blue (built and
-tested — the registry owner's propose → timelock → accept has not been run); the
-perps and tokenized-stock lines. `docs/RISKS.md` states every risk with what
+channel that actually reaches a person; cbZEC as collateral through the existing
+Morpho Blue market (D18: its oracle is read, the switch is not built) and the
+Pyth oracle adapter in use; the USDC/cbZEC pool on Aero (D19); moving cbBTC/WETH
+from Aave to Morpho Blue (built and tested — the registry owner's propose →
+timelock → accept has not been run); the ZEC long/short line on Hyperliquid
+(launch scope, D15); tokenized stocks (after launch, `docs/MASTER-PLAN.md` §7). `docs/RISKS.md` states every risk with what
 mitigates it and what does not; `docs/PRIVACY.md` says plainly that the cbZEC
 entry runs through a Coinbase account and that everything on Base is public.

@@ -103,7 +103,7 @@ test("the two registries agree — zecFormRowFaults() is empty", () => {
   assert.deepEqual(zecFormRowFaults(), []);
 });
 
-test("cbZEC's disabled reason is D3's, not the superseded 'v1.1 market' claim", () => {
+test("cbZEC's disabled reason carries D3's rule and D18's plan, not the superseded 'v1.1 market' claim", () => {
   const reason = COLLATERAL_ASSETS.cbZEC.disabledReason ?? "";
   // Until 2026-09-15 this row said cbZEC collateral was "Planned for v1.1 once the Oilskin
   // cbZEC/USDC market ships" — a promise decision D3 of 2026-09-12 had already reversed. Oilskin
@@ -111,6 +111,9 @@ test("cbZEC's disabled reason is D3's, not the superseded 'v1.1 market' claim", 
   assert.doesNotMatch(reason, /Oilskin cbZEC\/USDC market ships/i);
   assert.match(reason, /does not create (that|a) market/i);
   assert.match(reason, /D3/);
+  // D18 (2026-11-22) replaced D3: the external Morpho Blue market is the plan, still not Oilskin's own.
+  assert.match(reason, /D18/);
+  assert.doesNotMatch(reason, /oracle has not been reviewed/i);
   // And it points the ZEC holder at the route that does work today rather than leaving a dead end.
   assert.match(reason, /Solana/i);
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { FEES, RANGE_WIDTH_BOUNDS, REBALANCE_DELAY_BOUNDS, type CollateralSymbol } from "@zyo/shared";
-import { bestPerPool, cellsFor, entryFromCell, refusalPlain, unpricedPlain, userNetAtLtv, type ForecastCell, type ForecastView } from "@/lib/forecast";
+import { bestPerPool, cellsFor, emissionsHistoryNote, entryFromCell, refusalPlain, unpricedPlain, userNetAtLtv, type ForecastCell, type ForecastView } from "@/lib/forecast";
 import { useMode } from "@/lib/mode";
 import { MAX_BAND_TOLERANCE_BPS } from "@/lib/plan";
 import { recommend } from "@/lib/recommend";
@@ -56,6 +56,7 @@ export default function StrategyStep({
       Forecast: {forecast.source === "live" ? "yield service" : "yield model, demo"}
       {forecast.stale ? " · SAMPLE STALE — read the numbers as history, not as today" : ""}
       {forecast.emissionsSampledAt ? ` · emissions sampled ${forecast.emissionsSampledAt.slice(0, 16).replace("T", " ")}Z` : ""}
+      {emissionsHistoryNote(forecast.emissionsSampledAt)}
       {forecast.volatilityAsOf ? ` · σ as of ${forecast.volatilityAsOf}` : ""}
       {forecast.mcCalibrationGeneratedAt ? ` · risk model calibrated ${forecast.mcCalibrationGeneratedAt.slice(0, 10)}` : ""}
       {engineFeePct !== null ? ` · engine fee ${engineFeePct}%` : ""}
