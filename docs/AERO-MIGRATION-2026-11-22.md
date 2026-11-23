@@ -37,9 +37,10 @@ old pools at zero emissions.
 3. **Emissions are minted when claimed.** There is no balance in the gauge to stream from, and no
    rate to read from the gauge. The yield service's emissions read (`SEL.rewardRate`,
    `SEL.periodFinish` in `services/yield/src/sources/gauges.ts`) has nothing to call.
-4. **Leaving early forfeits.** For 70 blocks after each stake — about 140 seconds — a claim or
+4. **Leaving early forfeits.** For 70 blocks after each stake — about 14 seconds at Base's 0.2 s
+   blocks (`VERIFIED-BASE-FACTS.md` Addendum 24) — a claim or
    withdrawal forfeits all pending emissions on that position. The window is the factory admin's to
-   set, up to 90,000 blocks (about two days). Aerodrome had a time-based version of this that the
+   set, up to 90,000 blocks (about 5 hours). Aerodrome had a time-based version of this that the
    venue reads through `penaltyRate()` and `minStakeTimes(pool)`; both are gone.
 5. **A referral share exists and is zero today.** An admin can set a share of every claim to go to a
    referrer. The forecast would have to read it.

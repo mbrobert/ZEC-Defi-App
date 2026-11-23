@@ -115,13 +115,21 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
-**The cbZEC guard's four numbers (D18).** The oldest ZEC price an entry may use; how far the
-cbZEC/USDC pool average may sit from the ZEC price; the window that average is taken over; and how
-far the market's own oracle may sit from the guard. With Chainlink (D20) the age limit has to sit
-above the feed's 24-hour heartbeat or entries stop on quiet days; the market's oracle reads the same
-ZEC/USD aggregator (Addendum 20), so the gap mainly catches that feed being repointed. Also open: whether to
-ask a Morpho vault curator to fund a second cbZEC market that uses the guard as its oracle — the
-only way a liquidation, not just an entry, would run on the stricter price.
+**The cbZEC guard's numbers (D18, D20) — proposed 2026-11-23, waiting on the founder's yes.** Each is
+fixed when the guard is deployed; changing one means a new guard and the registry's timelock. The
+readings behind them are `VERIFIED-BASE-FACTS.md` Addenda 17, 21, 22 and 24.
+
+| Number | Proposed | Why | What a different value costs |
+|---|---|---|---|
+| Oldest ZEC price an entry may use (`maxAge`) | **90,000 s (25 h)** | The feed's published heartbeat is 86,400 s; an hour's margin. A running feed also publishes on every 0.5 % move, so within this age the price is within about 0.5 % of the market; past it, the feed has missed a publication it promised | Shorter (say 6 h) refuses deposits on quiet days: a 4.98 h gap was measured in September. Longer trusts a feed that has stopped |
+| How far the cbZEC pool average may sit from ZEC (`maxDeviationBps`) | **300 bps (3 %)** | Over a month in which ZEC ranged from 723 to 1,336 USD, the 30-minute average was at most 118 bps from the feed, and that was lag, not a lost peg. 3 % is about 2.5× the worst reading and still refuses a real depeg beyond 3 % | Tighter refuses deposits whenever ZEC moves fast. Looser lets cbZEC be valued at ZEC's price while it trades up to that far below it |
+| Window the pool average is taken over (`twapWindow`) | **1,800 s (30 min)** | Moving a 30-minute average means holding the pool's price for 30 minutes. The pool held 97 minutes of history when read | Shorter is cheaper to manipulate; longer lags more and needs more history. **Pair it with one transaction of yours:** raise the pool's history to 9,000 records so 30 minutes is always available; at 900, heavy trading can shrink the history below 30 minutes and every deposit is refused until it grows back |
+| Gap allowed between Morpho's oracle and the guard (`MAX_ORACLE_GAP_BPS`) | **50 bps** | Both read the same Chainlink aggregator, so they agree exactly today. A gap means one feed was repointed | Larger tolerates a repointed feed; zero gives no room for a moment when both proxies are mid-change |
+| Wait after Base's sequencer restarts (grace period) | **3,600 s (1 h)** | The figure Chainlink gives in its own documentation for this check (Addendum 22); prices posted just after an outage may be stale | Shorter accepts prices before they catch up; longer keeps deposits shut longer after each outage |
+
+Repaying and withdrawing are never gated by any of these. Also open: whether to ask a Morpho vault
+curator to fund a second cbZEC market that uses the guard as its oracle — the only way a liquidation,
+not just an entry, would run on the stricter price.
 
 **The rest of the NEAR Intents facts pass.** Dry quotes need no key: fifteen were read on
 2026-11-23 (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6), which give fees, the minimum and the shapes both

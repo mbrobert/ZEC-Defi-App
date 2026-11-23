@@ -1461,3 +1461,49 @@ terms allow serving signed prices to an app's end users.
 **What follows for the guard.** Pyth can give a price seconds old, and the on-chain cost is zero, but
 every entry needs a signed price fetched from Pyth's paid service by the web app (or a relay Oilskin
 runs), so Oilskin would hold a subscription from the first user. The contract never sees the key.
+
+## Addendum 24 — 2026-11-23: what the cbZEC guard's numbers rest on (Base block time, the pool's history, a month of peg readings)
+
+Read-only `cast` calls on 2026-11-23, for the guard's proposed numbers in `MASTER-PLAN.md` §6.
+
+### 1 · Base now makes a block every 0.2 seconds
+
+| Read | Value |
+|---|---|
+| block 61,381,659 / 61,281,659 / 60,381,659 | timestamps 1795466707 / 1795446707 / 1795266707 — **0.2 s per block** over the last 1,000,000 blocks |
+| block 51,260,504 (Addendum 16, 2026-09-13) to 61,381,968 | 10,121,464 blocks in 6,156,414 s — a 0.61 s average, so the change came between those dates (not pinned down) |
+
+**Anything in this repository that converts blocks to time at 2 s per block is now ten times too long.**
+Corrected in the same commit: `AERO-MIGRATION-2026-11-22.md` §2 item 4 (Aero's 70-block early-exit
+window is about **14 seconds**, its 90,000-block maximum about **5 hours**).
+
+### 2 · How far back the Aero USDC/cbZEC pool's price history reaches
+
+Pool `0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C`, block 61,381,968 (timestamp 1795466769): `token0` USDC,
+`token1` cbZEC; `slot0` observation index 458, **cardinality 900** (next 900). The oldest stored observation
+(slot 459) is stamped 1795460919 — **5,850 s (about 97 minutes) of history**. `observe([300,0])`,
+`observe([1800,0])` and `observe([3600,0])` answer; `observe([7200,0])` reverts `OLD`. A pool writes at most
+one observation per block, so in the worst case (a trade in every block) 900 observations cover only
+**180 s** at 0.2 s blocks; covering 1,800 s whatever the trading needs **9,000** observations
+(`increaseObservationCardinalityNext`, callable by anyone, paid in gas once).
+
+### 3 · A month of the pool against the ZEC/USD feed
+
+At blocks 216,000 apart from 53,173,912 (2026-10-27 21:39 UTC) to 61,381,912 (2026-11-23 20:45 UTC) — 39
+samples, unevenly spaced in time because the block time changed during the month — each sample read the
+feed proxy `0x69e5…6ec0` `latestRoundData()`, the pool's `slot0()` and `observe([1800,0])`, and was kept
+only when two providers (`base.drpc.org`, `mainnet.base.org`, `base-mainnet.public.blastapi.io`) returned
+identical values. ZEC/USD ranged **723 to 1,336** over the month.
+
+| Measure | Median | 90th pct | 95th pct | Largest |
+|---|---|---|---|---|
+| 30-minute pool average vs feed | 26 bps | 66 bps | 94 bps | **118 bps** (2026-10-27, feed 1,314.30, average 1,298.73) |
+| pool spot price vs feed | 18 bps | 26 bps | 35 bps | **38 bps** |
+| feed age at the sample | 718 s | 3,933 s | — | 5,634 s |
+
+The average sat both above and below the feed (−118 to +94 bps): the spread is the 30-minute average
+trailing a moving price, not cbZEC trading away from ZEC; spot never left 0.38 %.
+
+**A reading to distrust.** One `latestRoundData()` from `mainnet.base.org` at block 61,165,394 returned all
+zeros; three providers, and the same one on a second try, returned 792.9945 USD for that block. A scan that
+takes one provider's answer can record a zero price that never existed.

@@ -63,7 +63,7 @@ fixed rows could. Each is either fail-closed already, or told to a person, or a 
 
 | # | What | State |
 |---|---|---|
-| **D-1** | `ChainlinkOracleAdapter.maxAge` — an **immutable constructor parameter with no chosen value** | Founder's call, 2026-09-13: **leave it until later.** Nothing is blocked: cbZEC is registered-disabled (D3), the adapter is deployed by no script, and `VERIFIED-BASE-FACTS.md` Addendum 17 records the three honest ways to choose it. **The contract cannot ship without it**. **Since 2026-11-23 the adapter has a second deploy-time parameter with no chosen value: the sequencer grace period** (`VERIFIED-BASE-FACTS.md` Addendum 22) |
+| **D-1** | `ChainlinkOracleAdapter.maxAge` — an **immutable constructor parameter with no chosen value** | Founder's call, 2026-09-13: **leave it until later.** Nothing is blocked: cbZEC is registered-disabled (D3), the adapter is deployed by no script, and `VERIFIED-BASE-FACTS.md` Addendum 17 records the three honest ways to choose it. **The contract cannot ship without it**. **Since 2026-11-23 the adapter has a second deploy-time parameter with no chosen value: the sequencer grace period** (`VERIFIED-BASE-FACTS.md` Addendum 22) **2026-11-23: 90,000 s proposed** for the cbZEC entry guard, with its other numbers, in `MASTER-PLAN.md` §6 — waiting on the founder. |
 
 ## 6 · New observations, from the coverage pass of 2026-09-16 (`AUDIT-2026-09-16.md`)
 
