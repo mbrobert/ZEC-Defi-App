@@ -5,6 +5,9 @@ import {Script, console2} from "forge-std/Script.sol";
 import {OilskinAccountFactory} from "../src/account/OilskinAccountFactory.sol";
 import {AaveV3Venue} from "../src/venues/AaveV3Venue.sol";
 import {MorphoBlueVenue} from "../src/venues/MorphoBlueVenue.sol";
+import {GuardedMorphoBlueVenue} from "../src/venues/GuardedMorphoBlueVenue.sol";
+import {ChainlinkOracleAdapter} from "../src/oracle/ChainlinkOracleAdapter.sol";
+import {IChainlinkAggregator} from "../src/interfaces/IChainlinkAggregator.sol";
 import {SnuggleLpVenue} from "../src/venues/SnuggleLpVenue.sol";
 import {CollateralRegistry} from "../src/registry/CollateralRegistry.sol";
 import {AerodromeSwapAdapter} from "../src/swap/AerodromeSwapAdapter.sol";
@@ -12,7 +15,7 @@ import {StrategyRouter} from "../src/router/StrategyRouter.sol";
 import {IMessageTransmitterV2, ITokenMessengerV2} from "../src/interfaces/ICctpV2.sol";
 import {PythOracleAdapter} from "../src/oracle/PythOracleAdapter.sol";
 import {IPoolAddressesProvider} from "../src/interfaces/IAaveV3.sol";
-import {IMorphoBlue} from "../src/interfaces/IMorphoBlue.sol";
+import {IMorphoBlue, IMorphoOracle, MarketParams} from "../src/interfaces/IMorphoBlue.sol";
 import {ICollateralRegistry} from "../src/interfaces/ICollateralRegistry.sol";
 import {ISnuggleVault} from "../src/interfaces/ISnuggleVault.sol";
 import {IAerodromeSwapRouter} from "../src/interfaces/IAerodromeSwapRouter.sol";
@@ -86,6 +89,17 @@ library BaseAddresses {
         0x9103c3b4e834476c9a62ea009ba2c884ee42e94e6e314a26f04d312434191836;
     bytes32 internal constant MORPHO_MARKET_WETH_USDC =
         0x8793cf302b8ffd655ab97bd1c695dbd967807e8367a65cb2f4edaf1380ba1bda;
+    /// @dev The cbZEC/USDC Morpho Blue market (VERIFIED-BASE-FACTS Addendum 18, block 58,213,735; its oracle
+    ///      read in Addendum 20, block 60,856,431): USDC loan, cbZEC collateral, LLTV 62.5 %, oracle
+    ///      `0xa3CB…A272` (immutable MorphoChainlinkOracleV2 over Chainlink ZEC/USD). Oilskin enters it only
+    ///      through `GuardedMorphoBlueVenue` (MASTER-PLAN D18).
+    bytes32 internal constant MORPHO_MARKET_CBZEC_USDC =
+        0xe458a501c1103ca3b256f2bcb45d223263fb34b6349d82675494ce3a94ce1327;
+    /// @dev Aero's USDC/cbZEC concentrated-liquidity pool, spacing 200 (VERIFIED-BASE-FACTS Addendum 19;
+    ///      token0 USDC, token1 cbZEC, 900 observations holding ~97 minutes of history on 2026-11-23,
+    ///      Addendum 24). The cbZEC guard's peg check reads its 30-minute average. Not the Aerodrome pool
+    ///      above, whose gauge died on 2026-10-22.
+    address internal constant AERO_USDC_CBZEC_POOL = 0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C;
     address internal constant PERMIT2 = 0x000000000022D473030F116dDEE9F6B43aC78BA3;
     /// @dev MaxFi / Snuggle engine proxy (AUDIT-FINDINGS-2026-09-03 Part 1, re-verified 2026-09-03).
     address internal constant SNUGGLE_ENGINE = 0x7D27CDfBFcC878F7E7349e216d44204BFd2AFd55;
@@ -130,6 +144,20 @@ library BaseAddresses {
 ///   AERODROME_CBZEC_USDC_NPM / AERODROME_CBZEC_USDC_GAUGE  the second deployment's position
 ///                            manager and the pool's gauge (defaults: the verified addresses; the
 ///                            guard checks the pool names both)
+///   CBZEC GUARD (MASTER-PLAN D18, D20, D21) — deployed when MORPHO_MARKET_IDS includes a market whose
+///   collateral is cbZEC (the default does). The Morpho venue is then a GuardedMorphoBlueVenue, cbZEC is
+///   registered at it DISABLED, and the registry owner switches it on later (`setEnabled`, one call).
+///   The numbers are the founder's, approved 2026-11-23 (D21); each is immutable once deployed:
+///   CBZEC_GUARD_POOL           default Aero USDC/cbZEC (the peg check's 30-minute average)
+///   CHAINLINK_ZEC_USD          default the verified ZEC/USD proxy (18 decimals)
+///   CHAINLINK_SEQUENCER_UPTIME default Base's L2 sequencer uptime feed (Addendum 22)
+///   CBZEC_GUARD_MAX_AGE        default 90000 s (the feed's 24 h heartbeat + 1 h)
+///   CBZEC_GUARD_PEG_BPS        default 300 (3 %)
+///   CBZEC_GUARD_TWAP_WINDOW    default 1800 s
+///   CBZEC_GUARD_GRACE          default 3600 s after a sequencer restart
+///   CBZEC_GUARD_ORACLE_GAP_BPS default 50 (Morpho's own oracle vs the guard)
+///   CBZEC_POOL_HISTORY         default 9000: raise the pool's observation cardinality to this many,
+///                              800 at a time (about 18 million gas per step); 0 skips it
 ///   DEPLOY_PYTH_ADAPTER      "true" to also deploy the v1.1 PythOracleAdapter (unused in v1)
 ///   PYTH_MAX_AGE / PYTH_MAX_DEVIATION_BPS / PYTH_TWAP_WINDOW  adapter params (defaults 60 / 300 / 1800)
 ///   ALLOW_ANY_CHAIN          "true" to run on a non-Base chain with ALL addresses given by env
@@ -168,6 +196,16 @@ contract Deploy is Script {
         uint256 performanceBps;
         uint256 entryHfFloorWad;
         uint256 registryTimelockDelay;
+        /// @dev The cbZEC guard (D18, D20, D21); used only when a Morpho market's collateral is cbZEC.
+        address cbzecGuardPool;
+        address chainlinkZecUsd;
+        address sequencerUptimeFeed;
+        uint256 guardMaxAge;
+        uint256 guardPegBps;
+        uint32 guardTwapWindow;
+        uint256 guardGracePeriod;
+        uint256 guardOracleGapBps;
+        uint16 cbzecPoolHistory;
         bool deployPythAdapter;
         uint256 pythMaxAge;
         uint256 pythMaxDeviationBps;
@@ -199,6 +237,8 @@ contract Deploy is Script {
         SlipstreamLpVenue directLpVenue;
         StrategyRouter router;
         PythOracleAdapter pythAdapter;
+        /// @dev The cbZEC entry guard; zero when no Morpho market here takes cbZEC.
+        ChainlinkOracleAdapter cbzecGuard;
     }
 
     error UnsupportedChain(uint256 chainId);
@@ -222,8 +262,15 @@ contract Deploy is Script {
     error TreasuryIsBroadcaster(address treasury);
     /// @notice On mainnet the registry owner must be a contract (a Safe), never an EOA (audit wave 2, S-LOW-1).
     error RegistryOwnerNotAContract(address registryOwner);
+    /// @notice A guard number is zero or outside what the adapter / venue accept.
+    error InvalidGuardConfig(string what);
+
+    /// @dev Observation slots added per call when raising the pool's history: ~23,000 gas each
+    ///      (simulated 2026-11-23), so ~18.4 million gas a call, under Base's 40 million per block.
+    uint16 internal constant POOL_HISTORY_STEP = 800;
 
     string internal constant CBZEC_NOTE = "no collateral market on Base yet";
+    string internal constant CBZEC_GUARDED_NOTE = "registry owner switches it on (MASTER-PLAN D18)";
 
     function run() external virtual returns (Deployed memory d) {
         Config memory c = configFromEnv();
@@ -237,9 +284,10 @@ contract Deploy is Script {
     // ---------------------------------------------------------------- config
 
     function defaultMorphoMarketIds() public pure returns (bytes32[] memory ids) {
-        ids = new bytes32[](2);
+        ids = new bytes32[](3);
         ids[0] = BaseAddresses.MORPHO_MARKET_CBBTC_USDC;
         ids[1] = BaseAddresses.MORPHO_MARKET_WETH_USDC;
+        ids[2] = BaseAddresses.MORPHO_MARKET_CBZEC_USDC;
     }
 
     function configFromEnv() public view returns (Config memory c) {
@@ -268,6 +316,15 @@ contract Deploy is Script {
         c.performanceBps = vm.envOr("PERFORMANCE_BPS", uint256(1000));
         c.entryHfFloorWad = vm.envOr("ENTRY_HF_FLOOR_WAD", uint256(1.25e18));
         c.registryTimelockDelay = vm.envOr("REGISTRY_TIMELOCK_DELAY", uint256(2 days));
+        c.cbzecGuardPool = vm.envOr("CBZEC_GUARD_POOL", BaseAddresses.AERO_USDC_CBZEC_POOL);
+        c.chainlinkZecUsd = vm.envOr("CHAINLINK_ZEC_USD", BaseAddresses.CHAINLINK_ZEC_USD);
+        c.sequencerUptimeFeed = vm.envOr("CHAINLINK_SEQUENCER_UPTIME", BaseAddresses.CHAINLINK_L2_SEQUENCER_UPTIME);
+        c.guardMaxAge = vm.envOr("CBZEC_GUARD_MAX_AGE", uint256(90_000));
+        c.guardPegBps = vm.envOr("CBZEC_GUARD_PEG_BPS", uint256(300));
+        c.guardTwapWindow = uint32(vm.envOr("CBZEC_GUARD_TWAP_WINDOW", uint256(1800)));
+        c.guardGracePeriod = vm.envOr("CBZEC_GUARD_GRACE", uint256(3600));
+        c.guardOracleGapBps = vm.envOr("CBZEC_GUARD_ORACLE_GAP_BPS", uint256(50));
+        c.cbzecPoolHistory = uint16(vm.envOr("CBZEC_POOL_HISTORY", uint256(9000)));
         c.deployPythAdapter = vm.envOr("DEPLOY_PYTH_ADAPTER", false);
         c.pythMaxAge = vm.envOr("PYTH_MAX_AGE", uint256(60));
         c.pythMaxDeviationBps = vm.envOr("PYTH_MAX_DEVIATION_BPS", uint256(300));
@@ -384,6 +441,34 @@ contract Deploy is Script {
         if ((c.perpFactory == address(0)) != (c.perpAccountImplementation == address(0))) {
             revert PerpFactoryIncomplete(c.perpFactory, c.perpAccountImplementation);
         }
+        // The cbZEC guard, when a Morpho market here takes cbZEC: its feeds and pool hold code, its numbers
+        // are in range, and the pool can already answer the guard's 30-minute average (a guard that could
+        // not would refuse every entry from the day it deployed).
+        if (_cbzecMarketPresent(c)) {
+            _requireCode("Chainlink ZEC/USD", c.chainlinkZecUsd);
+            _requireCode("Chainlink sequencer uptime feed", c.sequencerUptimeFeed);
+            _requireCode("cbZEC guard pool", c.cbzecGuardPool);
+            if (c.guardMaxAge == 0) revert InvalidGuardConfig("CBZEC_GUARD_MAX_AGE");
+            if (c.guardPegBps == 0 || c.guardPegBps >= 10_000) revert InvalidGuardConfig("CBZEC_GUARD_PEG_BPS");
+            if (c.guardTwapWindow == 0) revert InvalidGuardConfig("CBZEC_GUARD_TWAP_WINDOW");
+            if (c.guardGracePeriod == 0 || c.guardGracePeriod > 1 days) revert InvalidGuardConfig("CBZEC_GUARD_GRACE");
+            if (c.guardOracleGapBps == 0 || c.guardOracleGapBps >= 10_000) {
+                revert InvalidGuardConfig("CBZEC_GUARD_ORACLE_GAP_BPS");
+            }
+            _requireObservationHistoryOver("cbZEC guard pool", c.cbzecGuardPool, c.guardTwapWindow);
+        }
+    }
+
+    /// @notice True when one of `c.morphoMarketIds` lends against cbZEC — read from Morpho, not assumed.
+    function _cbzecMarketPresent(Config memory c) internal view returns (bool) {
+        return _cbzecMarketIndex(c) < c.morphoMarketIds.length;
+    }
+
+    function _cbzecMarketIndex(Config memory c) internal view returns (uint256 i) {
+        for (i = 0; i < c.morphoMarketIds.length; i++) {
+            (, address collateral,,,) = IMorphoBlue(c.morpho).idToMarketParams(c.morphoMarketIds[i]);
+            if (collateral == c.cbzec) return i;
+        }
     }
 
     // ---------------------------------------------------------------- deploy
@@ -400,12 +485,51 @@ contract Deploy is Script {
         // Built over the verified markets and enforcing the same registry, but NOT the registry's
         // venue for anything at deploy time: the owner moves an asset here with proposeVenue →
         // TIMELOCK_DELAY → acceptVenue, never in one transaction.
-        d.morphoVenue = new MorphoBlueVenue(
-            IMorphoBlue(c.morpho), ICollateralRegistry(address(d.registry)), c.usdc, c.morphoMarketIds
-        );
+        // With a cbZEC market among them, the venue is the GUARDED one (D18): every supply or borrow in the
+        // cbZEC market first asks the Chainlink guard (fresh price, sequencer up, cbZEC on its peg) and checks
+        // Morpho's own oracle against it. Withdraw and repay are never gated. Other markets are unguarded.
+        bool guarded = _cbzecMarketPresent(c);
+        if (guarded) {
+            d.cbzecGuard = new ChainlinkOracleAdapter(
+                IChainlinkAggregator(c.chainlinkZecUsd),
+                IAerodromeCLPool(c.cbzecGuardPool),
+                c.cbzec,
+                c.usdc,
+                c.guardMaxAge,
+                c.guardPegBps,
+                c.guardTwapWindow,
+                IChainlinkAggregator(c.sequencerUptimeFeed),
+                c.guardGracePeriod
+            );
+            address[] memory guardedAssets = new address[](1);
+            guardedAssets[0] = c.cbzec;
+            IMorphoOracle[] memory guards = new IMorphoOracle[](1);
+            guards[0] = IMorphoOracle(address(d.cbzecGuard));
+            d.morphoVenue = new GuardedMorphoBlueVenue(
+                IMorphoBlue(c.morpho),
+                ICollateralRegistry(address(d.registry)),
+                c.usdc,
+                c.morphoMarketIds,
+                guardedAssets,
+                guards,
+                c.guardOracleGapBps
+            );
+            // Fail the whole deploy, before anything is used, if the guard would refuse an entry right now.
+            GuardedMorphoBlueVenue(address(d.morphoVenue)).checkEntry(c.cbzec);
+            _raisePoolHistory(c.cbzecGuardPool, c.cbzecPoolHistory);
+        } else {
+            d.morphoVenue = new MorphoBlueVenue(
+                IMorphoBlue(c.morpho), ICollateralRegistry(address(d.registry)), c.usdc, c.morphoMarketIds
+            );
+        }
         d.registry.register(c.cbbtc, address(d.aaveVenue), c.chainlinkCbbtcUsd, true, "");
         d.registry.register(c.weth, address(d.aaveVenue), c.chainlinkEthUsd, true, "");
-        d.registry.register(c.cbzec, address(d.aaveVenue), c.pyth, false, CBZEC_NOTE);
+        if (guarded) {
+            // At the guarded venue, switched OFF: the registry owner turns it on with one `setEnabled` call.
+            d.registry.register(c.cbzec, address(d.morphoVenue), c.chainlinkZecUsd, false, CBZEC_GUARDED_NOTE);
+        } else {
+            d.registry.register(c.cbzec, address(d.aaveVenue), c.pyth, false, CBZEC_NOTE);
+        }
         d.registry.transferOwnership(c.registryOwner);
         d.swapAdapter = new AerodromeSwapAdapter(IAerodromeSwapRouter(c.aerodromeSwapRouter));
         // The direct Slipstream venue over the cbZEC/USDC pool, bypassing the engine
@@ -461,6 +585,27 @@ contract Deploy is Script {
         if (a.code.length == 0) revert NoCode(name, a);
     }
 
+    /// @dev Raises `pool`'s observation cardinality to `target`, POOL_HISTORY_STEP slots per call so each call
+    ///      fits a Base block. Anyone may call this on a pool; it only costs the sender gas. A no-op when
+    ///      `target` is 0 or the pool is already there.
+    function _raisePoolHistory(address pool, uint16 target) internal {
+        if (target == 0) return;
+        (,,,, uint16 next,) = IAeroPoolSlot0(pool).slot0();
+        while (next < target) {
+            uint256 want = uint256(next) + POOL_HISTORY_STEP;
+            next = want > target ? target : uint16(want);
+            IAeroPoolSlot0(pool).increaseObservationCardinalityNext(next);
+        }
+    }
+
+    function _requireObservationHistoryOver(string memory name, address pool, uint32 window) internal view {
+        uint32[] memory ago = new uint32[](2);
+        ago[0] = window;
+        ago[1] = 0;
+        (bool ok, bytes memory ret) = pool.staticcall(abi.encodeCall(IAerodromeCLPool.observe, (ago)));
+        if (!ok || ret.length < 192) revert NoObservationHistory(name, pool, window);
+    }
+
     function _requireObservationHistory(string memory name, address pool) internal view {
         uint32[] memory ago = new uint32[](2);
         ago[0] = KeeperTwapGuard.WINDOW;
@@ -483,7 +628,18 @@ contract Deploy is Script {
         console2.log("SlipstreamLpVenue     ", address(d.directLpVenue));
         console2.log("StrategyRouter        ", address(d.router));
         console2.log("PythOracleAdapter     ", address(d.pythAdapter));
+        console2.log("cbZEC guard (Chainlink)", address(d.cbzecGuard));
+        if (address(d.cbzecGuard) != address(0)) {
+            console2.log("  cbZEC is registered at the guarded Morpho venue, DISABLED; switch on with setEnabled");
+        }
         console2.log("NOTE: REGISTRY_OWNER must call registry.acceptOwnership()");
         console2.log("Registry venue-change timelock (s)", d.registry.TIMELOCK_DELAY());
     }
+}
+
+/// @notice The two calls the deploy makes on an Aero concentrated-liquidity pool to raise its price history.
+///         `slot0` returns six fields on Aero (no fee-protocol byte); the fifth is the next cardinality.
+interface IAeroPoolSlot0 {
+    function slot0() external view returns (uint160, int24, uint16, uint16, uint16, bool);
+    function increaseObservationCardinalityNext(uint16 next) external;
 }

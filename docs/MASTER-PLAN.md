@@ -43,9 +43,10 @@ possible, or bring closer to a real ZEC holder?**
 | D18 | **cbZEC becomes collateral on Base through the existing Morpho Blue market**, once its oracle is read and recorded. Oilskin still creates no market of its own. | Replaces D3's "stays disabled" (its condition, an outside market listing cbZEC, is met). `MorphoBlueVenue` returns to the audited scope, reversing that part of D12. The facts pass is done (`VERIFIED-BASE-FACTS.md` Addenda 20 and 21): the market's oracle is immutable, prices ZEC rather than cbZEC and does not check its price's age. Oilskin cannot change it, so entry goes through `GuardedMorphoBlueVenue`, which refuses a supply or borrow while a fresh-price-and-peg guard (`ChainlinkOracleAdapter`) is tripped or the market's oracle has moved away from it; exits are never gated. Built and tested 2026-11-22, not wired into the deploy script. The switch is flipped only after the founder sets the guard's four numbers (§6). |
 | D19 | **The launch pool is USDC/cbZEC on Aero, integrated directly**, one pool, fixed wide range. | Option B of `AERO-MIGRATION-2026-11-22.md`, cut down. Settles the open LP decision; the engine route is not used at launch. Aero's contracts were one month old on this date, and the venue code is new: both are stated in `RISKS.md` when it is built. |
 | D20 | **The cbZEC entry guard reads Chainlink's free ZEC/USD feed** (founder, 2026-11-23, after first choosing Pyth and then reading its cost). | The guard is `ChainlinkOracleAdapter`: a maximum price age, Base's sequencer check, and a cbZEC/USDC pool average compared with the ZEC price on every entry. Pyth was ruled out because its signed prices have needed a paid API key since 2026-08-26, from $500 a month (`VERIFIED-BASE-FACTS.md` Addendum 23). The feed publishes on a 0.5 % move or every 24 hours, so while it runs its price stays within about 0.5 % of the market whatever its age; the age limit catches a stalled feed, not drift. The market's own Chainlink oracle is unchanged and still decides liquidations. |
+| D21 | **The cbZEC guard's numbers** (founder, 2026-11-23): oldest price 90,000 s, peg bound 300 bps, average over 1,800 s, gap to Morpho's oracle 50 bps, 3,600 s after a sequencer restart; and the cbZEC pool's price history raised to 9,000 records. | The table in §6 gives the reasons. `Deploy.s.sol` takes them as its defaults. Raising the history is about ten transactions at Base's 40 million gas per block (about 23,000 gas per record, simulated 2026-11-23). |
 
-Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18,
-D19 and D20 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
+Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D21
+replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
 refusals and the launch limits (D8) are untouched.
 
 ## 4 · What a ZEC holder can do at launch (the MVP, D15)
@@ -84,9 +85,12 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
 2. Facts pass on the cbZEC Morpho market: done, `VERIFIED-BASE-FACTS.md`
    Addenda 20 and 21.
 3. In-app bridge-in and bridge-out built on item 1 (D16).
-4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18), guarded by Chainlink (D20):
-   venue built and tested; the guard's numbers, deploy wiring, the web and keeper reads of
-   `checkEntry`, and the switch remain.
+4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18), guarded by Chainlink (D20) with the
+   approved numbers (D21). Built, tested, and wired into `Deploy.s.sol` (2026-11-23): the default deploy
+   includes the cbZEC market, builds the guard over the Aero USDC/cbZEC pool, registers cbZEC there
+   switched off, raises the pool's history to 9,000 records, and stops if the guard would refuse an
+   entry at that moment. Left: the web and keeper asking `checkEntry` before a user signs, and the
+   founder's deploy and `setEnabled` switch.
 5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`).
 
 **Stage 2 — Earn (row 3).**
@@ -115,7 +119,7 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
-**The cbZEC guard's numbers (D18, D20) — proposed 2026-11-23, waiting on the founder's yes.** Each is
+**The cbZEC guard's numbers (D18, D20) — approved by the founder 2026-11-23 (D21).** Each is
 fixed when the guard is deployed; changing one means a new guard and the registry's timelock. The
 readings behind them are `VERIFIED-BASE-FACTS.md` Addenda 17, 21, 22 and 24.
 

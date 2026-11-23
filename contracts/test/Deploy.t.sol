@@ -5,6 +5,16 @@ import {Fixture} from "./Fixture.sol";
 import {Deploy, BaseAddresses} from "../script/Deploy.s.sol";
 import {CollateralRegistry} from "../src/registry/CollateralRegistry.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
+import {MockChainlinkFeed} from "./mocks/MockChainlinkFeed.sol";
+import {MockSequencerUptimeFeed} from "./mocks/MockSequencerUptimeFeed.sol";
+import {MockMorphoOracle} from "./mocks/MockMorpho.sol";
+import {MockCLPool} from "./mocks/MockCLPool.sol";
+import {MarketParams} from "../src/interfaces/IMorphoBlue.sol";
+import {GuardedMorphoBlueVenue} from "../src/venues/GuardedMorphoBlueVenue.sol";
+import {ChainlinkOracleAdapter} from "../src/oracle/ChainlinkOracleAdapter.sol";
+import {TickMath} from "../src/libraries/TickMath.sol";
+import {IChainlinkAggregator} from "../src/interfaces/IChainlinkAggregator.sol";
+import {IAerodromeCLPool} from "../src/interfaces/IAerodromeCLPool.sol";
 
 /// @notice Proves the deploy script's wiring and its guard against the mocks (no RPC needed).
 contract DeployTest is Fixture {
@@ -41,6 +51,17 @@ contract DeployTest is Fixture {
         c.performanceBps = 1000;
         c.entryHfFloorWad = 1.25e18;
         c.registryTimelockDelay = REGISTRY_TIMELOCK;
+        // The cbZEC guard's numbers, as the founder approved them (MASTER-PLAN D21). They only take effect when
+        // a Morpho market here lends against cbZEC; the default fixture has none.
+        c.cbzecGuardPool = address(poolCbzecUsdc);
+        c.chainlinkZecUsd = makeAddrView("feed-zec");
+        c.sequencerUptimeFeed = makeAddrView("feed-sequencer");
+        c.guardMaxAge = 90_000;
+        c.guardPegBps = 300;
+        c.guardTwapWindow = 1800;
+        c.guardGracePeriod = 3600;
+        c.guardOracleGapBps = 50;
+        c.cbzecPoolHistory = 9000;
         c.cctpTokenMessenger = address(cctpMessenger);
         c.cctpDomainSolana = CCTP_DOMAIN_SOLANA;
         c.cctpDomainHyperEvm = CCTP_DOMAIN_HYPEREVM;
@@ -196,6 +217,8 @@ contract DeployTest is Fixture {
         assertEq(d.router.HYPEREVM_DOMAIN(), 19, "the perps rail's domain (D5)");
         assertEq(d.router.PERP_FACTORY(), address(0), "the HyperEVM factory is not known at this deploy: the recipient is the owner's word");
         assertEq(address(d.pythAdapter), address(0), "v1.1 adapter not deployed by default");
+        assertEq(address(d.cbzecGuard), address(0), "no cbZEC market here: no guard, and cbZEC stays at Aave");
+        assertEq(z.note, "no collateral market on Base yet");
         // 2026-09-11: the direct Slipstream venue over the cbZEC/USDC pool, bound to the pool's own
         // manager and gauge, its adapter bound to the same pool, both handed to the router.
         assertEq(address(d.router.LP_VENUE_DIRECT()), address(d.directLpVenue));
@@ -278,5 +301,183 @@ contract DeployTest is Fixture {
         Deploy.Deployed memory d = script.deploy(c);
         assertEq(address(d.pythAdapter.POOL()), address(poolCbzecUsdc));
         assertEq(d.pythAdapter.PRICE_ID(), BaseAddresses.PYTH_ZEC_USD);
+    }
+}
+
+/// The cbZEC guard as the deploy script builds it (MASTER-PLAN D18, D20, D21): when a Morpho market lends
+/// against cbZEC, the Morpho venue is the guarded one, the guard is Chainlink with the founder's numbers,
+/// cbZEC is registered there switched off, and the pool's history is raised 800 records at a time.
+contract DeployCbzecGuardTest is Fixture {
+    Deploy script;
+    MockChainlinkFeed zecFeed;
+    MockSequencerUptimeFeed sequencer;
+    MockMorphoOracle marketOracle;
+    MockCLPool guardPool;
+    bytes32 idCbzec;
+
+    function setUp() public override {
+        super.setUp();
+        script = new Deploy();
+        sequencer = new MockSequencerUptimeFeed();
+        sequencer.setStatus(0, block.timestamp);
+        vm.warp(block.timestamp + 2 hours); // past the 1 h grace: the fixture's clock starts at 1
+        guardPool = new MockCLPool(address(usdc), address(cbzec), 200, 2000, TickMath.getSqrtRatioAtTick(TICK_CBZEC_USDC));
+        guardPool.setTwapTick(TICK_CBZEC_USDC);
+        zecFeed = new MockChainlinkFeed(18, "ZEC / USD");
+        // A probe adapter over the same pool gives the on-peg price for the feed and Morpho's oracle.
+        ChainlinkOracleAdapter probe = new ChainlinkOracleAdapter(
+            IChainlinkAggregator(address(zecFeed)),
+            IAerodromeCLPool(address(guardPool)),
+            address(cbzec),
+            address(usdc),
+            90_000,
+            300,
+            1800,
+            IChainlinkAggregator(address(sequencer)),
+            3600
+        );
+        zecFeed.setAnswer(int256(probe.twapPriceE8() * 1e10), block.timestamp);
+        marketOracle = new MockMorphoOracle(probe.price());
+        idCbzec = morpho.createMarket(
+            MarketParams({
+                loanToken: address(usdc),
+                collateralToken: address(cbzec),
+                oracle: address(marketOracle),
+                irm: address(morphoIrm),
+                lltv: 0.625e18
+            })
+        );
+    }
+
+    function _config() internal view returns (Deploy.Config memory c) {
+        c.usdc = address(usdc);
+        c.weth = address(weth);
+        c.cbbtc = address(cbbtc);
+        c.cbzec = address(cbzec);
+        c.aero = address(aero);
+        c.aaveProvider = address(aave);
+        c.chainlinkCbbtcUsd = address(uint160(uint256(keccak256("feed-cbbtc"))));
+        c.chainlinkEthUsd = address(uint160(uint256(keccak256("feed-eth"))));
+        c.pyth = address(uint160(uint256(keccak256("pyth"))));
+        c.pythZecUsd = BaseAddresses.PYTH_ZEC_USD;
+        c.cbzecUsdcPool = address(poolCbzecUsdc);
+        c.cbzecUsdcNpm = address(npmCbzec);
+        c.cbzecUsdcGauge = address(gaugeCbzec);
+        c.deployDirectLpVenue = true;
+        c.morpho = address(morpho);
+        bytes32[] memory ids = new bytes32[](3);
+        ids[0] = morphoIdCbbtc;
+        ids[1] = morphoIdWeth;
+        ids[2] = idCbzec;
+        c.morphoMarketIds = ids;
+        c.permit2 = address(permit2);
+        c.engine = address(engine);
+        c.aerodromeSwapRouter = address(aeroRouter);
+        c.treasury = treasury;
+        c.registryOwner = registryOwner;
+        c.deployer = address(script);
+        c.performanceBps = 1000;
+        c.entryHfFloorWad = 1.25e18;
+        c.registryTimelockDelay = REGISTRY_TIMELOCK;
+        c.cbzecGuardPool = address(guardPool);
+        c.chainlinkZecUsd = address(zecFeed);
+        c.sequencerUptimeFeed = address(sequencer);
+        c.guardMaxAge = 90_000;
+        c.guardPegBps = 300;
+        c.guardTwapWindow = 1800;
+        c.guardGracePeriod = 3600;
+        c.guardOracleGapBps = 50;
+        c.cbzecPoolHistory = 9000;
+        c.cctpTokenMessenger = address(cctpMessenger);
+        c.cctpDomainSolana = CCTP_DOMAIN_SOLANA;
+        c.cctpDomainHyperEvm = CCTP_DOMAIN_HYPEREVM;
+        c.allowAnyChain = true;
+    }
+
+    function test_theVerifiedCbzecConstantsAreTheFactsDocument() public {
+        assertEq(BaseAddresses.MORPHO_MARKET_CBZEC_USDC, 0xe458a501c1103ca3b256f2bcb45d223263fb34b6349d82675494ce3a94ce1327);
+        assertEq(BaseAddresses.AERO_USDC_CBZEC_POOL, 0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C);
+        Deploy fresh = new Deploy();
+        bytes32[] memory ids = fresh.defaultMorphoMarketIds();
+        assertEq(ids.length, 3, "the default deploy includes the cbZEC market");
+        assertEq(ids[2], BaseAddresses.MORPHO_MARKET_CBZEC_USDC);
+    }
+
+    function test_aCbzecMarketDeploysTheGuardWithTheFoundersNumbers() public {
+        Deploy.Config memory c = _config();
+        script.guard(c);
+        Deploy.Deployed memory d = script.deploy(c);
+
+        ChainlinkOracleAdapter g = d.cbzecGuard;
+        assertTrue(address(g) != address(0));
+        assertEq(address(g.FEED()), address(zecFeed));
+        assertEq(address(g.POOL()), address(guardPool), "the Aero pool, not the dead-gauge one");
+        assertEq(g.maxAge(), 90_000);
+        assertEq(g.maxDeviationBps(), 300);
+        assertEq(g.twapWindow(), 1800);
+        assertEq(g.gracePeriod(), 3600);
+
+        GuardedMorphoBlueVenue v = GuardedMorphoBlueVenue(address(d.morphoVenue));
+        assertEq(v.entryGuardOf(address(cbzec)), address(g));
+        assertEq(v.entryGuardOf(address(cbbtc)), address(0), "only cbZEC is guarded");
+        assertEq(v.MAX_ORACLE_GAP_BPS(), 50);
+        assertEq(v.marketIdOf(address(cbzec)), idCbzec);
+        assertEq(v.marketIdOf(address(cbbtc)), morphoIdCbbtc);
+
+        CollateralRegistry.AssetConfig memory z = d.registry.config(address(cbzec));
+        assertEq(z.venue, address(v), "cbZEC is registered at the guarded venue");
+        assertFalse(z.enabled, "and switched off until the registry owner turns it on");
+        assertEq(z.priceFeed, address(zecFeed));
+        assertEq(z.note, "registry owner switches it on (MASTER-PLAN D18)");
+        assertEq(d.registry.venueOf(address(cbbtc)), address(d.aaveVenue), "cbBTC and WETH stay at Aave");
+    }
+
+    function test_thePoolsHistoryIsRaisedEightHundredAtATime() public {
+        script.deploy(_config());
+        assertEq(guardPool.cardinalityNext(), 9000);
+        // 1 → 801 → 1601 → … → 8801 → 9000: twelve calls, each within one Base block's gas.
+        assertEq(guardPool.cardinalityRaiseCount(), 12);
+        assertEq(guardPool.cardinalityRaises(0), 801);
+        assertEq(guardPool.cardinalityRaises(11), 9000);
+    }
+
+    function test_noHistoryRaiseWhenTheTargetIsZero() public {
+        Deploy.Config memory c = _config();
+        c.cbzecPoolHistory = 0;
+        script.deploy(c);
+        assertEq(guardPool.cardinalityRaiseCount(), 0);
+    }
+
+    function test_theDeployStopsIfTheGuardWouldRefuseAnEntryNow() public {
+        Deploy.Config memory c = _config();
+        vm.warp(block.timestamp + 90_001); // the feed is now older than the approved age
+        vm.expectPartialRevert(ChainlinkOracleAdapter.StalePrice.selector);
+        script.deploy(c);
+    }
+
+    function test_guardRefusesBadGuardNumbers() public {
+        Deploy.Config memory c = _config();
+        c.guardMaxAge = 0;
+        vm.expectRevert(abi.encodeWithSelector(Deploy.InvalidGuardConfig.selector, "CBZEC_GUARD_MAX_AGE"));
+        script.guard(c);
+        c = _config();
+        c.guardPegBps = 10_000;
+        vm.expectRevert(abi.encodeWithSelector(Deploy.InvalidGuardConfig.selector, "CBZEC_GUARD_PEG_BPS"));
+        script.guard(c);
+        c = _config();
+        c.guardGracePeriod = 1 days + 1;
+        vm.expectRevert(abi.encodeWithSelector(Deploy.InvalidGuardConfig.selector, "CBZEC_GUARD_GRACE"));
+        script.guard(c);
+        c = _config();
+        c.guardOracleGapBps = 0;
+        vm.expectRevert(abi.encodeWithSelector(Deploy.InvalidGuardConfig.selector, "CBZEC_GUARD_ORACLE_GAP_BPS"));
+        script.guard(c);
+    }
+
+    function test_guardRefusesAPoolThatCannotAnswerTheAverage() public {
+        Deploy.Config memory c = _config();
+        guardPool.setMode(MockCLPool.Mode.Revert);
+        vm.expectRevert(abi.encodeWithSelector(Deploy.NoObservationHistory.selector, "cbZEC guard pool", address(guardPool), uint32(1800)));
+        script.guard(c);
     }
 }

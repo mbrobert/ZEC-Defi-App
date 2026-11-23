@@ -24,6 +24,10 @@ contract MockCLPool {
 
     uint160 public sqrtPriceX96;
     int24 public tick;
+    /// @dev The next observation cardinality, as `slot0()`'s fifth field reports it; raised only by
+    ///      `increaseObservationCardinalityNext`, which records every call so a test can count them.
+    uint16 public cardinalityNext = 1;
+    uint16[] public cardinalityRaises;
     uint128 public liquidity;
 
     /// @dev TWAP tick returned by observe() for any window.
@@ -69,6 +73,15 @@ contract MockCLPool {
     }
 
     // ------------------------------------------------------------ test hooks
+
+    function increaseObservationCardinalityNext(uint16 next) external {
+        if (next > cardinalityNext) cardinalityNext = next;
+        cardinalityRaises.push(next);
+    }
+
+    function cardinalityRaiseCount() external view returns (uint256) {
+        return cardinalityRaises.length;
+    }
 
     function setSqrtPrice(uint160 p) external {
         sqrtPriceX96 = p;
@@ -129,7 +142,7 @@ contract MockCLPool {
                 return(0, 8) // 8 bytes: shorter than one word
             }
         }
-        return (sqrtPriceX96, tick, 0, 1, 1, true);
+        return (sqrtPriceX96, tick, 0, 1, cardinalityNext, true);
     }
 
     function observe(uint32[] calldata secondsAgos)
