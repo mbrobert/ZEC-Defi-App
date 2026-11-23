@@ -253,3 +253,39 @@ export async function readSolanaPosition(conn: Connection, programId: PublicKey,
     readSlot: context.slot,
   };
 }
+
+/** Scope's `OraclePrices` account: a 40-byte header, then 56-byte dated prices (agent/src/solana/layouts.ts, `decodeScopeEntry`). */
+export const SCOPE_PRICES_LEN = 28712;
+export interface ScopePrice {
+  priceUsd: number;
+  /** Chain time of the entry's last update, seconds. */
+  unixTimestamp: number;
+}
+
+/**
+ * One entry of Scope's price table, or null when the bytes are not an `OraclePrices` account or the entry is
+ * unusable (zero value, an exponent no price has). The same offsets the keeper and the program read.
+ */
+export function decodeScopePrice(b: Uint8Array | null | undefined, index: number): ScopePrice | null {
+  if (!b || b.length !== SCOPE_PRICES_LEN || !Number.isInteger(index) || index < 0) return null;
+  const o = 40 + index * 56;
+  if (o + 56 > b.length) return null;
+  const value = u64(b, o);
+  const exp = u64(b, o + 8);
+  const ts = u64(b, o + 24);
+  if (value === 0n || exp > 18n) return null;
+  const priceUsd = Number(value) / 10 ** Number(exp);
+  if (!Number.isFinite(priceUsd) || !(priceUsd > 0)) return null;
+  return { priceUsd, unixTimestamp: Number(ts) };
+}
+
+/**
+ * The ZEC price straight from Scope through the wallet's own RPC — a second source for the number the yield
+ * service reports, so that a service that lies about the price is caught before a loan is sized from it
+ * (AUDIT-2026-11-22, web pass: "prices come from the yield service and are trusted"). Null when unreadable.
+ */
+export async function readZecScopePrice(conn: Connection, index: number): Promise<ScopePrice | null> {
+  const info = await conn.getAccountInfo(PK.scopePrices, "confirmed");
+  if (!info || !info.owner.equals(PK.scope)) return null;
+  return decodeScopePrice(info.data, index);
+}

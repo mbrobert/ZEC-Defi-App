@@ -73,6 +73,14 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     mapping(address => address[]) internal _previousVenues;
     address[] internal _assets;
 
+    /// @notice A previous venue waiting out the timelock before it leaves an asset's exit list.
+    struct PendingRemoval {
+        address venue;
+        uint40 eta;
+    }
+
+    mapping(address => PendingRemoval) internal _pendingRemoval;
+
     /// @notice One-way. While false the deployer may register the launch assets with immediate
     ///         effect; once true every new registration waits out `TIMELOCK_DELAY` like a venue
     ///         change does. Closed by `closeBootstrap()` and, so that it cannot be forgotten, by the
@@ -90,6 +98,12 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     );
     event AssetEnabled(address indexed asset, bool enabled, string note);
     event BootstrapClosed();
+    /// @notice A previous venue was proposed for removal from `asset`'s exit list; `eta` is the
+    ///         earliest second it may be removed. Anyone still holding a position on it has until
+    ///         then to exit through the router.
+    event PreviousVenueRemovalProposed(address indexed asset, address indexed venue, uint40 eta);
+    event PreviousVenueRemovalCancelled(address indexed asset, address indexed venue);
+    event PreviousVenueRemoved(address indexed asset, address indexed venue);
     /// @notice A registration made after bootstrap. `eta` is the first second the asset is usable.
     event AssetActivationScheduled(address indexed asset, address indexed venue, uint40 eta);
     event AssetRegistrationCancelled(address indexed asset, address indexed venue);
@@ -110,6 +124,7 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     error ZeroAddress();
     error AssetNotActive(address asset, uint40 activeFrom);
     error RegistrationNotPending(address asset);
+    error NotAPreviousVenue(address asset, address venue);
     error VenueDisabled(address venue);
     error UnknownAsset(address asset);
     error AssetNotEnabled(address asset);
@@ -234,6 +249,52 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         emit AssetRegistered(asset, pv.venue, c.decimals, pv.priceFeed, c.enabled);
     }
 
+    /// @notice Start the clock on dropping `venue` from `asset`'s exit list.
+    /// @dev `previousVenues` only ever grew (audit wave 2, M-HIGH-1, so a switch strands nothing).
+    ///      The cost of never shrinking it: a venue that was once current is run as the account's
+    ///      peripheral on every exit of that asset for ever — also after it is known to be broken
+    ///      or hostile (AUDIT-2026-11-22, hardening). Removal is the same shape as a venue change:
+    ///      announced, delayed by `TIMELOCK_DELAY`, cancellable. A position still on the venue when
+    ///      it is removed is no longer reachable through the router's exit; the owner can still
+    ///      reach the venue through their own account. That is why the delay exists.
+    function proposePreviousVenueRemoval(address asset, address venue) external onlyOwner {
+        if (!_isPrevious(asset, venue)) revert NotAPreviousVenue(asset, venue);
+        uint40 eta = uint40(block.timestamp + TIMELOCK_DELAY);
+        _pendingRemoval[asset] = PendingRemoval({venue: venue, eta: eta});
+        emit PreviousVenueRemovalProposed(asset, venue, eta);
+    }
+
+    function cancelPreviousVenueRemoval(address asset) external onlyOwner {
+        PendingRemoval memory pr = _pendingRemoval[asset];
+        if (pr.venue == address(0)) revert NoPendingChange(asset);
+        delete _pendingRemoval[asset];
+        emit PreviousVenueRemovalCancelled(asset, pr.venue);
+    }
+
+    function acceptPreviousVenueRemoval(address asset) external onlyOwner {
+        PendingRemoval memory pr = _pendingRemoval[asset];
+        if (pr.venue == address(0)) revert NoPendingChange(asset);
+        if (block.timestamp < pr.eta) revert TimelockNotElapsed(pr.eta);
+        delete _pendingRemoval[asset];
+        // It may have become current again meanwhile (`acceptVenue` takes it off the list): then
+        // there is nothing to remove, and removing the CURRENT venue is not what this is for.
+        if (!_isPrevious(asset, pr.venue)) revert NotAPreviousVenue(asset, pr.venue);
+        address[] storage list = _previousVenues[asset];
+        for (uint256 i = 0; i < list.length; i++) {
+            if (list[i] == pr.venue) {
+                list[i] = list[list.length - 1];
+                list.pop();
+                break;
+            }
+        }
+        emit PreviousVenueRemoved(asset, pr.venue);
+    }
+
+    /// @notice The previous-venue removal waiting on the timelock, if any (`venue == 0` = none).
+    function pendingPreviousVenueRemoval(address asset) external view returns (PendingRemoval memory) {
+        return _pendingRemoval[asset];
+    }
+
     /// @notice Flip an asset on or off, with the reason users will see.
     /// @dev Invariant: owner-only; enabling re-checks that the venue lists the asset. Immediate in
     ///      both directions: this cannot redirect anything, and disabling is the safety valve.
@@ -323,6 +384,15 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     }
 
     // ------------------------------------------------------------- internal
+
+    function _isPrevious(address asset, address venue) internal view returns (bool) {
+        if (venue == address(0)) return false;
+        address[] storage list = _previousVenues[asset];
+        for (uint256 i = 0; i < list.length; i++) {
+            if (list[i] == venue) return true;
+        }
+        return false;
+    }
 
     function _isActive(address asset) internal view returns (bool) {
         uint40 eta = activeFrom[asset];

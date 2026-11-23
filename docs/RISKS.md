@@ -534,8 +534,7 @@ this paragraph claimed more than the code did). What that leaves: a keeper
 willing to hold a pool away from its price for minutes, at its own cost, and
 the wait of up to five minutes that a genuinely fast market imposes on a
 keeper's LP close — a repay from idle USDC is unaffected, and the owner's own
-calls are never checked. Both numbers are design choices awaiting the
-founder's confirmation. Its whole surface is **one root
+calls are never checked. Both numbers are design choices; the founder confirmed them on 2026-11-22. Its whole surface is **one root
 `StrategyRouter.unwind` per pool**, which is exactly the one `Permission` the
 web asks the user to sign, and `agent/scripts/verify-abi.mjs` fails the build
 if the plan ever contains anything else. Valuation is fail-closed

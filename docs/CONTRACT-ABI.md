@@ -395,6 +395,7 @@ Constructor: `(address initialOwner, uint256 entryHfFloorWad, uint256 timelockDe
 | `0xbf31b757` | `proposeVenue(address asset,address venue,address priceFeed)` (owner) — starts the clock |
 | `0xb61826b2` | `acceptVenue(address asset)` (owner) — after `eta` |
 | `0x06ad4a24` | `cancelVenueChange(address asset)` (owner) |
+| `0xea7b01f5` | `proposePreviousVenueRemoval(address asset,address venue)` (owner) — starts the clock on dropping a PREVIOUS venue from the exit list · `0x40728e4f` `acceptPreviousVenueRemoval(address asset)` after `eta` · `0xe910aef2` `cancelPreviousVenueRemoval(address asset)` · `0x7f860aca` `pendingPreviousVenueRemoval(address asset) → (address venue,uint40 eta)` (AUDIT-2026-11-22, fourth batch) |
 | `0x5e043289` | `pendingVenue(address asset) → (address venue,address priceFeed,uint40 eta)` — **watch this**: a non-zero `venue` is a pending redirection of user funds |
 | `0x7267d09a` | `setEnabled(address asset,bool enabled,string note)` (owner) — **immediate in both directions** |
 | `0xca0f0725` | `setEntryHfFloor(uint256 wad)` (owner, (1,10] WAD) — **immediate, not timelocked** |

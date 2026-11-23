@@ -291,6 +291,11 @@ bounded `[1 hour, 30 days]`, and the deploy script defaults it to 2 days
   an account's peripheral for that asset, exits included, so an instant
   registration was an instant way around the venue timelock
   (`AUDIT-2026-11-22.md` RC-1).
+- A venue that has been replaced stays on the asset's exit list (`previousVenues`) so nothing opened
+  on it is stranded. It no longer stays for ever: `proposePreviousVenueRemoval(asset, venue)` →
+  `TIMELOCK_DELAY` → `acceptPreviousVenueRemoval(asset)`, cancellable, drops it. A position still on
+  that venue when it is removed is no longer reachable through the router's exit — the owner reaches
+  the venue through their own account — which is what the delay is for.
 - Pointing an existing asset at a different venue is **timelocked**:
   `proposeVenue(asset, venue, priceFeed)` → `TIMELOCK_DELAY` →
   `acceptVenue(asset)`, with `cancelVenueChange` and the view

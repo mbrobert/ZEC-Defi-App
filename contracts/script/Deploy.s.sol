@@ -24,6 +24,7 @@ import {ISwapAdapter} from "../src/interfaces/ISwapAdapter.sol";
 import {ISlipstreamGauge, ISlipstreamNpm, ISlipstreamPool} from "../src/interfaces/ISlipstream.sol";
 import {SlipstreamLpVenue} from "../src/venues/SlipstreamLpVenue.sol";
 import {SlipstreamPoolSwapAdapter} from "../src/swap/SlipstreamPoolSwapAdapter.sol";
+import {KeeperTwapGuard} from "../src/libraries/KeeperTwapGuard.sol";
 
 /// @notice Base mainnet (chain id 8453) addresses — EVERY one from docs/VERIFIED-BASE-FACTS.md
 ///         (read live 2026-09-05) or AUDIT-FINDINGS Part 1 (engine, 2026-09-03). Nothing else may
@@ -202,6 +203,8 @@ contract Deploy is Script {
     /// @notice The cbZEC/USDC pool no longer names the position manager, gauge or factory recorded
     ///         in VERIFIED-BASE-FACTS: re-read before deploying the direct venue.
     error SlipstreamDrift(string what, address expected, address actual);
+    /// @notice A pool the direct venue would serve cannot answer `observe` over the keeper guard's window.
+    error NoObservationHistory(string name, address pool, uint32 window);
     error UnexpectedToken(string what);
     /// @notice The CCTP messenger no longer names the transmitter recorded in VERIFIED-SOLANA-FACTS, or the
     ///         transmitter's domain / the Solana route is not what was recorded: re-read before deploying.
@@ -345,6 +348,11 @@ contract Deploy is Script {
             if (isBase && pool.factory() != BaseAddresses.AERODROME_CL_FACTORY_2) {
                 revert SlipstreamDrift("pool.factory", BaseAddresses.AERODROME_CL_FACTORY_2, pool.factory());
             }
+            // The keeper's price guard (AUDIT-2026-11-22 RC-2) fails closed on a pool that cannot answer
+            // `observe` over its window: a venue over such a pool would deploy and then never let a keeper
+            // act. Named here, before anything is deployed. The engine's pools cannot be enumerated from
+            // this script; for those the guard itself refuses, per pool, at the moment a keeper acts.
+            _requireObservationHistory("cbZEC/USDC pool", c.cbzecUsdcPool);
         }
         // CCTP, last (an Aave or Slipstream drift is named first): optional — zero = the loop is off — and
         // when named it must hold code; on Base it must still be the deployment the facts file records
@@ -445,6 +453,14 @@ contract Deploy is Script {
 
     function _requireCode(string memory name, address a) internal view {
         if (a.code.length == 0) revert NoCode(name, a);
+    }
+
+    function _requireObservationHistory(string memory name, address pool) internal view {
+        uint32[] memory ago = new uint32[](2);
+        ago[0] = KeeperTwapGuard.WINDOW;
+        ago[1] = 0;
+        (bool ok, bytes memory ret) = pool.staticcall(abi.encodeCall(IAerodromeCLPool.observe, (ago)));
+        if (!ok || ret.length < 192) revert NoObservationHistory(name, pool, KeeperTwapGuard.WINDOW);
     }
 
     function _log(Deployed memory d) internal view {

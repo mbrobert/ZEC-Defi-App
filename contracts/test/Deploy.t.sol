@@ -258,6 +258,17 @@ contract DeployTest is Fixture {
         script.guard(c); // not deployed → not checked
     }
 
+    /// AUDIT-2026-11-22 RC-2: the keeper's price guard fails closed on a pool with no observation
+    /// history over its window, so the guard names such a pool before anything is deployed over it.
+    function test_guardRefusesAPoolThatCannotAnswerTheKeeperGuardsWindow() public {
+        Deploy.Config memory c = _config();
+        vm.mockCallRevert(c.cbzecUsdcPool, abi.encodeWithSelector(bytes4(keccak256("observe(uint32[])"))), "OLD");
+        vm.expectRevert(
+            abi.encodeWithSelector(Deploy.NoObservationHistory.selector, "cbZEC/USDC pool", c.cbzecUsdcPool, uint32(300))
+        );
+        script.guard(c);
+    }
+
     function test_deployOptionalPythAdapter() public {
         Deploy.Config memory c = _config();
         c.deployPythAdapter = true;

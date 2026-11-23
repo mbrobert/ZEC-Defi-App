@@ -37,3 +37,35 @@ export function canSignWithView(view: Pick<SolanaBorrowView, "source" | "stale" 
 export function canSignWithMarketSource(source: "live" | "snapshot", sessionMode: "demo" | "live"): boolean {
   return sessionMode !== "live" || source === "live";
 }
+
+export const SOLANA_PRICE_MISMATCH_WORDS = "The ZEC price from the rates service and the price read from the chain do not agree, so this page will not size a loan from either. Try again shortly.";
+
+/**
+ * How far the yield service's ZEC price may sit from Scope's own entry, read through the wallet's RPC, before a
+ * signature is refused: 500 basis points. The two are the same oracle read at slightly different moments, so in a
+ * quiet market they agree to a fraction of this; the bound is loose enough for a fast move inside the ten-minute
+ * view age and tight enough that a lied-about price cannot move the health factor shown by more than about one
+ * part in twenty. A design choice (2026-11-22), not a chain fact.
+ */
+export const MAX_PRICE_DISAGREEMENT_BPS = 500;
+
+/**
+ * In a live session the loan is sized from the service's ZEC price. This is the second opinion: null when the
+ * chain's price is readable, fresh and within the bound of the service's; otherwise the reason signing is off.
+ * Demo sessions sign nothing and are never blocked. Pure: the chain read and the time are passed in.
+ */
+export function priceCrossCheckProblem(i: {
+  sessionMode: "demo" | "live";
+  servicePriceUsd: number | null;
+  chain: { priceUsd: number; unixTimestamp: number } | null;
+  now: number;
+}): string | null {
+  if (i.sessionMode !== "live") return null;
+  const s = i.servicePriceUsd;
+  if (s === null || !Number.isFinite(s) || !(s > 0)) return SOLANA_STALE_VIEW_WORDS;
+  if (!i.chain || !Number.isFinite(i.chain.priceUsd) || !(i.chain.priceUsd > 0)) return SOLANA_PRICE_MISMATCH_WORDS;
+  const t = i.chain.unixTimestamp * 1000;
+  if (!Number.isFinite(t) || !Number.isFinite(i.now) || t < i.now - MAX_VIEW_AGE_MS || t > i.now + MAX_VIEW_FUTURE_SKEW_MS) return SOLANA_PRICE_MISMATCH_WORDS;
+  const gapBps = (Math.abs(s - i.chain.priceUsd) / i.chain.priceUsd) * 10_000;
+  return gapBps > MAX_PRICE_DISAGREEMENT_BPS ? SOLANA_PRICE_MISMATCH_WORDS : null;
+}

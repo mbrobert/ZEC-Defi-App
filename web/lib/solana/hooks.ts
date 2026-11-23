@@ -7,7 +7,8 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { ENV } from "@/lib/env";
 import { SOLANA_ENV, solanaConfigured, solanaKeeperConfigured } from "./env";
-import { readSolanaPosition, type SolanaPosition } from "./reads";
+import { readSolanaPosition, readZecScopePrice, type ScopePrice, type SolanaPosition } from "./reads";
+import { KAMINO_ZCASH_MARKET } from "@zyo/shared";
 import { demoSolanaBorrow, fetchSolanaBorrow, type SolanaBorrowQuery, type SolanaBorrowView } from "./yield";
 import { fetchForecast, type ForecastView } from "@/lib/forecast";
 import { demoLoopForecast, LOOP_COLLATERAL_LABEL } from "./loop";
@@ -119,4 +120,26 @@ export function useSolanaPosition(): { position: SolanaPosition | null; loading:
   }, [connection, programId, keeper, s.connected, s.publicKey, tick]);
   const refetch = useCallback(() => setTick((t) => t + 1), []);
   return { position, loading, error, refetch };
+}
+
+/**
+ * Scope's ZEC price read through the wallet's own RPC, in a connected session only — the second source the sign
+ * gate compares the yield service's price against (`priceCrossCheckProblem`). Null while unread or unreadable.
+ */
+export function useZecChainPrice(): ScopePrice | null {
+  const { connection } = useConnection();
+  const { connected } = useSolanaSession();
+  const q = useQuery<ScopePrice | null>({
+    queryKey: ["solana-zec-scope-price", connected],
+    enabled: connected,
+    queryFn: async () => {
+      try {
+        return await readZecScopePrice(connection, KAMINO_ZCASH_MARKET.reserves.ZEC.scopePriceChain[0]);
+      } catch {
+        return null;
+      }
+    },
+    refetchInterval: 60_000,
+  });
+  return connected ? (q.data ?? null) : null;
 }

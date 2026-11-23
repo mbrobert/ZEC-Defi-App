@@ -97,6 +97,42 @@ contract RegistryRegistrationTimelockTest is Fixture {
         vm.stopPrank();
     }
 
+    /// "The deployer key holds the registry until `acceptOwnership`" (AUDIT-2026-11-22, hardening).
+    /// What that key can still do in the hand-over window, exactly: nothing that redirects funds
+    /// at once. A new asset is scheduled, a venue change is scheduled; the two immediate levers are
+    /// the ones that cannot move anything — switching an asset off, and the entry floor.
+    function test_handOverWindow_theOutgoingOwnerCanSwitchOff_butCannotRedirectAtOnce() public {
+        address incoming = makeAddr("the-real-owner");
+        vm.startPrank(registryOwner);
+        registry.transferOwnership(incoming);
+        assertEq(registry.owner(), registryOwner, "two-step: still the owner until the new one accepts");
+
+        registry.register(address(fresh), address(aaveVenue), feed, false, "");
+        assertEq(registry.venueOf(address(fresh)), address(0), "scheduled, not live");
+        assertGt(registry.activeFrom(address(fresh)), block.timestamp);
+
+        registry.proposeVenue(address(cbbtc), address(morphoVenue), feed);
+        vm.expectRevert();
+        registry.acceptVenue(address(cbbtc));
+        assertEq(registry.venueOf(address(cbbtc)), address(aaveVenue), "a venue change still waits out its delay");
+
+        registry.setEnabled(address(cbbtc), false, "switched off");
+        assertFalse(registry.isEnabled(address(cbbtc)), "switching off is immediate, and moves nothing");
+        vm.stopPrank();
+
+        // Once the new owner accepts, the old key can do none of it, and the new owner can cancel what was queued.
+        vm.prank(incoming);
+        registry.acceptOwnership();
+        vm.prank(registryOwner);
+        vm.expectRevert();
+        registry.setEnabled(address(cbbtc), true, "");
+        vm.startPrank(incoming);
+        registry.cancelRegistration(address(fresh));
+        registry.cancelVenueChange(address(cbbtc));
+        vm.stopPrank();
+        assertEq(registry.config(address(fresh)).venue, address(0));
+    }
+
     function test_launchAssets_areUntouchedByTheDelay() public {
         vm.prank(registryOwner);
         registry.closeBootstrap();

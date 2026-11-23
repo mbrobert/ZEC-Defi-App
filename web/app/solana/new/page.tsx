@@ -15,12 +15,12 @@ import SolanaSignStep from "@/components/solana/wizard/SolanaSignStep";
 import { SOLANA_ENV } from "@/lib/solana/env";
 import { runSolanaOpen, type SolanaEmit } from "@/lib/solana/execute";
 import { useMode } from "@/lib/mode";
-import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/solana/hooks";
+import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
 import { clampSolanaHf, fromUnits, openSteps, planSolanaOpen, SOLANA_WIZARD_STEPS, solanaHfBounds } from "@/lib/solana/plan";
 import { needsHfAcknowledgment } from "@/lib/wizard";
 import { accountPda } from "@/lib/solana/addresses";
 import { BlurFade } from "@/components/magicui/BlurFade";
-import { canSignWithView, SOLANA_STALE_VIEW_WORDS } from "@/lib/solana/sign-gate";
+import { canSignWithView, priceCrossCheckProblem, SOLANA_STALE_VIEW_WORDS } from "@/lib/solana/sign-gate";
 
 export default function SolanaNewPositionPage() {
   return (
@@ -53,6 +53,7 @@ function SolanaWizard() {
   const collateralZec = Number(amount) > 0 ? Number(amount) : 0;
   // the pool view (no query) for step 2; the priced view for steps 3–5 once an amount exists
   const { view: poolView } = useSolanaBorrowView({});
+  const chainZec = useZecChainPrice();
   const bounds = useMemo(() => solanaHfBounds(poolView), [poolView]);
   // the first time the user reaches the slider it sits at the most Kamino allows (the lowest HF offered), like Base's default mark
   const hf = hfTouched || !bounds ? entryHf : bounds.minHf;
@@ -76,7 +77,9 @@ function SolanaWizard() {
     setAckLoop(false);
   };
   // In a live session nothing is sized or signed from the offline snapshot or a stale read (both views: the plan is sized from the pool view).
-  const viewOk = canSignWithView(poolView, s.mode, Date.now()) && canSignWithView(view, s.mode, Date.now());
+  // …and the price the loan is sized from must agree with Scope's own entry, read through the wallet's RPC.
+  const priceProblem = priceCrossCheckProblem({ sessionMode: s.mode, servicePriceUsd: poolView.zecPriceUsd, chain: chainZec, now: Date.now() });
+  const viewOk = canSignWithView(poolView, s.mode, Date.now()) && canSignWithView(view, s.mode, Date.now()) && priceProblem === null;
   const canContinue =
     step === 0 ? ackBridged
     : step === 1 ? collateralZec > 0 && !!plan
@@ -123,7 +126,7 @@ function SolanaWizard() {
         {step === 5 && plan && <SolanaSignStep steps={steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} />}
         </BlurFade>
         {!viewOk && step >= 4 && (
-          <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-stale-view">{SOLANA_STALE_VIEW_WORDS}</p>
+          <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-stale-view">{priceProblem ?? SOLANA_STALE_VIEW_WORDS}</p>
         )}
         {step < 5 && (
           <div className="mt-6 flex justify-between">
