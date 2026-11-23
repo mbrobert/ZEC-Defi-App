@@ -40,7 +40,7 @@ possible, or bring closer to a real ZEC holder?**
 | D15 | **Launch carries all four ZEC capabilities** — borrow, earn, the cross-chain loop, long/short — each in its minimal form (§4). | Built in the order of §5 so each stage works alone; launched together. |
 | D16 | **Bridging happens inside the app, and the user signs every move.** Oilskin never holds the coin in transit. | The app fetches the quote, shows the full deposit address and tracks arrival. Nothing is offered until the route's facts are read (§5 stage 1). `CLAUDE.md` rule 1 is unchanged. |
 | D17 | **The ZEC scope wins over the 2026-12-11 freeze.** That date no longer binds. | The founder sets a new freeze date once stage 1's facts passes are in. Both audit firms get a scope note. |
-| D18 | **cbZEC becomes collateral on Base through the existing Morpho Blue market**, once its oracle is read and recorded. Oilskin still creates no market of its own. | Replaces D3's "stays disabled" (its condition, an outside market listing cbZEC, is met). `MorphoBlueVenue` returns to the audited scope, reversing that part of D12. The switch itself is flipped only after the facts pass (stage 1 item 2). |
+| D18 | **cbZEC becomes collateral on Base through the existing Morpho Blue market**, once its oracle is read and recorded. Oilskin still creates no market of its own. | Replaces D3's "stays disabled" (its condition, an outside market listing cbZEC, is met). `MorphoBlueVenue` returns to the audited scope, reversing that part of D12. The facts pass is done (`VERIFIED-BASE-FACTS.md` Addenda 20 and 21): the market's oracle is immutable, prices ZEC rather than cbZEC and does not check its price's age. Oilskin cannot change it, so entry goes through `GuardedMorphoBlueVenue`, which refuses a supply or borrow while a fresh-price-and-peg guard (`ChainlinkOracleAdapter`) is tripped or the market's oracle has moved away from it; exits are never gated. Built and tested 2026-11-22, not wired into the deploy script. The switch is flipped only after the founder sets the guard's four numbers (§6). |
 | D19 | **The launch pool is USDC/cbZEC on Aero, integrated directly**, one pool, fixed wide range. | Option B of `AERO-MIGRATION-2026-11-22.md`, cut down. Settles the open LP decision; the engine route is not used at launch. Aero's contracts were one month old on this date, and the venue code is new: both are stated in `RISKS.md` when it is built. |
 
 Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18 and
@@ -77,12 +77,13 @@ moves to a secondary entry. `README.md` and `CLAUDE.md` "What this is" are
 rewritten to match. Done when the e2e suite passes on the ZEC-first pages.
 
 **Stage 1 — Get in, borrow, get out (rows 1, 2, 6).**
-1. Facts pass on the NEAR Intents route: `docs/VERIFIED-ZEC-ROUTES-<date>.md`,
-   the list in `ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.3. Reading only.
-2. Facts pass on the cbZEC Morpho market: its oracle, its feeds, who can
-   change it. Recorded in `VERIFIED-BASE-FACTS.md`.
+1. Facts pass on the NEAR Intents route. First pass done:
+   `docs/ZEC-ROUTES-PARTIAL-2026-11-22.md`. Live quotes still owed (needs a partner key).
+2. Facts pass on the cbZEC Morpho market: done, `VERIFIED-BASE-FACTS.md`
+   Addenda 20 and 21.
 3. In-app bridge-in and bridge-out built on item 1 (D16).
-4. cbZEC enabled on Base through `MorphoBlueVenue` (D18).
+4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18): venue built;
+   deploy wiring, the web and keeper reads of `checkEntry`, and the switch remain.
 5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`).
 
 **Stage 2 — Earn (row 3).**
@@ -110,6 +111,17 @@ change that lowers a count without widening what the keeper or Oilskin can do
 is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
+
+**The cbZEC guard's four numbers (D18).** The oldest ZEC price an entry may use; how far the
+cbZEC/USDC pool average may sit from the ZEC price; the window that average is taken over; and how
+far the market's own oracle may sit from the guard. Chainlink's ZEC/USD feed updates on a 0.5 % move
+and otherwise only every 24 hours, so a short maximum age refuses entries in a quiet market unless
+the price source is Pyth, whose price is posted in the user's own transaction. Also open: whether to
+ask a Morpho vault curator to fund a second cbZEC market that uses the guard as its oracle — the
+only way a liquidation, not just an entry, would run on the stricter price.
+
+**A NEAR Intents partner key.** `ZEC-ROUTES-PARTIAL-2026-11-22.md` §3: no live quote could be read
+without one, so no fee or time for the native-ZEC route is measured yet.
 
 **The new freeze date.** Set after stage 1 items 1 and 2 are read, because
 those two facts passes decide the size of the work. Until then there is no

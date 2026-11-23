@@ -127,6 +127,7 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
             revert AssetNotOffered(asset, address(this));
         }
         MarketParams memory p = _params(_marketIdOf(asset));
+        _beforeEntry(asset);
         _approveCallReset(
             asset,
             address(MORPHO),
@@ -185,9 +186,9 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     }
 
     function _borrowIn(bytes32 id, uint256 amount) internal {
-        _exec(
-            address(MORPHO), abi.encodeCall(IMorphoBlue.borrow, (_params(id), amount, 0, msg.sender, msg.sender))
-        );
+        MarketParams memory p = _params(id);
+        _beforeEntry(p.collateralToken);
+        _exec(address(MORPHO), abi.encodeCall(IMorphoBlue.borrow, (p, amount, 0, msg.sender, msg.sender)));
         uint256 floor = REGISTRY.entryHfFloorWad();
         uint256 hf = _healthFactor(msg.sender);
         if (hf < floor) revert EntryHfTooLow(hf, floor);
@@ -320,6 +321,12 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     }
 
     // ------------------------------------------------------------- internal
+
+    /// @dev Entry-side hook: runs before collateral is supplied to, or debt is drawn from, the market
+    ///      that takes `collateralToken`. Empty here. `GuardedMorphoBlueVenue` overrides it to refuse
+    ///      an entry while a price guard is tripped. `withdraw` and `repay` never call it: an exit is
+    ///      never gated.
+    function _beforeEntry(address collateralToken) internal view virtual {}
 
     function _marketIdOf(address asset) internal view returns (bytes32 id) {
         id = _marketOf[asset];

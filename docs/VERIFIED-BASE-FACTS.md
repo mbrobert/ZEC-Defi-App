@@ -1400,3 +1400,20 @@ established" item in Addendum 18 §4. Nothing in code depends on it yet; cbZEC i
 **Not established:** who the nine feed owners are; whether `DualAggregator` changes how or when the
 answer is published compared with the feeds in Addendum 17; the vault's allocation cap for this market;
 the two small 77 % cbZEC markets of Addendum 18 were not re-read.
+
+## Addendum 21 — 2026-11-22: which price sources exist for ZEC and cbZEC on Base
+
+Read 2026-11-22 for the founder's question "what oracle gives a fresh price and a check on cbZEC".
+
+| Source | What was read | How |
+|---|---|---|
+| Chainlink's Base feed directory | 197 feeds. One has ZEC in its name: **ZEC / USD**, proxy `0x69e5BC49…6ec0`, aggregator `0xb00e68fb…2e0e`, 18 decimals, deviation threshold **0.5 %**, heartbeat **86,400 s (24 h)**, category "medium". **There is no cbZEC feed.** The Morpho market's proxy `0xC4a16165…4890` (Addendum 20) is not in the directory | `https://reference-data-directory.vercel.app/feeds-ethereum-mainnet-base-1.json` |
+| That feed's age when read | `updatedAt` was 646 s old at block 60,856,431 (15:34 UTC) and 405 s old at 21:39 UTC | `latestRoundData()` |
+| Pyth's feed list | One feed matches ZEC: `Crypto.ZEC/USD`, id `0xbe9b59d1…bb24` (the id already in `packages/shared/src/base.ts`). **There is no cbZEC feed.** Its current price age was not measured today (the Hermes "latest" read returned no body) | `https://hermes.pyth.network/v2/price_feeds?query=ZEC` |
+| cbZEC's own price | No oracle network publishes one. The only on-chain read of what cbZEC trades at is a pool: USDC/cbZEC on Aero `0xE703…BD3C` (Addendum 19) or the older Aerodrome pool | — |
+
+**What follows.** A cbZEC price check has to be built from two reads: a ZEC/USD feed for the level,
+and a cbZEC/USDC pool average for the peg. `ChainlinkOracleAdapter` (in the tree since 2026-09-13)
+does exactly that and adds a maximum age. Chainlink's feed is pushed and can be up to its heartbeat
+old in a flat market; Pyth's is pulled, so a transaction can carry a price seconds old, at the cost
+of posting it (`PythOracleAdapter`). Neither prices cbZEC by itself.
