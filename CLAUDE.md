@@ -137,6 +137,29 @@ forecast verdict, the audit history, the index of `docs/`), `SETUP.md`,
     workflows) is opted into per turn by the founder; it multiplies tokens by
     its agent count, so do not start one unasked.
 
+## How a session works (founder's decision, 2026-11-23)
+
+**One session at a time.** Parallel sessions were tried on 2026-11-23 and cost
+more than they saved: they collided on shared files and landed money-path work
+unreviewed. Each task runs this loop:
+
+1. **One task per session** (or `/clear` between tasks). `git pull` first, take
+   the next MASTER-PLAN §5 item, apply its §2 test.
+2. **Plan first on money paths** (guard, venue, keeper, grants, CCTP, deposit
+   addresses): plan mode, naming the files and the test that proves it, read by
+   the founder before code. Small fixes skip this.
+3. **Test first** for any behaviour change: a test that fails on today's code.
+4. **Small green commits**: the proving suite run and its count quoted,
+   path-scoped `git add`, push (rule 5).
+5. **Fresh-eyes review before pushing a money path**: `/code-review high` or a
+   review subagent that sees only the diff. Fix, re-run, then push.
+6. **Close**: MASTER-PLAN §8 rule 7's five lines, memory updated if something
+   non-obvious was learned, `/clear`.
+
+A task that hits a founder decision writes the question down and moves to the
+next item rather than waiting. If another session is ever running, it works in
+its own git worktree and announces the files it takes before editing them.
+
 ## Working conventions
 
 - Node ≥ 22, npm workspaces (`packages/shared`, `agent`, `services/yield`,
