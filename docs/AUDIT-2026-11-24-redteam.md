@@ -155,4 +155,183 @@ founder's typed approval is needed, because it edits a skill.
   still name the signed amount, and the CoW (Coincidence of Wants) order check survives) or CI
   (585a213, 4762740).
 
-Red team reviewed through: `495ec53f35524f8283e59695054f43befba71e4d`
+
+# Second pass — a hunt (2026-11-24)
+
+No code landed after the first pass, so this pass hunted. Twelve hostile reviewers each took one surface
+from the attack map with the biggest prize and the thinnest existing tests. Three refuters checked every
+candidate (code path, threat model, reproducibility). All seventeen candidates survived. Every one that
+could be proven inside this repo was proven with a test that fails on `495ec53`, and each test was re-run
+by the reviewer from its recorded commit. Two stay Suspected. KEE-1 and CON-5 described one hole from two
+sides and are merged into RT-20261124-6.
+
+Abbreviations, in addition to the first pass's: TWAP = time-weighted average price; SPL = Solana Program
+Library (its token program); ATA = associated token account; PDA = program-derived address; Iris =
+Circle's attestation service.
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261124-6 | Critical | Open | A stolen Base keeper key alone sells the non-USDC leg of every engine-venue LP at about 61 % of fair value into a pool it owns. `contracts/src/swap/AerodromeSwapAdapter.sol:91` takes `tickSpacing` from the keeper's `routeData` unchecked, so the sale goes to any Slipstream pool the keeper names. `StrategyRouter._requireQuoteInBand` (`:866-878`) checks the quote only against the keeper's own band, which `SnuggleLpVenue._checkBand` (`:725-740`) accepts 1.25× wide in sqrt price with spot at its edge · keeper key only, no ordering, no capital at risk · see below · about 39 % of the leg, from HEALTHY accounts, fleet-wide in one block | local `redteam/RT-20261124-6` @ 0fecae4732ec60b3ea8fb641aaf0179f25578fca, `forge test --match-path test/redteam/RedTeamKeeperSwapRoute.t.sol` (1 fail: 6,683.73 USDC for a leg worth 10,984.80; the honest-keeper control passes) | — |
+| RT-20261124-8 | High | Open | A lying read RPC answers `router.LP_VENUE` (or `LP_VENUE_DIRECT`) with its own contract. `web/lib/reads.ts:369-379` and `:398-399` take it, since only `PERMIT2` is pinned. "Claim rewards" then encodes `execBatch([peripheralCall(ATK, claim), …])` (`web/lib/plan.ts:737`), and the owner's signature makes ATK the account's active peripheral (`OilskinAccount.sol:496-508`). `execFromPeripheral` charges nothing on the owner path · a malicious or compromised RPC provider, or a proxy in front of it · everything the account holds plus its borrowable USDC, on one ordinary button | local `redteam/RT-20261124-8` @ f5c0fcd31bd2fa6806c82a0f97dcb602efd6b6d2, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-claim-lpvenue.test.ts` (from `web/`) (2 fail) | — |
+| RT-20261124-7 | Medium | Open | During a venue-change window the dashboard says "close the position or revoke your keeper permission before then" (`web/app/dashboard/page.tsx:418`). Closing is not enough: no exit clears `keeperAssetAllowed` (`StrategyRouter.sol:989-993`), so after the timelock the honest keeper's `unwind` on the closed asset nests the swapped-in venue, which withdraws the user's OTHER collateral (WETH on Aave) to the thief, uncharged · the registry owner (RISKS §16 power) · the user who followed the product's advice is drained anyway | local `redteam/RT-20261124-7` @ adcb164e31df8b505ba94913deb5aeb6d9d06414, `forge test --match-path test/redteam/RedTeamVenueSwapAfterExit.t.sol` (1 WETH to the thief) | — |
+| RT-20261124-9 | Medium | Open | Any outsider switches keeper protection off for any account by supplying a dust amount of an Aave reserve the keeper does not track on the victim's behalf: `agent/src/engine/valuation.ts:337-346` (G3 UNTRACKED_COLLATERAL) fails closed to UNKNOWN, and `venueValuation.ts:300-304` makes the whole account UNKNOWN, Morpho-only accounts included · outsider, a cent per account · fleet-wide loss of protection, then the liquidation penalty | local `redteam/RT-20261124-9` @ 8a5ea75e81ad83691b83b596d21f6deff952d94e, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-donation-untracked.test.ts` (from `agent/`) (3 fail) | — |
+| RT-20261124-11 | Medium | Open | The Base keeper never declares a dropped or replaced SENT transaction dead: `agent/src/dispatch/keeperDispatcher.ts:881-884` (and `confirmBurn`, `:855`) return SENT while there is no receipt, and `healthMonitor.ts:805-807` will not re-arm while a SENT record exists. PK-2 was fixed on perps only · a forgetful or lying RPC, or a nonce collision (RT-12) · the emergency unwind is silently gone and the account is liquidated | local `redteam/RT-20261124-11` @ 86d0e1030b468f258f20094b43cf82039cce4580, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-base-dropped-sent.test.ts` (from `agent/`) (3 fail) | — |
+| RT-20261124-12 | Medium | Open | Concurrent Base dispatches (`healthMonitor.ts:266-271`, concurrency 4) each read the pending nonce with no serialisation (`keeperDispatcher.ts:657-662`, `:807-812`), so two sends collide on one nonce. PK-4 was fixed on perps only · an outsider with Sybil accounts pushed across a rung in the victim's tick · the victim's protective send is refused or replaced, and with RT-11 lost | local `redteam/RT-20261124-12` @ 4fca0f181415f703a6f553810a5e567ef549863d, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-base-nonce-race.test.ts` (from `agent/`) (1 fail) | — |
+| RT-20261124-14 | Medium | Open | The keeper records a Base→Solana burn under the nonce in the source `MessageSent` (`keeperDispatcher.ts:405`), which CCTP V2 leaves empty (Circle assigns it at attestation). Every later `byNonce` lookup (`agent/src/solana/dispatcher.ts:359-361`) then misses, and the crossing waits as SENT forever. The test rigs hide it, because `MockCctpV2.sol:162` writes a counter nonce · no attacker, a correctness defect on the real contracts; latent until the two-key process wires `KeeperBaseBurner` · the burned USDC is not delivered, the position goes unprotected, and its rungs never re-arm | local `redteam/RT-20261124-14` @ d9cefc4e443429323d92fca7c03e9f830d583c59, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-cctp-v2-nonce.test.ts` (from `agent/`) (2 fail) | — |
+| RT-20261124-16 | Medium | Open | One failed `eth_getCode` reads a returning user's account as "not deployed" (`web/lib/reads.ts:857-859`, `.catch(() => undefined)`). `/new` then sizes the re-grant from zero debt (`web/lib/keeper.ts:263`), skips the live-grant read (`web/lib/execute.ts:191`) and drops every held position's budget line: the RT-20261124-1 outcome through a different read, which RT-1's fix does not close · a rate-limited public RPC, or a lying one | local `redteam/RT-20261124-16` @ 6a805a8cc6cfc6fb56f4369a0914a913aca1c019, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-getcode-regrant.test.ts` (from `web/`) (2 fail) | — |
+| RT-20261124-18 | Medium | Open | Anyone can create accounts through the factory (`OilskinAccountFactory.sol:47-58`), and the keeper values and whole-store-writes every one on every tick with no grant or debt check (`healthMonitor.ts:474-501`, `:506-596`; `keeperStore.ts:1028-1048`) · an outsider with gas · 300 minted accounts cost 605 whole-store writes in the discovering tick (baseline 5) and the cost recurs; protection for real users falls behind | local `redteam/RT-20261124-18` @ 91b38d76a2b82de0205259f287c5da4cd3844bec, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-factory-flood.test.ts` (from `agent/`) (1 fail) | — |
+| RT-20261124-10 | Low | Open | A 1-wei Morpho `supplyCollateral(onBehalf)` into a registry-named market makes the victim's account UNKNOWN (`venueValuation.ts:144-147`, `:168`). It needs an 18-decimal asset routed to Morpho, which today's registry does not do · outsider | local `redteam/RT-20261124-10` @ 9927df720993618504aa1580fff963e9db98991e, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-donation-morpho-dust.test.ts` (from `agent/`) (3 fail) | — |
+| RT-20261124-13 | Low | Open | An observe-only restart (no `KEEPER_PRIVATE_KEY` for one tick) turns in-flight Base sends into ABANDONED "permanent" records and latches their rungs after the key returns (`agent/src/dispatch/observeOnly.ts:49`, `:53`; `healthMonitor.ts:365-369`, `:821`). K-8 was fixed on perps only · operator error, or anyone who can unset the env var | local `redteam/RT-20261124-13` @ db2133a1a9702ab423ce45bee3916b1b9df1b329, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-base-observe-restart.test.ts` (from `agent/`) (3 fail) | — |
+| RT-20261124-15 | Low | Open | A contract that is not an Oilskin account can pose as a paired Base account: `setSolanaRecipient` takes any `msg.sender` (`StrategyRouter.sol:547-550`), and the cross-chain keeper sends to it with gas from `eth_estimateGas` and no cap, and never closes the record it leaves (`keeperDispatcher.ts:720-747`, `:797`, `:823-826`, `:856-858`). `summarizeBurns` also takes `MessageSent` from any emitter. Latent until `KeeperBaseBurner` is wired · outsider · keeper gas drained, real crossings delayed | local `redteam/RT-20261124-15` @ 7149a11f99c42376f3aaed802650787f1e5919b5, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-fake-pair.test.ts` (from `agent/`) (4 fail) | — |
+| RT-20261124-17 | Low | Open | Disabling an asset (`setEnabled`, immediate, documented as harmless to exits) silently switches off keeper protection for that asset's positions on a non-Aave venue, because the keeper reads collateral and thresholds only for ENABLED assets (`agent/src/services/venues.ts:249-251`, `:291-299`), while the dashboard still says "active" · the registry owner, or the honest founder pulling the safety valve | local `redteam/RT-20261124-17` @ c33a129553fec4ae71d8756dd96705fe28654622, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-disabled-asset-protection.test.ts` (from `agent/`) (3 fail) | — |
+| RT-20261124-19 | Suspected | Open | On Solana, the ZEC a keeper pays for stays in the owner's own token account under a revocable SPL delegation (`keeper_protect.rs:257-268`, `token::approve`), and `collect` is a second transaction (`agent/src/solana/dispatcher.ts:298-310`). The owner can `transfer_out` (`transfer_out.rs:27-43`) the keeper's purchase first · any outsider who opens an account and grants the public keeper · keeper capital stolen per Sybil account, and then honest users refused for "keeper capital short" in the same crash | none (a localnet proof needs `target/deploy`'s program keypair, which the red team may not read) | — |
+| RT-20261124-20 | Suspected | Open | The spot page never checks the CoW quote against a market price (`web/lib/cow.ts:141-166`), and shows amounts in tokens only (`web/app/spot/page.tsx:288-309`), so whoever controls the quote sets the signed minimum · a compromised CoW backend (third party) · the gap between market and the signed limit | none (third-party compromise) | — |
+
+## RT-20261124-6 — a keeper key alone sells LP legs at 61 % (Critical: stop the line)
+
+**Attacker.** The Base keeper key, nothing else. The attacker also deploys an ordinary Slipstream pool or
+position, which anyone can do. No transaction ordering, no second key, no lying RPC.
+
+**Preconditions.** A victim holds an engine-venue LP (a curated Aerodrome pool paired with USDC, still on
+the menu until MASTER-PLAN stage 2) and the product's protection grant: one `StrategyRouter.unwind`,
+callbacks allowed, with a budget line in the pool token (`web/lib/execute.ts` `grantTokenLimits` sizes it
+at twice the debt per day, which covers the whole leg). The account can be perfectly healthy: the Base
+keeper path has no health gate (`StrategyRouter.unwind` checks only `keeperAssetAllowed` and the deadline).
+
+**Steps.**
+1. The attacker creates (or picks the thinnest) WETH/USDC Slipstream pool at a tick spacing the LP pool
+   does not use, holding only a USDC bid just under 0.61× fair. A standing bid below market is never
+   arbitraged away.
+2. The LP pool sits at fair spot, so spot equals TWAP and the 500-tick guard passes.
+3. For each victim the keeper sends `execAsKeeper([unwind])` with band `{min: 0.8·sqrtP + 1, max: sqrtP}`
+   (exactly `MAX_BAND_BPS` wide, spot at the top edge), quote `{1e18, 0.6401·fair, 500 bps}` (implied
+   sqrt 0.80006·spot, inside the band) and `routeData = abi.encode(int24(attackerSpacing))`.
+4. The adapter floor is 0.6401 × 0.95 ≈ 0.608 of fair. The SwapRouter resolves the attacker's pool, and
+   the whole leg fills at about 0.6085 of fair. The attacker withdraws and keeps the difference.
+5. It repeats for every granted account in one block. `closeLpAndBurn` reaches the same `_closeAndSettle`,
+   so cross-chain accounts lose the same share before their USDC is burned to Solana.
+
+**Prize.** About 39 % of the non-USDC leg of every engine LP on every granted account, taken from healthy
+accounts. RISKS.md §10 and §13 describe the keeper's price residual as about 5 % "at its own cost". Here
+it is about 39 % at no cost, because the RC-2 TWAP guard (AUDIT-2026-11-22) watches only the LP pool and
+never the pool the swap uses. The direct cbZEC venue is not affected: its `SlipstreamPoolSwapAdapter`
+refuses any other tick spacing (`WrongRoute`).
+
+**Why Critical.** One non-user key steals user funds on code that would ship. `Deploy.s.sol:478` and
+`:534` deploy the engine venue and this adapter as the router's swap today. D19 says the engine route is
+not used at launch, but until stage 2 removes it, positions on it can exist and the contracts stay live.
+
+**Smallest fix accepted.** On the keeper path (`_onKeeperPath(msg.sender)` in `_toUsdc`), two changes:
+(1) require `abi.decode(swap.routeData, (int24)) == pool.tickSpacing()` for the pool the ids belong to;
+(2) bind the quote to the live, TWAP-guarded price, not to the caller's band: the quote's implied sqrt
+must be within a fixed small bound of `slot0`'s (seller-adverse side only), or the keeper's band must be
+centred on spot. Owner calls are unchanged. Correct RISKS.md §10 and §13.
+
+**Fix or bypass.** The test passes if the unwind is refused or the leg sells at 90 % of fair or better.
+Fixing (1) alone still leaves (2): a keeper with ordering could then use the LP pool itself at the skewed
+floor. Fixing (2) alone leaves the swap in a pool no guard watches. Re-run with `routeData` equal to the
+LP pool's spacing and the skewed band to check (2). `test_control_honestKeeperUnwindStillWorks` must
+still pass: a fix that blocks every keeper unwind turns a theft into a lock.
+
+## RT-20261124-8 — a lying RPC's LP venue gets the keys through Claim (High)
+
+**Attacker.** Whoever answers `eth_call` for `ENV.baseRpcUrl`: a malicious or compromised RPC provider, or
+a proxy in front of it. A leaked provider key alone cannot forge answers.
+
+**Steps.** The RPC answers `router.LP_VENUE()` (or `LP_VENUE_DIRECT()`) with ATK, for one victim only.
+`readDeployment` accepts it, because only `PERMIT2` is compared with a pin (`reads.ts:380`). The victim
+presses "Claim rewards" on a position card. `encodeClaimWrite` emits
+`execBatch([peripheralCall(ATK, claim), peripheralCall(router, sweep)])`. The review never shows the venue
+address. On chain, `_callAsRoot` makes ATK the active peripheral, and ATK calls `execFromPeripheral` to
+transfer every token, withdraw collateral down to HF 1 and borrow up to the loan-to-value limit, to itself.
+The owner path is charged nothing.
+
+**Prize.** The victim's whole net position, for one ordinary-looking signature.
+
+**Smallest fix accepted.** Pin the LP venues (and `REGISTRY` and `SWAP`) like the router: a per-chain
+deployment record in `packages/shared`, checked against `docs/DEPLOYMENTS.md`, and `readDeployment` refusing
+any difference, as it already refuses a wrong `PERMIT2`. `encodeClaimWrite` should also assert its callback
+target is a pinned venue. The structural fix is a `StrategyRouter.claim` that nests into its own immutable
+venue, so the owner never names a callback target from a read.
+
+**Fix or bypass.** Check every builder that emits a `peripheralCall` (open, close, claim, grant, the loop
+and perps arrivals) for a target that comes from a read, not just Claim.
+
+## RT-20261124-7 — closing in the window does not protect you (Medium)
+
+The venue swap itself is RISKS §16's accepted owner power. What is new is that the protection the product
+offers during the window ("close the position") does not protect: `keeperAssetAllowed` outlives the exit,
+and the honest keeper does the delivery. It is Medium, not High, because the attacker must hold the
+registry owner (the Safe, not one signer) and the user must keep a grant for another position. **Fix:**
+record the venue the keeper may use per account and asset (`keeperVenue[account][asset]`, set where
+`keeperAssetAllowed` is set) and refuse a keeper unwind when `_exitVenues(asset)[0]` differs. Change the
+banner to say that revoking is the only exit that protects, or have the web's Close call
+`setKeeperAsset(asset, false)` in the same batch. Also teach the keeper to pause on `VenueChangeAccepted`.
+
+## RT-20261124-9 — a donation switches protection off (Medium)
+
+An outsider supplies dust of an untracked Aave reserve (one with loan-to-value above 0, not isolated, under
+its supply cap) on the victim's behalf. Aave turns it on as collateral, G3 sees more collateral than the
+keeper values and fails closed, and the account gets no ladder until someone notices. The owner is told
+"untracked collateral", in words that blame them. A Morpho-only account falls on a cent of dust; an Aave
+account needs more than the 1 % tolerance. **What the test does not prove:** that Base's Aave v3 enables
+collateral on a first third-party supply of each candidate reserve. A read-only check of the reserves'
+configuration would settle it. **Fix:** treat untracked collateral as worth zero rather than fail closed
+when the pool sees MORE collateral than tracked, since the tracked-only HF is a safe lower bound (accept
+`hfLocal <= poolHF × (1 + tol)`), and flag it instead.
+
+## RT-20261124-11 and -12 — the perps fixes never reached the Base keeper (Medium)
+
+RT-12 lets an outsider aim a nonce collision at a chosen victim (Sybil accounts crossing a rung in the same
+tick). RT-11 then leaves the victim's emergency record SENT forever with nothing re-armed. These are
+the PK-4 and PK-2 bugs, rated High on perps and fixed only in `agent/src/perps/dispatcher.ts`. **Fix:** port
+`serialised()` with its `sendByMs` cut-off around the nonce read, persist and send of `dispatch` and
+`dispatchBurn`. Port the perps confirm verdict (latest > sentNonce, or pending <= sentNonce → a drop that
+is a wait, not an attempt) into `confirm` and `confirmBurn`. Escalate a SENT older than `waitingEscalateS`.
+RT-20261124-13 is the same story for K-8.
+
+## RT-20261124-14 — the keeper looks for its own burn under the wrong nonce (Medium)
+
+CCTP V2 messages carry an empty nonce at source, and Circle fills it at attestation. The keeper uses the
+source nonce as the crossing's identity, so it never finds the attestation, and the crossing sits at
+`SENT:burn-confirmed`. The project's own recorded Iris sample (`docs/research/cctp-attestation-a9cb6989.json`)
+shows a hash-shaped `eventNonce`. The founder can confirm the source side with a read-only `cast receipt` of
+that transaction. **Fix:** look the burn up `byTx`, match every field Circle does not fill, and adopt the
+attested nonce. Make `MockCctpV2` emit an empty nonce, so the rigs stop hiding this.
+
+## RT-20261124-16 — a second dropped read with the RT-1 outcome (Medium)
+
+Do not swallow the `getCode` failure: let `readAccount` throw (or keep `deployed` three-valued), so
+`grantDebtUsd` refuses. At sign time, `runOpen` should `getCode` the predicted account itself. Fixing RT-1
+does not fix this.
+
+## RT-20261124-18 — a factory flood starves the keeper (Medium)
+
+**Fix:** register a window's accounts in one store write; do not write a NO_DEBT result whose state did not
+change; evaluate every tick only accounts with a live grant for this keeper or non-zero debt, and the rest
+on a slow, bounded schedule. Do the same in `agent/src/perps/monitor.ts`.
+
+## RT-20261124-19 — the keeper's ZEC can be taken back (Suspected, High if proven)
+
+`keeper_protect` pays the keeper by approving it to pull `sold_zec` from the account's ZEC ATA in a later
+`collect` transaction. Between the two, the owner can `transfer_out` everything. An outsider who opens an
+account and grants the public keeper can therefore be bought out at the rung and walk away with both the
+USDC and the ZEC, once per Sybil account, until the keeper's capital is gone. **What would prove it:** a
+localnet spec doing `keeper_protect`, then the owner's `transfer_out`, then `collect`, asserting the
+keeper holds the ZEC. **Fix:** in `keeper_protect`, `token::transfer` the ZEC to a keeper-owned token
+account in the same instruction, and delete the `collect` step.
+
+## RT-20261124-20 — the CoW quote is its own reference (Suspected)
+
+**Fix:** give `spotOrderRefusal` an independent reference price (the Aave oracle for WETH and cbBTC, the
+Morpho cbZEC oracle the app already reads) and refuse a signed `buyAmount` more than the slippage cap
+below it. Show the USD value beside "Expected to receive".
+
+## Hunt candidates that did not survive
+
+None. All seventeen candidates survived their refuters, though the refuters often lowered the severity,
+and the ratings above follow them. Two pairs collapsed into single rows: KEE-1 and CON-5 into
+RT-20261124-6, and KEE-10's Suspected nonce concern into RT-20261124-14, which proves it. Every one
+of the twelve surfaces hunted yielded at least one finding.
+
+Red team reviewed through: `53e6592902e34e115aa06b0743b9e0db894d2c34`
