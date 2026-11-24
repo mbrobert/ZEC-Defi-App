@@ -10,6 +10,7 @@ import Chip from "@/components/Chip";
 import { BlurFade } from "@/components/magicui/BlurFade";
 import { BorderBeam } from "@/components/magicui/BorderBeam";
 import ZecRouteCard from "@/components/ZecRouteCard";
+import ZecBridgeIn from "@/components/ZecBridgeIn";
 
 /**
  * Door 2 (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md` §4): one question, then only that answer's steps.
@@ -118,7 +119,9 @@ export default function OnboardPage() {
           {zecRoutesFrom(origin).map((r) => (
             <ZecRouteCard key={r.id} route={r} />
           ))}
-          {/* ZecBridgeIn goes here, under the "In my own Zcash wallet" route (origin "zcash-address"). */}
+          {/* The in-app bridge-in. It renders nothing unless NEXT_PUBLIC_ZEC_ENTRY_ENABLED=1, and then only a closed note
+              until the facts file carries the entry's readiness line. */}
+          {origin === "zcash-address" && <ZecBridgeIn />}
         </section>
       )}
 

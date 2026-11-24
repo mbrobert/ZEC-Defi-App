@@ -14,7 +14,7 @@ export default function BridgeCustodyNote({ direction }: { direction: "in" | "ou
       <p className="text-[13.5px] leading-relaxed">
         <Chip kind="warn">Custody changes hands</Chip>{" "}
         {direction === "in"
-          ? "From the moment you send, a group of bridge signers holds your ZEC at a transparent Zcash address, not you and not Oilskin, until the token reaches your wallet."
+          ? "From the moment you send, a group of bridge signers holds your ZEC at a transparent Zcash address, not you and not Oilskin, for as long as the token that stands for it exists."
           : "Your ZEC arrives at a transparent Zcash address. Moving it back into the shielded pool is a step you take yourself."}
       </p>
     </div>
