@@ -88,13 +88,16 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
    Addenda 20 and 21.
 3. In-app bridge-in and bridge-out built on item 1 (D16). Bridge-in built 2026-11-23 and switched
    off behind its own facts line (`ZecBridgeIn.tsx`; the browser asks NEAR Intents directly, the
-   founder's choice). Not on a page yet. Bridge-out not built.
+   founder's choice), and mounted on the bring-in page (`7872727`). Bridge-out (Door 1) is built
+   and switched off; what is left is being scoped (Next up item 4).
 4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18), guarded by Chainlink (D20) with the
    approved numbers (D21). Built, tested, and wired into `Deploy.s.sol` (2026-11-23): the default deploy
    includes the cbZEC market, builds the guard over the Aero USDC/cbZEC pool, registers cbZEC there
    switched off, raises the pool's history to 9,000 records, and stops if the guard would refuse an
-   entry at that moment. Left: the web and keeper asking `checkEntry` before a user signs, and the
-   founder's deploy and `setEnabled` switch.
+   entry at that moment. The web asks `checkEntry` before a user signs and the review shows a
+   refusal (`d36f792`, `4d136bf`). Left: the keeper's read, a Base cbZEC wizard that reads the Morpho
+   market (no user can reach a cbZEC-on-Base open without it), and the founder's deploy and
+   `setEnabled` switch.
 5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`).
 
 **Stage 2 — Earn (row 3).**
@@ -112,6 +115,38 @@ Finish the perps steps left in `PERPS-DESIGN-2026-09-25.md` §12.
 
 **Then:** close every open finding in the latest `docs/AUDIT-*.md`, freeze,
 two external audits, launch inside D8's limits.
+
+### Next up — the builder's queue
+
+Read by the `builder` skill ("get to building"). Rules: open Critical/High red-team findings
+(`RT-…` rows in `docs/AUDIT-*-redteam.md`) come before this list; otherwise take the first `[ ]`
+item that is not `blocked:`. Claim it by changing `[ ]` to `[~ date builder]` in its own pushed
+commit before any code; finish with `[x] <sha>`. `touches:` names the folders it changes. Money-path
+items get plan mode, `/effort high` and a fresh-eyes review before they are pushed. A founder's
+unblock note on an item counts as the §8 rule 2 go-ahead for it. **Deploy gate:** the founder
+deploys only a commit the red team has reviewed through, with no Open or Reopened Critical/High.
+
+1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+   oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
+   stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
+   `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds).
+2. [ ] blocked: the Base keeper makes no entries (it only unwinds and burns), so "read `checkEntry`
+   before an entry" has nothing to gate. Founder: should the keeper instead read the guard as a
+   second price signal when valuing a cbZEC Morpho position, and tell the owner when it would
+   refuse? touches: `agent/src`, `agent/test`.
+3. [ ] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
+   `chains.ts`) and the prototype mirror, which pins some of it verbatim; do not flip `enabled`.
+   touches: `packages/shared`, `prototype`.
+4. [ ] **Scope bridge-out** (reading only): Door 1 is built and switched off (`ZecExitStep.tsx`,
+   `exit.ts`, `zecExit.ts`, §4 row 6), but its quote path predates bridge-in's browser-to-1Click
+   route. Write into this item what is left to build and its done-when, then queue the build as a
+   money-path item. touches: this file.
+5. [ ] **Solana devnet pre-flight**: read `SOLANA-DEPLOY.md` against `solana/` and `agent/src/solana/`,
+   fix stale steps, list the public reads to run after the deploy. touches: `docs/SOLANA-DEPLOY.md`.
+6. [ ] blocked: the founder's real NEAR Intents transfer and signer source — then a
+   `VERIFIED-ZEC-ROUTES-<date>.md` facts file and Door 1's first lock.
+7. [ ] blocked: the founder's stage-2 calls (Aero licence, range width, no re-range, which pools
+   leave) — then the Aero facts pass and the USDC/cbZEC venue.
 
 ### Signatures and friction
 

@@ -139,9 +139,9 @@ forecast verdict, the audit history, the index of `docs/`), `SETUP.md`,
 
 ## How a session works (founder's decision, 2026-11-23)
 
-**One session at a time.** Parallel sessions were tried on 2026-11-23 and cost
-more than they saved: they collided on shared files and landed money-path work
-unreviewed. Each task runs this loop:
+**One builder at a time; the red-team reviewer is the one exception.** Parallel
+builders were tried on 2026-11-23 and cost more than they saved: they collided on
+shared files and landed money-path work unreviewed. Each task runs this loop:
 
 1. **One task per session** (or `/clear` between tasks). `git pull` first, take
    the next MASTER-PLAN §5 item, apply its §2 test.
@@ -157,8 +157,20 @@ unreviewed. Each task runs this loop:
    non-obvious was learned, `/clear`.
 
 A task that hits a founder decision writes the question down and moves to the
-next item rather than waiting. If another session is ever running, it works in
-its own git worktree and announces the files it takes before editing them.
+next item rather than waiting.
+
+**Two standing sessions, started by a phrase** (project skills in
+`.claude/skills/`): **"get to building"** runs the `builder` skill — open
+Critical/High red-team findings first, then the Next up queue in MASTER-PLAN §5,
+claimed by a pushed commit before any code. **"get to reviewing"** runs the
+`red-team` skill — a hostile reviewer that attacks everything landed since its
+cursor, proves each attack with a local exploit test on a `redteam/*` branch, and
+writes only `docs/AUDIT-*-redteam.md`, working in its own worktrees. They never
+edit the same file, so both may run at once; start the red team at `/effort high`.
+While the repository is public, exploit branches stay local and an open
+Critical/High finding is published only as a stub (the `red-team` skill says how).
+Any other session works in its own git worktree and announces the files it takes
+before editing them.
 
 ## Working conventions
 

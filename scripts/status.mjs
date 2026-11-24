@@ -315,7 +315,7 @@ function forecast() {
 /** Every internal audit record in docs/, with the severities the document itself states. */
 function audits() {
   const dir = join(repoRoot, "docs");
-  const files = readdirSync(dir).filter((f) => /^AUDIT-(FINDINGS-)?\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort();
+  const files = readdirSync(dir).filter((f) => /^AUDIT-(FINDINGS-)?\d{4}-\d{2}-\d{2}(-redteam)?\.md$/.test(f)).sort();
   return files.map((f) => {
     const text = readFileSync(join(dir, f), "utf8");
     const title = text.match(/^#\s+(.*)$/m)?.[1] ?? f;

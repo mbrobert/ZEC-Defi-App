@@ -28,3 +28,7 @@ solana/target/deploy/*.json
 # says where), and its CLAUDE-CODE-HANDOFF.md says itself it is not committed.
 # Ignored rather than deleted — removing it is the founder's call, one line to undo.
 docs/handoff/
+
+# Red team: the attack map and held write-ups stay on this Mac while the repo is public
+.claude/skills/red-team/surfaces.md
+.redteam/
