@@ -89,3 +89,26 @@ test("off Base mainnet the transmitter must be named: the mainnet address has no
   const src = (await import("node:fs")).readFileSync(new URL("../lib/crosschain.ts", import.meta.url), "utf8");
   assert.match(src, /CHAIN_ID !== 8453\) throw/);
 });
+
+// ---- The perps leg's way home on Base (FLOWS.md §9 row 5) ----
+import { encodePerpHomeArrival } from "../lib/crosschain";
+import { ERC20_ABI } from "../lib/abi/aave";
+import { BASE_TOKENS } from "@zyo/shared";
+
+const WALLET = "0x1111111111111111111111111111111111111111" as const;
+const home = { deployment: LIVE, account: ACCOUNT, deliver: true, message: MSG, attestation: ATT, toWallet: { wallet: WALLET, amount: 2_500_000_000n } };
+
+test("perps way home: ONE execBatch — deliver (plain) → USDC.transfer to the wallet (plain); nothing has callback rights", () => {
+  const calls = decodeFunctionData({ abi: ACCOUNT_ABI, data: encodePerpHomeArrival(home).data }).args[0] as readonly Call[];
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].target.toLowerCase(), CCTP_V2_BASE.messageTransmitterV2.toLowerCase());
+  assert.ok(calls.every((c) => c.callback === false));
+  assert.equal(calls[1].target.toLowerCase(), BASE_TOKENS.USDC.address.toLowerCase());
+  assert.deepEqual(decodeFunctionData({ abi: ERC20_ABI, data: calls[1].data }).args, [WALLET, 2_500_000_000n]);
+});
+
+test("perps way home: already delivered → transfer only; keep in the account → delivery only; neither → refused", () => {
+  assert.equal((decodeFunctionData({ abi: ACCOUNT_ABI, data: encodePerpHomeArrival({ ...home, deliver: false }).data }).args[0] as readonly Call[]).length, 1);
+  assert.equal((decodeFunctionData({ abi: ACCOUNT_ABI, data: encodePerpHomeArrival({ ...home, toWallet: null }).data }).args[0] as readonly Call[]).length, 1);
+  assert.throws(() => encodePerpHomeArrival({ ...home, deliver: false, toWallet: null }), /nothing to do/);
+});

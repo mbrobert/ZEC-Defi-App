@@ -129,6 +129,17 @@ export const ERC20_ABI = [
     outputs: [{ name: "", type: "bool" }],
   },
   {
+    // The standard ERC-20 transfer: the perps leg's way home sends the arrived USDC on to the wallet (web/lib/crosschain.ts).
+    type: "function",
+    name: "transfer",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "to", type: "address" },
+      { name: "amount", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
     type: "function",
     name: "decimals",
     stateMutability: "view",

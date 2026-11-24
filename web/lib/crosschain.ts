@@ -17,7 +17,8 @@
 import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
 import { CCTP_V2_BASE } from "@zyo/shared";
 import { ACCOUNT_ABI, FACTORY_ABI, ROUTER_ABI } from "./abi/oilskin";
-import { CHAIN_ID } from "./chain";
+import { BASE_TOKENS, CHAIN_ID } from "./chain";
+import { ERC20_ABI } from "./abi/aave";
 import { peripheralCall, plainCall, type AccountCall, type Deployment, type WriteSpec } from "./plan";
 import type { PriceBand } from "./tickmath";
 
@@ -88,6 +89,44 @@ export function encodeLoopArrival(i: LoopArrivalInput): WriteSpec {
   if (!i.accountDeployed) {
     const args = [calls] as const;
     return { address: d.factory, abi: FACTORY_ABI, functionName: "createAccountAndExec", args, data: encodeFunctionData({ abi: FACTORY_ABI, functionName: "createAccountAndExec", args }) };
+  }
+  const args = [calls] as const;
+  return { address: i.account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };
+}
+
+/**
+ * The perps leg's way home on Base (FLOWS.md §9 row 5, 2026-11-23): `HyperliquidPerpVenue.burnToBase` names
+ * `destinationCaller = 0`, so the user's own Base account delivers Circle's message as a plain call and, in the same
+ * transaction, sends the USDC on to the wallet — instead of a delivery and a transfer signed apart. Proven on the
+ * contracts by `contracts/test/PerpArrivalBatch.t.sol`. `deliver: false` when anyone else already delivered;
+ * `toWallet: null` keeps the USDC in the account. No screen signs this yet (stage 4).
+ */
+export interface PerpHomeArrivalInput {
+  deployment: Deployment | null;
+  account: Address | null;
+  deliver: boolean;
+  message: Hex;
+  attestation: Hex;
+  /** The owner's wallet and the amount to send it, in USDC base units; null keeps it in the account. */
+  toWallet: { wallet: Address; amount: bigint } | null;
+  messageTransmitter?: Address;
+}
+
+export function encodePerpHomeArrival(i: PerpHomeArrivalInput): WriteSpec {
+  const d = i.deployment;
+  if (!d || d.demo || !i.account) throw new Error("no live deployment / account — the way home cannot be encoded");
+  if (!i.deliver && !i.toWallet) throw new Error("nothing to do: the message is already delivered and the USDC stays in the account");
+  const calls: AccountCall[] = [];
+  if (i.deliver) {
+    if (!/^0x[0-9a-fA-F]{2,}$/.test(i.message)) throw new Error("no CCTP message to deliver");
+    if (!/^0x[0-9a-fA-F]{2,}$/.test(i.attestation)) throw new Error("no attestation — Circle has not signed this message yet");
+    if (!i.messageTransmitter && CHAIN_ID !== 8453) throw new Error(`no MessageTransmitterV2 is pinned for chain ${CHAIN_ID} — pass the testnet transmitter explicitly`);
+    const transmitter = i.messageTransmitter ?? (CCTP_V2_BASE.messageTransmitterV2 as Address);
+    calls.push(plainCall(transmitter, encodeFunctionData({ abi: TRANSMITTER_ABI, functionName: "receiveMessage", args: [i.message, i.attestation] })));
+  }
+  if (i.toWallet) {
+    if (i.toWallet.amount <= 0n) throw new Error("no USDC to send to the wallet");
+    calls.push(plainCall(BASE_TOKENS.USDC.address as Address, encodeFunctionData({ abi: ERC20_ABI, functionName: "transfer", args: [i.toWallet.wallet, i.toWallet.amount] })));
   }
   const args = [calls] as const;
   return { address: i.account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };

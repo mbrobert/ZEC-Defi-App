@@ -575,7 +575,19 @@ founder decides which are worth building:
    the delivery out (`deliver: false`) and still records and opens in one transaction. The
    mainnet transmitter is used only on a Base mainnet build; elsewhere it must be named. −2 Base prompts on a first loop and
    −1 on later ones. No screen signs the crossing yet (stage 3); this is the encoding it will
-   use. The perps arrival (row 5) has the same shape and is left for stage 4.
+   use.
+
+   **The perps leg (row 5), 2026-11-23, the founder's go-ahead for this stage-4 piece.** Both
+   of its arrivals are one owner transaction each. `contracts/test/PerpArrivalBatch.t.sol`
+   proves both on the contracts, plus a third party delivering first:
+   - **On HyperEVM:** `[receiveMessage, fundCore]`, or through `createAccountAndExec` for a
+     first-time account. `fundCore` reads only the account's ERC-20 balance, so it sees the
+     mint at once. `open` cannot join, because it reads HyperCore through the precompiles.
+   - **On Base, the way home:** `[receiveMessage, USDC.transfer(wallet)]`, encoded by
+     `encodePerpHomeArrival`.
+
+   Opening a short is therefore 5 prompts at most, and closing one and bringing the USDC to
+   the wallet 4, as row 5's table already counts. No screen signs either yet.
 4. **Done with 3.** `setSolanaRecipient` rides in the same transaction, and `loop.ts` now
    lists the receive step as one transaction that records the return address. Without the
    recipient the pair stayed half-linked.
