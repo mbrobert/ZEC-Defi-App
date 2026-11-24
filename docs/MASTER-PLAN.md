@@ -126,7 +126,7 @@ items get plan mode, `/effort high` and a fresh-eyes review before they are push
 unblock note on an item counts as the §8 rule 2 go-ahead for it. **Deploy gate:** the founder
 deploys only a commit the red team has reviewed through, with no Open or Reopened Critical/High.
 
-1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+1. [~ 2026-11-24 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
    `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds).
