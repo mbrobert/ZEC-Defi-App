@@ -28,7 +28,7 @@ MC = Monte Carlo.
 | Web, e2e | `cd web && npx playwright test` | **24 passed / 0 failed / 6 skipped** |
 | Web, signed path on localnet | `bash solana/scripts/localnet.sh` (terminal 1) · `npm run test:localnet -w @zyo/web` (terminal 2) | **1** — the wizard's open and the exit hatch's close, signed by a throwaway keypair against the real program |
 | Web, e2e against Base Sepolia | `cd web && npx playwright test -c playwright.sepolia.config.ts` | **3 skipped by name** until `docs/DEPLOYMENTS.md` carries Sepolia addresses |
-| Prototypes | `mkdir -p /tmp/build && cp services/yield/samples/MODEL-NUMBERS.md /tmp/build/ && node prototype/test/run-all.mjs` | **verify-simple 130 · verify-advanced 116 · verify-toggle 62 · fuzz 6** |
+| Prototypes | `node prototype/test/run-all.mjs` | **verify-simple 130 · verify-advanced 116 · verify-toggle 62 · fuzz 6** |
 
 Since 2026-09-14 the same counts are also **generated**: `npm run status` runs every suite above that
 needs nothing but this checkout (`-- --all` adds the fork, cargo, localnet and Playwright suites),
@@ -46,14 +46,18 @@ suite *proves* is in the per-area sections below; what *changed and when* is `do
 **Running notes that are easy to lose.** A prototype suite that stops making progress kills itself after 90 s
 (`OIL_STALL_S`) and prints `STALLED … last completed: "<check>"`; `run-all.mjs` kills a suite at 300 s by name; and
 `npm run status` keeps every red suite's whole output in `<tmpdir>/oilskin-status/<area>.log` and names the file —
-read it before re-running anything (backlog T-1, closed 2026-09-20 after twenty consecutive green runs). Two suites read `/tmp/build/MODEL-NUMBERS.md` — six parity checks in
-`verify-toggle` and the web's demo-gate pin, which skips without it — and a reboot empties `/tmp`; `npm run status`
-stages the file there before any suite runs (since 2026-09-20; it used to stage into the OS temp dir, which on
-macOS is not `/tmp`), and the manual commands above copy it themselves. The Playwright suites use Playwright's own Chromium; a `CHROMIUM_PATH`
-that does not exist is ignored rather than forwarded (`prototype/test/_harness.mjs`). If anything else is
-listening on **:3111**, the web e2e config's `reuseExistingServer` runs the suite against *that* server —
-start your own `NEXT_PUBLIC_FORCE_DEMO=1 NEXT_PUBLIC_E2E_MOCK_WALLET=1 npx next dev -p 3112` and pass
-`E2E_BASE_URL=http://127.0.0.1:3112`. A **second** Solana validator beside a running one needs its own ledger,
+read it before re-running anything (backlog T-1, closed 2026-09-20 after twenty consecutive green runs). Two suites read
+the generated model table — the model parity checks in `verify-toggle` and the web's demo-gate pin, which skips without it —
+from `$OILSKIN_MODEL_DOC` when it is set, and otherwise from their own checkout's
+`services/yield/samples/MODEL-NUMBERS.md` (resolved from the test file, not the working directory), so nothing is
+copied anywhere first and parallel worktrees never pin against each other's copy (since 2026-11-23; they used to
+read a machine-wide `/tmp/build/MODEL-NUMBERS.md` that `npm run status` and the commands above staged). The Playwright suites use Playwright's own Chromium; a `CHROMIUM_PATH`
+that does not exist is ignored rather than forwarded (`prototype/test/_harness.mjs`). Both Playwright
+configs set `reuseExistingServer: false`, so if anything else is listening on **:3111** (or :3112 for the
+Sepolia config) the run fails loudly instead of testing another tree. Parallel sessions each start their
+own server — the `e2e-ba` / `e2e-bb` / `e2e-ra` / `e2e-rb` entries in `.claude/launch.json` (ports
+3121–3124, all three e2e flags) — and pass `E2E_BASE_URL=http://127.0.0.1:312n`, which skips the config's
+own `webServer`. The `web-demo` entry (demo only, no mock wallet) is on 3119. A **second** Solana validator beside a running one needs its own ledger,
 its own ports (RPC and RPC + 1) and its own `FIXTURES=` directory, with the specs run under
 `OILSKIN_FIXTURES=`; sharing the default fixtures silently breaks the first validator's mint authorities.
 
@@ -310,7 +314,8 @@ claims (the exact patterns are the `CLAIMS` array in `verify-toggle.mjs`, and
 runs the removed-vocabulary
 guard (`_harness.mjs: FORBIDDEN`) over the shipped pages and reports, **as
 information**, which docs still mention that vocabulary — see
-`/tmp/build/prototypes-removed-symbols-grep.json` and the verdict list in
+`<tmpdir>/oilskin-prototypes-<hash of the checkout path>/prototypes-removed-symbols-grep.json` (the suite prints the
+path) and the verdict list in
 `CHANGELOG.md`. The static checks scan the markup for any typed ±, HF, drop %,
 rung, LT or borrow literal.
 
@@ -376,7 +381,7 @@ pull requests, and no job can go green over a suite it did not run:
 | `agent` | `VERIFY_ABI_STRICT=1 npm test -w @zyo/agent`, `npm test -w @zyo/yield`, on the artifacts | keeper 123/123 strict + IDL seam 77/77 + 318 tests; yield 181 |
 | `shared` | `npm test -w @zyo/shared` | 132 |
 | `web` | `npm run typecheck -w @zyo/web`, `VERIFY_ABI_STRICT=1 npm test -w @zyo/web` | tsc clean; 205 tests, the ABI-drift test and both model pins RUN |
-| `prototypes` | Playwright's Chromium (`playwright install --with-deps chromium`), `services/yield/samples/MODEL-NUMBERS.md` copied to `/tmp/build/` so `verify-toggle`'s model pin runs | 118 · 109 · 56 · 6 |
+| `prototypes` | Playwright's Chromium (`playwright install --with-deps chromium`); `verify-toggle`'s model pin reads the checkout's `services/yield/samples/MODEL-NUMBERS.md` directly, nothing staged | 118 · 109 · 56 · 6 |
 | `fork` | `forge test --match-path test/fork/BaseFork.t.sol -vv` at `FORK_BLOCK` (pinned in the workflow's `env`: 51,222,568) with `secrets.BASE_RPC_URL` as `FORK_URL`, then `scripts/check-cbzec-b20.sh` at the same block; the log is uploaded | the 11 fork tests and the B20 read. **Without the secret the job FAILS and its own summary line reads `fork: 11 skipped = NOT VERIFIED`** — the green check over eleven skipped tests is what this slice removed. With the secret, a skip (an engine entry the suite selects by property has vanished) also fails, by name. An RPC that no longer serves state at the pinned block fails with the RPC's error: move `FORK_BLOCK` forward deliberately, re-run, record the block |
 | `static-analysis` | Slither (`--fail-high`), Aderyn, halmos — the halmos steps under `FOUNDRY_PROFILE=halmos` (`test = "test/halmos"`, so forge compiles src + the two harnesses, and `dynamic_test_linking = false`, because halmos has no `deployCode` cheat) | fails on a High or a violated account property (`AccountGrantHalmos` 4 / 4 locally, 2026-09-12); the router property is `continue-on-error` |
 | `solana-seam` | `npm test -w @zyo/solana` | 14 |

@@ -20,7 +20,7 @@
  * is reported as unparsed, which is a bug in the row, not a number to guess.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, copyFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
@@ -260,25 +260,18 @@ const SUITES = [
     display: "node prototype/test/run-all.mjs",
     cmd: "node prototype/test/run-all.mjs",
     parse: prototypes,
-    before: stageModelNumbers,
   },
 ];
 
 /**
- * Two suites read the generated model table from the LITERAL path /tmp/build/MODEL-NUMBERS.md — the six
- * parity checks of prototype/test/verify-toggle.mjs and the web's demo-gate pin (web/test/snapshot.test.ts),
- * which SKIPS rather than fails without it — and CI stages it there (ci.yml). Until 2026-09-20 this script
- * staged it into os.tmpdir()/build, which on macOS is /var/folders/…/T/build, so on the founder's Mac the
- * staging did nothing and the counts depended on whether someone had run the copy by hand since the last
- * reboot: the first run after one reported the web suite with a skip and the toggle suite crashed writing
- * its report into the missing directory. Stage the file where it is read, once, before any suite runs.
+ * Two suites read the generated model table — the model parity checks of prototype/test/verify-toggle.mjs and
+ * the web's demo-gate pin (web/test/snapshot.test.ts), which SKIPS rather than fails without it. Both take
+ * it from OILSKIN_MODEL_DOC when that is set (the children inherit this process's environment) and
+ * otherwise from their own checkout's services/yield/samples/MODEL-NUMBERS.md, resolved from the test
+ * file. Until 2026-11-23 they read the machine-wide /tmp/build/MODEL-NUMBERS.md and this script staged the
+ * sample there before any suite ran, so two worktrees on one Mac pinned against each other's copy; nothing
+ * is staged now.
  */
-const MODEL_STAGE_DIR = "/tmp/build";
-function stageModelNumbers() {
-  mkdirSync(MODEL_STAGE_DIR, { recursive: true });
-  const src = join(repoRoot, "services", "yield", "samples", "MODEL-NUMBERS.md");
-  if (existsSync(src)) copyFileSync(src, join(MODEL_STAGE_DIR, "MODEL-NUMBERS.md"));
-}
 
 /* ── the state that is not a suite ─────────────────────────────────────────────────── */
 
@@ -360,7 +353,6 @@ const label = (s) =>
 /* ── run ───────────────────────────────────────────────────────────────────────────── */
 
 const results = [];
-stageModelNumbers();
 for (const s of SUITES) {
   const skipReason = s.optIn && !wantAll ? "not run — add `--all`" : s.gate?.();
   if (skipReason) {
@@ -369,7 +361,6 @@ for (const s of SUITES) {
     continue;
   }
   process.stderr.write(`status: ${s.area} — running…\n`);
-  s.before?.();
   const t0 = Date.now();
   const { status, out, timedOut } = run(s.cmd, s.cwd ?? repoRoot, {}, s.timeoutMs);
   // A timeout has no summary line to parse, and calling it "output not parsed" would send the next

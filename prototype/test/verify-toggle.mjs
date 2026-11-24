@@ -1,12 +1,20 @@
 /* verify-toggle — parity between simple.html and index.html, and between both
    and their sources of truth: packages/shared (built dist), docs/VERIFIED-BASE-FACTS.md,
-   /tmp/build/MODEL-NUMBERS.md. Also the Simple ⇄ Advanced links and the
+   the generated model table (MODEL_DOC below). Also the Simple ⇄ Advanced links and the
    repo-wide grep for removed vocabulary (reported per area). */
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import { execSync } from "node:child_process";
 import { serve, browser, openPage, runner, forbiddenHits, FORBIDDEN, ROOT, REPO } from "./_harness.mjs";
+
+/* The model table this checkout pins against: OILSKIN_MODEL_DOC when set, else this checkout's own
+   services/yield/samples/MODEL-NUMBERS.md (REPO is resolved from the harness file, not the cwd; a relative
+   OILSKIN_MODEL_DOC is taken from REPO too).
+   Never a machine-wide path: parallel worktrees on one Mac used to share /tmp/build/MODEL-NUMBERS.md. */
+const MODEL_DOC = process.env.OILSKIN_MODEL_DOC ? path.resolve(REPO, process.env.OILSKIN_MODEL_DOC) : path.join(REPO, "services", "yield", "samples", "MODEL-NUMBERS.md");
 
 const { check, near, done } = runner("verify-toggle");
 const simple = fs.readFileSync(path.join(ROOT, "simple.html"), "utf8");
@@ -81,7 +89,7 @@ if (shared) {
 
 /* ── 4. OIL_MODEL against MODEL-NUMBERS.md (when present) ── */
 {
-  const mp = "/tmp/build/MODEL-NUMBERS.md";
+  const mp = MODEL_DOC;
   if (fs.existsSync(mp)) {
     const md = fs.readFileSync(mp, "utf8");
     const rows = md.split("\n").filter(l => /^\| (aero-[\w-]+|cbeth-weth) \| (sheltered|steady|working) \| \d+ \(/.test(l)).map(l => { const c = l.split("|").map(x => x.replace(/\*/g, "").trim()); const num = v => v === "—" ? null : parseFloat(v); return { id: c[1], w: parseInt(c[3]), gross: num(c[5]), lpNet: num(c[9]), reason: c[13] }; });
@@ -121,7 +129,7 @@ if (shared) {
     for (const p of P.OIL_MODEL.pools) for (const [pr, name] of [["CONSERVATIVE", "sheltered"], ["MODERATE", "steady"], ["AGGRESSIVE", "working"]]) if (P.gate(p, B, P.presetWidthBps(pr, p.pairClass)).ok) clearsPage.push(`${p.id}/${name}`);
     check(`model: the doc's verdict at ${B}% (${clearsDoc.length === 0 ? "no pool × setting clears" : clearsDoc.join(", ") + " clear"}) is the page's gate's verdict, cell for cell`, JSON.stringify(clearsDoc.sort()) === JSON.stringify(clearsPage.sort()), JSON.stringify({ doc: clearsDoc, page: clearsPage }));
     check("model: source string names the generator and the file's generation timestamp", (() => { const ts = (md.match(/generated (\S+)/) || [])[1]; return !!ts && P.OIL_MODEL.source.includes("generated " + ts); })(), P.OIL_MODEL.source);
-  } else check("model: MODEL-NUMBERS.md present to pin against (skipped — file absent)", true);
+  } else check(`model: MODEL-NUMBERS.md present to pin against (skipped — no file at ${MODEL_DOC})`, true);
 }
 
 /* ── 5. both pages agree on every displayed number for the same inputs; links; stores ── */
@@ -130,7 +138,7 @@ const ps = await openPage(b, srv.url("simple.html")), pa = await openPage(b, srv
 const probe = p => p.evaluate(() => { const o = window.__oil; const out = {}; for (const a of ["cbBTC", "WETH"]) for (const l of [30, 40, 50]) out[`${a}/${l}`] = [o.entryHf(a, l), o.dropPct(a, l), o.topLtvPct(a)]; for (const pl of o.MODEL.pools) for (const w of [150, 300, 784, 1500, 2356, 4500, 5000]) { const g = o.gate(pl, o.MODEL.borrowPctAtGeneration, w); out[`${pl.id}@${w}`] = [g.reason, Number.isFinite(g.net) ? +g.net.toFixed(4) : null, +g.gross.toFixed(4), +o.halfWidthPct(w).toFixed(4)]; } out.keep = o.feeKeep(); out.rungs = o.LADDER; return out; });
 const a1 = await probe(ps), a2 = await probe(pa);
 check("agreement: simple and advanced compute identical HF / drop / top / gate / ± for 6 settings × 9 pools × 7 widths", JSON.stringify(a1) === JSON.stringify(a2));
-{ const md = fs.existsSync("/tmp/build/MODEL-NUMBERS.md") ? fs.readFileSync("/tmp/build/MODEL-NUMBERS.md", "utf8") : null;
+{ const md = fs.existsSync(MODEL_DOC) ? fs.readFileSync(MODEL_DOC, "utf8") : null;
   const docRow = md && md.match(/^\| aero-cbbtc-usdc \| sheltered \| cbBTC \| 30% \(p30\) \| ([-\d.]+)% \| ([-\d.]+)% \| ([\d.]+)% \| \*\*([-\d.]+)%\*\* \|/m);
   const served = P.OIL_MODEL.served.find(s => s[0] === "aero-cbbtc-usdc" && s[1] === 4500);
   const Bm = P.OIL_MODEL.borrowPctAtGeneration, supplyAdj = P.OIL_MODEL.supplyPctAtGeneration.cbBTC - P.OIL_CHAIN_READ.aaveReserves.cbBTC.supplyAprPct;
@@ -199,9 +207,12 @@ await b.close(); srv.close();
     report[a] = out.split("\n").filter(Boolean).map(f => path.relative(REPO, f));
   }
   check("grep: prototype/ (simple.html, index.html, test/) has no removed vocabulary", report.prototype.length === 0, report.prototype.join(", "));
-  // a report file, not a check: a missing /tmp/build (the first run after a reboot) must not take the suite down with it
-  try { fs.mkdirSync("/tmp/build", { recursive: true }); fs.writeFileSync("/tmp/build/prototypes-removed-symbols-grep.json", JSON.stringify(report, null, 2)); }
-  catch (e) { console.log(`  (info) could not write /tmp/build/prototypes-removed-symbols-grep.json: ${e.message}`); }
+  // a report file, not a check: it goes under the OS temp dir in a folder keyed by this checkout's path, so two
+  // worktrees on one Mac do not overwrite each other's report, and a failed write must not take the suite down
+  const reportDir = path.join(os.tmpdir(), `oilskin-prototypes-${createHash("sha256").update(REPO).digest("hex").slice(0, 12)}`);
+  const reportPath = path.join(reportDir, "prototypes-removed-symbols-grep.json");
+  try { fs.mkdirSync(reportDir, { recursive: true }); fs.writeFileSync(reportPath, JSON.stringify(report, null, 2)); console.log(`  (info) removed-vocabulary report: ${reportPath}`); }
+  catch (e) { console.log(`  (info) could not write ${reportPath}: ${e.message}`); }
   for (const [a, files] of Object.entries(report)) if (a !== "prototype" && files.length) console.log(`  (info) ${a}: ${files.length} file(s) still mention removed vocabulary — ${files.slice(0, 6).join(", ")}${files.length > 6 ? " …" : ""}`);
 }
 

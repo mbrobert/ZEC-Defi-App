@@ -211,18 +211,16 @@ jobs:
         run: npm run build -w @zyo/shared
       - name: Typecheck (tsc --noEmit)
         run: npm run typecheck -w @zyo/web
-      - name: Publish the model doc where the demo-gate pin looks for it (else that test skips)
-        run: |
-          mkdir -p /tmp/build
-          cp services/yield/samples/MODEL-NUMBERS.md /tmp/build/MODEL-NUMBERS.md
+      # The demo-gate pin reads this checkout's services/yield/samples/MODEL-NUMBERS.md (or
+      # $OILSKIN_MODEL_DOC), so nothing is staged for it.
       - name: Web unit suite (node:test; the ABI-drift test and both model-number pins must RUN)
         run: npm test -w @zyo/web
         env:
           VERIFY_ABI_STRICT: "1"
 
   # The two static prototypes, driven by Playwright's Chromium. verify-toggle deep-equals the pages'
-  # shared block against the BUILT @zyo/shared and pins OIL_MODEL to /tmp/build/MODEL-NUMBERS.md
-  # when that file exists — so the repo's copy is put there, and the pin runs instead of skipping.
+  # shared block against the BUILT @zyo/shared and pins OIL_MODEL to the checkout's
+  # services/yield/samples/MODEL-NUMBERS.md (or $OILSKIN_MODEL_DOC), so the pin runs with nothing staged.
   prototypes:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -239,8 +237,6 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Prototype suites (verify-simple, verify-advanced, verify-toggle, fuzz)
         run: |
-          mkdir -p /tmp/build
-          cp services/yield/samples/MODEL-NUMBERS.md /tmp/build/MODEL-NUMBERS.md
           CHROMIUM_PATH="$(node -e "console.log(require('playwright').chromium.executablePath())")" node prototype/test/run-all.mjs
       # Slice J: the web against a LIVE Base Sepolia deployment. Skips BY NAME (3 skipped, exit 0)
       # while docs/DEPLOYMENTS.md holds no addresses; the day the table is filled this step starts

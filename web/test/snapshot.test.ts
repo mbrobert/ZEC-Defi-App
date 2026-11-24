@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { AAVE_V3, BASE_TOKENS, CBZEC_ADDRESS, COW_PROTOCOL, PERMIT2 } from "@zyo/shared";
 import { DEMO_ACCOUNT, DEMO_GATE_RAW, DEMO_MARKET, DEMO_OWNER, DEMO_SNAPSHOT_SOURCE } from "../lib/demo";
 import { ENV } from "../lib/env";
@@ -74,9 +74,13 @@ test("contracts are unset by default (writes disabled until the contracts engine
 });
 
 test("demo-gate.json is pinned to MODEL-NUMBERS.md (every served lpNet, drag, emissions and userNet cell)", (t) => {
-  const p = "/tmp/build/MODEL-NUMBERS.md";
+  // This checkout's own generated table (resolved from this file, not the cwd), or OILSKIN_MODEL_DOC —
+  // never a machine-wide path, so parallel worktrees on one Mac do not pin against each other's copy.
+  // A relative OILSKIN_MODEL_DOC is taken from the repository root, as verify-toggle does, so one value means one file.
+  const repoRoot = join(__dirname, "../..");
+  const p = process.env.OILSKIN_MODEL_DOC ? resolve(repoRoot, process.env.OILSKIN_MODEL_DOC) : join(repoRoot, "services/yield/samples/MODEL-NUMBERS.md");
   if (!existsSync(p)) {
-    t.skip("MODEL-NUMBERS.md not published yet");
+    t.skip(`MODEL-NUMBERS.md not found at ${p}`);
     return;
   }
   const doc = readFileSync(p, "utf8");

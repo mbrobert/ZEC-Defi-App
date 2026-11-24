@@ -34,7 +34,9 @@ export default defineConfig({
             `NEXT_PUBLIC_CHAIN_ID=84532 NEXT_PUBLIC_OILSKIN_FACTORY=${dep.factory} NEXT_PUBLIC_OILSKIN_ROUTER=${dep.router} ` +
             `NEXT_PUBLIC_CBZEC_ADDRESS=${dep.cbzec} NEXT_PUBLIC_AERO_ADDRESS=${dep.aero} npx next dev -p 3112 -H 127.0.0.1`,
           url: "http://127.0.0.1:3112",
-          reuseExistingServer: true,
+          // false: a :3112 held by another worktree's server fails loudly instead of testing the wrong tree. A lane that needs its own
+          // server points E2E_BASE_URL at its own Sepolia build (NEXT_PUBLIC_CHAIN_ID=84532 + DEPLOYMENTS.md addresses), never at an e2e-* demo server.
+          reuseExistingServer: false,
           timeout: 180_000,
           stdout: "ignore",
           stderr: "pipe",

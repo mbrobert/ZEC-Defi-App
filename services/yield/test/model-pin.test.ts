@@ -1,6 +1,6 @@
 /**
  * ONE GENERATED SOURCE. scripts/lp-sim.py wrote samples/lp-model-2026-09-13.json
- * (and /tmp/build/MODEL-NUMBERS.md) from the recorded gauge words, the
+ * (and samples/MODEL-NUMBERS.md) from the recorded gauge words, the
  * recorded σ, the shared presets/fees, and the live Aave inputs of
  * 2026-09-05. This suite feeds the SAME raw words through the TypeScript
  * gauge source and gate and asserts every served cell equals the sim's

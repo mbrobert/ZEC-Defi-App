@@ -30,7 +30,8 @@ export default defineConfig({
     : {
         command: "NEXT_PUBLIC_FORCE_DEMO=1 NEXT_PUBLIC_E2E_MOCK_WALLET=1 NEXT_PUBLIC_CROSS_CHAIN_LOOP=1 npx next dev -p 3111 -H 127.0.0.1",
         url: "http://127.0.0.1:3111",
-        reuseExistingServer: true,
+        // false: a :3111 held by another worktree's server fails loudly instead of testing the wrong tree; a lane runs against its own server with E2E_BASE_URL=http://127.0.0.1:312n.
+        reuseExistingServer: false,
         timeout: 180_000,
         stdout: "ignore",
         stderr: "pipe",

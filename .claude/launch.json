@@ -6,9 +6,45 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "export PATH=\"$HOME/.nvm/versions/node/v22.23.2/bin:$PATH\"; cd web && NEXT_PUBLIC_FORCE_DEMO=1 npx next dev -p 3112"
+        "export PATH=\"$HOME/.nvm/versions/node/v22.23.2/bin:$PATH\"; cd web && NEXT_PUBLIC_FORCE_DEMO=1 npx next dev -p 3119"
       ],
-      "port": 3112
+      "port": 3119
+    },
+    {
+      "name": "e2e-ba",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.nvm/versions/node/v22.23.2/bin:$PATH\"; cd web && NEXT_PUBLIC_FORCE_DEMO=1 NEXT_PUBLIC_E2E_MOCK_WALLET=1 NEXT_PUBLIC_CROSS_CHAIN_LOOP=1 npx next dev -p 3121 -H 127.0.0.1"
+      ],
+      "port": 3121
+    },
+    {
+      "name": "e2e-bb",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.nvm/versions/node/v22.23.2/bin:$PATH\"; cd web && NEXT_PUBLIC_FORCE_DEMO=1 NEXT_PUBLIC_E2E_MOCK_WALLET=1 NEXT_PUBLIC_CROSS_CHAIN_LOOP=1 npx next dev -p 3122 -H 127.0.0.1"
+      ],
+      "port": 3122
+    },
+    {
+      "name": "e2e-ra",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.nvm/versions/node/v22.23.2/bin:$PATH\"; cd web && NEXT_PUBLIC_FORCE_DEMO=1 NEXT_PUBLIC_E2E_MOCK_WALLET=1 NEXT_PUBLIC_CROSS_CHAIN_LOOP=1 npx next dev -p 3123 -H 127.0.0.1"
+      ],
+      "port": 3123
+    },
+    {
+      "name": "e2e-rb",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "export PATH=\"$HOME/.nvm/versions/node/v22.23.2/bin:$PATH\"; cd web && NEXT_PUBLIC_FORCE_DEMO=1 NEXT_PUBLIC_E2E_MOCK_WALLET=1 NEXT_PUBLIC_CROSS_CHAIN_LOOP=1 npx next dev -p 3124 -H 127.0.0.1"
+      ],
+      "port": 3124
     }
   ]
 }

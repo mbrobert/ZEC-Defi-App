@@ -10,7 +10,7 @@
  * σ, fee, emissions figure, verdict, coefficient and boundary row is copied from the model; the
  * per-pool STATIC fields (name, tag, pair class, entry asset, icons, engine id, address) are taken
  * from the pages' existing block, never retyped. `prototype/test/verify-toggle.mjs` then checks
- * the result against /tmp/build/MODEL-NUMBERS.md row by row.
+ * the result against services/yield/samples/MODEL-NUMBERS.md (or $OILSKIN_MODEL_DOC) row by row.
  *
  * Before 2026-09-12 (slice K) the block was edited by hand; this generator exists so the pin can
  * move with every model run.
@@ -194,7 +194,7 @@ for (const b of model.boundaryGuard ?? []) {
 const boundaryLines = [...boundaryByPool.values()].map((rows) => "    " + rows.join(", ") + ",");
 
 const calibrated = Object.keys(inputs.volatility.sigma).length;
-const blockText = `${START} /tmp/build/MODEL-NUMBERS.md (regenerated
+const blockText = `${START} services/yield/samples/MODEL-NUMBERS.md (regenerated
    ${gen} by services/yield/scripts/lp-sim.py; what
    /v1/gate serves). Gauge words sampled ${sampledAt} block ${block},
    AERO $${aeroUsd}; σ trailing-realised as of ${inputs.volatility.asOf} (only ${calibrated} pools have a
