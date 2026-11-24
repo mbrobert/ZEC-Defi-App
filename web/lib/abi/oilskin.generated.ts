@@ -6,6 +6,520 @@
  * test/abi.test.ts fails on any drift between this file and the artifact.
  */
 export const ABI_BUNDLE_SHA256 = "a34e92916dd172fc459e054bf4022bd7845ee48394365683fcdbc73318539982" as const;
+export const HYPERLIQUID_PERP_VENUE_ABI = [
+  {
+    "type": "function",
+    "name": "fundCore",
+    "inputs": [
+      {
+        "name": "toSpotE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "toPerpE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "CoreFunded",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "toSpotE6",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "toPerpE6",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "AccountValueNotPositive",
+    "inputs": [
+      {
+        "name": "accountValue",
+        "type": "int64",
+        "internalType": "int64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "CrossChainDisabled",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "EntryDistanceTooLow",
+    "inputs": [
+      {
+        "name": "distanceBps",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "floorBps",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "EntryTooThinForLadder",
+    "inputs": [
+      {
+        "name": "hfBps",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ExitDistanceTooLow",
+    "inputs": [
+      {
+        "name": "distanceBps",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "floorBps",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "Expired",
+    "inputs": [
+      {
+        "name": "deadline",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "GrantEpochStale",
+    "inputs": [
+      {
+        "name": "grantEpoch",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "accountEpoch",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "GrantExpired",
+    "inputs": [
+      {
+        "name": "expiry",
+        "type": "uint40",
+        "internalType": "uint40"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "InvalidConfig",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InvalidGrant",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "MarkOracleDeviation",
+    "inputs": [
+      {
+        "name": "mark",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "oracle",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "deviationBps",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "MaxFeeNotBelowAmount",
+    "inputs": [
+      {
+        "name": "maxFee",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "MaxFeeTooLarge",
+    "inputs": [
+      {
+        "name": "maxFee",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "cap",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "NoBaseRecipient",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "NoEntry",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NoPosition",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotAShort",
+    "inputs": [
+      {
+        "name": "szi",
+        "type": "int64",
+        "internalType": "int64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "NotGrantedKeeper",
+    "inputs": [
+      {
+        "name": "keeper",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "NotKeeperPath",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotOwnerPath",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NothingToDo",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotionalOverCap",
+    "inputs": [
+      {
+        "name": "ntlE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "capE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "OrderBelowMinimum",
+    "inputs": [
+      {
+        "name": "valueE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "minimumE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "OtherPositionsOpen",
+    "inputs": [
+      {
+        "name": "ntlPos",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "ntlE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "OwnerActionPendingThisBlock",
+    "inputs": [
+      {
+        "name": "blockNumber",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "PositionOpen",
+    "inputs": [
+      {
+        "name": "szi",
+        "type": "int64",
+        "internalType": "int64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "PrecompileReadFailed",
+    "inputs": [
+      {
+        "name": "precompile",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ReduceBudgetExceeded",
+    "inputs": [
+      {
+        "name": "wanted",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "remaining",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ReduceExceedsPosition",
+    "inputs": [
+      {
+        "name": "wanted",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "size",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ReduceNotAllowedAtRung",
+    "inputs": [
+      {
+        "name": "rung",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ReserveShort",
+    "inputs": [
+      {
+        "name": "heldE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "requiredE6",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RungNotAllowed",
+    "inputs": [
+      {
+        "name": "rung",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "RungNotCrossed",
+    "inputs": [
+      {
+        "name": "rung",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "hfBps",
+        "type": "uint32",
+        "internalType": "uint32"
+      },
+      {
+        "name": "thresholdBps",
+        "type": "uint32",
+        "internalType": "uint32"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "SlippageTooLarge",
+    "inputs": [
+      {
+        "name": "bps",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "cap",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "TopUpBudgetExceeded",
+    "inputs": [
+      {
+        "name": "wanted",
+        "type": "uint64",
+        "internalType": "uint64"
+      },
+      {
+        "name": "remaining",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "UsdcShort",
+    "inputs": [
+      {
+        "name": "asked",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "held",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "VenueParamsChanged",
+    "inputs": [
+      {
+        "name": "szDecimals",
+        "type": "uint8",
+        "internalType": "uint8"
+      },
+      {
+        "name": "maxLeverage",
+        "type": "uint8",
+        "internalType": "uint8"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ZeroAddress",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroAmount",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "ZeroNotional",
+    "inputs": []
+  }
+] as const;
 export const OILSKIN_ACCOUNT_FACTORY_ABI = [
   {
     "type": "function",
@@ -6033,6 +6547,9 @@ export const CHAINLINK_ORACLE_ADAPTER_ABI = [
 ] as const;
 /** Function selectors as printed by the artifact bundle, for the drift test and for labelling calldata. */
 export const SELECTORS = {
+  "HyperliquidPerpVenue": {
+    "fundCore(uint256,uint256)": "0xb1d07a26"
+  },
   "OilskinAccountFactory": {
     "accountOf(address)": "0x8086b8ba",
     "createAccount(address)": "0x9859387b",

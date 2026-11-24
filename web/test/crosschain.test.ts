@@ -112,3 +112,46 @@ test("perps way home: already delivered → transfer only; keep in the account �
   assert.equal((decodeFunctionData({ abi: ACCOUNT_ABI, data: encodePerpHomeArrival({ ...home, toWallet: null }).data }).args[0] as readonly Call[]).length, 1);
   assert.throws(() => encodePerpHomeArrival({ ...home, deliver: false, toWallet: null }), /nothing to do/);
 });
+
+// ---- The perps leg's HyperEVM arrival (FLOWS.md §9 row 5) ----
+import { encodePerpArrival } from "../lib/crosschain";
+import { PERP_VENUE_ABI } from "../lib/abi/oilskin";
+import { HYPERLIQUID } from "@zyo/shared";
+
+const HYPER = { factory: "0x4444444444444444444444444444444444444444" as const, venue: "0x5555555555555555555555555555555555555555" as const };
+const perpIn = { chainId: 999 as const, ...HYPER, account: ACCOUNT, accountDeployed: true, deliver: true, message: MSG, attestation: ATT, toSpotE6: 400_000_000n, toPerpE6: 4_600_000_000n };
+
+test("perps arrival on HyperEVM: ONE execBatch — deliver (plain) → fundCore (callback, the venue acts back) ", () => {
+  const w = encodePerpArrival(perpIn);
+  assert.equal(w.address, ACCOUNT);
+  const calls = decodeFunctionData({ abi: ACCOUNT_ABI, data: w.data }).args[0] as readonly Call[];
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].target.toLowerCase(), HYPERLIQUID.cctp.messageTransmitterV2.toLowerCase());
+  assert.equal(calls[0].callback, false);
+  assert.equal(calls[1].target, HYPER.venue);
+  assert.equal(calls[1].callback, true);
+  const f = decodeFunctionData({ abi: PERP_VENUE_ABI, data: calls[1].data });
+  assert.equal(f.functionName, "fundCore");
+  assert.deepEqual(f.args, [400_000_000n, 4_600_000_000n]);
+});
+
+test("perps arrival: a first-time account through createAccountAndExec; already delivered → fundCore only", () => {
+  const w = encodePerpArrival({ ...perpIn, accountDeployed: false });
+  assert.equal(w.address, HYPER.factory);
+  assert.equal(decodeFunctionData({ abi: FACTORY_ABI, data: w.data }).functionName, "createAccountAndExec");
+  const only = decodeFunctionData({ abi: ACCOUNT_ABI, data: encodePerpArrival({ ...perpIn, deliver: false }).data }).args[0] as readonly Call[];
+  assert.equal(only.length, 1);
+  assert.equal(only[0].target, HYPER.venue);
+});
+
+test("perps arrival refusals: nothing to fund; HyperEVM testnet without a named transmitter", () => {
+  assert.throws(() => encodePerpArrival({ ...perpIn, toSpotE6: 0n, toPerpE6: 0n }), /nothing to move onto HyperCore/);
+  assert.throws(() => encodePerpArrival({ ...perpIn, chainId: 998 }), /998/);
+  assert.doesNotThrow(() => encodePerpArrival({ ...perpIn, chainId: 998, messageTransmitter: "0x6666666666666666666666666666666666666666" }));
+});
+
+test("perps way home: the token sent on is the one CCTP mints — required off Base mainnet; named, it is used", () => {
+  const other = "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as const;
+  const calls = decodeFunctionData({ abi: ACCOUNT_ABI, data: encodePerpHomeArrival({ ...home, usdc: other }).data }).args[0] as readonly Call[];
+  assert.equal(calls[1].target.toLowerCase(), other.toLowerCase());
+});

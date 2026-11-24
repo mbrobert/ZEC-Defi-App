@@ -25,6 +25,7 @@ import {
   AAVE_VENUE_ABI,
   CHAINLINK_ORACLE_ADAPTER_ABI,
   GUARDED_VENUE_ABI,
+  PERP_VENUE_ABI,
   COLLATERAL_REGISTRY_ABI,
   COLLATERAL_VENUE_ABI,
   FACTORY_ABI,
@@ -71,6 +72,7 @@ const OURS: Record<string, readonly unknown[]> = {
   SlipstreamPoolSwapAdapter: POOL_SWAP_ADAPTER_ABI,
   GuardedMorphoBlueVenue: GUARDED_VENUE_ABI,
   ChainlinkOracleAdapter: CHAINLINK_ORACLE_ADAPTER_ABI,
+  HyperliquidPerpVenue: PERP_VENUE_ABI,
 };
 
 test("ABI_STATUS is verified and the generated file carries the bundle hash", () => {

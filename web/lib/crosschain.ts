@@ -15,8 +15,8 @@
  * No screen signs this yet: the crossing is a stage-3 flow (MASTER-PLAN §5). This is the encoding it will use.
  */
 import { encodeFunctionData, parseAbi, type Address, type Hex } from "viem";
-import { CCTP_V2_BASE } from "@zyo/shared";
-import { ACCOUNT_ABI, FACTORY_ABI, ROUTER_ABI } from "./abi/oilskin";
+import { CCTP_V2_BASE, HYPERLIQUID } from "@zyo/shared";
+import { ACCOUNT_ABI, FACTORY_ABI, PERP_VENUE_ABI, ROUTER_ABI } from "./abi/oilskin";
 import { BASE_TOKENS, CHAIN_ID } from "./chain";
 import { ERC20_ABI } from "./abi/aave";
 import { peripheralCall, plainCall, type AccountCall, type Deployment, type WriteSpec } from "./plan";
@@ -110,6 +110,8 @@ export interface PerpHomeArrivalInput {
   /** The owner's wallet and the amount to send it, in USDC base units; null keeps it in the account. */
   toWallet: { wallet: Address; amount: bigint } | null;
   messageTransmitter?: Address;
+  /** The USDC CCTP mints here. Required off Base mainnet: on Base Sepolia the build's lending USDC is a different token. */
+  usdc?: Address;
 }
 
 export function encodePerpHomeArrival(i: PerpHomeArrivalInput): WriteSpec {
@@ -126,8 +128,61 @@ export function encodePerpHomeArrival(i: PerpHomeArrivalInput): WriteSpec {
   }
   if (i.toWallet) {
     if (i.toWallet.amount <= 0n) throw new Error("no USDC to send to the wallet");
-    calls.push(plainCall(BASE_TOKENS.USDC.address as Address, encodeFunctionData({ abi: ERC20_ABI, functionName: "transfer", args: [i.toWallet.wallet, i.toWallet.amount] })));
+    if (!i.usdc && CHAIN_ID !== 8453) throw new Error(`no CCTP USDC is pinned for chain ${CHAIN_ID} — pass the token Circle mints there explicitly`);
+    const token = i.usdc ?? (BASE_TOKENS.USDC.address as Address);
+    calls.push(plainCall(token, encodeFunctionData({ abi: ERC20_ABI, functionName: "transfer", args: [i.toWallet.wallet, i.toWallet.amount] })));
   }
   const args = [calls] as const;
+  return { address: i.account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };
+}
+
+/**
+ * The perps leg's arrival on HyperEVM (FLOWS.md §9 row 5, 2026-11-23): Base's `burnToPerp` names
+ * `destinationCaller = 0`, so the user's own HyperEVM account delivers Circle's message as a plain call and, in the
+ * same transaction, moves the USDC onto HyperCore with `fundCore` (reserve to spot, margin to the perp dex). A
+ * first-time account is deployed in the same transaction by `createAccountAndExec`. `open` cannot join: it reads
+ * HyperCore through the precompiles, which do not show the adapter deposit within the block. Proven on the contracts
+ * by `contracts/test/PerpArrivalBatch.t.sol` — the EVM half, against CCTP and HyperCore mocks. Whether HyperCore credits
+ * the spot leg and a never-touched account is still `VERIFIED-PERPS-FACTS` §7.6 D0b items 3–4, open, for `fundCore`
+ * however it is signed. No screen signs this yet (stage 4).
+ */
+export interface PerpArrivalInput {
+  /** HyperEVM mainnet (999) uses Circle's verified transmitter; the testnet (998) must name its own. */
+  chainId: 999 | 998;
+  /** The HyperEVM deployment: the account factory and the perp venue. */
+  factory: Address;
+  venue: Address;
+  account: Address | null;
+  accountDeployed: boolean;
+  deliver: boolean;
+  message: Hex;
+  attestation: Hex;
+  /**
+   * USDC (10^6) to the spot balance (the reserve) and to the perp balance (the margin). Their sum must fit what the
+   * account holds after delivery — the message's amount less Circle's executed fee, plus any idle USDC — or
+   * `fundCore` reverts `UsdcShort` and the whole batch, delivery included, rolls back (nothing is lost; anyone may
+   * deliver again).
+   */
+  toSpotE6: bigint;
+  toPerpE6: bigint;
+  messageTransmitter?: Address;
+}
+
+export function encodePerpArrival(i: PerpArrivalInput): WriteSpec {
+  if (!i.account) throw new Error("no HyperEVM account — the arrival cannot be encoded");
+  if (i.toSpotE6 + i.toPerpE6 <= 0n) throw new Error("nothing to move onto HyperCore");
+  const calls: AccountCall[] = [];
+  if (i.deliver) {
+    if (!/^0x[0-9a-fA-F]{2,}$/.test(i.message)) throw new Error("no CCTP message to deliver");
+    if (!/^0x[0-9a-fA-F]{2,}$/.test(i.attestation)) throw new Error("no attestation — Circle has not signed this message yet");
+    if (!i.messageTransmitter && i.chainId !== HYPERLIQUID.chainId) throw new Error(`no MessageTransmitterV2 is pinned for chain ${i.chainId} — pass the testnet transmitter explicitly`);
+    const transmitter = i.messageTransmitter ?? (HYPERLIQUID.cctp.messageTransmitterV2 as Address);
+    calls.push(plainCall(transmitter, encodeFunctionData({ abi: TRANSMITTER_ABI, functionName: "receiveMessage", args: [i.message, i.attestation] })));
+  }
+  calls.push(peripheralCall(i.venue, encodeFunctionData({ abi: PERP_VENUE_ABI, functionName: "fundCore", args: [i.toSpotE6, i.toPerpE6] })));
+  const args = [calls] as const;
+  if (!i.accountDeployed) {
+    return { address: i.factory, abi: FACTORY_ABI, functionName: "createAccountAndExec", args, data: encodeFunctionData({ abi: FACTORY_ABI, functionName: "createAccountAndExec", args }) };
+  }
   return { address: i.account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };
 }

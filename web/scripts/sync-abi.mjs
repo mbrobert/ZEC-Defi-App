@@ -23,6 +23,8 @@ const hash = createHash("sha256").update(raw).digest("hex");
 
 /** Contract → functions/events/errors the web needs. Everything else is left out on purpose. */
 const WANT = {
+  // fundCore: the perps leg's HyperEVM arrival, [receiveMessage, fundCore] in one owner transaction (FLOWS.md §9 row 5).
+  HyperliquidPerpVenue: { functions: ["fundCore"], events: ["CoreFunded"], errors: true },
   OilskinAccountFactory: { functions: ["accountOf", "isDeployed", "createAccount", "createAccountAndExec"], events: ["AccountCreated"], errors: true },
   OilskinAccount: { functions: ["owner", "exec", "execWithCallback", "execBatch", "grant", "revoke", "revokeAll", "grantOf", "grantEpoch", "grantTokens", "tokenBudgetOf", "MAX_PERIPHERAL_DEPTH", "PERMIT2", "FACTORY"], events: ["Executed", "Granted", "Revoked", "KeeperSpend"], errors: true },
   // openLpOnly / setSolanaRecipient / solanaRecipient: the loop's Base arrival, one owner transaction (FLOWS.md §9 reduction 3).

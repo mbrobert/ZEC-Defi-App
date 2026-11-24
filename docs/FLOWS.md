@@ -579,12 +579,16 @@ founder decides which are worth building:
 
    **The perps leg (row 5), 2026-11-23, the founder's go-ahead for this stage-4 piece.** Both
    of its arrivals are one owner transaction each. `contracts/test/PerpArrivalBatch.t.sol`
-   proves both on the contracts, plus a third party delivering first:
+   proves both on the contracts, plus, on HyperEVM, a third party delivering first:
    - **On HyperEVM:** `[receiveMessage, fundCore]`, or through `createAccountAndExec` for a
-     first-time account. `fundCore` reads only the account's ERC-20 balance, so it sees the
+     first-time account, encoded by `encodePerpArrival`. `fundCore` reads only the account's ERC-20 balance, so it sees the
      mint at once. `open` cannot join, because it reads HyperCore through the precompiles.
    - **On Base, the way home:** `[receiveMessage, USDC.transfer(wallet)]`, encoded by
      `encodePerpHomeArrival`.
+
+   The test covers the EVM half only, against mocks. Whether HyperCore credits the spot leg
+   and a never-touched account is still D0b items 3–4 (`VERIFIED-PERPS-FACTS-2026-09-14.md`
+   §7.6), open for `fundCore` however it is signed.
 
    Opening a short is therefore 5 prompts at most, and closing one and bringing the USDC to
    the wallet 4, as row 5's table already counts. No screen signs either yet.
