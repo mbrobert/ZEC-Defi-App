@@ -9,7 +9,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type { Address } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
-import { CHAIN_ID } from "./chain";
+import { BASE_TOKENS, CHAIN_ID } from "./chain";
+import { readEntryCheck, type EntryCheck } from "./entryGuard";
+import type { CollateralSymbol } from "@zyo/shared";
 import { DEMO_KEEPER_GRANT, DEMO_MARKET, DEMO_OWNER, DEMO_PENDING_VENUES, demoForecast, demoGate } from "./demo";
 import { ENV, contractsConfigured } from "./env";
 import { fetchForecast, type ForecastQuery, type ForecastView } from "./forecast";
@@ -244,4 +246,24 @@ export function usePendingVenues(deployment: Deployment | null): PendingVenueRea
   });
   if (s.mode === "demo") return DEMO_PENDING_VENUES;
   return q.data ?? [];
+}
+
+/**
+ * The entry guard's answer for a collateral asset, for the Review step (MASTER-PLAN D18): `null` while it is
+ * read and in demo mode; otherwise what `checkEntry` says now. Re-read every minute, because a stale price or a
+ * broken peg clears by itself. `runOpen` asks again before any prompt, so this is the early warning, not the
+ * last word.
+ */
+export function useEntryCheck(deployment: Deployment | null, collateral: CollateralSymbol | null): EntryCheck | null {
+  const s = useSession();
+  const client = usePublicClient({ chainId: CHAIN_ID });
+  const enabled = s.mode === "live" && !!client && !!deployment && !deployment.demo && !!collateral;
+  const q = useQuery<EntryCheck>({
+    queryKey: ["entry-check", deployment?.registry ?? "none", collateral ?? "none"],
+    enabled,
+    refetchInterval: 60_000,
+    queryFn: async () => readEntryCheck(client as never, deployment!.registry, BASE_TOKENS[collateral!].address, collateral!),
+  });
+  if (!enabled) return null;
+  return q.data ?? null;
 }

@@ -2774,6 +2774,1491 @@
         }
       ]
     },
+    "GuardedMorphoBlueVenue": {
+      "name": "GuardedMorphoBlueVenue",
+      "functions": {
+        "LOAN_TOKEN()": {
+          "selector": "0x6ebcd5e2",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "MAX_ORACLE_GAP_BPS()": {
+          "selector": "0x845fa3fd",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "MORPHO()": {
+          "selector": "0x3acb5624",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "REGISTRY()": {
+          "selector": "0x06433b1b",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "borrow(address,uint256)": {
+          "selector": "0x4b8a3529",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        },
+        "borrowAgainst(address,address,uint256)": {
+          "selector": "0xbfa1806f",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        },
+        "borrowRateRay(address)": {
+          "selector": "0x99431ce5",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "checkEntry(address)": {
+          "selector": "0x36b89f1f",
+          "stateMutability": "view",
+          "outputs": ""
+        },
+        "collateral(address,address)": {
+          "selector": "0xcc218ece",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "collaterals()": {
+          "selector": "0x4113e5ca",
+          "stateMutability": "view",
+          "outputs": "address[]"
+        },
+        "debt(address,address)": {
+          "selector": "0xd449300d",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "enabled()": {
+          "selector": "0x238dafe0",
+          "stateMutability": "view",
+          "outputs": "bool"
+        },
+        "entryGuardOf(address)": {
+          "selector": "0x52e19534",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "healthFactor(address)": {
+          "selector": "0x6ad9f9df",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "liquidationThresholdBps(address)": {
+          "selector": "0x5d462920",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "marketId((address,address,address,address,uint256))": {
+          "selector": "0xdf3fb657",
+          "stateMutability": "pure",
+          "outputs": "bytes32"
+        },
+        "marketIdOf(address)": {
+          "selector": "0xc95f4ac4",
+          "stateMutability": "view",
+          "outputs": "bytes32"
+        },
+        "marketParamsOf(address)": {
+          "selector": "0x9af6a82b",
+          "stateMutability": "view",
+          "outputs": "(address,address,address,address,uint256)"
+        },
+        "maxLtvBps(address)": {
+          "selector": "0xc2f2d31c",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "oraclePrice(address)": {
+          "selector": "0x4393876e",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "repay(address,uint256)": {
+          "selector": "0x22867d78",
+          "stateMutability": "nonpayable",
+          "outputs": "uint256"
+        },
+        "supply(address,uint256)": {
+          "selector": "0xf2b9fdb8",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        },
+        "withdraw(address,uint256)": {
+          "selector": "0xf3fef3a3",
+          "stateMutability": "nonpayable",
+          "outputs": "uint256"
+        }
+      },
+      "events": {},
+      "errors": {
+        "AssetNotOffered(address,address)": {
+          "selector": "0xbff4059e"
+        },
+        "DuplicateCollateral(address)": {
+          "selector": "0x0501af73"
+        },
+        "DuplicateGuard(address)": {
+          "selector": "0xe85306a3"
+        },
+        "EntryHfTooLow(uint256,uint256)": {
+          "selector": "0xd40fd174"
+        },
+        "GuardPriceZero(address)": {
+          "selector": "0xb1f7c9f2"
+        },
+        "GuardWithoutMarket(address)": {
+          "selector": "0x27d65ea9"
+        },
+        "InvalidGuardConfig()": {
+          "selector": "0x3d0a2535"
+        },
+        "MarketIdMismatch(bytes32,bytes32)": {
+          "selector": "0xe7c68339"
+        },
+        "MarketNotCreated(bytes32)": {
+          "selector": "0x0cdc1dc1"
+        },
+        "MarketOracleDiverges(address,uint256,uint256,uint256)": {
+          "selector": "0x0416bd69"
+        },
+        "NoCollateralPosition(address)": {
+          "selector": "0x52559bd7"
+        },
+        "NoMarket(address)": {
+          "selector": "0x2df59b68"
+        },
+        "NoMarketCanFill(uint256)": {
+          "selector": "0x7460f846"
+        },
+        "NotLoanToken(address)": {
+          "selector": "0x0ef74747"
+        },
+        "NothingToRepay()": {
+          "selector": "0xd32e7fc6"
+        },
+        "NothingToWithdraw()": {
+          "selector": "0xd0d04f60"
+        },
+        "WrongLoanToken(bytes32,address)": {
+          "selector": "0x43a0f3f0"
+        },
+        "ZeroAddress()": {
+          "selector": "0xd92e233d"
+        },
+        "ZeroAmount()": {
+          "selector": "0x1f2a2005"
+        }
+      },
+      "abi": [
+        {
+          "type": "constructor",
+          "inputs": [
+            {
+              "name": "morpho",
+              "type": "address",
+              "internalType": "contract IMorphoBlue"
+            },
+            {
+              "name": "registry",
+              "type": "address",
+              "internalType": "contract ICollateralRegistry"
+            },
+            {
+              "name": "loanToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "marketIds",
+              "type": "bytes32[]",
+              "internalType": "bytes32[]"
+            },
+            {
+              "name": "guardedCollaterals",
+              "type": "address[]",
+              "internalType": "address[]"
+            },
+            {
+              "name": "guards",
+              "type": "address[]",
+              "internalType": "contract IMorphoOracle[]"
+            },
+            {
+              "name": "maxOracleGapBps",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "LOAN_TOKEN",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "MAX_ORACLE_GAP_BPS",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "MORPHO",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "contract IMorphoBlue"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "REGISTRY",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "contract ICollateralRegistry"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "borrow",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "borrowAgainst",
+          "inputs": [
+            {
+              "name": "collateralAsset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "loanToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "borrowRateRay",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "rate",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "checkEntry",
+          "inputs": [
+            {
+              "name": "collateralToken",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "collateral",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "collaterals",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address[]",
+              "internalType": "address[]"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "debt",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "total",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "enabled",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "entryGuardOf",
+          "inputs": [
+            {
+              "name": "collateralToken",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "healthFactor",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "liquidationThresholdBps",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "marketId",
+          "inputs": [
+            {
+              "name": "params",
+              "type": "tuple",
+              "internalType": "struct MarketParams",
+              "components": [
+                {
+                  "name": "loanToken",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "collateralToken",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "oracle",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "irm",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "lltv",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                }
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ],
+          "stateMutability": "pure"
+        },
+        {
+          "type": "function",
+          "name": "marketIdOf",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "marketParamsOf",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "tuple",
+              "internalType": "struct MarketParams",
+              "components": [
+                {
+                  "name": "loanToken",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "collateralToken",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "oracle",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "irm",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "lltv",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                }
+              ]
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "maxLtvBps",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "oraclePrice",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "repay",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "repaid",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "supply",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "withdraw",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "withdrawn",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "error",
+          "name": "AssetNotOffered",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "venue",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "DuplicateCollateral",
+          "inputs": [
+            {
+              "name": "collateralToken",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "DuplicateGuard",
+          "inputs": [
+            {
+              "name": "collateralToken",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "EntryHfTooLow",
+          "inputs": [
+            {
+              "name": "healthFactor",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "floor",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "GuardPriceZero",
+          "inputs": [
+            {
+              "name": "collateralToken",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "GuardWithoutMarket",
+          "inputs": [
+            {
+              "name": "collateralToken",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "InvalidGuardConfig",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "MarketIdMismatch",
+          "inputs": [
+            {
+              "name": "id",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "recomputed",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "MarketNotCreated",
+          "inputs": [
+            {
+              "name": "id",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "MarketOracleDiverges",
+          "inputs": [
+            {
+              "name": "collateralToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "marketPrice",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "guardPrice",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "gapBps",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "NoCollateralPosition",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "NoMarket",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "NoMarketCanFill",
+          "inputs": [
+            {
+              "name": "amount",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "NotLoanToken",
+          "inputs": [
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "NothingToRepay",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "NothingToWithdraw",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "WrongLoanToken",
+          "inputs": [
+            {
+              "name": "id",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "loanToken",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "ZeroAddress",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "ZeroAmount",
+          "inputs": []
+        }
+      ]
+    },
+    "ChainlinkOracleAdapter": {
+      "name": "ChainlinkOracleAdapter",
+      "functions": {
+        "BASE_DECIMALS()": {
+          "selector": "0x8b09578d",
+          "stateMutability": "view",
+          "outputs": "uint8"
+        },
+        "BASE_IS_TOKEN0()": {
+          "selector": "0x0094f1d9",
+          "stateMutability": "view",
+          "outputs": "bool"
+        },
+        "BASE_TOKEN()": {
+          "selector": "0x210663e4",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "FEED()": {
+          "selector": "0x0beaf38c",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "FEED_DECIMALS()": {
+          "selector": "0x679c1eda",
+          "stateMutability": "view",
+          "outputs": "uint8"
+        },
+        "MAX_GRACE_PERIOD()": {
+          "selector": "0x46619649",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "POOL()": {
+          "selector": "0x7535d246",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "QUOTE_DECIMALS()": {
+          "selector": "0x150e89cb",
+          "stateMutability": "view",
+          "outputs": "uint8"
+        },
+        "QUOTE_TOKEN()": {
+          "selector": "0x78892cea",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "SEQUENCER_FEED()": {
+          "selector": "0xf9405e63",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "gracePeriod()": {
+          "selector": "0xa06db7dc",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "maxAge()": {
+          "selector": "0x687043c5",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "maxDeviationBps()": {
+          "selector": "0x3ee7a701",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "peek()": {
+          "selector": "0x59e02dd7",
+          "stateMutability": "view",
+          "outputs": "uint256,uint256,uint256,uint256"
+        },
+        "price()": {
+          "selector": "0xa035b1fe",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "twapPriceE8()": {
+          "selector": "0x48534330",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "twapWindow()": {
+          "selector": "0x8107e133",
+          "stateMutability": "view",
+          "outputs": "uint32"
+        }
+      },
+      "events": {},
+      "errors": {
+        "FutureTimestamp(uint256,uint256)": {
+          "selector": "0x8fdce34f"
+        },
+        "InvalidConfig()": {
+          "selector": "0x35be3ac8"
+        },
+        "NonPositivePrice(int256)": {
+          "selector": "0x936f6298"
+        },
+        "PegBreak(uint256,uint256,uint256)": {
+          "selector": "0x5963163c"
+        },
+        "PoolTokensMismatch(address,address)": {
+          "selector": "0x7ed15691"
+        },
+        "RoundNotComplete(uint80,uint80)": {
+          "selector": "0xae0294d6"
+        },
+        "SequencerDown(int256)": {
+          "selector": "0xb6ef3411"
+        },
+        "SequencerFeedUninitialized()": {
+          "selector": "0x85b71b78"
+        },
+        "SequencerGracePeriodNotOver(uint256,uint256,uint256)": {
+          "selector": "0x3f72ecff"
+        },
+        "StalePrice(uint256,uint256,uint256)": {
+          "selector": "0x19ab2d28"
+        },
+        "TickOutOfRange(int24)": {
+          "selector": "0xdd455374"
+        },
+        "ZeroAddress()": {
+          "selector": "0xd92e233d"
+        }
+      },
+      "abi": [
+        {
+          "type": "constructor",
+          "inputs": [
+            {
+              "name": "feed",
+              "type": "address",
+              "internalType": "contract IChainlinkAggregator"
+            },
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "contract IAerodromeCLPool"
+            },
+            {
+              "name": "baseToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "quoteToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "maxAge_",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "maxDeviationBps_",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "twapWindow_",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "sequencerFeed",
+              "type": "address",
+              "internalType": "contract IChainlinkAggregator"
+            },
+            {
+              "name": "gracePeriod_",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "BASE_DECIMALS",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "BASE_IS_TOKEN0",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "BASE_TOKEN",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "FEED",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "contract IChainlinkAggregator"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "FEED_DECIMALS",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "MAX_GRACE_PERIOD",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "POOL",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "contract IAerodromeCLPool"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "QUOTE_DECIMALS",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "QUOTE_TOKEN",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "SEQUENCER_FEED",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "contract IChainlinkAggregator"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "gracePeriod",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "maxAge",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "maxDeviationBps",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "peek",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "feedPriceE8",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "updatedAt",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "twapE8",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "deviationBps",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "price",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "twapPriceE8",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "twapWindow",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint32",
+              "internalType": "uint32"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "error",
+          "name": "FutureTimestamp",
+          "inputs": [
+            {
+              "name": "updatedAt",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "nowS",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "InvalidConfig",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "NonPositivePrice",
+          "inputs": [
+            {
+              "name": "answer",
+              "type": "int256",
+              "internalType": "int256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "PegBreak",
+          "inputs": [
+            {
+              "name": "feedPriceE8",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "twapPriceE8",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "deviationBps",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "PoolTokensMismatch",
+          "inputs": [
+            {
+              "name": "token0",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "token1",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "RoundNotComplete",
+          "inputs": [
+            {
+              "name": "roundId",
+              "type": "uint80",
+              "internalType": "uint80"
+            },
+            {
+              "name": "answeredInRound",
+              "type": "uint80",
+              "internalType": "uint80"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "SequencerDown",
+          "inputs": [
+            {
+              "name": "status",
+              "type": "int256",
+              "internalType": "int256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "SequencerFeedUninitialized",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "SequencerGracePeriodNotOver",
+          "inputs": [
+            {
+              "name": "startedAt",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "nowS",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "gracePeriodS",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "StalePrice",
+          "inputs": [
+            {
+              "name": "updatedAt",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "nowS",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "maxAgeS",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "TickOutOfRange",
+          "inputs": [
+            {
+              "name": "tick",
+              "type": "int24",
+              "internalType": "int24"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "ZeroAddress",
+          "inputs": []
+        }
+      ]
+    },
     "SnuggleLpVenue": {
       "name": "SnuggleLpVenue",
       "functions": {

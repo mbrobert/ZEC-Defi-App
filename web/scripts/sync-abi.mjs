@@ -41,6 +41,11 @@ const WANT = {
   AerodromeSwapAdapter: { functions: ["minOutFor", "MAX_SLIPPAGE_BPS", "BPS", "ROUTER"], events: ["Swapped"], errors: true },
   IPermit2: { functions: ["permitTransferFrom", "DOMAIN_SEPARATOR"], events: [], errors: false },
   IAerodromeCLPool: { functions: ["slot0", "tickSpacing", "token0", "token1", "fee"], events: [], errors: false },
+  // The cbZEC entry guard (MASTER-PLAN D18, D20, D21): the web asks `checkEntry` before a user signs a
+  // cbZEC deposit or borrow. The venue's own errors decode from its ABI; the guard's (stale price, peg,
+  // sequencer) are declared on the Chainlink adapter, so its errors come too (lib/entryGuard.ts merges them).
+  GuardedMorphoBlueVenue: { functions: ["checkEntry", "entryGuardOf", "MAX_ORACLE_GAP_BPS"], events: [], errors: true },
+  ChainlinkOracleAdapter: { functions: ["maxAge", "maxDeviationBps", "twapWindow", "gracePeriod"], events: [], errors: true },
 };
 
 const out = [];

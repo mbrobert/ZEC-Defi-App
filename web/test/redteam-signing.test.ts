@@ -53,6 +53,8 @@ function ctx(over: { chainId?: number; signFails?: boolean; allowance?: bigint }
       if (c.functionName === "poolSqrtPriceX96") return 2n ** 96n;
       // Reduction 1: runOpen reads the Permit2 allowance at sign time; unanswered, it asks for the approve.
       if (c.functionName === "allowance" && over.allowance !== undefined) return over.allowance;
+      // The entry guard (MASTER-PLAN D18): the registry names a venue whose code has no `entryGuardOf`.
+      if (c.functionName === "venueOf") return "0x00000000000000000000000000000000000a4e01";
       throw new Error(`unexpected ${c.functionName}`);
     },
     async getCode() {

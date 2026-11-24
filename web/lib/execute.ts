@@ -44,6 +44,7 @@ import { grantCoversOpen, mergeGrantLines, type KeeperGrantRead } from "./keeper
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
 import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tickmath";
 import { toAtomic } from "./math";
+import { entryRefusal, readEntryCheck } from "./entryGuard";
 
 export interface WalletLike {
   chainId: number | undefined;
@@ -160,6 +161,16 @@ export async function runOpen(
   }
   const asset = { address: BASE_TOKENS[input.collateral].address, decimals: BASE_TOKENS[input.collateral].decimals };
   let permit: PermitSig | null = null;
+
+  // The venue's entry guard (MASTER-PLAN D18), asked before any prompt: a guarded venue refuses a deposit or a
+  // borrow while its price check refuses, and the user should read why before approving anything, not as a
+  // failed transaction after an approval and a signature. Fails closed when the check cannot be made.
+  const entry = await readEntryCheck(ctx.read, d.registry, asset.address, input.collateral);
+  const refusal = entryRefusal(entry);
+  if (refusal) {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: refusal });
+    return null;
+  }
 
   // The keeper grant is decided BEFORE any prompt (reduction 2 and its review): a grant that cannot be sized is
   // refused now, not after the position is open; a live grant that covers this open is not asked again; and a

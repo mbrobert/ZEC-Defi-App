@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import type { Address, Hex } from "viem";
 import { BASE_TOKENS, CHAIN_ID, PERMIT2 } from "@zyo/shared";
 import { decideUnwindWithdraw, GrantTokenUnknown, grantPoolTokenPricing, grantTokenLimits, isExecutionRevert, poolImpliedUsdPrices, runClaim, runGrant, runOpen, runRevokeAll, runUnwind, type RunContext, type StepEvent } from "../lib/execute";
-import { decodeFunctionData } from "viem";
+import { ContractFunctionRevertedError, decodeFunctionData, encodeErrorResult } from "viem";
+import { ENTRY_CHECK_ABI, entryGuardPlain } from "../lib/entryGuard";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 import { MAX_QUOTE_DIVERGENCE } from "../lib/quote";
 import { buildOpenPlan, DEMO_DEPLOYMENT, type Deployment, type OpenPlanInput } from "../lib/plan";
@@ -13,6 +14,9 @@ import { clearInflight, isInterrupted, loadInflight, nextPendingStep, saveInflig
 import { recommend } from "../lib/recommend";
 import { DEMO_MARKET, demoGate, demoForecast } from "../lib/demo";
 import type { WriteSpec } from "../lib/plan";
+
+/** viem's encoder typed loosely: the error names here are runtime data. */
+const encodeErr = encodeErrorResult as unknown as (p: { abi: unknown; errorName: string; args: unknown }) => `0x${string}`;
 
 const OWNER = "0x1111111111111111111111111111111111111111" as const;
 const ACCOUNT = "0x2222222222222222222222222222222222222222" as const;
@@ -55,6 +59,8 @@ function fakeCtx(
     minOut: bigint | null;
     /** FS-2: answer estimateGas per call (the unwind's withdrawAmount decides which way the chain goes). */
     estimate: (data: Hex) => Promise<bigint>;
+    /** The entry guard (MASTER-PLAN D18): unset = the venue has none; a name = `checkEntry` refuses with it; "down" = unreadable. */
+    entry: "clear" | "down" | string;
     /** The wallet's ERC-20 allowance to Permit2, read at sign time; undefined = the read fails. */
     allowance: bigint;
     /** Reduction 2: the account's live unwind grant (per-token per-day lines); undefined = unreadable. */
@@ -116,11 +122,24 @@ function fakeCtx(
           const [amountIn, quotedIn, quotedOut, bps] = a.args as [bigint, bigint, bigint, number];
           return (((amountIn * quotedOut) / quotedIn) * BigInt(10_000 - bps)) / 10_000n;
         }
+        // The entry guard (MASTER-PLAN D18): the registry names a venue; whether it has a guard is read from its
+        // code (getCode below), so by default these opens are unguarded and `entryGuardOf` is never asked.
+        case "venueOf":
+          if (over.entry === "down") throw new Error("HTTP request failed: fetch failed");
+          return "0x00000000000000000000000000000000000a4e01";
+        case "entryGuardOf":
+          return "0x000000000000000000000000000000000000c0de";
+        case "checkEntry": {
+          if (over.entry === "clear") return [];
+          const data = encodeErr({ abi: ENTRY_CHECK_ABI as never, errorName: over.entry as string, args: [1n, 2n, 3n] as never });
+          throw new ContractFunctionRevertedError({ abi: ENTRY_CHECK_ABI as never, data, functionName: "checkEntry" });
+        }
         default:
           throw new Error(`unexpected read ${a.functionName}`);
       }
     },
-    getCode: async () => "0x6080" as const,
+    // A venue with the entry guard carries `entryGuardOf`'s selector in its code; the default venue does not.
+    getCode: async () => (over.entry === undefined ? ("0x6080" as const) : ("0x60806040526352e1953414" as const)),
   };
   const ctx: RunContext = {
     wallet: {
@@ -183,6 +202,32 @@ test("runOpen: wrong network is blocked before any wallet prompt", async () => {
   assert.equal(writes.length, 0);
   assert.equal(events[0].type, "blocked");
   assert.match((events[0] as { reason: string }).reason, /switch it to Base/);
+});
+
+test("runOpen: the venue's entry guard refusing stops the open before any wallet prompt, with its sentence (D18)", async () => {
+  const { ctx, writes, signed } = fakeCtx({ entry: "PegBreak" });
+  const { events, emit } = collect();
+  const res = await runOpen(ctx, openInput, buildOpenPlan(openInput), emit);
+  assert.equal(res, null);
+  assert.equal(writes.length, 0, "no approve, no open");
+  assert.equal(signed.length, 0, "no Permit2 signature");
+  assert.equal(events[0].type, "blocked");
+  assert.equal((events[0] as { reason: string }).reason, entryGuardPlain("PegBreak", "cbBTC"));
+});
+
+test("runOpen: an entry guard that cannot be read fails closed before any prompt", async () => {
+  const { ctx, writes, signed } = fakeCtx({ entry: "down" });
+  const { events, emit } = collect();
+  assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit), null);
+  assert.equal(writes.length + signed.length, 0);
+  assert.match((events[0] as { reason: string }).reason, /could not .*Nothing was signed/);
+});
+
+test("runOpen: a guarded venue whose check passes goes ahead exactly as an unguarded one", async () => {
+  const { ctx, writes } = fakeCtx({ entry: "clear" });
+  const res = await runOpen(ctx, openInput, buildOpenPlan(openInput), collect().emit, grantTokenLimits(15926.178, { address: BASE_TOKENS.cbBTC.address, symbol: "cbBTC", decimals: 8, priceUsd: 79630.89 }, []));
+  assert.deepEqual(res, { account: ACCOUNT });
+  assert.deepEqual(writes.map((w) => w.functionName), ["approve", "createAccountAndExec", "grant"]);
 });
 
 test("runOpen: not enough ETH for the fee is blocked with a plain sentence, wallet never asked", async () => {

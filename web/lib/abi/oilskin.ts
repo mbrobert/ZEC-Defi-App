@@ -4,7 +4,7 @@
  * compiled artifact bundle). Nothing here is hand-written; test/abi.test.ts
  * fails on any drift between the generated file and the artifact.
  *
- * Calling convention (CONTRACT-ABI-DELTA.md): nobody calls the router or a
+ * Calling convention (docs/CONTRACT-ABI.md): nobody calls the router or a
  * venue from a wallet. Every mutating call goes through the account — and the
  * peripheral rights are now OPT-IN per call. `exec(target, 0, data)` is a
  * PLAIN call and gives the target no rights over the account (use it for a
@@ -18,10 +18,12 @@ export {
   AAVE_V3VENUE_ABI as AAVE_VENUE_ABI,
   AERODROME_CLPOOL_ABI,
   AERODROME_SWAP_ADAPTER_ABI as SWAP_ADAPTER_ABI,
+  CHAINLINK_ORACLE_ADAPTER_ABI,
   COLLATERAL_REGISTRY_ABI,
   COLLATERAL_VENUE_ABI,
   OILSKIN_ACCOUNT_ABI as ACCOUNT_ABI,
   OILSKIN_ACCOUNT_FACTORY_ABI as FACTORY_ABI,
+  GUARDED_MORPHO_BLUE_VENUE_ABI as GUARDED_VENUE_ABI,
   PERMIT2_ABI,
   SELECTORS,
   SNUGGLE_LP_VENUE_ABI as LP_VENUE_ABI,

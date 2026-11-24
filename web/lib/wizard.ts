@@ -210,12 +210,15 @@ export function deriveReview(
   forecast: ForecastView | null = null,
   /** The registry's entry floor as read from the deployment; the shared constant when unknown (demo). */
   floor: number = ENTRY_HF_FLOOR,
+  /** The venue's entry guard refusal for this collateral (`entryRefusal(useEntryCheck(...))`), or null. */
+  entryRefusal: string | null = null,
 ): ReviewDerivation | null {
   const r = market.reserves[state.collateral];
   const bounds = hfBoundsFor(market, state.collateral, floor);
   if (!r || !bounds) return null;
   const amount = amountNumber(state.amount);
   const problems: string[] = [];
+  if (entryRefusal) problems.push(entryRefusal);
   if (amount <= 0) problems.push("Enter a collateral amount.");
   if (!(typeof state.entryHf === "number") || Number.isNaN(state.entryHf) || state.entryHf < 1) {
     problems.push("The health factor is not a readable number.");

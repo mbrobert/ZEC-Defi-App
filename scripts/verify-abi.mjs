@@ -32,6 +32,8 @@ const CONTRACTS = [
   "OilskinAccountFactory",
   "AaveV3Venue",
   "MorphoBlueVenue",
+  "GuardedMorphoBlueVenue",
+  "ChainlinkOracleAdapter",
   "SnuggleLpVenue",
   "CollateralRegistry",
   "AerodromeSwapAdapter",
