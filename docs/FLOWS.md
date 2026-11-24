@@ -327,7 +327,7 @@ address; ATA = associated token account; SPL = Solana's token standard.
 
 | §4 row | Lane | State | min | max |
 |---|---|---|---|---|
-| 1 Get ZEC in | to Solana (bridged ZEC) | described, not performed | 0 | 2 ext |
+| 1 Get ZEC in | to Solana (bridged ZEC) | in-app step built, switched off, not on a page yet | 0 | 2 ext |
 | 1 Get ZEC in | to Base (cbZEC via Coinbase) | described, not performed | 0 | 2 ext |
 | 2 Borrow | Solana, open (`/solana/new`) | built, not deployed | 2 | 4 |
 | 2 Borrow | Solana, close (`/solana`) | built, not deployed | 3 | 5 |
@@ -352,6 +352,13 @@ address; ATA = associated token account; SPL = Solana's token standard.
 door in `web/lib/onboarding.ts`). Nothing on that path signs, fetches a quote or a
 deposit address, or tracks arrival.
 
+The in-app step for the Solana lane is built and switched off (`web/components/ZecBridgeIn.tsx`,
+`web/lib/entry.ts`, 2026-11-23; D16). When on, it asks the bridge for a quote, shows the deposit
+address in full and follows the transfer's status. It asks the user's wallets for **no signature**:
+the Solana wallet is connected only so its address can be read, and the one thing the user signs is
+the Zcash send, in their own Zcash wallet, which is the external prompt already counted below. So
+the numbers in the table do not change.
+
 **The external prompts.**
 - To Solana: an exchange withdrawal to the user's own Zcash address (if the ZEC starts on
   an exchange), then a Zcash send to the bridge's deposit address.
@@ -359,10 +366,10 @@ deposit address, or tracks arrival.
   app's advice to send a small test amount first would add one more; it is advice, so it
   is not counted.
 
-**Unknown until the route facts are read.** Whether NEAR Intents or OmniBridge adds its
-own prompts (a NEAR account, a signed intent, creating the recipient's ATA). This is
-`VERIFIED-ZEC-ROUTES` work, stage 1 item 1. D16's in-app bridge-in (stage 1 item 3)
-starts from these numbers.
+**Read 2026-11-23** (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6): a quote needs no NEAR account and no
+signed intent, only the two addresses and an amount. **Still unknown:** whether a real transfer
+adds a prompt, for example creating the recipient's ATA. That needs a real transfer (stage 1
+item 1).
 
 ### Row 2 — borrow USDC against ZEC
 

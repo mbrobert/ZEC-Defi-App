@@ -96,6 +96,14 @@ export const ENV = {
    * file is absent, whatever this says.
    */
   zecExitEnabled: process.env.NEXT_PUBLIC_ZEC_EXIT_ENABLED === "1",
+  /**
+   * The in-app ZEC entry — bridging native ZEC into Solana through the ZecBridgeIn component, which
+   * no page mounts yet (docs/MASTER-PLAN.md D16, stage 1 item 3). OFF, like Door 1 above: the
+   * entry's questions are not answered. Exactly "1" turns it on. The flag is not sufficient: the
+   * component asks the yield service's /v1/entry-readiness first, which answers facts-missing until
+   * a facts file carries the entry's own readiness line, and no quote is asked of the bridge before.
+   */
+  zecEntryEnabled: process.env.NEXT_PUBLIC_ZEC_ENTRY_ENABLED === "1",
   /** Force demo mode regardless of wallet state (used by e2e). */
   forceDemo: process.env.NEXT_PUBLIC_FORCE_DEMO === "1",
   /** Registers wagmi's test-only mock connector (used by e2e to exercise the connected wallet pill). Exactly "1" and never in a production build (lib/mock-wallet-flag.ts). */

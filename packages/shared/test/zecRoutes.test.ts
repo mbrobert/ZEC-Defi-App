@@ -81,7 +81,7 @@ test("the one route with a custody gap says so, and the ones without do not pret
   }
 });
 
-test("no route states a fee, a delay or a size — none of them has been read", () => {
+test("no route states a fee, a delay or a size — a live quote shows the bridge's own, this table types none", () => {
   // CLAUDE.md rule 3. Step Z1 (ZEC-FORMS-AND-DOORS-2026-09-15.md §3.3) is the pass that measures
   // them; until docs/VERIFIED-ZEC-ROUTES-<date>.md exists, BRIDGE_UNVERIFIED is the honest answer
   // and the surface renders it. A percentage or a duration appearing in this table would mean

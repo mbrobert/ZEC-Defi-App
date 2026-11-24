@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CURATED_POOLS, poolById, ZEC_EXIT_FACTS_DOC, ZEC_EXIT_FACTS_READY_LINE, ZEC_EXIT_OPEN_QUESTIONS } from "@zyo/shared";
-import { DEMO_ID_MAP, YieldServer, zecRouteFactsPresent } from "../src/server.js";
+import { CURATED_POOLS, poolById, ZEC_ENTRY_FACTS_READY_LINE, ZEC_ENTRY_OPEN_QUESTIONS, ZEC_EXIT_FACTS_DOC, ZEC_EXIT_FACTS_READY_LINE, ZEC_EXIT_OPEN_QUESTIONS } from "@zyo/shared";
+import { DEMO_ID_MAP, YieldServer, zecEntryFactsPresent, zecRouteFactsPresent } from "../src/server.js";
 import { ENGINE_FEE_BPS } from "../src/model.js";
 import { onchainToken1 } from "../src/sources/gauges.js";
 import type { YieldConfig } from "../src/config.js";
@@ -515,6 +515,48 @@ test("/v1/exit-quote refuses: the facts file that would unblock Door 1 does not 
     assert.equal(r2.status, 503);
     assert.equal(r2.body.blockedBy, "facts-missing");
   });
+});
+
+test("/v1/entry-readiness: the in-app ZEC entry is shut on the same facts file as Door 1, and its flag does not substitute", async () => {
+  // MASTER-PLAN D16, stage 1 item 3. The page asks the bridge itself; this route only answers the
+  // one thing a browser cannot read: whether Step Z1 is complete in docs/.
+  await withServer(async (dir, track) => {
+    const c = clock();
+    const base = { gecko: geckoStub, aave: aaveStub(c), gauges: gaugesStub(c), volatility: volatilityFixture(), mcCalibration: mcCalibrationDocFixture(), now: c.now };
+    for (const zecEntryEnabled of [undefined, false, true]) {
+      const s = new YieldServer({ ...cfg(dir), zecEntryEnabled }, base);
+      const http = await s.start();
+      track(s, http);
+      // Query parameters change nothing: there is nothing to steer.
+      const r = await get((http.address() as { port: number }).port, "/v1/entry-readiness?enabled=1&factsPresent=true");
+      assert.equal(r.status, 200);
+      assert.equal(r.body.ready, false, `flag ${zecEntryEnabled}`);
+      assert.equal(r.body.blockedBy, "facts-missing", "the facts beat the flag");
+      assert.ok(String(r.body.reason).length > 40);
+      assert.deepEqual(r.body.openQuestions, [...ZEC_ENTRY_OPEN_QUESTIONS]);
+    }
+  });
+});
+
+test("zecEntryFactsPresent: the entry opens only on its own line; Door 1's line opens Door 1 alone", () => {
+  const dir = mkdtempSync(join(tmpdir(), "yield-entrydocs-"));
+  try {
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-12-01.md"), `# Step Z1\n${ZEC_EXIT_FACTS_READY_LINE}\n`);
+    assert.equal(zecRouteFactsPresent(dir), true, "Door 1's line opens Door 1");
+    assert.equal(zecEntryFactsPresent(dir), false, "and not the entry");
+    writeFileSync(join(dir, "VERIFIED-ZEC-ROUTES-2026-12-02.md"), `# entry\n${ZEC_ENTRY_FACTS_READY_LINE}\n`);
+    assert.equal(zecEntryFactsPresent(dir), true);
+    // A directory path with a space and a non-ASCII character is found (it is not URL-encoded on the way).
+    const odd = join(dir, "a path é");
+    mkdirSync(odd);
+    writeFileSync(join(odd, "VERIFIED-ZEC-ROUTES-2026-12-03.md"), `${ZEC_ENTRY_FACTS_READY_LINE}\n`);
+    assert.equal(zecEntryFactsPresent(odd), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // The repository's own docs/ carries neither line today.
+  assert.equal(zecEntryFactsPresent(), false);
+  assert.equal(zecRouteFactsPresent(), false);
 });
 
 test("zecRouteFactsPresent: shut until a docs/VERIFIED-ZEC-ROUTES-<date>.md declares Step Z1 complete, and fails closed when docs/ cannot be read", () => {

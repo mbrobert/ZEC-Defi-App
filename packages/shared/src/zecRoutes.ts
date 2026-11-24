@@ -91,16 +91,21 @@ export interface ZecRoute {
 // ---------------------------------------------------------------------------
 
 /**
- * The bridge questions no read in this repository has answered. `ZEC-FORMS-AND-DOORS-2026-09-15.md`
+ * The bridge questions no read in this repository has fully answered. `ZEC-FORMS-AND-DOORS-2026-09-15.md`
  * §3.3 lists them as the contents of `docs/VERIFIED-ZEC-ROUTES-<date>.md`; until that file exists
  * this array IS the honest answer, and a surface shows it beside the route rather than beside a
  * plausible-looking estimate.
+ *
+ * Live quotes were read on 2026-11-23 (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md` §6): a fee, a
+ * smallest amount, and that a quote asks only for addresses. Those three entries now say what was
+ * read and what was not. They still carry no number: a fee read once is not a rate, and the in-app
+ * entry shows the bridge's own figure at the moment it is asked.
  */
 export const BRIDGE_UNVERIFIED: readonly string[] = [
-  "What the bridge charges, and how far a quote can move between seeing it and signing it — not read, in either direction.",
+  "What the bridge charges at the moment you send. A quote read on 2026-11-23 showed a small flat fee, not a share of the amount, but a quote can move between seeing it and sending, and how far has not been measured.",
   "How long a transfer takes, and whether the wait is bounded at all.",
-  "The smallest and largest amount the route will take.",
-  "Whether any step asks who you are. Nobody here has tried it, so the answer is unknown rather than no.",
+  "The largest amount the route will take. The bridge names its smallest amount when it is asked for a quote; no largest was found.",
+  "Whether a real transfer asks who you are. A quote asks only for addresses; nobody here has sent a transfer, so past that the answer is unknown rather than no.",
   "What happens to a transfer nobody fills, and after how long you get the coin back — if you do.",
 ];
 

@@ -142,7 +142,11 @@ wallets only; Coinbase Wallet and injected wallets work without it),
 engine are read from the router — `readDeployment`), `NEXT_PUBLIC_OILSKIN_KEEPER`
 (optional), `NEXT_PUBLIC_COW_APP_CODE`, `NEXT_PUBLIC_FORCE_DEMO=1` (e2e),
 `NEXT_PUBLIC_ZEC_EXIT_ENABLED=1` (Door 1 — sending withdrawn USDC out as ZEC; **leave it unset**, and
-see below). Solana surfaces (`web/lib/solana/env.ts`, 2026-09-13):
+see below), `NEXT_PUBLIC_ZEC_ENTRY_ENABLED=1` (the in-app ZEC entry — bridging native ZEC into Solana;
+**leave it unset**; no page mounts the component yet. Like Door 1 it needs two things: with
+`ZEC_ENTRY_ENABLED=1` in the yield service it is the operator's switch, and `/v1/entry-readiness`
+still answers `facts-missing` until a `docs/VERIFIED-ZEC-ROUTES-<date>.md` carries the entry's own
+readiness line, `ZEC_ENTRY_FACTS_READY_LINE`). Solana surfaces (`web/lib/solana/env.ts`, 2026-09-13):
 `NEXT_PUBLIC_SOLANA_CLUSTER` (`mainnet-beta` or `localnet`; unset = the Solana pages run on a labelled snapshot and
 sign nothing), `NEXT_PUBLIC_OILSKIN_SOLANA_PROGRAM` (the deployed program, never defaulted),
 `NEXT_PUBLIC_OILSKIN_SOLANA_KEEPER` (optional; enables the protection grant step), `NEXT_PUBLIC_SOLANA_RPC_URL`

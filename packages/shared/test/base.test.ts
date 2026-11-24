@@ -147,15 +147,19 @@ test("counterfeit detection pins the real cbZEC and flags every other 0xb2000 ad
   assert.equal(isCounterfeitCbZec(undefined), false);
 });
 
-test("no NEAR / Rhea / 1-Click / Zcash-address exports survive", () => {
+test("the removed NEAR / Rhea / 1-Click leg's names stay gone; D16's in-app entry adds only its two asset ids as values", () => {
   const names = Object.keys(shared);
   // The Zcash names are the regex-based address guesser removed with the NEAR leg (ZCASH_ADDRESS_PATTERNS,
   // classifyZcashAddress, describeZcashAddress). D16 (2026-11-22) brings bridging back in-app, and real
   // address decoding with it (zcashAddress.ts, AUDIT-2026-11-23 ZX-2), so only the old names stay banned.
   const banned = /^(ONE_CLICK|INTENTS_|RHEA|ZCASH_ADDRESS_PATTERNS$|classifyZcash|describeZcash|WALLET_SHIELD|ZEC_DECIMALS|PLATFORM_FEE)/;
   for (const n of names) assert.doesNotMatch(n, banned, `leaked export ${n}`);
-  // and the whole surface has no NEAR-ish strings in its values
-  const dump = JSON.stringify(Object.fromEntries(names.filter((n) => typeof (shared as any)[n] !== "function").map((n) => [n, (shared as any)[n]])), (_k, v) => (typeof v === "bigint" ? v.toString() : v));
+  // and the whole surface has no NEAR-ish strings in its values — with ONE exception since D16 brought
+  // bridging back in-app (stage 1 item 3, 2026-11-23): the two asset ids the bridge's quote request
+  // names, in `ONECLICK_ASSET` (nearIntents.ts), pinned here to exactly what the service's token list
+  // returned. No endpoint host lives in shared: the page that fetches holds it.
+  assert.deepEqual((shared as any).ONECLICK_ASSET, { zecNative: "nep141:zec.omft.near", zecSolana: "1cs_v1:sol:spl:A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS" });
+  const dump = JSON.stringify(Object.fromEntries(names.filter((n) => n !== "ONECLICK_ASSET" && typeof (shared as any)[n] !== "function").map((n) => [n, (shared as any)[n]])), (_k, v) => (typeof v === "bigint" ? v.toString() : v));
   // case-sensitive on purpose: "near-zero IL" in a pool description is fine, "NEAR" / "Rhea" are not
   assert.equal(/\bNEAR\b|\bRhea\b|1-Click|chaindefuser|nep141|omft\.near|\bzs1[a-z0-9]|"t[13][a-zA-Z0-9]{33}"/.test(dump), false, "value mentions the NEAR leg");
 });

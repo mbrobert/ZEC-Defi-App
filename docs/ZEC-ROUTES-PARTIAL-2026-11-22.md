@@ -4,10 +4,12 @@ This is Step Z1 of `ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.3 and stage 1 item 1 
 **It is incomplete.** The first pass read no live quote (§3); a second pass on 2026-11-23 read
 fifteen (§6), which answers some of Step Z1 but not all of it (§6.4). Nothing here is typed from memory.
 
-**Why this file is not named `VERIFIED-ZEC-ROUTES-…`.** The yield service opens the first lock on the
-ZEC exit as soon as any file with that name exists (`zecRouteFactsPresent`, `services/yield/src/server.ts`).
-This pass measured no fee, amount or time, so it must not open that lock. When the quotes in §3 are
-measured, the completed file takes the `VERIFIED-ZEC-ROUTES-<date>.md` name.
+**Why this file is not named `VERIFIED-ZEC-ROUTES-…`.** That name is kept for the completed pass. The
+yield service opens a lock only on a `VERIFIED-ZEC-ROUTES-<date>.md` that carries a readiness line,
+one line for Door 1 (the exit) and another for the in-app entry (`zecRouteFactsPresent`,
+`zecEntryFactsPresent`, `services/yield/src/server.ts`). The 2026-11-22 pass measured no fee, amount
+or time. The 2026-11-23 pass (§6) read fees, a minimum and the service's own time estimate, and §6.4
+lists what is still unanswered.
 
 Abbreviations: ZEC = Zcash's native coin; cbZEC = Coinbase's wrapped ZEC on Base; USDC = the
 US-dollar token; API = application programming interface; MPC = multi-party computation (a key held
@@ -208,9 +210,22 @@ The token list (§1) was read again at 20:19 UTC: 233 tokens, the same two ZEC i
   above), or "Internal server error" for the mint recipient.
 - `GET /v0/status?depositAddress=<an address the service never issued>` answers **HTTP 404** with
   `{ message: "Deposit address … not found", error: "Not Found", statusCode: 404 }`.
+- **A browser can ask directly.** A preflight (`OPTIONS /v0/quote` with an `Origin` header) answered
+  HTTP 204 with `access-control-allow-origin: *` and `access-control-allow-headers: content-type`,
+  and the status route carries the same header (read 20:48 UTC). At about 20:52 UTC a dry quote was asked
+  from a real browser page (the bridge-in step on a local build): 1 ZEC → 0.99998737, fee 1,263
+  zatoshi, and 0.001 ZEC refused with the same message as above.
 - **Not observed:** the fields only a real quote returns (`depositAddress`, `depositMemo`,
   `deadline`, `timeWhenInactive`), and a status response for a real deposit. The specification
-  defines them. Seeing them needs a non-dry quote, which issues a live deposit address. That is the
+  defines them; the parts the code reads are extracted unmodified in
+  `docs/research/near-intents-openapi-0.1.10-extract.json`. In its own words [spec]: the quote's
+  `deadline` is the "time when the deposit address becomes inactive and funds may be lost";
+  `timeWhenInactive` is when "the deposit address becomes cold, causing swap processing to take
+  longer"; the request's `deadline` is "when the user refund begins if the swap isn't completed by
+  then" and "must exceed the time required for the deposit transaction to be mined";
+  `minAmountOut` is the "minimum output amount after slippage is applied"; and the `signature` "must
+  be saved on the client side (along with the whole quote) in order to resolve any disputes or
+  mistakes". No key to check that signature is published. Seeing them needs a non-dry quote, which issues a live deposit address. That is the
   founder's call, not a reading task.
 
 ### 6.4 Step Z1, question by question (`ZEC_EXIT_OPEN_QUESTIONS`)
@@ -226,7 +241,10 @@ The token list (§1) was read again at 20:19 UTC: 233 tokens, the same two ZEC i
 | 7 | An intent nobody fills | **Unread.** |
 | 8 | Where a refund lands | **The quote sends it to `refundTo`, which must be a transparent Zcash address** for a Zcash deposit. Not observed on a real refund. |
 
-So Step Z1 is not complete, and **this file still does not carry the readiness line**. Door 1 and
-the in-app entry both stay behind it. What is left needs either a real transfer (questions 4, 7 and 8,
+So Step Z1 is not complete, and **this file carries neither readiness line**. Door 1 waits on its
+eight questions; the in-app entry (built 2026-11-23, `web/components/ZecBridgeIn.tsx`) waits on its own
+list, `ZEC_ENTRY_OPEN_QUESTIONS` in `packages/shared/src/nearIntents.ts`, which asks for a real
+deposit followed to completion, the confirmations the bridge waits for, a refund, a late deposit, who
+backs the Solana token, and what screening does to a held deposit. What is left needs either a real transfer (questions 4, 7 and 8,
 and the deposit-address shape for question 1) or a source that names the signers (question 3).
 

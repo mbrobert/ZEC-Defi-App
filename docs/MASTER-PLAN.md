@@ -56,7 +56,7 @@ counts and deployments are in `docs/STATUS.md`. Nothing is deployed anywhere.
 
 | # | Holder action | Minimal form at launch | State today |
 |---|---|---|---|
-| 1 | **Get ZEC in** | "Where is your ZEC?" → an in-app route from a Zcash address, an exchange, Solana or Base to a form a venue accepts (NEAR Intents for native ZEC). | Route is described, not performed (`zecRoutes.ts`). No fee, delay or limit is verified. |
+| 1 | **Get ZEC in** | "Where is your ZEC?" → an in-app route from a Zcash address, an exchange, Solana or Base to a form a venue accepts (NEAR Intents for native ZEC). | Route is described (`zecRoutes.ts`). The in-app step for the Solana lane is built and switched off (`ZecBridgeIn.tsx`, not on a page yet), behind its own facts line. Fees and a minimum are read (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6); the delay, the signer set and a refund are not. |
 | 2 | **Borrow USDC against ZEC** | Two lanes: bridged ZEC on Kamino (Solana), and cbZEC on a Morpho Blue market (Base). Slider, ladder and keeper as built. | Solana lane built, proven on localnet. cbZEC is disabled; the Morpho market exists and is not wired or reviewed. |
 | 3 | **Earn on it** | Put borrowed USDC into one ZEC liquidity pool: USDC/cbZEC on Aero. Fixed wide range. | The LP code targets Aerodrome, whose rewards ended 2026-10-22. Aero migration is not started (`AERO-MIGRATION-2026-11-22.md`). |
 | 4 | **Loop across chains** | USDC borrowed on Kamino crosses by CCTP to the user's Base account and enters the pool in row 3. | Built on both chains. Nothing has crossed a chain for real. |
@@ -80,11 +80,15 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
 (5af4ad0, bc659a8; browser suite 24/24 on the ZEC-first pages).
 
 **Stage 1 — Get in, borrow, get out (rows 1, 2, 6).**
-1. Facts pass on the NEAR Intents route. First pass done:
-   `docs/ZEC-ROUTES-PARTIAL-2026-11-22.md`. Live quotes still owed (needs a partner key).
+1. Facts pass on the NEAR Intents route. Two passes done in
+   `docs/ZEC-ROUTES-PARTIAL-2026-11-22.md`: listed assets and documentation (2026-11-22); fifteen
+   keyless dry quotes (2026-11-23, §6). Still owed: a real transfer (the delay, the deposit-address
+   fields, a refund, an unfilled or late deposit) and a source naming the signers.
 2. Facts pass on the cbZEC Morpho market: done, `VERIFIED-BASE-FACTS.md`
    Addenda 20 and 21.
-3. In-app bridge-in and bridge-out built on item 1 (D16).
+3. In-app bridge-in and bridge-out built on item 1 (D16). Bridge-in built 2026-11-23 and switched
+   off behind its own facts line (`ZecBridgeIn.tsx`; the browser asks NEAR Intents directly, the
+   founder's choice). Not on a page yet. Bridge-out not built.
 4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18), guarded by Chainlink (D20) with the
    approved numbers (D21). Built, tested, and wired into `Deploy.s.sol` (2026-11-23): the default deploy
    includes the cbZEC market, builds the guard over the Aero USDC/cbZEC pool, registers cbZEC there
@@ -136,11 +140,14 @@ curator to fund a second cbZEC market that uses the guard as its oracle — the 
 not just an entry, would run on the stricter price.
 
 **The rest of the NEAR Intents facts pass.** Dry quotes need no key: fifteen were read on
-2026-11-23 (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6), which give fees, the minimum and the shapes both
-ways. What is left needs the founder. A small real transfer, sent from his own Zcash wallet, would
-measure the delay, the deposit-address fields and, with a deliberately short deposit, a refund. The
-signer set needs a source that names it. Whether to take a partner key is a fee question, not a
-blocker.
+2026-11-23 (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6), which give fees and the shapes both ways and the
+minimum into Solana. What is left needs the founder. A small real transfer, sent from his own Zcash
+wallet, would measure the delay and the deposit-address fields; a deliberately short deposit would
+show a refund. What happens to a deposit nobody fills, or one sent late, is also unread. The signer
+set needs a source that names it. Whether to take a partner key is a fee question, not a blocker.
+Also his: the bridge-in's 30-minute minimum deposit window and 1 % allowance (`nearIntents.ts`), and
+whether the page may keep an issued quote in the browser's storage (it holds the holder's Zcash and
+Solana addresses side by side, so today it does not).
 
 **The new freeze date.** Set after stage 1 items 1 and 2 are read, because
 those two facts passes decide the size of the work. Until then there is no

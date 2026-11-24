@@ -45,6 +45,14 @@ export interface YieldConfig {
    */
   zecExitEnabled: boolean;
   /**
+   * The in-app ZEC entry — bridging native ZEC into Solana through the `ZecBridgeIn` component, which
+   * no page mounts yet (`docs/MASTER-PLAN.md` D16, stage 1 item 3). OFF by default, and behind its own
+   * facts line: `/v1/entry-readiness` answers `facts-missing` until a
+   * `docs/VERIFIED-ZEC-ROUTES-<date>.md` carries `ZEC_ENTRY_FACTS_READY_LINE`, whatever this says.
+   * Optional so an older config object means off.
+   */
+  zecEntryEnabled?: boolean;
+  /**
    * Samples older than this are STALE: served with stale:true and never
    * used by the gate (fail closed).
    */
@@ -124,6 +132,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): YieldConfig {
     // Exactly "1" turns it on. Anything else — unset, "true", "yes", a typo — leaves Door 1 shut,
     // which is the direction a flag guarding an unread route should fail in.
     zecExitEnabled: env.ZEC_EXIT_ENABLED === "1",
+    zecEntryEnabled: env.ZEC_ENTRY_ENABLED === "1", // exactly "1", as above
     staleAfterMs: num(env, "YIELD_STALE_AFTER_MS", 600_000, 10_000),
     cohortWindows: str(env, "YIELD_COHORT_WINDOWS", "30,60,90")
       .split(",")

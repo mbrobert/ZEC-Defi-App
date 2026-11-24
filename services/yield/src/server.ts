@@ -38,6 +38,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   COLLATERAL_ASSETS,
   COLLATERAL_SYMBOLS,
@@ -49,6 +50,9 @@ import {
   ZEC_EXIT_FACTS_DOC,
   ZEC_EXIT_OPEN_QUESTIONS,
   zecExitFactsDeclareReady,
+  ZEC_ENTRY_OPEN_QUESTIONS,
+  zecEntryFactsDeclareReady,
+  zecEntryReadiness,
   zecExitReadiness,
   zecExitRefusal,
   type CollateralSymbol,
@@ -126,6 +130,21 @@ async function runBounded<T>(
 }
 
 /**
+ * The repository's `docs/`, from `src/server.ts` or `dist/src/server.js`. `fileURLToPath`, not
+ * `.pathname`: a checkout path with a space or a non-ASCII character is percent-encoded in a URL, and
+ * the lock would then never find the file (it fails closed, but it should not fail at all).
+ */
+function defaultDocsDir(): string {
+  const here = fileURLToPath(new URL(".", import.meta.url));
+  return fileURLToPath(new URL(here.replace(/\\/g, "/").endsWith("/dist/src/") ? "../../../../docs" : "../../../docs", import.meta.url));
+}
+
+/** The in-app entry's own lock: the same file name, its own readiness line (`zecEntryFactsDeclareReady`). */
+export function zecEntryFactsPresent(docsDir = defaultDocsDir()): boolean {
+  return zecRouteFactsPresent(docsDir, zecEntryFactsDeclareReady);
+}
+
+/**
  * Does a `docs/VERIFIED-ZEC-ROUTES-<date>.md` declare Step Z1 complete? Step Z1's output, and Door
  * 1's precondition (`ZEC_EXIT_FACTS_DOC` in `@zyo/shared` names it, so the service and the web agree
  * on the name). The file's existence is not enough: it must carry `ZEC_EXIT_FACTS_READY_LINE` alone
@@ -135,12 +154,12 @@ async function runBounded<T>(
  * that carries only `dist/`, and "I cannot see the document" and "the document is not there" both
  * mean the door stays shut. Failing closed on an unreadable precondition is the only safe direction.
  */
-export function zecRouteFactsPresent(docsDir = new URL(new URL(".", import.meta.url).pathname.endsWith("/dist/src/") ? "../../../../docs" : "../../../docs", import.meta.url).pathname): boolean {
+export function zecRouteFactsPresent(docsDir = defaultDocsDir(), declares: (markdown: string) => boolean = zecExitFactsDeclareReady): boolean {
   try {
     if (!existsSync(docsDir)) return false;
     // Exactly `VERIFIED-ZEC-ROUTES-<yyyy-mm-dd>.md`: a -TEMPLATE or -DRAFT file under the name is never read.
     const want = new RegExp(`^${ZEC_EXIT_FACTS_DOC.replace(/^docs\//, "")}-\\d{4}-\\d{2}-\\d{2}\\.md$`);
-    return readdirSync(docsDir).some((f) => want.test(f) && zecExitFactsDeclareReady(readFileSync(join(docsDir, f), "utf8")));
+    return readdirSync(docsDir).some((f) => want.test(f) && declares(readFileSync(join(docsDir, f), "utf8")));
   } catch {
     return false;
   }
@@ -644,9 +663,10 @@ export class YieldServer {
    * `GET /v1/exit-quote` — Door 1's endpoint (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.1), which
    * will proxy a LIVE NEAR Intents quote for USDC → ZEC and cache no rate into code.
    *
-   * Today it refuses, and the refusal is the feature. §3.3: nothing about that route has been read
-   * into a `docs/VERIFIED-*-FACTS.md` file — not the endpoints, not their shapes, not a fee, not the
-   * signer set. Step Z1 is that read. So the route exists, is wired, is tested, and answers 503 with
+   * Today it refuses, and the refusal is the feature. §3.3: the route has to be read in full first.
+   * Fees, a minimum and the quote shapes were read on 2026-11-23
+   * (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md` §6); the signer set, a measured delay and an unfilled
+   * intent were not. Step Z1 is that read. So the route exists, is wired, is tested, and answers 503 with
    * the reason and the name of the document that would unblock it; there is no code path here that
    * reaches the network, and `zecExit.ts` is pinned by its own test to contain no URL.
    *
@@ -661,6 +681,23 @@ export class YieldServer {
     // `zecExitDestinationRefusal`, as the web already does before it asks) — and `verifiedIn` on the quote is what makes it impossible to ship a shape
     // nobody read, the same discipline as zecForms.ts.
     return { error: "zec_exit_unimplemented", reason: "The route has been read but the live quote proxy is not built yet.", status: 501 };
+  }
+
+  /**
+   * `GET /v1/entry-readiness` — may the `ZecBridgeIn` component offer the in-app ZEC entry (native ZEC →
+   * Solana ZEC through NEAR Intents; `docs/MASTER-PLAN.md` D16, stage 1 item 3)?
+   *
+   * The page asks the bridge for its quote directly (the founder's choice, 2026-11-23: this service
+   * never sees a holder's Zcash and Solana addresses together, and never hands out a deposit
+   * address). What the page cannot do is read the repository, so the one thing this route answers is
+   * the precondition: does a `docs/VERIFIED-ZEC-ROUTES-<date>.md` carry the ENTRY's readiness line
+   * (`ZEC_ENTRY_FACTS_READY_LINE`, not Door 1's: a pass that answers the exit's questions says nothing
+   * about a ZEC deposit into Solana)? The facts beat the flag, as for Door 1. It takes no parameters
+   * and reaches no network. No page mounts the component that asks it yet.
+   */
+  private entryReadinessPayload(): Record<string, unknown> {
+    const readiness = zecEntryReadiness({ factsPresent: zecEntryFactsPresent(), flagEnabled: this.cfg.zecEntryEnabled === true });
+    return readiness.ready ? { ...readiness } : { ...readiness, openQuestions: ZEC_ENTRY_OPEN_QUESTIONS };
   }
 
   private solanaBorrowPayload(url: URL): (SolanaBorrowView & Record<string, unknown> & { status?: number }) | (Record<string, unknown> & { status: number }) {
@@ -876,6 +913,8 @@ export class YieldServer {
           return sendPayload(this.solanaBorrowPayload(url) as Record<string, unknown> & { status?: number });
         case "/v1/exit-quote":
           return sendPayload(this.exitQuotePayload() as Record<string, unknown> & { status?: number });
+        case "/v1/entry-readiness":
+          return sendPayload(this.entryReadinessPayload());
         default:
           return send(404, { error: "not found" });
       }

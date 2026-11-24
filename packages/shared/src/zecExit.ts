@@ -8,15 +8,17 @@
  *
  * WHY IT IS DARK, AND WHAT DARK MEANS HERE
  *
- * §3.3 is blunt about it: the route has to be read before it is offered. A first pass on 2026-11-22
- * (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md`) read the listed assets and the documentation, but no live
- * quote: not a fee, not the signer set, not the withdrawal delay, not the minimum, not what happens
- * to an intent nobody fills. It is filed under a PARTIAL name on purpose, and the first lock below
- * also needs `ZEC_EXIT_FACTS_READY_LINE` inside a `VERIFIED-ZEC-ROUTES-<date>.md`, so it cannot open
- * the door. Step Z1 is the pass that finishes it.
+ * §3.3 is blunt about it: the route has to be read before it is offered. Two passes
+ * (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md`) have read the listed assets, the documentation and, on
+ * 2026-11-23, live quotes both ways: fees, a minimum, the request and response shapes. Still unread:
+ * the signer set, a measured delay, what happens to an intent nobody fills, and a real refund. The
+ * file keeps its PARTIAL name on purpose, and the first lock below also needs
+ * `ZEC_EXIT_FACTS_READY_LINE` inside a `VERIFIED-ZEC-ROUTES-<date>.md`, so it cannot open the door.
+ * Step Z1 is the pass that finishes it.
  *
- * So this module is the SHAPE of the feature and nothing else. It holds no endpoint, no rate, no
- * fee and no timing. `zecExitReadiness()` reports why it cannot run, and every caller — the yield
+ * So this module is the SHAPE of the feature and nothing else (the request and response readers for
+ * the same bridge, built on the 2026-11-23 reads, are in `nearIntents.ts`, for the entry). It holds
+ * no endpoint, no rate, no fee and no timing. `zecExitReadiness()` reports why it cannot run, and every caller — the yield
  * service's route, the web's exit library, the UI — asks it first and refuses. There is no code path
  * here that reaches the network, and `zecExit.test.ts` proves the module contains no URL at all.
  * Under `CLAUDE.md` rule 3 there is no other honest order: read it, write the facts row, then build.
@@ -71,19 +73,28 @@ export const ZEC_EXIT_FACTS_READY_LINE = "Door 1 readiness: every Step Z1 questi
  * counts (AUDIT-2026-11-23, ZX-4).
  */
 export function zecExitFactsDeclareReady(markdown: unknown): boolean {
-  if (typeof markdown !== "string") return false;
+  return factsFileDeclares(markdown, ZEC_EXIT_FACTS_READY_LINE);
+}
+
+/**
+ * Whether `markdown` carries `line` the way `zecExitFactsDeclareReady` requires: at the start of a
+ * line, outside any fenced code block and any HTML comment. Shared by Door 1 and the in-app entry
+ * (`nearIntents.ts`), each with its own line.
+ */
+export function factsFileDeclares(markdown: unknown, line: string): boolean {
+  if (typeof markdown !== "string" || line.length === 0) return false;
   let fence: string | null = null;
   let inComment = false;
   for (const raw of markdown.split(/\r?\n/)) {
-    let line = raw;
+    let text = raw;
     if (inComment) {
-      const end = line.indexOf("-->");
+      const end = text.indexOf("-->");
       if (end < 0) continue;
       inComment = false;
-      line = line.slice(end + 3);
-      if (line.trim() !== "") continue; // text after a comment closes is not a line of its own
+      text = text.slice(end + 3);
+      if (text.trim() !== "") continue; // text after a comment closes is not a line of its own
     }
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(text);
     if (marker) {
       // CommonMark: a fence closes only on the same character, at least as long as the one that opened it.
       if (fence === null) fence = marker[1];
@@ -91,12 +102,12 @@ export function zecExitFactsDeclareReady(markdown: unknown): boolean {
       continue;
     }
     if (fence !== null) continue;
-    const open = line.indexOf("<!--");
+    const open = text.indexOf("<!--");
     if (open >= 0) {
-      if (line.indexOf("-->", open + 4) < 0) inComment = true;
+      if (text.indexOf("-->", open + 4) < 0) inComment = true;
       continue;
     }
-    if (line.replace(/[ \t]+$/, "") === ZEC_EXIT_FACTS_READY_LINE) return true;
+    if (text.replace(/[ \t]+$/, "") === line) return true;
   }
   return false;
 }
@@ -132,7 +143,7 @@ export function zecExitReadiness(input: { factsPresent: boolean; flagEnabled: bo
     return {
       ready: false,
       blockedBy: "facts-missing",
-      reason: `Sending your USDC out as ZEC is not available. Nothing about that route has been checked yet — not what it costs, not how long it takes, not who holds your coin along the way — and Oilskin does not offer a route it has not read. The check is written down as Step Z1; when every question in it is answered, it lands in ${ZEC_EXIT_FACTS_DOC}-<date>.md saying so, and this turns on.`,
+      reason: `Sending your USDC out as ZEC is not available. What the route costs has been read, but not how long a real transfer takes, who holds your coin along the way, or what happens to one nobody fills, and Oilskin does not offer a route it has not read in full. The check is written down as Step Z1; when every question in it is answered, it lands in ${ZEC_EXIT_FACTS_DOC}-<date>.md saying so, and this turns on.`,
     };
   }
   if (!input.flagEnabled) {
@@ -151,9 +162,10 @@ export function zecExitReadiness(input: { factsPresent: boolean; flagEnabled: bo
 
 /**
  * What the route will pay out to. NEAR Intents' own documentation lists Zcash as "Transparent
- * addresses only", t1 or t3 (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md` §2, a [doc]-grade read, not yet
- * observed on a live intent). So a Sapling or unified address is refused here however well it
- * decodes, and the screen says so before the field rather than after a failed send.
+ * addresses only", t1 or t3 (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md` §2), and on 2026-11-23 a live
+ * quote naming a Sapling recipient was refused ("recipient is not valid", §6.2). So a Sapling or
+ * unified address is refused here however well it decodes, and the screen says so before the field
+ * rather than after a failed send.
  */
 export const ZEC_EXIT_TRANSPARENT_ONLY =
   "This route can pay out only to a transparent Zcash address (one starting t1 or t3). If your ZEC lives at a shielded address, ask your wallet for a transparent address to receive at, and move the coin back into the shielded pool yourself once it arrives. Anything sent to a transparent address can be seen by anyone.";
