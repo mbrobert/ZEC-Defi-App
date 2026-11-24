@@ -3,6 +3,39 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-11-23 — The in-app ZEC bridge-in, built and switched off; NEAR Intents read live (stage 1 items 1 and 3)
+
+`MASTER-PLAN.md` D16. SPL = Solana Program Library (Solana's token standard); ISO = the ISO 8601 date format.
+
+- **Facts.** The 2026-11-22 pass recorded that no live quote could be read without a partner key. The cause
+  was the request, which named the Solana ZEC mint as the recipient. Fifteen keyless dry quotes were read
+  (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6, raw in `docs/research/`):
+  - into Solana: a flat 1,255-zatoshi fee from 0.1 to 100 ZEC, and a minimum of 0.00132 ZEC;
+  - out to Zcash: 0.00032 ZEC per transfer;
+  - shielded addresses are refused both ways;
+  - the bridge answers browsers from any origin.
+  Step Z1 is still incomplete. Unread: the signers, a measured delay, a real refund, an unfilled deposit.
+- **Built, switched off** (`NEXT_PUBLIC_ZEC_ENTRY_ENABLED`, no page mounts it yet). The holder sends ZEC from
+  their own Zcash wallet to a deposit address NEAR Intents issues, and receives the SPL token in their own
+  Solana wallet. The founder chose that the browser asks the bridge directly, so Oilskin's server never
+  sees the holder's two addresses together.
+  - `packages/shared/src/nearIntents.ts`: strict readers. A quote must echo this request, and its numbers
+    must be positive with the floor honouring the 1 % allowance. A real deposit address must be a mainnet
+    t1/t3 whose deadline names a zone and leaves at least 30 minutes.
+  - The entry has its own facts line and questions (`ZEC_ENTRY_FACTS_READY_LINE`), checked by the yield
+    service's `/v1/entry-readiness`.
+  - `web/lib/entry.ts` and `web/components/ZecBridgeIn.tsx`. A real quote worse than the preview holds its
+    address back until acknowledged again. The send prompt is withdrawn at the deadline, when the bridge
+    reports a deposit, or when it disowns the address.
+- **Review.** Three attackers and a skeptic confirmed 41 findings, all addressed except two left to the
+  founder: a browser spec needs the component on a page, and storing an issued quote in the browser is a
+  privacy choice.
+- **Proof:** shared 199; yield 210; web 409 and typecheck clean; keeper 553. The preview step was run
+  against the live bridge in a browser. No real quote was asked for, because one issues a live deposit
+  address.
+- **The founder's:** a real transfer to answer the entry's questions; the 30-minute window and the 1 %
+  allowance; bridge-out (not built).
+
 ## 2026-11-23 — Android's in-browser Solana wallet connection is stated as unsupported (WB-4, the founder's call)
 
 `AUDIT-2026-11-23.md` WB-4. The production Content-Security-Policy refuses Solana Mobile Wallet Adapter's
