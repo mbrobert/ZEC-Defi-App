@@ -7,7 +7,8 @@ import type { Address } from "viem";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { ENTRY_HF_FLOOR, isCollateralSymbol, lpPoolId, type CollateralSymbol } from "@zyo/shared";
 import { BASE_TOKENS, CHAIN_ID, COLLATERAL_ASSETS } from "@/lib/chain";
-import { useAccountRead, useDeployment, useForecast, useGate, useKeeperGrant, useMarket, useSession } from "@/lib/hooks";
+import { useAccountRead, useDeployment, useEntryCheck, useForecast, useGate, useKeeperGrant, useMarket, useSession } from "@/lib/hooks";
+import { entryRefusal } from "@/lib/entryGuard";
 import { grantCoversOpen, grantDebtUsd } from "@/lib/keeper";
 import { gateForDeployment } from "@/lib/gate";
 import { useMode } from "@/lib/mode";
@@ -98,7 +99,13 @@ function Wizard() {
     () => (deployment?.lpVenueDirect ? servedForecast : { ...servedForecast, cells: servedForecast.cells.filter((c) => c.pool.protocol !== "DIRECT") }),
     [servedForecast, deployment]
   );
-  const review = useMemo(() => deriveReview(effective, market, gate, forecast, floor), [effective, market, gate, forecast, floor]);
+  // The cbZEC entry guard's refusal (D18) lands first in review.problems, so the review alert shows it and Next stays
+  // shut. Null in demo mode and for an unguarded venue: cbBTC / WETH are unchanged.
+  const entryCheck = useEntryCheck(deployment, effective.collateral);
+  const review = useMemo(
+    () => deriveReview(effective, market, gate, forecast, floor, entryRefusal(entryCheck)),
+    [effective, market, gate, forecast, floor, entryCheck],
+  );
 
   // The acknowledgment names THIS position's numbers; any change to them un-ticks it.
   const ackKey = `${state.collateral}|${state.amount}|${effective.entryHf}|${state.strategy?.kind ?? ""}|${state.strategy?.kind === "lp" ? `${state.strategy.entry.poolId}/${state.strategy.entry.setting}` : ""}|${state.customWidthBps ?? ""}|${state.customDelayHours ?? ""}`;
