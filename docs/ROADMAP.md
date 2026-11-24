@@ -250,13 +250,16 @@ Two things follow, and they are the whole policy:
   ledgers are the output of it. What remains is execution against written specs.
   Execution is Sonnet work.
 
-**Default: Sonnet 5.** Implementing a written spec, tests, UI wiring, doc edits,
-greps, running suites, chasing a failing assertion.
+**Default: Opus 5.5 at medium effort** (the founder's change, 2026-11-23; set in
+`.claude/settings.json` as `model` and `effortLevel`). The table above predates
+Opus 5.5 and does not price it. `/model sonnet` remains the cheap choice for
+greps, doc edits and suite runs.
 
-**Escalate to Opus 5** — half Fable's price — and come back down after:
-adversarial audit passes; any change to money movement across a trust boundary
-(keeper rungs, CCTP path, reserve accounting, grant budgets); a design document
-before code; a bug that survived two Sonnet attempts.
+**Raise the effort** (`/effort high`) and come back down after: adversarial
+audit passes; any change to money movement across a trust boundary (keeper
+rungs, CCTP path, reserve accounting, grant budgets); a design document before
+code; a bug that survived two attempts. Since effort tokens bill as output,
+medium rather than high is the default for the same reason Sonnet was.
 
 **Fable 5.1: reserve it.** On this project there is little left that needs it.
 If it goes on, it comes off the same day.
