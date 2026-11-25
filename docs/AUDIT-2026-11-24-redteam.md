@@ -432,7 +432,7 @@ commits since the cursor; both were read in full.
 
 | Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
 |---|---|---|---|---|---|
-| RT-20261124-30 | Low | Open | `4bd05dd` rewrote RISKS §10 and §13 to call ~92 % of fair the keeper's worst case, and deleted the sentence that named a keeper "willing to hold a pool away from its price for minutes, at its own cost". Every new bound (`StrategyRouter.sol:948`) and the TWAP guard (`KeeperTwapGuard.sol:31`, `:34`, 300 s and 500 ticks) measure against the LP pool's own price, so a keeper key that holds a thin pool about 5 % low for one window drags the average and then sells about 500 ticks under it · keeper key plus the cost of holding the pool · 88.7 % of fair after one window in the proof, lower with each window held; the documented bound is false (CLAUDE.md rule 9) | local `redteam/RT-20261124-30` @ 2c1ec7561909eda121b4d019865c60b44f8c7131, `forge test --match-path test/redteam/RedTeamKeeperTwapDrag.t.sol` (9,740.95 USDC for a leg worth 10,984.04) | — |
+| RT-20261124-30 | Low | Accepted (8af183a, documented) | `4bd05dd` rewrote RISKS §10 and §13 to call ~92 % of fair the keeper's worst case, and deleted the sentence that named a keeper "willing to hold a pool away from its price for minutes, at its own cost". Every new bound (`StrategyRouter.sol:948`) and the TWAP guard (`KeeperTwapGuard.sol:31`, `:34`, 300 s and 500 ticks) measure against the LP pool's own price, so a keeper key that holds a thin pool about 5 % low for one window drags the average and then sells about 500 ticks under it · keeper key plus the cost of holding the pool · 88.7 % of fair after one window in the proof, lower with each window held; the documented bound is false (CLAUDE.md rule 9) | local `redteam/RT-20261124-30` @ 2c1ec7561909eda121b4d019865c60b44f8c7131, `forge test --match-path test/redteam/RedTeamKeeperTwapDrag.t.sol` (9,740.95 USDC for a leg worth 10,984.04) | `8af183a`: RISKS §10/§13 now state ~92 % as the one-block bound and ~5 % more per held window (88.7 % after one); the code bound is MASTER-PLAN Next up 10, and this test stays the check for it |
 
 **RT-20261124-30.** The code does what it was designed to do; the defect is that the documented worst case
 is not one. **Smallest fix accepted:** restate in §10 and §13 that 92 % is a same-block bound, and that a key
@@ -441,4 +441,11 @@ cbZEC pair) lowers it by about 5 % per window. A code bound needs a reference fr
 collateral's oracle) and belongs with Next up 10. The test passes once a keeper sale is held to an outside
 reference; a documentation-only fix leaves it failing, and should be recorded as accepted, not Closed.
 
-Red team reviewed through: `7fac04058bc2ab10eecd381af0db5bd32ebeda59`
+
+**RT-20261124-30, 2026-11-24.** `8af183a` (`Fixes: RT-20261124-30`) changes `docs/RISKS.md` and `docs/MASTER-PLAN.md`
+only. The new wording is accurate: ~92 % within one block, about 5 % lower per 300 s window held, 88.7 % after one,
+and only a price from outside the pool bounds it. The original test (`2c1ec75`) still fails on `8af183a`, as it must
+with no code change (9,740.95 USDC for a leg worth 10,984.04). Status is Accepted, not Closed. When Next up 10 lands a
+health gate or an outside price, re-run this test from its recorded sha; Close it only if it passes.
+
+Red team reviewed through: `8af183a0871e712ed385b8ebd12e25a386c238a0`
