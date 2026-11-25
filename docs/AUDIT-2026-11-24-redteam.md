@@ -334,4 +334,78 @@ and the ratings above follow them. Two pairs collapsed into single rows: KEE-1 a
 RT-20261124-6, and KEE-10's Suspected nonce concern into RT-20261124-14, which proves it. Every one
 of the twelve surfaces hunted yielded at least one finding.
 
-Red team reviewed through: `53e6592902e34e115aa06b0743b9e0db894d2c34`
+
+# Third pass — a second hunt (2026-11-24)
+
+Commits since the cursor: `778e794` (this record), `af09d38` and `5a5f643` (the builder parking the cbZEC
+wizard and claiming RT-20261124-8; MASTER-PLAN text only, read in full). No `Fixes: RT-` yet. Twelve more
+surfaces were hunted the same way. Three came back clean (CON-10 cbZEC exit paths, CON-8 CCTP burn
+parameters, WEB-12 public servers and shipped flags; the attackers' killed candidates are noted below). Of the
+rest, six findings were proven, three stay Suspected, and one was refuted at proof time: the owner's perps
+exit is NOT locked by the venue's gates, because `OilskinAccount.exec` stays an ungated escape hatch, as
+PERPS-DESIGN §3 documents. Three attackers independently found RT-20261124-21; it is one row.
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261124-21 | High | Open | FS-4 (AUDIT-2026-11-22) was fixed on Base and never on Solana. A returning user's open on `/solana/new` re-signs the keeper grant sized from the new slice only: `grantParamsFor` (`web/lib/solana/plan.ts:143-151`) uses `plan.borrowUnits` and `plan.collateralUnits`, and `grant.rs:69-77` (`init_if_needed`) overwrites every budget. A 1 ZEC top-up on a 10,000 USDC loan leaves a repay budget of 449.67 USDC/day · no attacker: the product does it · the keeper can no longer protect the loan it was granted for, and it is liquidated | local `redteam/RT-20261124-21` @ f0a1f26abd4f13705770d073750399691841cd2f, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-solana-returning-grant.test.ts` (from `web/`) (1 fail; the fresh-account control passes) | — |
+| RT-20261124-22 | Medium | Open | RT-20261124-6's route gap, reached on the OWNER path. The web reads the pool's `tickSpacing` through the browser RPC and encodes it into `routeData` (`web/lib/quote.ts:82-96`, `:156`). Engine `CURATED_POOLS` pin no spacing, and `_toUsdc` forwards `routeData` on every path · a lying read RPC · the owner's own Close sells the leg into the attacker's pool at the band floor (97 % of fair in the proof, 100 bps band); a fix to RT-6 on the keeper path only leaves this open | local `redteam/RT-20261124-22` @ df58fdf367b91cc1fb2e93181c167e0975b810ca, `forge test --match-path test/redteam/RedTeamOwnerSwapRoute.t.sol` (1 fail; honest-owner control passes) | — |
+| RT-20261124-23 | Medium | Open | An outsider mints up to 512 dust positions in the SAME Slipstream pool to the victim's account (NPM `mint` to any recipient, no callback). `positionsOf` lists them (`SlipstreamLpVenue.sol:354-382`), and the keeper's planner puts every id of one pool into ONE unwind (`agent/src/dispatch/policy.ts:221-228`, `:404-460`; `planBurn` `:326-366`): 513 ids in one emergency call, past any per-transaction gas cap · outsider with gas · the last-resort rung can never be sent, and the position is liquidated | local `redteam/RT-20261124-23` @ 52fc3ff17a6be6372982bd6f0100c2da2dad6992, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-lp-dust-emergency.test.ts` (from `agent/`) (5 fail) | — |
+| RT-20261124-24 | Low | Open | The Solana grant's expiry is `connection.getBlockTime(slot) + 30 days` (`web/app/solana/new/page.tsx:95-96`, `web/lib/solana/plan.ts:145`), never compared with the host clock, and `grant.rs:45` has no upper bound · a lying Solana RPC · the user is told "for 30 days" and signs a grant that dies in two minutes (or lives for millennia) | local `redteam/RT-20261124-24` @ eab49bf2ea3ff394addd7ab6992050fcaf3c5e6f, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-solana-grant-expiry.test.ts` (from `web/`) (2 fail) | — |
+| RT-20261124-25 | Low | Open | A dropped `PROVIDER()` row classifies the Aave venue as "other" (`web/lib/reads.ts:531`), so its debt is counted twice (`:570`) and the pool-versus-venue cross-check is skipped (`:972-980`). `grantDebtUsd` then sizes every grant line at 2× · a rate-limited RPC · an oversized keeper grant, which costs money only with a stolen keeper key | local `redteam/RT-20261124-25` @ a5380c715ec00a93f05144d632b9196a71a787b1, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-provider-row.test.ts` (from `web/`) (1 fail) | — |
+| RT-20261124-26 | Low | Open | `setPerpRecipient` (`StrategyRouter.sol:655-664`) accepts a contract owner (a Safe, a Coinbase Smart Wallet), and `burnToPerp` (`:676-705`) mints the margin to a HyperEVM account only that contract address could operate, where it has no code. Latent: no screen calls it yet · no attacker · the margin is stranded until someone deploys the same wallet on chain 999, which may not be possible | local `redteam/RT-20261124-26` @ b232641786f23db635d839c08acad3ee5f452b7f, `forge test --match-path test/redteam/RedTeamPerpContractOwner.t.sol` (2 fail; EOA control passes) | — |
+| RT-20261124-27 | Suspected | Open | Every klend V2 call the Solana program makes hard-codes "no farm" in both farm slots (`solana/programs/oilskin/src/kamino.rs:379-380`, `:404-405`, `:426-427`, `:453-454`), and `read_reserve` never reads `farm_collateral` / `farm_debt` · the Kamino market owner turns on a farm for the ZCASH or USDC reserve · the program's withdraw, close, repay and the keeper's sale all refuse, and the obligation cannot be handed to the wallet (klend refuses), so funds are locked until a program upgrade | none (needs a localnet with a farm-enabled reserve; a spec is sketched below) | — |
+| RT-20261124-28 | Suspected | Open | The pending-venue warning that RISKS §16 names as the mitigation for a venue swap is shown only on the dashboard. `runOpen` never reads `pendingVenue` (`web/lib/execute.ts:143-262`), and a failed row reads as "nothing pending" (`web/lib/reads.ts:610-613`, `web/lib/hooks.ts:239-244`) · the registry owner, plus a flaky RPC for the fail-open half · users open and grant into an asset whose venue is about to change, with no warning | none (operator power) | — |
+| RT-20261124-29 | Suspected | Open | A pending `proposePreviousVenueRemoval` has no banner (`readPendingVenues` reads only `pendingVenue`, `web/lib/reads.ts:601-623`). Once applied, the web and the keeper stop enumerating the removed venue (`reads.ts:479-509`, `agent/src/services/venues.ts:211-224`), so its debt reads as no debt · the registry owner, or the honest founder pruning a venue believed empty · positions on it become invisible and unprotected; RISKS §16 does not list this power | none (operator power) | — |
+
+## RT-20261124-21 — FS-4 on Solana (High)
+
+The Base fix for FS-4 sizes the grant from the debt after the open and carries live lines forward. None of
+that reached `/solana/new`: the page passes only `position?.exists` to `runSolanaOpen`, so a second open
+re-signs a grant sized for the top-up alone, and the review sentence ("repay up to … per day") never says it
+replaces the current permission. **Fix:** size the Solana grant from the position after the open
+(repay = max(existing accrued debt + new borrow, the live grant's repay), sell = existing collateral + new
+deposit), refuse the grant step by name when the position read failed, and say on the review step that the
+grant replaces the current one. **Fix or bypass:** the test accepts no grant, a grant covering the whole
+loan, or a refusal before signing; check the same sizing on any other Solana flow that signs a grant.
+
+## RT-20261124-22 — RT-6's route gap on the owner path (Medium)
+
+The fix accepted for RT-6 must bind the route on BOTH paths: `routeData`'s spacing must equal the LP pool's
+`tickSpacing`, whoever calls. The engine venue's swap is meant to sell into the pool the quote came from,
+so an owner loses nothing by the check. On the web, pin `tickSpacing` per engine pool in `CURATED_POOLS`
+(read from chain and recorded in VERIFIED-BASE-FACTS) and refuse a read that differs. The builder working
+RT-6 was told on 2026-11-24.
+
+## RT-20261124-23 — dust NFTs blow the emergency unwind (Medium)
+
+**Fix:** in the keeper planner, leave out ids whose probe returned 0 when any id has a positive value, and
+split each pool's ids into calls of at most K ids (for example 32), most valuable first, so the real
+position closes in the first transaction. Probe ids the account minted itself (its `LpMinted` events) before
+the unstaked window. The refuters' limits stand: on a single-position account that is not short, repay and
+derisk close the real id alone, so the loss needs a jump to the emergency rung, several positions, or the
+short branch; and which gas cap binds on Base (EIP-7825, the RPC's `eth_call` cap, the block) is not pinned
+in this repo.
+
+## RT-20261124-27 — a Kamino farm locks the program's exits (Suspected)
+
+**What would prove it:** a localnet spec on the `redteam.spec.ts` harness, run by the founder (the red team
+may not read `target/deploy`'s keypair). Start the validator with a copy of the ZEC reserve whose
+`farm_collateral` points at a cloned Kamino farm (offset from klend-sdk's Reserve layout, recorded in
+VERIFIED-SOLANA-FACTS), then call `withdraw(u64::MAX)` and `close_position` as the owner and `keeper_protect`
+at a crossed rung, asserting the ZEC reaches the account. **Fix:** read both farm fields in `read_reserve`,
+add the farm accounts to `KaminoCtx` when a reserve has a farm, and check and forward them.
+
+## Clean surfaces, so the next pass does not repeat them
+
+- **CON-10 (cbZEC on Morpho):** the guard runs only on entry, so a USDC depeg or a stale feed blocks
+  entries, never exits. An oracle revert traps a partial withdraw only because Morpho refuses it, and full
+  repay plus close stays open. `_marketDebt` matches Morpho's accrual, and outsider `supplyCollateral` or
+  `repay` on a victim's behalf are gifts (the 18-decimal dust variant is RT-20261124-10). Worth a defensive
+  test: a USDC-depeg test asserting exits stay open, and the two-market `_withdrawGated` coupling, should
+  cbBTC or WETH ever move to Morpho.
+- **CON-8 (CCTP parameters):** nothing new survived.
+- **WEB-12 / WEB-14 / KEE-8:** nothing survived.
+- **SOL-12 recipient setters:** every setter keys on `msg.sender`; honest keeper burns check the Solana ATA;
+  `destinationCaller = 0` only lets anyone deliver to the fixed recipient.
+
+Red team reviewed through: `5a5f643ba75199db0faf985ddee84eeddbdaf86c`
