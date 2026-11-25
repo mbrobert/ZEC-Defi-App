@@ -166,6 +166,28 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `VERIFIED-ZEC-ROUTES-<date>.md` facts file and Door 1's first lock.
 7. [ ] blocked: the founder's stage-2 calls (Aero licence, range width, no re-range, which pools
    leave) — then the Aero facts pass and the USDC/cbZEC venue.
+8. [ ] **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
+   `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
+   differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
+   touches: `packages/shared`, `web/lib`, `web/test`.
+9. [ ] **Keeper unwind can lock on a large leg in a thin pool** (fresh-eyes review of `4bd05dd`,
+   Medium): the router now caps a keeper's slippage at 200 bps and the agent quotes at exactly spot,
+   so a leg that is a big share of a thin pool (the D19 USDC/cbZEC pool is the likely case) reverts
+   `InsufficientOutput` and the whole protective unwind fails. Options: keep a leg that cannot meet its
+   floor in the account (as `DustLegKept` does) and repay with the rest; or let the router compute the
+   keeper floor from `slot0`. Money path, plan mode. touches: `contracts/src/router`, `agent/src/dispatch`.
+10. [ ] **A health gate on Base keeper unwinds**: `StrategyRouter.unwind` has no health check on the
+   keeper path, so a keeper key can close a HEALTHY account's LP (RISKS §10; the residual RT-20261124-6
+   leaves is ~8 % of a leg). Gate the keeper path on the account's recorded entry-HF ladder. Money path,
+   plan mode. touches: `contracts/src/router`, `agent/src`.
+11. [ ] **Engine pool on another factory** (Low, review of `4bd05dd`): the route binding assumes every
+   USDC engine pool is on the SwapRouter's factory (read 2026-11-24); add a deploy-script check and a
+   keeper start check that `pool.factory() == SwapRouter.factory()` for every served USDC pool.
+   touches: `contracts/script`, `agent/src`.
+12. [ ] **Keeper quote for a very cheap token** (Low, review of `4bd05dd`): `agent/src/dispatch/quote.ts`
+   stops scaling at the first non-zero `quotedOut`, so rounding can exceed the router's 1 % keeper skew
+   and the rung waits forever on `KeeperQuoteOffSpot`; scale until `quotedOut` ≥ 1e6, and cap how long a
+   rung may wait on that refusal. touches: `agent/src/dispatch`.
 
 ### Signatures and friction
 
