@@ -554,8 +554,15 @@ slippage (`StrategyRouter._requireRouteIsLpPool` for every caller,
 Base keeper path has no health gate, so a keeper key can still close a HEALTHY
 account's LP; with cheap same-block ordering it can walk the LP pool's spot down
 by up to the guard's ~5.1 % before each close, so a leg can sell at roughly
-0.95 × 0.99 × 0.98 ≈ **92 % of fair** — about 8 %, not "about 5 % at its own
-cost" as this paragraph said before 2026-11-24. Also the wait of up to five
+0.95 × 0.99 × 0.98 ≈ **92 % of fair** within one block — about 8 %, not "about
+5 % at its own cost" as this paragraph said before 2026-11-24. That is not a
+floor: every bound above measures against the LP pool itself, so a keeper willing
+to HOLD the pool off its price for minutes, at its own cost (capital left exposed
+to arbitrage for the whole window), drags the 300 s average with it and gains
+about another 5 % per window held: one held window was proved to sell at **88.7 %
+of fair** (RT-20261124-30, `contracts/test/redteam/RedTeamKeeperTwapDrag.t.sol` on
+the red team's branch). Only a price reference outside the pool bounds that, which
+is Next up item 10's health gate or an outside price. Also the wait of up to five
 minutes that a genuinely fast market imposes on a keeper's LP close — a repay
 from idle USDC is unaffected, and the owner's own calls are never checked. Both numbers are design choices; the founder confirmed them on 2026-11-22. Its whole surface is **one root
 `StrategyRouter.unwind` per pool**, which is exactly the one `Permission` the
@@ -917,7 +924,9 @@ The two numbers are design constants (2026-11-24). Residual: an engine pool on
 another factory later could let the spacing name a twin pool; the price bound
 still holds the sale to about 97 % of that pool's live price. With same-block
 ordering a keeper key can also walk the live price by up to the TWAP guard's ~5 %
-first (§10): about 92 % of fair in the worst case. Regressions:
+first (§10): about 92 % of fair within one block, and about 5 % lower for each
+300 s window a keeper holds the pool off its price at its own cost (88.7 % after
+one, RT-20261124-30): the bounds all measure against the LP pool itself. Regressions:
 `contracts/test/audit-regressions/RedTeamKeeperSwapRoute.t.sol` (the red team's
 exploit, unchanged) and `KeeperSwapRouteBinding.t.sol`.
 

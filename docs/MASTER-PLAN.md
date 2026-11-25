@@ -178,8 +178,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keeper floor from `slot0`. Money path, plan mode. touches: `contracts/src/router`, `agent/src/dispatch`.
 10. [ ] **A health gate on Base keeper unwinds**: `StrategyRouter.unwind` has no health check on the
    keeper path, so a keeper key can close a HEALTHY account's LP (RISKS §10; the residual RT-20261124-6
-   leaves is ~8 % of a leg). Gate the keeper path on the account's recorded entry-HF ladder. Money path,
-   plan mode. touches: `contracts/src/router`, `agent/src`.
+   leaves is ~8 % of a leg in one block, and ~5 % more per 300 s window a keeper holds the pool off its
+   price, RT-20261124-30: 88.7 % of fair after one). Gate the keeper path on the account's recorded
+   entry-HF ladder, or bound the sale against a price outside the pool. Money path, plan mode.
+   touches: `contracts/src/router`, `agent/src`.
 11. [ ] **Engine pool on another factory** (Low, review of `4bd05dd`): the route binding assumes every
    USDC engine pool is on the SwapRouter's factory (read 2026-11-24); add a deploy-script check and a
    keeper start check that `pool.factory() == SwapRouter.factory()` for every served USDC pool.
