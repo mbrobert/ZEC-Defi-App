@@ -126,10 +126,26 @@ items get plan mode, `/effort high` and a fresh-eyes review before they are push
 unblock note on an item counts as the §8 rule 2 go-ahead for it. **Deploy gate:** the founder
 deploys only a commit the red team has reviewed through, with no Open or Reopened Critical/High.
 
-1. [~ 2026-11-24 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
-   `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds).
+   `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds, `chains.ts`),
+   `prototype` (parity), one line of `agent/src/services/chain.ts`.
+   Parked 2026-11-24 for RT-20261124-6 with no code written; a plan was approved in that session.
+   Founder answers (2026-11-24): (a) the registry is the one switch — the lane opens when
+   `registry.isEnabled(cbZEC)` reads true, the shared `enabled: false` stays and a `switch: "registry"`
+   field marks the row; (b) the open is refused, with a sentence, while the keeper cannot value cbZEC
+   (it prices only `collateralFeeds`, `agent/src/services/chain.ts:50`) or the dashboard cannot (its
+   cross-check has no cbZEC price, `web/lib/reads.ts:143`). Confirmed defect to design around: a borrow
+   sized at exactly HF 1.25 reverts `EntryHfTooLow` — the venue reads debt rounded up (`_marketDebt`)
+   and max borrow rounded down twice, while `web/lib/plan.ts:254` sizes with `toFixed` — so size in
+   bigint with the venue's own arithmetic minus 2 wei. Also: read `venueOf` once and require
+   `checkEntry` = `clear` on that same venue (null/unguarded refuse); pin the venue's `MORPHO`, market
+   id, `REGISTRY`, `LOAN_TOKEN`, `entryGuardOf`, gap 50 bps and a zero `pendingVenue`; pin the market
+   params and recompute their keccak (re-read 2026-11-24, block 61,874,329: params unchanged, 736.58
+   USDC per cbZEC, 542,910 USDC free, cbZEC `multiplier()` 1e18); read `borrowRateRay(cbZEC)` never
+   `(USDC)`; `SettingStep.tsx:49` and grant sizing (`page.tsx:181-198`) crash or block on a cbZEC row
+   with no Aave reserve; hide LP cards for cbZEC (hold and spot only in stage 1).
 2. [ ] blocked: the Base keeper makes no entries (it only unwinds and burns), so "read `checkEntry`
    before an entry" has nothing to gate. Founder: should the keeper instead read the guard as a
    second price signal when valuing a cbZEC Morpho position, and tell the owner when it would
