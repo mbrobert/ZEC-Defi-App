@@ -139,6 +139,21 @@ function twapGuardRefusal(rv: { name: string; args: readonly unknown[] } | null)
   if (rv.name === "TwapUnavailable") {
     return { status: "REFUSED", permanent: true, reason: `pool ${String(rv.args[0])} cannot answer its ${KEEPER_TWAP_WINDOW_S} s average (TwapUnavailable): a keeper cannot close liquidity there until the pool has that much observation history — the owner can still close` };
   }
+  // The router's keeper-path swap binding (RT-20261124-6). The keeper quotes from the LP pool's own spot, so an
+  // off-spot refusal means the price rose between the read and the simulation: wait and re-quote, do not spend an
+  // attempt. A route the router will not take, or a pool with no USDC leg, never changes by retrying.
+  if (rv.name === "KeeperQuoteOffSpot") {
+    return { status: "REFUSED", waiting: true, reason: `the router is holding the keeper's swap: the quote is more than ${String(rv.args[2])} bps under the LP pool's live price (KeeperQuoteOffSpot) — waiting to re-quote at the next dispatch` };
+  }
+  if (rv.name === "RouteNotLpPool") {
+    return { status: "REFUSED", permanent: true, reason: `the router refuses the keeper's swap route for pool ${String(rv.args[0])} (RouteNotLpPool: spacing ${String(rv.args[1])}, the pool's is ${String(rv.args[2])}): a keeper sells a leg only in the LP pool itself — the owner can still close` };
+  }
+  if (rv.name === "PoolWithoutUsdc") {
+    return { status: "REFUSED", permanent: true, reason: `the LP pool ${String(rv.args[0])} has no USDC leg (PoolWithoutUsdc): a keeper cannot close it — the owner can still close` };
+  }
+  if (rv.name === "KeeperSlippageAboveCap") {
+    return { status: "REFUSED", permanent: true, reason: `the keeper's slippage ${String(rv.args[0])} bps is above the router's keeper cap of ${String(rv.args[1])} bps (KeeperSlippageAboveCap): lower SWAP_MAX_SLIPPAGE_BPS` };
+  }
   return null;
 }
 

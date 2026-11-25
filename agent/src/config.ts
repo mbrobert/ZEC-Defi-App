@@ -375,8 +375,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     feedSelfCheck: oneOf(env, "FEED_SELFCHECK", ["fatal", "warn"] as const, "fatal"),
     // 2,100: under the ±21.95 % on price that both LP venues' MAX_BAND_BPS allows (KB-4); wider can only revert.
     bandMaxToleranceBps: num(env, "BAND_MAX_TOLERANCE_BPS", CONFIG_DEFAULTS.bandMaxToleranceBps, { min: 1, max: 2_100, integer: true }),
-    // The adapter reverts SlippageTooHigh above 500 bps; refuse it here instead.
-    swapMaxSlippageBps: num(env, "SWAP_MAX_SLIPPAGE_BPS", CONFIG_DEFAULTS.swapMaxSlippageBps, { min: 1, max: 500, integer: true }),
+    // The router refuses a keeper swap above KEEPER_MAX_SLIPPAGE_BPS = 200 (RT-20261124-6; the adapter's own cap is
+    // 500); refuse it here, at start, instead of on every dispatch.
+    swapMaxSlippageBps: num(env, "SWAP_MAX_SLIPPAGE_BPS", CONFIG_DEFAULTS.swapMaxSlippageBps, { min: 1, max: 200, integer: true }),
     maxValueProbes: num(env, "MAX_VALUE_PROBES", CONFIG_DEFAULTS.maxValueProbes, { min: 1, max: 200, integer: true }),
     grantExpiryWarnS: num(env, "GRANT_EXPIRY_WARN_S", CONFIG_DEFAULTS.grantExpiryWarnS, { min: 1, integer: true }),
     maxResumePerTick: num(env, "MAX_RESUME_PER_TICK", CONFIG_DEFAULTS.maxResumePerTick, { min: 1, max: 1_000, integer: true }),

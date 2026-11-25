@@ -33,8 +33,11 @@ export interface SwapQuote {
   routeData: Hex;
 }
 
-/** The adapter's on-chain ceiling (`AerodromeSwapAdapter.MAX_SLIPPAGE_BPS`). A quote above it reverts. */
-export const ADAPTER_MAX_SLIPPAGE_BPS = 500;
+/**
+ * The keeper's on-chain ceiling: `StrategyRouter.KEEPER_MAX_SLIPPAGE_BPS` (200, RT-20261124-6), under the adapter's
+ * own `MAX_SLIPPAGE_BPS` (500). A keeper quote above it reverts `KeeperSlippageAboveCap`.
+ */
+export const KEEPER_MAX_SLIPPAGE_BPS = 200;
 
 const Q192 = 1n << 192n;
 
@@ -87,8 +90,8 @@ export function quoteForPool(input: QuoteInput): { quote: SwapQuote; nonUsdcToke
   if (!Number.isInteger(input.nonUsdcDecimals) || input.nonUsdcDecimals < 0 || input.nonUsdcDecimals > 36) {
     throw new QuoteError(`non-USDC token decimals ${input.nonUsdcDecimals} out of range`);
   }
-  if (!Number.isInteger(input.maxSlippageBps) || input.maxSlippageBps <= 0 || input.maxSlippageBps > ADAPTER_MAX_SLIPPAGE_BPS) {
-    throw new QuoteError(`maxSlippageBps must be in [1, ${ADAPTER_MAX_SLIPPAGE_BPS}], got ${input.maxSlippageBps}`);
+  if (!Number.isInteger(input.maxSlippageBps) || input.maxSlippageBps <= 0 || input.maxSlippageBps > KEEPER_MAX_SLIPPAGE_BPS) {
+    throw new QuoteError(`maxSlippageBps must be in [1, ${KEEPER_MAX_SLIPPAGE_BPS}], got ${input.maxSlippageBps}`);
   }
 
   let quotedIn = 10n ** BigInt(input.nonUsdcDecimals);

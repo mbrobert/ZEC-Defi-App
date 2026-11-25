@@ -101,6 +101,8 @@ export class MockOilskin {
   positionsFault = new Map<string, { code: number; index: bigint }>();
   /** When set, a keeper unwind that closes positions reverts with the venue's KeeperTwapGuard error (RC-2). */
   twapGuard: { kind: "far"; pool: Address; spotTick: number; twapTick: number } | { kind: "unavailable"; pool: Address } | null = null;
+  /** The router's keeper-path swap binding (RT-20261124-6): when set, a keeper unwind that closes ids reverts with it. */
+  routerGuard: { name: "KeeperQuoteOffSpot" | "RouteNotLpPool" | "PoolWithoutUsdc" | "KeeperSlippageAboveCap"; args: readonly unknown[] } | null = null;
   poolPrices = new Map<Hex, bigint>();
   /** poolId → (token0, token1, pool). Defaults to (USDC, OTHER_TOKEN, POOL_ADDR). */
   poolTokens = new Map<Hex, { token0: Address; token1: Address; pool: Address }>();
@@ -633,6 +635,10 @@ export class MockOilskin {
     if (this.twapGuard && p.positionIds.length > 0) {
       const g = this.twapGuard;
       throw revertWith(g.kind === "far" ? encodeErrorResult({ abi: lpVenueAbi, errorName: "SpotFarFromTwap", args: [g.pool, g.spotTick, g.twapTick, 500] }) : encodeErrorResult({ abi: lpVenueAbi, errorName: "TwapUnavailable", args: [g.pool] }));
+    }
+    if (this.routerGuard && p.positionIds.length > 0) {
+      const g = this.routerGuard;
+      throw revertWith(encodeErrorResult({ abi: strategyRouterAbi, errorName: g.name, args: g.args as never }));
     }
 
     let usdcFromLp = 0n;

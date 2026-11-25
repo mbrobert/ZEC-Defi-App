@@ -11,6 +11,7 @@ import {ICollateralVenue} from "../interfaces/ICollateralVenue.sol";
 import {LoanDust} from "../libraries/LoanDust.sol";
 import {ILpVenue, LpOpenParams, PriceBand} from "../interfaces/ILpVenue.sol";
 import {ISwapAdapter} from "../interfaces/ISwapAdapter.sol";
+import {IAerodromeCLPool} from "../interfaces/IAerodromeCLPool.sol";
 import {IPermit2} from "../interfaces/IPermit2.sol";
 import {CollateralRegistry} from "../registry/CollateralRegistry.sol";
 
@@ -59,6 +60,16 @@ contract StrategyRouter is Peripheral {
     ///         budget could authorise a fee of the whole burn less one unit and the user would receive
     ///         almost nothing on the other chain (audit 2026-09-13, S-2).
     uint256 public constant MAX_CCTP_FEE_BPS = 100;
+    /// @notice On the KEEPER path, how far below the LP pool's live price (in the seller's disfavour) the
+    ///         quote for a leg may sit, in basis points of price (RT-20261124-6). The live price is the
+    ///         one the venue's TWAP guard approved in the same call. A design constant (2026-11-24), not a
+    ///         chain fact: it refuses only when the price rose after the keeper quoted, and the keeper's
+    ///         next dispatch re-quotes. The owner's own calls are not bound by it.
+    uint256 public constant KEEPER_QUOTE_MAX_SKEW_BPS = 100;
+    /// @notice On the KEEPER path, the most slippage a leg's swap may allow below its quote (RT-20261124-6;
+    ///         the adapter's own cap of 500 bps still binds everyone). The keeper's default is 100
+    ///         (`agent/src/config.ts`). A design constant (2026-11-24).
+    uint16 public constant KEEPER_MAX_SLIPPAGE_BPS = 200;
     /// @notice Circle's CCTP V2 TokenMessengerV2 on this chain (`docs/VERIFIED-SOLANA-FACTS.md` Addenda 1
     ///         and 3) and Solana's CCTP domain (5) — the rail `closeLpAndBurn` sends USDC home on
     ///         (BUILD-PLAN D6 / A5). `address(0)` on a deployment without the cross-chain loop (Base
@@ -294,6 +305,17 @@ contract StrategyRouter is Peripheral {
     ///         committed to `[min, max]` on the pool's sqrt price for the close and then quoted the
     ///         leg as if the price were elsewhere (audit wave 2, G-MED-1).
     error QuoteOutsideBand(uint256 impliedSqrtPriceX96, uint160 minSqrtPriceX96, uint160 maxSqrtPriceX96);
+    /// @notice On EVERY close the swap of a leg must run in the LP pool itself: the pool must report the
+    ///         tokens the venue reported, paired with USDC, and `routeData` must name the pool's own tick
+    ///         spacing (RT-20261124-6 for the keeper; the same route reached the owner's Close through a
+    ///         lying read RPC, founder's decision 2026-11-24). `given`/`expected` are the spacings (both 0
+    ///         when the tokens disagree or there is no pool).
+    error RouteNotLpPool(address pool, int24 given, int24 expected);
+    /// @notice On the keeper path the quote's price (token1 per token0, Q96) is worse for the seller than
+    ///         the LP pool's live price by more than KEEPER_QUOTE_MAX_SKEW_BPS (RT-20261124-6).
+    error KeeperQuoteOffSpot(uint256 impliedPriceX96, uint256 spotPriceX96, uint256 maxSkewBps);
+    /// @notice On the keeper path the swap's slippage is above KEEPER_MAX_SLIPPAGE_BPS (RT-20261124-6).
+    error KeeperSlippageAboveCap(uint16 given, uint16 cap);
 
     constructor(
         CollateralRegistry registry,
@@ -772,7 +794,12 @@ contract StrategyRouter is Peripheral {
         (ILpVenue lp, ISwapAdapter adapter, bytes32 poolId) = _lpVenueForIds(ids, msg.sender);
         if (poolId == bytes32(0)) return (0, 0, ids.length);
 
-        (address t0, address t1,) = lp.poolTokens(poolId);
+        (address t0, address t1, address pool) = lp.poolTokens(poolId);
+        // RT-20261124-6: a leg is sold only in the LP pool itself (every caller), and a keeper's quote is
+        // also held to that pool's live price. A keeper cannot close a pool with no USDC leg at all: there
+        // is no leg the router can price, and its band is in the wrong units for a USDC quote.
+        bool keeper = _onKeeperPath(msg.sender);
+        if (keeper && t0 != USDC && t1 != USDC) revert PoolWithoutUsdc(poolId);
         uint256 beforeT0 = _balance(t0);
         uint256 beforeT1 = _balance(t1);
 
@@ -782,7 +809,8 @@ contract StrategyRouter is Peripheral {
         );
         failedCount = failed.length;
         closed = ids.length - failedCount;
-        usdcFromLp = _toUsdc(adapter, t0, out0, swap, band, deadline, true) + _toUsdc(adapter, t1, out1, swap, band, deadline, false);
+        usdcFromLp = _toUsdc(adapter, t0, out0, swap, band, deadline, true, pool, keeper)
+            + _toUsdc(adapter, t1, out1, swap, band, deadline, false, pool, keeper);
 
         _assertUnchanged(t0, beforeT0);
         _assertUnchanged(t1, beforeT1);
@@ -815,11 +843,17 @@ contract StrategyRouter is Peripheral {
         SwapQuote calldata swap,
         PriceBand calldata band,
         uint256 deadline,
-        bool tokenIsToken0
+        bool tokenIsToken0,
+        address pool,
+        bool keeper
     ) internal returns (uint256) {
         if (amount == 0) return 0;
         if (token == USDC) return amount;
+        // Order matters: the band check keeps its own name for a quote outside the caller's band; the route
+        // is then bound to the LP pool for every caller, and a keeper's price to its live one (RT-20261124-6).
         _requireQuoteInBand(tokenIsToken0, swap, band);
+        _requireRouteIsLpPool(pool, token, tokenIsToken0, swap);
+        if (keeper) _requireKeeperQuoteBound(pool, tokenIsToken0, swap);
         // The adapter's own floor for THIS leg, computed by the code that enforces it. A quote with
         // no numbers is still the adapter's `ZeroQuote` (it reverts here, as it did inside `swap`);
         // a real quote whose floor for a tiny leg rounds to zero USDC means the swap could not be
@@ -852,6 +886,8 @@ contract StrategyRouter is Peripheral {
     }
 
     uint256 private constant Q192 = 2 ** 192;
+    uint256 private constant Q96 = 2 ** 96;
+    uint256 private constant BPS = 10_000;
 
     /// @dev The quote must agree with the band. The adapter's floor is RELATIVE to the caller's
     ///      quote, so a dishonest quote drives the floor wherever it likes (`quotedIn = amountIn ×
@@ -873,6 +909,60 @@ contract StrategyRouter is Peripheral {
         uint256 impliedSqrt = Math.sqrt(Math.mulDiv(num, Q192, den));
         if (impliedSqrt < band.minSqrtPriceX96 || impliedSqrt > band.maxSqrtPriceX96) {
             revert QuoteOutsideBand(impliedSqrt, band.minSqrtPriceX96, band.maxSqrtPriceX96);
+        }
+    }
+
+    /// @dev EVERY CALLER (RT-20261124-6, Critical). The adapter takes the pool the leg is sold in from
+    ///      `routeData`, and the TWAP guard watches only the LP pool: a stolen keeper key named a pool it
+    ///      owned and sold a healthy account's leg at ~61 % of fair; a lying read RPC could do the same to
+    ///      the owner's own Close through the spacing the web reads (founder, 2026-11-24: bind both). The
+    ///      swap now runs in the LP pool itself: the pool reports the tokens the venue reported (`token`
+    ///      on its side, USDC on the other) and `routeData` names the pool's own tick spacing. A Slipstream
+    ///      router resolves its pool from (tokens, spacing) on its factory, and every USDC engine pool
+    ///      offered was read on that factory (2026-11-24, block 61,875,829); the direct adapter refuses any
+    ///      other spacing itself (`WrongRoute`). A zero quote is the adapter's `ZeroQuote`, not this
+    ///      check's: nothing is swapped on it. Every read fails closed (a revert bubbles up).
+    function _requireRouteIsLpPool(address pool, address token, bool tokenIsToken0, SwapQuote calldata q)
+        internal
+        view
+    {
+        if (q.quotedIn == 0 || q.quotedOut == 0) return;
+        if (pool == address(0)) revert RouteNotLpPool(pool, 0, 0);
+        IAerodromeCLPool p = IAerodromeCLPool(pool);
+        (address want0, address want1) = tokenIsToken0 ? (token, USDC) : (USDC, token);
+        if (p.token0() != want0 || p.token1() != want1) revert RouteNotLpPool(pool, 0, 0);
+        int24 spacing = p.tickSpacing();
+        if (q.routeData.length != 32) revert RouteNotLpPool(pool, 0, spacing);
+        int24 given = abi.decode(q.routeData, (int24));
+        if (given != spacing) revert RouteNotLpPool(pool, given, spacing);
+    }
+
+    /// @dev KEEPER PATH ONLY (RT-20261124-6). A keeper names its own band and quote, and
+    ///      `_requireQuoteInBand` holds the quote only to that band — which the venue accepts up to
+    ///      MAX_BAND_BPS wide with spot at its edge. So, for a keeper: (1) the quote is no worse for the
+    ///      seller than KEEPER_QUOTE_MAX_SKEW_BPS under the LP pool's live price (the venue's TWAP guard
+    ///      keeps that price within ~5 % of the pool's 300 s average, not at it: RISKS §10 states the
+    ///      resulting worst case, ~92 % of fair); (2) the slippage below the quote is at most
+    ///      KEEPER_MAX_SLIPPAGE_BPS. Rounding favours the seller (against the caller). The route is
+    ///      already the LP pool (`_requireRouteIsLpPool`).
+    function _requireKeeperQuoteBound(address pool, bool tokenIsToken0, SwapQuote calldata q) internal view {
+        if (q.quotedIn == 0 || q.quotedOut == 0) return;
+        (uint160 sqrtP,,,,,) = IAerodromeCLPool(pool).slot0();
+        uint256 spotX96 = Math.mulDiv(sqrtP, sqrtP, Q96);
+        if (spotX96 == 0) revert KeeperQuoteOffSpot(0, 0, KEEPER_QUOTE_MAX_SKEW_BPS);
+        // Pool price = token1 per token0. Selling token0 for USDC (token1), the seller is hurt by a LOW
+        // quoted price; selling token1 for USDC (token0), by a HIGH one.
+        if (tokenIsToken0) {
+            uint256 implied = Math.mulDiv(q.quotedOut, Q96, q.quotedIn);
+            uint256 floor = Math.mulDiv(spotX96, BPS - KEEPER_QUOTE_MAX_SKEW_BPS, BPS, Math.Rounding.Ceil);
+            if (implied < floor) revert KeeperQuoteOffSpot(implied, spotX96, KEEPER_QUOTE_MAX_SKEW_BPS);
+        } else {
+            uint256 implied = Math.mulDiv(q.quotedIn, Q96, q.quotedOut, Math.Rounding.Ceil);
+            uint256 ceiling = Math.mulDiv(spotX96, BPS + KEEPER_QUOTE_MAX_SKEW_BPS, BPS);
+            if (implied > ceiling) revert KeeperQuoteOffSpot(implied, spotX96, KEEPER_QUOTE_MAX_SKEW_BPS);
+        }
+        if (q.maxSlippageBps > KEEPER_MAX_SLIPPAGE_BPS) {
+            revert KeeperSlippageAboveCap(q.maxSlippageBps, KEEPER_MAX_SLIPPAGE_BPS);
         }
     }
 

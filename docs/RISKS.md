@@ -541,11 +541,23 @@ because a keeper names that band itself and could move the pool's live price
 inside its own transaction, the LP venues also refuse a keeper's action when
 the live tick is more than 500 ticks (about 5.1 %) from the pool's own
 300-second average (`KeeperTwapGuard`, AUDIT-2026-11-22 RC-2; before that fix
-this paragraph claimed more than the code did). What that leaves: a keeper
-willing to hold a pool away from its price for minutes, at its own cost, and
-the wait of up to five minutes that a genuinely fast market imposes on a
-keeper's LP close — a repay from idle USDC is unaffected, and the owner's own
-calls are never checked. Both numbers are design choices; the founder confirmed them on 2026-11-22. Its whole surface is **one root
+this paragraph claimed more than the code did). Until 2026-11-24 the paragraph
+still claimed more: the TWAP guard watched only the LP pool, while the keeper's
+`routeData` chose the pool the leg was SOLD in, and its quote was held only to its
+own band, which the venue accepts 1.25× wide with spot at an edge — so a stolen
+keeper key alone could sell a healthy account's leg at about 61 % of fair into a
+pool it owned (RT-20261124-6, Critical). On the keeper path the router now sells a
+leg only in the LP pool itself (its own tokens and tick spacing), at a quote no
+more than 1 % under that pool's live, TWAP-guarded price, with at most 2 % of
+slippage (`StrategyRouter._requireRouteIsLpPool` for every caller,
+`_requireKeeperQuoteBound` for a keeper; §13). What that leaves: the
+Base keeper path has no health gate, so a keeper key can still close a HEALTHY
+account's LP; with cheap same-block ordering it can walk the LP pool's spot down
+by up to the guard's ~5.1 % before each close, so a leg can sell at roughly
+0.95 × 0.99 × 0.98 ≈ **92 % of fair** — about 8 %, not "about 5 % at its own
+cost" as this paragraph said before 2026-11-24. Also the wait of up to five
+minutes that a genuinely fast market imposes on a keeper's LP close — a repay
+from idle USDC is unaffected, and the owner's own calls are never checked. Both numbers are design choices; the founder confirmed them on 2026-11-22. Its whole surface is **one root
 `StrategyRouter.unwind` per pool**, which is exactly the one `Permission` the
 web asks the user to sign, and `agent/scripts/verify-abi.mjs` fails the build
 if the plan ever contains anything else. Valuation is fail-closed
@@ -885,6 +897,29 @@ USDT, LINK legs), and a rule that protected only some pools would read as if it
 protected all of them. `PriceBand` remains a spot `slot0()` check: a same-block
 move within the tolerance is the residual. CoW orders carry the user's
 slippage; solvers settle at or better than the limit or not at all.
+
+**On the keeper path the quote is no longer only the caller's (RT-20261124-6, fixed
+2026-11-24).** The keeper names its own band, quote and route, so "the lie is an
+explicit number" protected nobody against a stolen keeper key: a quote at 0.64 ×
+spot sat inside a band 1.25× wide with spot at its top, and `routeData` sent the
+sale to a pool the attacker owned. For EVERY caller, `StrategyRouter._requireRouteIsLpPool`
+now requires that the LP pool reports the tokens the venue reported, paired with
+USDC, and that `routeData` names its own tick spacing, so a Slipstream router
+resolves the LP pool itself — every USDC engine pool offered was read on the
+router's factory (`0x5e7B…809A`, Base block 61,875,829) (`RouteNotLpPool`). The
+owner is bound too (founder, 2026-11-24): the web reads that spacing over a read
+RPC, so a lying RPC could otherwise route the owner's own Close the same way. For
+a keeper only (`_requireKeeperQuoteBound`): a pool with no USDC leg cannot be
+closed at all (`PoolWithoutUsdc`, before anything closes); the quote is at most `KEEPER_QUOTE_MAX_SKEW_BPS` = 100 under the pool's live price in
+the seller's disfavour (`KeeperQuoteOffSpot`; the keeper waits and re-quotes); and
+`maxSlippageBps` ≤ `KEEPER_MAX_SLIPPAGE_BPS` = 200 (`KeeperSlippageAboveCap`).
+The two numbers are design constants (2026-11-24). Residual: an engine pool on
+another factory later could let the spacing name a twin pool; the price bound
+still holds the sale to about 97 % of that pool's live price. With same-block
+ordering a keeper key can also walk the live price by up to the TWAP guard's ~5 %
+first (§10): about 92 % of fair in the worst case. Regressions:
+`contracts/test/audit-regressions/RedTeamKeeperSwapRoute.t.sol` (the red team's
+exploit, unchanged) and `KeeperSwapRouteBinding.t.sol`.
 
 ## 14 · Yield forecast and rate drift
 

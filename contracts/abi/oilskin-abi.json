@@ -9680,6 +9680,16 @@
           "stateMutability": "view",
           "outputs": "uint32"
         },
+        "KEEPER_MAX_SLIPPAGE_BPS()": {
+          "selector": "0x73b15c66",
+          "stateMutability": "view",
+          "outputs": "uint16"
+        },
+        "KEEPER_QUOTE_MAX_SKEW_BPS()": {
+          "selector": "0x585739b5",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
         "LP_VENUE()": {
           "selector": "0xbe14899f",
           "stateMutability": "view",
@@ -9971,6 +9981,12 @@
         "KeeperCannotSetAsset(address)": {
           "selector": "0x41898568"
         },
+        "KeeperQuoteOffSpot(uint256,uint256,uint256)": {
+          "selector": "0xb1edbaa6"
+        },
+        "KeeperSlippageAboveCap(uint16,uint16)": {
+          "selector": "0xe454562b"
+        },
         "MaxFeeNotBelowAmount(uint256,uint256)": {
           "selector": "0x78b7d035"
         },
@@ -9991,6 +10007,9 @@
         },
         "QuoteOutsideBand(uint256,uint160,uint160)": {
           "selector": "0xa02b0092"
+        },
+        "RouteNotLpPool(address,int24,int24)": {
+          "selector": "0x0f8befb6"
         },
         "RouterBalanceChanged(address,uint256,uint256)": {
           "selector": "0xc690fd22"
@@ -10103,6 +10122,32 @@
               "name": "",
               "type": "uint32",
               "internalType": "uint32"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "KEEPER_MAX_SLIPPAGE_BPS",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint16",
+              "internalType": "uint16"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "KEEPER_QUOTE_MAX_SKEW_BPS",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
             }
           ],
           "stateMutability": "view"
@@ -11464,6 +11509,43 @@
         },
         {
           "type": "error",
+          "name": "KeeperQuoteOffSpot",
+          "inputs": [
+            {
+              "name": "impliedPriceX96",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "spotPriceX96",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "maxSkewBps",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "KeeperSlippageAboveCap",
+          "inputs": [
+            {
+              "name": "given",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "cap",
+              "type": "uint16",
+              "internalType": "uint16"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "MaxFeeNotBelowAmount",
           "inputs": [
             {
@@ -11561,6 +11643,27 @@
               "name": "maxSqrtPriceX96",
               "type": "uint160",
               "internalType": "uint160"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "RouteNotLpPool",
+          "inputs": [
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "given",
+              "type": "int24",
+              "internalType": "int24"
+            },
+            {
+              "name": "expected",
+              "type": "int24",
+              "internalType": "int24"
             }
           ]
         },

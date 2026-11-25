@@ -352,6 +352,13 @@ export const strategyRouterAbi = [
   { type: "error", name: "QuoteOutsideBand", inputs: [{ name: "impliedSqrtPriceX96", type: "uint256" }, { name: "minSqrtPriceX96", type: "uint160" }, { name: "maxSqrtPriceX96", type: "uint160" }] },
   // The owner has not allowed the keeper's unwind to name this collateral asset (AUDIT-2026-11-22, keeper asset binding).
   { type: "error", name: "KeeperAssetNotAllowed", inputs: [{ name: "account", type: "address" }, { name: "asset", type: "address" }] },
+  // RT-20261124-6: on the keeper path a leg is sold only in the LP pool itself (its tokens, its spacing), at a quote
+  // within KEEPER_QUOTE_MAX_SKEW_BPS of its live price, with at most KEEPER_MAX_SLIPPAGE_BPS of slippage; and a pool
+  // with no USDC leg cannot be closed by a keeper at all.
+  { type: "error", name: "PoolWithoutUsdc", inputs: [{ name: "poolId", type: "bytes32" }] },
+  { type: "error", name: "RouteNotLpPool", inputs: [{ name: "pool", type: "address" }, { name: "given", type: "int24" }, { name: "expected", type: "int24" }] },
+  { type: "error", name: "KeeperQuoteOffSpot", inputs: [{ name: "impliedPriceX96", type: "uint256" }, { name: "spotPriceX96", type: "uint256" }, { name: "maxSkewBps", type: "uint256" }] },
+  { type: "error", name: "KeeperSlippageAboveCap", inputs: [{ name: "given", type: "uint16" }, { name: "cap", type: "uint16" }] },
 ] as const;
 
 export const lpVenueAbi = [
