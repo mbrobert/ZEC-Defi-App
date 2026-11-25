@@ -126,6 +126,9 @@ items get plan mode, `/effort high` and a fresh-eyes review before they are push
 unblock note on an item counts as the §8 rule 2 go-ahead for it. **Deploy gate:** the founder
 deploys only a commit the red team has reviewed through, with no Open or Reopened Critical/High.
 
+0. [~ 2026-11-24 builder] **RT-20261124-8** (High): pin the LP venues `readDeployment` takes from the
+   read RPC, and refuse a callback target that is not pinned. Money path. touches: `web/lib`,
+   `packages/shared`, `web/test`.
 1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
