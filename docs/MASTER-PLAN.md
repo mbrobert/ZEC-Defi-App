@@ -120,8 +120,8 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
    mainnet-only, so no Account can be opened there. What the loop's test run needs is a question in §6.
 
 **Stage 2 — Earn (row 3).**
-Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4 step 1), then the direct
-venue for the USDC/cbZEC pool (D19). The three dead Aerodrome
+Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4 step 1) — done 2026-11-26,
+`VERIFIED-BASE-FACTS.md` Addendum 26 — then the direct venue for the USDC/cbZEC pool (D19; Next up 7b). The three dead Aerodrome
 pools come off the menu in the same commit.
 
 **Stage 3 — Loop (row 4).**
@@ -215,10 +215,22 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    fix stale steps, list the public reads to run after the deploy. touches: `docs/SOLANA-DEPLOY.md`.
 6. [ ] blocked: the founder's real NEAR Intents transfer and signer source — then a
    `VERIFIED-ZEC-ROUTES-<date>.md` facts file and Door 1's first lock.
-7. [~ 2026-11-26 builder: facts pass] **Stage 2, unblocked 2026-11-26 (D23–D25):** the Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4
-   step 1, plus the USDC/cbZEC pool's price history for D24's presets), then the venue with an interface
-   written from the ABI, a user-chosen range with preset widths (forecast APY and time in range each), no
-   re-ranging, and the three Aerodrome pools removed in the same commit. Money path, plan mode.
+7. [x] 9194f1b **Stage 2, step 1: the Aero facts pass** (D23–D25) — `VERIFIED-BASE-FACTS.md` Addendum 26:
+   who holds each Aero power (one 3-of-7 Safe, no timelock), the token a claim pays (Aero's AERO
+   `0x3f5b…a4Ee`), when a claim reverts, the swap-fee hook, the cbZEC gauge's pace, and 36.56 days of the
+   USDC/cbZEC pool's price with time in range at ±2 % to ±50 % (`docs/research/aero-usdc-cbzec-pool-hourly-2026-11-26.json`).
+7b. [ ] **Stage 2: the Aero USDC/cbZEC venue** (D19, D23–D25, D36): an interface written from the ABI, a
+   user-chosen range with preset widths (forecast APY and time in range each, the widths chosen from Addendum
+   26 §6), no re-ranging, and the three Aerodrome pools removed in the same commit. What the facts pass adds:
+   the close **withdraws first and never depends on the claim** (a claim can revert on the root's mint
+   ceiling or a paused chain; `withdraw` defers the emissions and returns the NFT; deferred emissions are
+   claimable later); the reward token is a constructor argument the deploy script checks against the root
+   Voter's `TOKEN()`; a staked position earns emissions only, so its forecast reads the gauge's pace, not the
+   pool's fees; the swap fee comes from a hook Aero can raise to 10 % without notice, so the slippage floor
+   bounds a close (with item 9); the early-exit window is 70 blocks (≈ 14 s) today and up to ≈ 5 h by Aero's
+   choice; `RISKS.md` and the copy disclose those powers and that none is timelocked. Money path, plan mode.
+   touches: `contracts/src/venues`, `contracts/src/interfaces`, `contracts/script`, `contracts/test`,
+   `packages/shared`, `services/yield`, `web`, `prototype`, `docs/RISKS.md`.
 8. [x] e2b2931 **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
