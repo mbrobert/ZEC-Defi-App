@@ -139,6 +139,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    moved (FS-4 ported from Base). No program change.
 0. [x] 7a702e5 **RT-20261126-12** (High): the keeper path refuses any collateral withdraw
    (`KeeperCannotWithdraw`). The floor's lower bound was taken back out: see item 21.
+0. [~ 2026-11-26 builder] **RT-20261124-27** (High): a Kamino farm on the ZEC or USDC reserve locks the Solana
+   program's exits; read the farm fields and forward the farm accounts. Money path. touches:
+   `solana/programs/oilskin`, `solana/tests`, `web/lib/solana`, `agent/src/solana`, `docs/VERIFIED-SOLANA-FACTS.md`.
 1. [~ 2026-11-26 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
