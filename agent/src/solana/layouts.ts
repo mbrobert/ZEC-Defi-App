@@ -8,6 +8,7 @@
  */
 import { PublicKey, SYSVAR_INSTRUCTIONS_PUBKEY, TransactionInstruction } from "@solana/web3.js";
 import { KAMINO_ZCASH_MARKET, KLEND_SEEDS, SOLANA_PROGRAMS, SOLANA_TOKENS } from "@zyo/shared";
+import { farmPairMetas, type ObligationFarms } from "./farms.js";
 
 export const SF_ONE = 1n << 60n;
 
@@ -261,6 +262,9 @@ export interface ReserveView {
   maxAgePriceSeconds: bigint;
   scopePriceFeed: PublicKey;
   scopePriceChain0: number;
+  /** The reserve's collateral and debt farms (default key = none; RT-20261124-27, facts Addendum 9: offsets 64, 96). */
+  farmCollateral: PublicKey;
+  farmDebt: PublicKey;
 }
 export const RESERVE_LEN = 8624;
 export function decodeReserve(b: Buffer): ReserveView {
@@ -282,6 +286,8 @@ export function decodeReserve(b: Buffer): ReserveView {
     maxAgePriceSeconds: u64(b, 5096),
     scopePriceFeed: pk(b, 5112),
     scopePriceChain0: b.readUInt16LE(5144),
+    farmCollateral: pk(b, 64),
+    farmDebt: pk(b, 96),
   };
 }
 
@@ -338,6 +344,8 @@ export const KEEPER_PROTECT_ACCOUNT_ORDER = [
   "kamino.zec_mint", "kamino.usdc_mint", "kamino.zec_liquidity_supply", "kamino.zec_collateral_mint", "kamino.zec_collateral_supply",
   "kamino.usdc_liquidity_supply", "kamino.usdc_fee_vault", "kamino.scope_prices", "kamino.farms_program", "kamino.instructions_sysvar",
   "kamino.token_program", "token_program",
+  // RT-20261124-27: the two farm slot pairs (agent/src/solana/farms.ts); Anchor's None (the program's own id) for no farm
+  "zec_farm.farm_state", "zec_farm.user_state", "usdc_farm.farm_state", "usdc_farm.user_state",
 ] as const;
 
 export interface KeeperProtectKeys {
@@ -350,6 +358,8 @@ export interface KeeperProtectKeys {
   accountUsdc: PublicKey;
   /** The keeper's own USDC token account; the instruction pulls a sale's payment from it (AUDIT-2026-11-16 S-PA). */
   keeperUsdc: PublicKey;
+  /** Both reserves' farms, read fresh before the dispatch (RT-20261124-27). */
+  farms: ObligationFarms;
 }
 /**
  * `keeperUsdcIn` is moved keeper → Account INSIDE the instruction and is what the sale floor is checked against;
@@ -384,6 +394,8 @@ export function ixKeeperProtect(k: KeeperProtectKeys, rungId: number, repayUsdc:
       ro(SYSVAR_INSTRUCTIONS_PUBKEY),
       ro(PK.tokenProgram),
       ro(PK.tokenProgram),
+      ...farmPairMetas(k.farms.zec, k.program),
+      ...farmPairMetas(k.farms.usdc, k.program),
     ],
     data,
   });

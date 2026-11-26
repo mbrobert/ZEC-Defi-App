@@ -60,3 +60,23 @@ pub struct KaminoCtx<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
     pub token_program: Program<'info, Token>,
 }
+
+/// One reserve farm slot pair for klend's V2 calls (RT-20261124-27): the reserve's farm state and this obligation's
+/// farm user state — or, when the reserve has no farm, klend's own program id in both (klend's "none"). Deliberately
+/// NOT part of `KaminoCtx`: `deposit_for_burn` shares that composite, only refreshes, and is already at the size
+/// limit. `zec_farm` (the ZEC reserve's collateral farm) rides on deposit, withdraw, close_position and
+/// keeper_protect; `usdc_farm` (the USDC reserve's debt farm) on borrow, repay, close_position and keeper_protect.
+/// Both are Anchor OPTIONAL accounts: "no farm" is `None` — the client passes THIS program's id, read-only, which is
+/// how every Anchor client encodes it — and a farm is `Some`, which `mut` makes every client mark writable (klend
+/// needs both writable; a CPI cannot raise a read-only account). The program translates `None` into klend's own
+/// "none" (the klend id) for the CPI. `kamino::farm_metas` checks both against the reserve's own field and the PDA
+/// before any klend CPI.
+#[derive(Accounts)]
+pub struct FarmPair<'info> {
+    /// CHECK: the reserve farm state (`None` = no farm) — verified in `kamino::farm_metas` against the reserve's field.
+    #[account(mut)]
+    pub farm_state: Option<UncheckedAccount<'info>>,
+    /// CHECK: `["user", farm_state, obligation]` under Kamino Farms (`None` = no farm) — verified in `kamino::farm_metas`.
+    #[account(mut)]
+    pub user_state: Option<UncheckedAccount<'info>>,
+}

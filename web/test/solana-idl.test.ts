@@ -7,13 +7,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { OILSKIN_SOLANA_IDL } from "../lib/solana/idl.generated";
-import { accountPda, grantPda, lendingMarketAuthority, PK } from "../lib/solana/addresses";
+import { accountPda, grantPda, lendingMarketAuthority, obligationPda, PK } from "../lib/solana/addresses";
+import { farmUserStatePda } from "../lib/solana/farms";
 import { GRANT_LEN, USER_ACCOUNT_LEN } from "../lib/solana/reads";
 import { encodeGrantParams, ixBorrow, ixClosePosition, ixDeposit, ixGrant, ixInitAccount, ixRepay, ixRevoke, ixRevokeAll, ixTransferOut, ixWithdraw, kaminoMetas, u64le, anchorErrorName } from "../lib/solana/instructions";
 
 const idlRaw = readFileSync(join(__dirname, "../../solana/idl/oilskin.json"), "utf8");
 const idl = JSON.parse(idlRaw);
-const flat = (accs: any[], p = ""): { name: string; writable: boolean; signer: boolean; address: string | null }[] => accs.flatMap((a) => (a.accounts ? flat(a.accounts, p + a.name + ".") : [{ name: p + a.name, writable: !!a.writable, signer: !!a.signer, address: a.address ?? null }]));
+const flat = (accs: any[], p = ""): { name: string; writable: boolean; signer: boolean; address: string | null; optional: boolean }[] => accs.flatMap((a) => (a.accounts ? flat(a.accounts, p + a.name + ".") : [{ name: p + a.name, writable: !!a.writable, signer: !!a.signer, address: a.address ?? null, optional: !!a.optional }]));
 
 test("the generated file is the committed IDL: hash, discriminators, account order and flags, argument types, errors", () => {
   assert.equal(OILSKIN_SOLANA_IDL.sha256, createHash("sha256").update(idlRaw).digest("hex"), "run: node scripts/sync-solana-idl.mjs");
@@ -46,6 +47,12 @@ const check = (name: string, ix: ReturnType<typeof ixInitAccount>) => {
   assert.equal(ix.keys.length, spec.accounts.length, `${name}: ${ix.keys.length} keys vs ${spec.accounts.length} in the IDL`);
   spec.accounts.forEach((a: any, i: number) => {
     const key = ix.keys[i]!;
+    // Anchor's optional-account None is the program's own id, read-only (RT-20261124-27's farm slots)
+    if (a.optional && key.pubkey.toBase58() === idl.address) {
+      assert.equal(key.isWritable, false, `${name}[${i}] ${a.name} None is read-only`);
+      assert.equal(key.isSigner, false, `${name}[${i}] ${a.name} None is not a signer`);
+      return;
+    }
     assert.equal(key.isWritable, a.writable, `${name}[${i}] ${a.name} writable`);
     assert.equal(key.isSigner, a.signer, `${name}[${i}] ${a.name} signer`);
     if (a.address) assert.equal(key.pubkey.toBase58(), a.address, `${name}[${i}] ${a.name} address`);
@@ -54,17 +61,19 @@ const check = (name: string, ix: ReturnType<typeof ixInitAccount>) => {
 
 test("every owner instruction encodes to the IDL: accounts, flags, fixed addresses, data lengths", () => {
   check("init_account", ixInitAccount(k));
-  check("deposit", ixDeposit(k, 10n * 100_000_000n));
-  check("borrow", ixBorrow(k, 3_990_000_000n));
-  check("repay", ixRepay(k, 1n));
-  check("withdraw", ixWithdraw(k, 1n));
-  check("close_position", ixClosePosition(k));
+  // RT-20261124-27: no farm on either reserve (today's mainnet) — Anchor's None (the program's id, read-only) in each slot
+  const none = { farm: null } as const;
+  check("deposit", ixDeposit(k, 10n * 100_000_000n, none));
+  check("borrow", ixBorrow(k, 3_990_000_000n, none));
+  check("repay", ixRepay(k, 1n, none));
+  check("withdraw", ixWithdraw(k, 1n, none));
+  check("close_position", ixClosePosition(k, { zec: none, usdc: none }));
   check("transfer_out", ixTransferOut(k, PK.usdcMint, 1n));
   check("grant", ixGrant(k, keeper, grant, params));
   check("revoke", ixRevoke(k, keeper, grant));
   check("revoke_all", ixRevokeAll(k));
   assert.equal(ixInitAccount(k).data.length, 8);
-  assert.equal(ixDeposit(k, 1n).data.length, 16);
+  assert.equal(ixDeposit(k, 1n, none).data.length, 16);
   assert.equal(ixGrant(k, keeper, grant, params).data.length, 8 + 32 + 35, "disc + keeper pubkey + GrantParams (i64 u64 u64 u64 u16 u8)");
   assert.equal(ixRevoke(k, keeper, grant).data.length, 40);
   // the keeper pubkey rides right after the discriminator
@@ -72,6 +81,36 @@ test("every owner instruction encodes to the IDL: accounts, flags, fixed address
   // the composite is the same 16 accounts every Kamino-touching instruction carries
   assert.equal(kaminoMetas().length, 16);
   assert.equal(kaminoMetas()[2]!.pubkey.toBase58(), lendingMarketAuthority().toBase58());
+});
+
+test("RT-20261124-27: with farms on, each farm slot carries the farm and THIS obligation's user state, writable, at the IDL's own position for that name", () => {
+  const obligation = obligationPda(account);
+  const cf = Keypair.generate().publicKey;
+  const df = Keypair.generate().publicKey;
+  const zec = { farm: cf, userState: farmUserStatePda(cf, obligation), userExists: true };
+  const usdc = { farm: df, userState: farmUserStatePda(df, obligation), userExists: true };
+  const at = (name: string, ix: ReturnType<typeof ixInitAccount>, slot: string) => {
+    const i = (OILSKIN_SOLANA_IDL.instructions as any)[name].accounts.findIndex((a: any) => a.name === slot);
+    assert.ok(i >= 0, `${name} has ${slot}`);
+    return ix.keys[i]!;
+  };
+  const cases: [string, ReturnType<typeof ixInitAccount>, ("zec" | "usdc")[]][] = [
+    ["deposit", ixDeposit(k, 1n, zec), ["zec"]],
+    ["withdraw", ixWithdraw(k, 1n, zec), ["zec"]],
+    ["borrow", ixBorrow(k, 1n, usdc), ["usdc"]],
+    ["repay", ixRepay(k, 1n, usdc), ["usdc"]],
+    ["close_position", ixClosePosition(k, { zec, usdc }), ["zec", "usdc"]],
+  ];
+  for (const [name, ix, slots] of cases) {
+    check(name, ix);
+    for (const s of slots) {
+      const want = s === "zec" ? zec : usdc;
+      const st = at(name, ix, `${s}_farm.farm_state`);
+      const us = at(name, ix, `${s}_farm.user_state`);
+      assert.ok(st.pubkey.equals(want.farm) && st.isWritable, `${name} ${s}_farm.farm_state`);
+      assert.ok(us.pubkey.equals(want.userState) && us.isWritable, `${name} ${s}_farm.user_state`);
+    }
+  }
 });
 
 test("GrantParams follows the IDL's field order, little-endian; u64 refuses negatives and overflow", () => {

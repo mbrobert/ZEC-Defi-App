@@ -30,6 +30,7 @@ pub struct Deposit<'info> {
     pub account_zec: Account<'info, TokenAccount>,
     pub kamino: KaminoCtx<'info>,
     pub token_program: Program<'info, Token>,
+    pub zec_farm: FarmPair<'info>,
 }
 
 pub fn handler(ctx: Context<Deposit>, amount_zec: u64) -> Result<()> {
@@ -53,6 +54,8 @@ pub fn handler(ctx: Context<Deposit>, amount_zec: u64) -> Result<()> {
     let seeds: &[&[u8]] = &[ACCOUNT_SEED, owner_key.as_ref(), &bump];
 
     let k = &ctx.accounts.kamino;
+    // RT-20261124-27: the farm ADDRESSES are checked against the ZEC reserve's own field first, before any klend CPI.
+    let farm_user_missing = kamino::precheck_farm(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
     if !kamino::obligation_is_open(&ctx.accounts.obligation)? {
         // klend closed it after the last full withdraw: create it again, owned by the Account.
         let ix = kamino::ix_init_obligation(&ctx.accounts.account.key(), &owner_key, &ctx.accounts.obligation.key(), &ctx.accounts.user_metadata.key());
@@ -70,8 +73,24 @@ pub fn handler(ctx: Context<Deposit>, amount_zec: u64) -> Result<()> {
             &[seeds],
         )?;
     }
+    // The collateral farm's user state for this obligation, created here when missing (the owner pays): a position
+    // closed before Kamino switched the farm on has no obligation for a client to create it against, and this is the
+    // only instruction that re-creates the obligation (RT-20261124-27 review).
+    if farm_user_missing {
+        kamino::init_obligation_farm(
+            k,
+            &ctx.accounts.zec_farm,
+            kamino::FarmKind::Collateral,
+            &ctx.accounts.account.to_account_info(),
+            &ctx.accounts.obligation,
+            &ctx.accounts.owner.to_account_info(),
+            &ctx.accounts.rent.to_account_info(),
+            &ctx.accounts.system_program.to_account_info(),
+        )?;
+    }
+    let zec_farm = kamino::farm_metas(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
     kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
-    kamino::deposit(k, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), amount_zec, seeds)?;
+    kamino::deposit(k, &ctx.accounts.zec_farm, zec_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), amount_zec, seeds)?;
 
     emit!(Deposited { account: ctx.accounts.account.key(), amount_zec });
     Ok(())

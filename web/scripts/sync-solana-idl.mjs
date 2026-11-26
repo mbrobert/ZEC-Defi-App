@@ -18,7 +18,7 @@ const raw = readFileSync(src, "utf8");
 const idl = JSON.parse(raw);
 const sha256 = createHash("sha256").update(raw).digest("hex");
 
-const flat = (accs, p = "") => accs.flatMap((a) => (a.accounts ? flat(a.accounts, p + a.name + ".") : [{ name: p + a.name, writable: !!a.writable, signer: !!a.signer, address: a.address ?? null }]));
+const flat = (accs, p = "") => accs.flatMap((a) => (a.accounts ? flat(a.accounts, p + a.name + ".") : [{ name: p + a.name, writable: !!a.writable, signer: !!a.signer, address: a.address ?? null, optional: !!a.optional }]));
 const typeOf = (t) => (typeof t === "string" ? t : t.defined ? `defined:${t.defined.name}` : JSON.stringify(t));
 const out = {
   address: idl.address,

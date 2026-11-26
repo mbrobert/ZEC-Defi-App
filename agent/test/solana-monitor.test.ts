@@ -65,6 +65,9 @@ class FakeWorld {
   slot = 447_000_000n;
   nowS = 1_789_000_000n;
   zecUsd = 1000;
+  /** The reserves' farms (RT-20261124-27): default = none, as on mainnet today. */
+  farmCollateral = PublicKey.default;
+  farmDebt = PublicKey.default;
   /** Age of the Scope stamp at read time (S3 refuses > 180 s). */
   scopeAgeS = 0;
   readFailures = new Set<string>();
@@ -103,6 +106,8 @@ class FakeWorld {
       maxAgePriceSeconds: 180n,
       scopePriceFeed: PK.scopePrices,
       scopePriceChain0: zec ? 430 : 13,
+      farmCollateral: zec ? this.farmCollateral : PublicKey.default,
+      farmDebt: zec ? PublicKey.default : this.farmDebt,
     };
   }
   snapshot(id: string): SolanaSnapshot {
@@ -233,6 +238,27 @@ describe("Solana monitor: discovery and a healthy position", () => {
     assert.deepEqual(rep.outcomes.map((o) => o.valuation).sort(), ["NO_DEBT", "NO_DEBT"]);
     assert.ok(rep.outcomes.every((o) => o.hf === null && o.fired === null));
     assert.equal(r.fake.calls.length, 0);
+    await r.close();
+  });
+});
+
+describe("Solana monitor: Kamino farms (RT-20261124-27)", () => {
+  it("a farm switched on for the ZCASH reserves is announced once, by name; a later change is announced again; a quiet tick says nothing", async () => {
+    const r = await rig();
+    r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC);
+    await r.tick();
+    const farmNotes = () => r.notifier.events.filter((e) => e.kind === "notify" && (e.reasons ?? []).some((x) => /Kamino switched a farm on/.test(x)));
+    assert.equal(farmNotes().length, 0, "no farm, nothing said");
+    const debtFarm = Keypair.generate().publicKey;
+    r.world.farmDebt = debtFarm;
+    await r.tick();
+    assert.equal(farmNotes().length, 1, "the debt farm is announced");
+    assert.match(farmNotes()[0]!.reasons!.join(" "), new RegExp(debtFarm.toBase58()));
+    await r.tick();
+    assert.equal(farmNotes().length, 1, "once per change, not every tick");
+    r.world.farmCollateral = Keypair.generate().publicKey;
+    await r.tick();
+    assert.equal(farmNotes().length, 2, "a second farm is a change");
     await r.close();
   });
 });

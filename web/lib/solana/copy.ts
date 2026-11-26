@@ -124,6 +124,9 @@ export function solanaErrorPlain(name: string | null): string {
       return "The keeper's permission is not live (expired or revoked).";
     case "NotRevocable":
       return "There is no permission to revoke for this keeper.";
+    case "FarmAccountMismatch":
+    case "FarmUserStateMissing":
+      return "Kamino changed this market's reward-farm settings after the page read them. Nothing moved. Reload the page and try again.";
     case null:
       return "The transaction failed. Nothing moved.";
     default:

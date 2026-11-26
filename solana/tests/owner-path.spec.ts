@@ -181,7 +181,7 @@ describe("owner path (localnet)", () => {
 
   it("deposit moves 10 ZEC wallet → Account → Kamino collateral", async () => {
     await stamp();
-    await ownerCall(program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
+    await ownerCall(program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
     expect((await getAccount(conn, ownerZec)).amount).to.equal(10n * ONE_ZEC);
     expect((await getAccount(conn, accountZec)).amount).to.equal(0n);
     const ob = await readObligation();
@@ -205,7 +205,7 @@ describe("owner path (localnet)", () => {
     await stamp();
     let code = "";
     try {
-      await ownerCall(program.methods.borrow(new BN(tooMuch.toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+      await ownerCall(program.methods.borrow(new BN(tooMuch.toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     } catch (e: any) {
       code = e?.error?.errorCode?.code ?? String(e);
     }
@@ -216,7 +216,7 @@ describe("owner path (localnet)", () => {
 
   it("borrow at Kamino's 40 % cap (the top of the slider on this market) lands USDC in the Account at HF ≈ 1.625 ≥ the 1.25 floor", async () => {
     await stamp();
-    await ownerCall(program.methods.borrow(new BN(topBorrowUsdc.toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.borrow(new BN(topBorrowUsdc.toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     expect((await getAccount(conn, accountUsdc)).amount).to.equal(topBorrowUsdc);
     const ob = await readObligation();
     expect(ob.hasDebt).to.equal(true);
@@ -233,7 +233,7 @@ describe("owner path (localnet)", () => {
     await stamp();
     let code = "";
     try {
-      await ownerCall(program.methods.withdraw(new BN((3n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountZec, kamino } as any));
+      await ownerCall(program.methods.withdraw(new BN((3n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountZec, kamino } as any));
     } catch (e: any) {
       code = e?.error?.errorCode?.code ?? String(e);
     }
@@ -248,13 +248,13 @@ describe("owner path (localnet)", () => {
       .signers([owner])
       .rpc();
     await stamp();
-    await expectAnchorError(ownerCall(program.methods.closePosition().accounts({ owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any)), "InsufficientUsdcToClose");
+    await expectAnchorError(ownerCall(program.methods.closePosition().accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any)), "InsufficientUsdcToClose");
   });
 
   it("repay half, then top up one USDC and repay everything: the debt is gone", async () => {
     const half = topBorrowUsdc / 2n;
     await stamp();
-    await ownerCall(program.methods.repay(new BN(half.toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.repay(new BN(half.toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     let ob = await readObligation();
     expect(Number(ob.usdcDebt)).to.be.lessThan(Number(topBorrowUsdc - half) + 100);
     expect(ob.hf).to.be.greaterThan(3.0);
@@ -266,7 +266,7 @@ describe("owner path (localnet)", () => {
     expect(afterRepay / 10_000).to.be.closeTo(ob.hf, 0.01);
     await mintUsdcToAccount(2n * ONE_USDC); // the dollar moved out above, plus the interest accrued since the borrow
     await stamp();
-    await ownerCall(program.methods.repay(U64_MAX).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.repay(U64_MAX).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     ob = await readObligation();
     expect(ob.hasDebt).to.equal(false);
     expect(ob.usdcDebt).to.equal(0n);
@@ -280,7 +280,7 @@ describe("owner path (localnet)", () => {
 
   it("withdraw everything is allowed once there is no debt; the ZEC is back in the Account", async () => {
     await stamp();
-    await ownerCall(program.methods.withdraw(U64_MAX).accounts({ owner: owner.publicKey, account, obligation, accountZec, kamino } as any));
+    await ownerCall(program.methods.withdraw(U64_MAX).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountZec, kamino } as any));
     expect(Number((await getAccount(conn, accountZec)).amount)).to.be.closeTo(Number(10n * ONE_ZEC), 1000);
     expect(await conn.getAccountInfo(obligation), "klend closes an emptied obligation and refunds its rent to the Account").to.equal(null);
   });
@@ -343,13 +343,13 @@ describe("owner path (localnet)", () => {
     await stamp();
     // The previous full withdraw made klend close the obligation; deposit re-creates it (same PDA).
     expect((await conn.getAccountInfo(obligation)), "klend closes an emptied obligation").to.equal(null);
-    await ownerCall(program.methods.deposit(new BN((5n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
+    await ownerCall(program.methods.deposit(new BN((5n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
     expect((await readObligation()).owner.equals(account)).to.equal(true);
     await stamp();
-    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     await mintUsdcToAccount(10n * ONE_USDC);
     await stamp();
-    await ownerCall(program.methods.closePosition().accounts({ owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.closePosition().accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any));
     expect(await conn.getAccountInfo(obligation), "closed by klend once emptied").to.equal(null);
     expect(Number((await getAccount(conn, accountZec)).amount)).to.be.closeTo(Number(5n * ONE_ZEC), 1000);
     // The Account held exactly the 1,000 it borrowed plus the 10 topped up; the close repaid 1,000 + interest.
@@ -360,21 +360,21 @@ describe("owner path (localnet)", () => {
 
   it("S-PB (AUDIT-2026-11-16): a position whose debt is DUST closes in one instruction — the dust is repaid, not skipped", async () => {
     await stamp();
-    await ownerCall(program.methods.deposit(new BN((5n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
+    await ownerCall(program.methods.deposit(new BN((5n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
     await stamp();
-    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     // Repay all but 50 base units (0.00005 USDC): under the shared LOAN_DUST_UNITS of 100, so the health
     // factor reads "no debt" — but the obligation still owes it, and klend will not release the collateral
     // against it. Before the fix close_position skipped the repay here and went straight to the withdraw.
     await stamp();
-    await ownerCall(program.methods.repay(new BN((1000n * ONE_USDC - 50n).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.repay(new BN((1000n * ONE_USDC - 50n).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     const dust = await readObligation();
     expect(dust.usdcDebt > 0n, `debt ${dust.usdcDebt}`).to.equal(true);
     expect(dust.usdcDebt <= 100n, `debt ${dust.usdcDebt} is dust`).to.equal(true);
     const usdcBefore = (await getAccount(conn, accountUsdc)).amount;
     const zecBefore = (await getAccount(conn, accountZec)).amount;
     await stamp();
-    await ownerCall(program.methods.closePosition().accounts({ owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.closePosition().accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any));
     expect(await conn.getAccountInfo(obligation), "closed by klend once emptied").to.equal(null);
     const paid = usdcBefore - (await getAccount(conn, accountUsdc)).amount;
     expect(paid >= dust.usdcDebt && paid <= dust.usdcDebt + 2n, `the close repaid the dust (${paid} for a debt of ${dust.usdcDebt})`).to.equal(true);

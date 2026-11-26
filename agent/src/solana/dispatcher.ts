@@ -23,6 +23,7 @@ import { AbortedError, withDeadline } from "../services/deadline.js";
 import type { BridgeInfo, BurnResult } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
 import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixKeeperProtect, ixSplTransfer, obligationPda } from "./layouts.js";
+import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js";
 import type { CircleAttestationClient } from "./attestation.js";
 import { CCTP, decodeFeeRecipient, deliveryCostToPayer, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda, type DeliveryTxView } from "./delivery.js";
 import { bridgeDecision, unreadPair, type PairReader, type PairView } from "./pair.js";
@@ -263,16 +264,62 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     log.info("plan", { kind: plan.kind, repayUsdc: plan.repayUsdc.toString(), keeperUsdcIn: plan.keeperUsdcIn.toString(), sellZec: plan.sellZec.toString(), expectedHf: plan.expectedHf.toFixed(4), note: plan.note, afterBaseRefusal: baseRefusal ?? null });
 
     // 4. Build, sign, simulate, persist, send, confirm.
+    // RT-20261124-27: both reserves' farms, read fresh before every dispatch. The monitor raises the alert once per
+    // change (announceFarms); here it is only logged at info. A missing user state is created first, in its own
+    // transaction (klend's permissionless init, the keeper pays the rent).
+    const obligation = obligationPda(account);
+    let farms;
+    try {
+      farms = await withDeadline("readObligationFarms", this.d.confirmTimeoutMs, signal, () => readObligationFarms(this.d.connection, obligation, this.d.commitment ?? "confirmed"));
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return { status: "FAILED", error: `the reserves' farm settings could not be read: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    if (anyFarm(farms)) log.info("passing the Kamino farm accounts (RT-20261124-27)", { zecFarm: farms.zec.farm?.toBase58() ?? null, usdcFarm: farms.usdc.farm?.toBase58() ?? null });
     const keys = {
       program: this.d.programId,
       keeper: this.d.keeper.publicKey,
       account,
       grant: grantPda(this.d.programId, account, this.d.keeper.publicKey),
-      obligation: obligationPda(account),
+      obligation,
       accountZec: ata(account, PK.zecMint),
       accountUsdc: ata(account, PK.usdcMint),
       keeperUsdc: ata(this.d.keeper.publicKey, PK.usdcMint),
+      farms,
     };
+    const farmInit = { payer: this.d.keeper.publicKey, account, obligation };
+    // A missing farm user state is created by klend's permissionless init in its OWN transaction, before the protect:
+    // the protect carrying both inits is over the legacy size limit (1,308 > 1,232 bytes, measured on localnet), so
+    // inlining them would stop the keeper exactly on its first rung after Kamino switches farms on (RT-20261124-27).
+    const inits = [
+      ...initFarmIxs(farms.usdc, { ...farmInit, reserve: PK.usdcReserve, mode: FARM_MODE.debt }),
+      ...initFarmIxs(farms.zec, { ...farmInit, reserve: PK.zecReserve, mode: FARM_MODE.collateral }),
+    ];
+    if (inits.length > 0) {
+      const itx = new Transaction().add(...inits);
+      const ib = await withDeadline("getLatestBlockhash", this.d.confirmTimeoutMs, signal, () => this.d.connection.getLatestBlockhash(this.d.commitment ?? "confirmed"));
+      itx.recentBlockhash = ib.blockhash;
+      itx.feePayer = this.d.keeper.publicKey;
+      itx.sign(this.d.keeper);
+      const isig = itx.signatures[0]?.signature ? bs58(itx.signatures[0].signature) : null;
+      if (!isig) return { status: "FAILED", error: "could not sign the farm user-state creation" };
+      try {
+        await withDeadline("sendAndConfirm farm init", this.d.confirmTimeoutMs, signal, () =>
+          sendAndConfirmRawTransaction(this.d.connection, itx.serialize(), { signature: isig, blockhash: ib.blockhash, lastValidBlockHeight: ib.lastValidBlockHeight }, { commitment: this.d.commitment ?? "confirmed" })
+        );
+        log.info("created the obligation's Kamino farm user state(s) before the protect", { signature: isig, count: inits.length });
+      } catch (e) {
+        if (e instanceof AbortedError) throw e;
+        // The init is permissionless: someone else may have created the state between our read and our send (then
+        // klend refuses ours). Re-read; if every state the protect needs now exists, go on — never stall on that.
+        const again = await withDeadline("readObligationFarms", this.d.confirmTimeoutMs, signal, () => readObligationFarms(this.d.connection, obligation, this.d.commitment ?? "confirmed")).catch(() => null);
+        const ready = (s: typeof farms.zec) => s.farm === null || s.userExists;
+        if (!again || !ready(again.zec) || !ready(again.usdc)) {
+          return { status: "FAILED", error: `the obligation's farm user state could not be created first: ${errMsg(e)}` };
+        }
+        log.info("the farm user state(s) already exist (created by someone else) — going on", { error: errMsg(e) });
+      }
+    }
     // The program pulls the keeper's payment itself (AUDIT-2026-11-16 S-PA): no transfer instruction precedes it.
     const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
     tx.add(ixKeeperProtect(keys, plan.rungId, plan.repayUsdc, plan.sellZec, plan.keeperUsdcIn));

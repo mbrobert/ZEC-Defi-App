@@ -18,8 +18,9 @@ import { useMode } from "@/lib/mode";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
 import { clampSolanaHf, existingFromPosition, fromUnits, openSteps, planSolanaOpen, SOLANA_WIZARD_STEPS, solanaHfBounds, type SolanaExistingPosition } from "@/lib/solana/plan";
 import { readSolanaPosition } from "@/lib/solana/reads";
+import { readObligationFarms } from "@/lib/solana/farms";
 import { needsHfAcknowledgment } from "@/lib/wizard";
-import { accountPda } from "@/lib/solana/addresses";
+import { accountPda, obligationPda } from "@/lib/solana/addresses";
 import { BlurFade } from "@/components/magicui/BlurFade";
 import { canSignWithView, priceCrossCheckProblem, SOLANA_STALE_VIEW_WORDS } from "@/lib/solana/sign-gate";
 
@@ -131,6 +132,8 @@ function SolanaWizard() {
     // show (another tab's open, a keeper action, a revoke), refuse before any prompt and re-read (RT-20261124-21).
     const fresh = await readSolanaPosition(connection, programId, s.publicKey, s.keeperConfigured ? new PublicKey(SOLANA_ENV.keeper) : null);
     const freshExisting = existingFromPosition(fresh, nowS);
+    // RT-20261124-27: both reserves' Kamino farms, read at signing; the open passes them and creates a missing user state.
+    const farms = await readObligationFarms(connection, obligationPda(accountPda(programId, s.publicKey)));
     if (positionMoved(existing, freshExisting)) {
       refetchPosition();
       throw new Error("Your position on Solana changed since this page read it, so the keeper's permission shown here is out of date. Nothing was signed. Review it again.");
@@ -144,6 +147,7 @@ function SolanaWizard() {
       plan,
       accountExists: fresh.exists,
       existing: freshExisting,
+      farms,
       nowS,
       grantChoice: { keeperMaySell },
       emit,

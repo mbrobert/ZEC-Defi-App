@@ -24,6 +24,8 @@ pub struct ClosePosition<'info> {
     #[account(mut, associated_token::mint = kamino::USDC_MINT, associated_token::authority = account)]
     pub account_usdc: Account<'info, TokenAccount>,
     pub kamino: KaminoCtx<'info>,
+    pub zec_farm: FarmPair<'info>,
+    pub usdc_farm: FarmPair<'info>,
 }
 
 pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
@@ -40,6 +42,10 @@ pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
         emit!(PositionClosed { account: ctx.accounts.account.key() });
         return Ok(());
     }
+    // RT-20261124-27: the farm accounts are checked against the reserves' own fields before any klend CPI (after the
+    // closed-obligation return above, which makes none — so a closed position can always clear its stale entry).
+    let zec_farm = kamino::farm_metas(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
+    let usdc_farm = kamino::farm_metas(&k.usdc_reserve, kamino::FarmKind::Debt, &ctx.accounts.obligation.key(), &ctx.accounts.usdc_farm)?;
     kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
     let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;
     // Anything owed is repaid — dust included (S-PB): klend will not release all the collateral against a
@@ -47,11 +53,11 @@ pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
     if let Some(owed) = health::owed_to_close(&view) {
         // Debt in base units, rounded up: the account must hold at least this much USDC.
         require!((ctx.accounts.account_usdc.amount as u128) >= owed, OilskinError::InsufficientUsdcToClose);
-        kamino::repay(k, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), u64::MAX, seeds)?;
+        kamino::repay(k, &ctx.accounts.usdc_farm, usdc_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), u64::MAX, seeds)?;
         kamino::refresh_after(k, &ctx.accounts.obligation)?;
     }
     if view.has_zec_deposit {
-        kamino::withdraw(k, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), u64::MAX, seeds)?;
+        kamino::withdraw(k, &ctx.accounts.zec_farm, zec_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), u64::MAX, seeds)?;
     }
     // D9: the position is gone, so there is no entry to derive a ladder from. The next borrow
     // writes a fresh one; until then `ladder_for_recorded(0)` is the registry floor's ladder.

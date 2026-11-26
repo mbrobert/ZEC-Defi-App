@@ -2,7 +2,7 @@
 // The web's Solana encoders read this and nothing else; test/solana-idl.test.ts fails on drift from the committed IDL.
 export const OILSKIN_SOLANA_IDL = {
   "address": "Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog",
-  "sha256": "36fed806c85a66dba5cfed878d2c8230a5e6c79f77aac1a1da3b01dc31390e87",
+  "sha256": "e8023d44b1373f608d809b769e1f8e54dbde4df2740d516f42a210879cbf509b",
   "instructions": {
     "borrow": {
       "discriminator": [
@@ -20,121 +20,155 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_usdc",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "kamino.lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "kamino.lending_market_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.zec_reserve",
           "writable": true,
           "signer": false,
-          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH"
+          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH",
+          "optional": false
         },
         {
           "name": "kamino.usdc_reserve",
           "writable": true,
           "signer": false,
-          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd"
+          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd",
+          "optional": false
         },
         {
           "name": "kamino.zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "kamino.usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "kamino.zec_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y"
+          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_mint",
           "writable": true,
           "signer": false,
-          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU"
+          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_supply",
           "writable": true,
           "signer": false,
-          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4"
+          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4",
+          "optional": false
         },
         {
           "name": "kamino.usdc_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h"
+          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h",
+          "optional": false
         },
         {
           "name": "kamino.usdc_fee_vault",
           "writable": true,
           "signer": false,
-          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB"
+          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB",
+          "optional": false
         },
         {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "optional": false
         },
         {
           "name": "kamino.farms_program",
           "writable": false,
           "signer": false,
-          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+          "optional": false
         },
         {
           "name": "kamino.instructions_sysvar",
           "writable": false,
           "signer": false,
-          "address": "Sysvar1nstructions1111111111111111111111111"
+          "address": "Sysvar1nstructions1111111111111111111111111",
+          "optional": false
         },
         {
           "name": "kamino.token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
+        },
+        {
+          "name": "usdc_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "usdc_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
         }
       ],
       "args": [
@@ -160,127 +194,176 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_zec",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_usdc",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "kamino.lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "kamino.lending_market_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.zec_reserve",
           "writable": true,
           "signer": false,
-          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH"
+          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH",
+          "optional": false
         },
         {
           "name": "kamino.usdc_reserve",
           "writable": true,
           "signer": false,
-          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd"
+          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd",
+          "optional": false
         },
         {
           "name": "kamino.zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "kamino.usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "kamino.zec_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y"
+          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_mint",
           "writable": true,
           "signer": false,
-          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU"
+          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_supply",
           "writable": true,
           "signer": false,
-          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4"
+          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4",
+          "optional": false
         },
         {
           "name": "kamino.usdc_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h"
+          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h",
+          "optional": false
         },
         {
           "name": "kamino.usdc_fee_vault",
           "writable": true,
           "signer": false,
-          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB"
+          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB",
+          "optional": false
         },
         {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "optional": false
         },
         {
           "name": "kamino.farms_program",
           "writable": false,
           "signer": false,
-          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+          "optional": false
         },
         {
           "name": "kamino.instructions_sysvar",
           "writable": false,
           "signer": false,
-          "address": "Sysvar1nstructions1111111111111111111111111"
+          "address": "Sysvar1nstructions1111111111111111111111111",
+          "optional": false
         },
         {
           "name": "kamino.token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
+        },
+        {
+          "name": "zec_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "zec_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "usdc_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "usdc_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
         }
       ],
       "args": []
@@ -301,151 +384,190 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": true,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "user_metadata",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "rent",
           "writable": false,
           "signer": false,
-          "address": "SysvarRent111111111111111111111111111111111"
+          "address": "SysvarRent111111111111111111111111111111111",
+          "optional": false
         },
         {
           "name": "system_program",
           "writable": false,
           "signer": false,
-          "address": "11111111111111111111111111111111"
+          "address": "11111111111111111111111111111111",
+          "optional": false
         },
         {
           "name": "owner_zec",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_zec",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "kamino.lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "kamino.lending_market_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.zec_reserve",
           "writable": true,
           "signer": false,
-          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH"
+          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH",
+          "optional": false
         },
         {
           "name": "kamino.usdc_reserve",
           "writable": true,
           "signer": false,
-          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd"
+          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd",
+          "optional": false
         },
         {
           "name": "kamino.zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "kamino.usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "kamino.zec_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y"
+          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_mint",
           "writable": true,
           "signer": false,
-          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU"
+          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_supply",
           "writable": true,
           "signer": false,
-          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4"
+          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4",
+          "optional": false
         },
         {
           "name": "kamino.usdc_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h"
+          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h",
+          "optional": false
         },
         {
           "name": "kamino.usdc_fee_vault",
           "writable": true,
           "signer": false,
-          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB"
+          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB",
+          "optional": false
         },
         {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "optional": false
         },
         {
           "name": "kamino.farms_program",
           "writable": false,
           "signer": false,
-          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+          "optional": false
         },
         {
           "name": "kamino.instructions_sysvar",
           "writable": false,
           "signer": false,
-          "address": "Sysvar1nstructions1111111111111111111111111"
+          "address": "Sysvar1nstructions1111111111111111111111111",
+          "optional": false
         },
         {
           "name": "kamino.token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
         },
         {
           "name": "token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
+        },
+        {
+          "name": "zec_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "zec_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
         }
       ],
       "args": [
@@ -471,199 +593,232 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": true,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_usdc",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "kamino.lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "kamino.lending_market_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.zec_reserve",
           "writable": true,
           "signer": false,
-          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH"
+          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH",
+          "optional": false
         },
         {
           "name": "kamino.usdc_reserve",
           "writable": true,
           "signer": false,
-          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd"
+          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd",
+          "optional": false
         },
         {
           "name": "kamino.zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "kamino.usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "kamino.zec_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y"
+          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_mint",
           "writable": true,
           "signer": false,
-          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU"
+          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_supply",
           "writable": true,
           "signer": false,
-          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4"
+          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4",
+          "optional": false
         },
         {
           "name": "kamino.usdc_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h"
+          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h",
+          "optional": false
         },
         {
           "name": "kamino.usdc_fee_vault",
           "writable": true,
           "signer": false,
-          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB"
+          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB",
+          "optional": false
         },
         {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "optional": false
         },
         {
           "name": "kamino.farms_program",
           "writable": false,
           "signer": false,
-          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+          "optional": false
         },
         {
           "name": "kamino.instructions_sysvar",
           "writable": false,
           "signer": false,
-          "address": "Sysvar1nstructions1111111111111111111111111"
+          "address": "Sysvar1nstructions1111111111111111111111111",
+          "optional": false
         },
         {
           "name": "kamino.token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
         },
         {
           "name": "cctp.token_messenger_minter_program",
           "writable": false,
           "signer": false,
-          "address": "CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe"
+          "address": "CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe",
+          "optional": false
         },
         {
           "name": "cctp.message_transmitter_program",
           "writable": false,
           "signer": false,
-          "address": "CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC"
+          "address": "CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC",
+          "optional": false
         },
         {
           "name": "cctp.sender_authority_pda",
           "writable": false,
           "signer": false,
-          "address": "45hzrGLQ2EGo1Ln7QpXjDwb589GDQ9H2aEXXw6ds6BFE"
+          "address": "45hzrGLQ2EGo1Ln7QpXjDwb589GDQ9H2aEXXw6ds6BFE",
+          "optional": false
         },
         {
           "name": "cctp.denylist_account",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "cctp.message_transmitter",
           "writable": true,
           "signer": false,
-          "address": "W1k5ijkaSTo5iA5zChNpfzcy796fLhkBxfmJuR8W8HU"
+          "address": "W1k5ijkaSTo5iA5zChNpfzcy796fLhkBxfmJuR8W8HU",
+          "optional": false
         },
         {
           "name": "cctp.token_messenger",
           "writable": false,
           "signer": false,
-          "address": "AawthJCGRmggpfv9MMWV6Jmo9cue4gL9wUZgRBShg58W"
+          "address": "AawthJCGRmggpfv9MMWV6Jmo9cue4gL9wUZgRBShg58W",
+          "optional": false
         },
         {
           "name": "cctp.remote_token_messenger",
           "writable": false,
           "signer": false,
-          "address": "BwmDYtQ7jFj8ddaTmKa7fz9hyuK9n58mvc8G7DYNcKjM"
+          "address": "BwmDYtQ7jFj8ddaTmKa7fz9hyuK9n58mvc8G7DYNcKjM",
+          "optional": false
         },
         {
           "name": "cctp.token_minter",
           "writable": false,
           "signer": false,
-          "address": "E1bQJ8eMMn3zmeSewW3HQ8zmJr7KR75JonbwAtWx2bux"
+          "address": "E1bQJ8eMMn3zmeSewW3HQ8zmJr7KR75JonbwAtWx2bux",
+          "optional": false
         },
         {
           "name": "cctp.local_token",
           "writable": true,
           "signer": false,
-          "address": "CRBBbuLCyrkQy4dCTHxqstSmDQv4ajBeUVb9qUdMVaP1"
+          "address": "CRBBbuLCyrkQy4dCTHxqstSmDQv4ajBeUVb9qUdMVaP1",
+          "optional": false
         },
         {
           "name": "cctp.usdc_mint",
           "writable": true,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "cctp.event_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "message_sent_event_data",
           "writable": true,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "system_program",
           "writable": false,
           "signer": false,
-          "address": "11111111111111111111111111111111"
+          "address": "11111111111111111111111111111111",
+          "optional": false
         }
       ],
       "args": [
@@ -697,25 +852,29 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": true,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "grant",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "system_program",
           "writable": false,
           "signer": false,
-          "address": "11111111111111111111111111111111"
+          "address": "11111111111111111111111111111111",
+          "optional": false
         }
       ],
       "args": [
@@ -745,85 +904,99 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": true,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "account_zec",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_usdc",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "user_metadata",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "rent",
           "writable": false,
           "signer": false,
-          "address": "SysvarRent111111111111111111111111111111111"
+          "address": "SysvarRent111111111111111111111111111111111",
+          "optional": false
         },
         {
           "name": "system_program",
           "writable": false,
           "signer": false,
-          "address": "11111111111111111111111111111111"
+          "address": "11111111111111111111111111111111",
+          "optional": false
         },
         {
           "name": "token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
         },
         {
           "name": "associated_token_program",
           "writable": false,
           "signer": false,
-          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+          "optional": false
         }
       ],
       "args": []
@@ -844,145 +1017,197 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "keeper",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "grant",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_zec",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_usdc",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "keeper_usdc",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "kamino.lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "kamino.lending_market_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.zec_reserve",
           "writable": true,
           "signer": false,
-          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH"
+          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH",
+          "optional": false
         },
         {
           "name": "kamino.usdc_reserve",
           "writable": true,
           "signer": false,
-          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd"
+          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd",
+          "optional": false
         },
         {
           "name": "kamino.zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "kamino.usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "kamino.zec_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y"
+          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_mint",
           "writable": true,
           "signer": false,
-          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU"
+          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_supply",
           "writable": true,
           "signer": false,
-          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4"
+          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4",
+          "optional": false
         },
         {
           "name": "kamino.usdc_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h"
+          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h",
+          "optional": false
         },
         {
           "name": "kamino.usdc_fee_vault",
           "writable": true,
           "signer": false,
-          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB"
+          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB",
+          "optional": false
         },
         {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "optional": false
         },
         {
           "name": "kamino.farms_program",
           "writable": false,
           "signer": false,
-          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+          "optional": false
         },
         {
           "name": "kamino.instructions_sysvar",
           "writable": false,
           "signer": false,
-          "address": "Sysvar1nstructions1111111111111111111111111"
+          "address": "Sysvar1nstructions1111111111111111111111111",
+          "optional": false
         },
         {
           "name": "kamino.token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
         },
         {
           "name": "token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
+        },
+        {
+          "name": "zec_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "zec_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "usdc_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "usdc_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
         }
       ],
       "args": [
@@ -1020,121 +1245,155 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_usdc",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "kamino.lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "kamino.lending_market_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.zec_reserve",
           "writable": true,
           "signer": false,
-          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH"
+          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH",
+          "optional": false
         },
         {
           "name": "kamino.usdc_reserve",
           "writable": true,
           "signer": false,
-          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd"
+          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd",
+          "optional": false
         },
         {
           "name": "kamino.zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "kamino.usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "kamino.zec_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y"
+          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_mint",
           "writable": true,
           "signer": false,
-          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU"
+          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_supply",
           "writable": true,
           "signer": false,
-          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4"
+          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4",
+          "optional": false
         },
         {
           "name": "kamino.usdc_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h"
+          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h",
+          "optional": false
         },
         {
           "name": "kamino.usdc_fee_vault",
           "writable": true,
           "signer": false,
-          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB"
+          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB",
+          "optional": false
         },
         {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "optional": false
         },
         {
           "name": "kamino.farms_program",
           "writable": false,
           "signer": false,
-          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+          "optional": false
         },
         {
           "name": "kamino.instructions_sysvar",
           "writable": false,
           "signer": false,
-          "address": "Sysvar1nstructions1111111111111111111111111"
+          "address": "Sysvar1nstructions1111111111111111111111111",
+          "optional": false
         },
         {
           "name": "kamino.token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
+        },
+        {
+          "name": "usdc_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "usdc_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
         }
       ],
       "args": [
@@ -1160,19 +1419,22 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "grant",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         }
       ],
       "args": [
@@ -1198,13 +1460,15 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         }
       ],
       "args": []
@@ -1225,13 +1489,15 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         }
       ],
       "args": [
@@ -1257,49 +1523,57 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": true,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "mint",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_token",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "owner_token",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
         },
         {
           "name": "associated_token_program",
           "writable": false,
           "signer": false,
-          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+          "optional": false
         },
         {
           "name": "system_program",
           "writable": false,
           "signer": false,
-          "address": "11111111111111111111111111111111"
+          "address": "11111111111111111111111111111111",
+          "optional": false
         }
       ],
       "args": [
@@ -1325,121 +1599,155 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "owner",
           "writable": false,
           "signer": true,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "obligation",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "account_zec",
           "writable": true,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.klend_program",
           "writable": false,
           "signer": false,
-          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"
+          "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
+          "optional": false
         },
         {
           "name": "kamino.lending_market",
           "writable": false,
           "signer": false,
-          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd"
+          "address": "GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd",
+          "optional": false
         },
         {
           "name": "kamino.lending_market_authority",
           "writable": false,
           "signer": false,
-          "address": null
+          "address": null,
+          "optional": false
         },
         {
           "name": "kamino.zec_reserve",
           "writable": true,
           "signer": false,
-          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH"
+          "address": "6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH",
+          "optional": false
         },
         {
           "name": "kamino.usdc_reserve",
           "writable": true,
           "signer": false,
-          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd"
+          "address": "EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd",
+          "optional": false
         },
         {
           "name": "kamino.zec_mint",
           "writable": false,
           "signer": false,
-          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS"
+          "address": "A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS",
+          "optional": false
         },
         {
           "name": "kamino.usdc_mint",
           "writable": false,
           "signer": false,
-          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+          "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "optional": false
         },
         {
           "name": "kamino.zec_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y"
+          "address": "7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_mint",
           "writable": true,
           "signer": false,
-          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU"
+          "address": "FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU",
+          "optional": false
         },
         {
           "name": "kamino.zec_collateral_supply",
           "writable": true,
           "signer": false,
-          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4"
+          "address": "8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4",
+          "optional": false
         },
         {
           "name": "kamino.usdc_liquidity_supply",
           "writable": true,
           "signer": false,
-          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h"
+          "address": "C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h",
+          "optional": false
         },
         {
           "name": "kamino.usdc_fee_vault",
           "writable": true,
           "signer": false,
-          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB"
+          "address": "HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB",
+          "optional": false
         },
         {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "optional": false
         },
         {
           "name": "kamino.farms_program",
           "writable": false,
           "signer": false,
-          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr"
+          "address": "FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr",
+          "optional": false
         },
         {
           "name": "kamino.instructions_sysvar",
           "writable": false,
           "signer": false,
-          "address": "Sysvar1nstructions1111111111111111111111111"
+          "address": "Sysvar1nstructions1111111111111111111111111",
+          "optional": false
         },
         {
           "name": "kamino.token_program",
           "writable": false,
           "signer": false,
-          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+          "optional": false
+        },
+        {
+          "name": "zec_farm.farm_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
+        },
+        {
+          "name": "zec_farm.user_state",
+          "writable": true,
+          "signer": false,
+          "address": null,
+          "optional": true
         }
       ],
       "args": [
@@ -1770,6 +2078,16 @@ export const OILSKIN_SOLANA_IDL = {
       "code": 6033,
       "name": "ScopePriceStale",
       "msg": "The Scope ZEC price is older than the reserve's own maximum age, or dated in the future"
+    },
+    {
+      "code": 6034,
+      "name": "FarmAccountMismatch",
+      "msg": "A Kamino farm account is not the reserve's own farm or this obligation's farm user state, or is not writable"
+    },
+    {
+      "code": 6035,
+      "name": "FarmUserStateMissing",
+      "msg": "The reserve has a Kamino farm but this obligation's farm user state has not been created"
     }
   ]
 } as const;

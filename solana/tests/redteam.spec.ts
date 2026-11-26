@@ -1,4 +1,5 @@
 // Red team on localnet (2026-11-21): concrete attacks on the Oilskin program, each asserted REFUSED by name.
+// farm groups added as None per red team 2026-11-26 (IDL change for RT-20261124-27); no other change
 // Self-contained: its own victim owner, keeper, a second ("attacker") owner with an Account of its own, a third
 // party whose USDC the keeper is merely a delegate of, and a second keeper with a narrower grant. The harness is
 // ladder.spec.ts's (Scope mock at Scope's id, fixtures via OILSKIN_FIXTURES, stamp()/setZecPrice, errCode) and,
@@ -170,7 +171,7 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
   /** The canonical keeper_protect account set; each attack overrides one or two entries. */
   const protectAccounts = (o: Record<string, unknown> = {}, k: Record<string, unknown> = {}) => ({
     keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc,
-    kamino: { ...kamino, ...k }, tokenProgram: TOKEN_PROGRAM_ID, ...o,
+    kamino: { ...kamino, ...k }, tokenProgram: TOKEN_PROGRAM_ID, zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, ...o,
   });
   const protect = (rung: number, repay: bigint, sell: bigint, pay: bigint, o: Record<string, unknown> = {}, k: Record<string, unknown> = {}, signer: Keypair = keeper, pre: anchor.web3.TransactionInstruction[] = []) =>
     program.methods
@@ -262,9 +263,9 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
     await initAccountTx(owner, account);
     await initAccountTx(attacker, attackerAccount);
     await stamp();
-    await program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata: metadataOf(account), rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([owner]).rpc();
+    await program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata: metadataOf(account), rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([owner]).rpc();
     await stamp();
-    await program.methods.borrow(new BN((3_990n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any).preInstructions(cu).signers([owner]).rpc();
+    await program.methods.borrow(new BN((3_990n * ONE_USDC).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any).preInstructions(cu).signers([owner]).rpc();
     const recorded = Number((await program.account.userAccount.fetch(account)).entryHfBps);
     const l = ladderBpsFor(recorded);
     const asRung = (i: number): HfRung => ({ ...rungById(l[i].id), hf: l[i].hfBps / 10_000, disarmHf: l[i].disarmHfBps / 10_000 });

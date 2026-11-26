@@ -341,6 +341,21 @@
               "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
             }
           ]
+        },
+        {
+          "name": "usdc_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
+            }
+          ]
         }
       ],
       "args": [
@@ -807,6 +822,36 @@
               "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
             }
           ]
+        },
+        {
+          "name": "zec_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "usdc_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
+            }
+          ]
         }
       ],
       "args": []
@@ -1227,6 +1272,21 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "zec_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
+            }
+          ]
         }
       ],
       "args": [
@@ -2741,6 +2801,36 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "zec_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
+            }
+          ]
+        },
+        {
+          "name": "usdc_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
+            }
+          ]
         }
       ],
       "args": [
@@ -3094,6 +3184,21 @@
             {
               "name": "token_program",
               "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+            }
+          ]
+        },
+        {
+          "name": "usdc_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
             }
           ]
         }
@@ -3879,6 +3984,21 @@
               "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
             }
           ]
+        },
+        {
+          "name": "zec_farm",
+          "accounts": [
+            {
+              "name": "farm_state",
+              "writable": true,
+              "optional": true
+            },
+            {
+              "name": "user_state",
+              "writable": true,
+              "optional": true
+            }
+          ]
         }
       ],
       "args": [
@@ -4271,6 +4391,16 @@
       "code": 6033,
       "name": "ScopePriceStale",
       "msg": "The Scope ZEC price is older than the reserve's own maximum age, or dated in the future"
+    },
+    {
+      "code": 6034,
+      "name": "FarmAccountMismatch",
+      "msg": "A Kamino farm account is not the reserve's own farm or this obligation's farm user state, or is not writable"
+    },
+    {
+      "code": 6035,
+      "name": "FarmUserStateMissing",
+      "msg": "The reserve has a Kamino farm but this obligation's farm user state has not been created"
     }
   ],
   "types": [

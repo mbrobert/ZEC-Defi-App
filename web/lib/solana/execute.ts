@@ -4,7 +4,8 @@
  * is decoded to the program's error name and said in plain words; nothing is retried on the user's behalf.
  */
 import { ComputeBudgetProgram, Transaction, type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { grantPda, PK } from "./addresses";
+import { grantPda, obligationPda, PK } from "./addresses";
+import { FARM_MODE, initFarmIxs, NO_FARMS, readObligationFarms, type ObligationFarms } from "./farms";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
 import { DEFAULT_GRANT_CHOICE, grantParamsFor, openSteps, SolanaGrantUnsizedError, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
@@ -100,9 +101,33 @@ export interface OpenRun {
    * (RT-20261124-21). Absent on such an open → `SolanaGrantUnsizedError` before any wallet prompt.
    */
   existing?: SolanaExistingPosition;
+  /**
+   * Both reserves' Kamino farms and this obligation's farm user states, read at signing (RT-20261124-27;
+   * `readObligationFarms`). Absent → no farm on either: if one IS on, the program refuses the step by name
+   * (`FarmAccountMismatch`) before touching Kamino — a refusal, never a lock.
+   */
+  farms?: ObligationFarms;
   emit: SolanaEmit;
 }
-/** The open: init (if needed) → deposit → borrow → grant, one prompt each; stops at the first refusal. */
+/**
+ * Creates this obligation's missing Kamino farm user state(s) — klend's permissionless init — in their OWN
+ * transaction, before the step that needs them: inlined, a close carrying both inits passes the legacy size limit
+ * (RT-20261124-27, measured 1,308 > 1,232 bytes on localnet). The init is permissionless, so if it fails because
+ * someone else created the state in between, a re-read that finds every state present lets the step go on.
+ */
+async function createFarmStatesFirst(conn: Connection, wallet: SolanaWalletLike, inits: TransactionInstruction[], obligation: PublicKey, step: number, emit: SolanaEmit): Promise<void> {
+  if (inits.length === 0) return;
+  try {
+    await sendStep(conn, wallet, inits, step, emit);
+  } catch (e) {
+    const again = await readObligationFarms(conn, obligation).catch(() => null);
+    const ready = (s: ObligationFarms["zec"]) => s.farm === null || s.userExists;
+    if (again && ready(again.zec) && ready(again.usdc)) return;
+    throw e;
+  }
+}
+
+/** The open: init (if needed) → deposit → borrow → grant, one prompt each (plus one for a missing debt-farm user state); stops at the first refusal. */
 export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   const k: AccountKeys = { program: r.programId, owner: r.wallet.publicKey, account: r.account };
   const choice = r.grantChoice ?? DEFAULT_GRANT_CHOICE;
@@ -111,17 +136,22 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   // never after a deposit and a borrow have been signed (RT-20261124-21).
   if (r.accountExists && !r.existing && steps.some((s) => s.id === "grant")) throw new SolanaGrantUnsizedError();
   const sigs: string[] = [];
+  const obligation = obligationPda(r.account);
+  const farmInit = { payer: r.wallet.publicKey, account: r.account, obligation };
+  // RT-20261124-27: the farm accounts as read at signing; a missing user state is created first, in its own transaction.
+  const f = r.farms ?? NO_FARMS;
+  const ixsFor = async (id: string): Promise<TransactionInstruction[]> => {
+    if (id === "init") return [ixInitAccount(k)];
+    if (id === "deposit") return [ixDeposit(k, r.plan.collateralUnits, f.zec)];
+    if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, f.usdc)];
+    return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(r.plan, r.nowS, choice, r.existing))];
+  };
   for (let i = 0; i < steps.length; i++) {
-    const s = steps[i]!;
-    const ixs: TransactionInstruction[] =
-      s.id === "init"
-        ? [ixInitAccount(k)]
-        : s.id === "deposit"
-          ? [ixDeposit(k, r.plan.collateralUnits)]
-          : s.id === "borrow"
-            ? [ixBorrow(k, r.plan.borrowUnits)]
-            : [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(r.plan, r.nowS, choice, r.existing))];
-    sigs.push(await sendStep(r.conn, r.wallet, ixs, i, r.emit));
+    const id = steps[i]!.id;
+    // The deposit sends no init of its own: the program creates the collateral farm's user state itself when it is
+    // missing (a position closed before the farm was switched on has no obligation yet for a client-side init).
+    if (id === "borrow") await createFarmStatesFirst(r.conn, r.wallet, initFarmIxs(f.usdc, { ...farmInit, reserve: PK.usdcReserve, mode: FARM_MODE.debt }), obligation, i, r.emit);
+    sigs.push(await sendStep(r.conn, r.wallet, await ixsFor(id), i, r.emit));
   }
   return sigs;
 }
@@ -180,9 +210,16 @@ export async function runSolanaClose(r: CloseRun): Promise<string[]> {
       case "topup":
         ixs = [ixSplTransfer(ataOf(owner, PK.usdcMint), ataOf(r.position.account, PK.usdcMint), owner, s.amount)];
         break;
-      case "close":
-        ixs = [ixClosePosition(k)];
+      case "close": {
+        // RT-20261124-27: both farms, read fresh; a missing user state is created first, in its own transaction.
+        const obligation = obligationPda(r.position.account);
+        const f = await readObligationFarms(r.conn, obligation);
+        const base = { payer: owner, account: r.position.account, obligation };
+        const inits = [...initFarmIxs(f.usdc, { ...base, reserve: PK.usdcReserve, mode: FARM_MODE.debt }), ...initFarmIxs(f.zec, { ...base, reserve: PK.zecReserve, mode: FARM_MODE.collateral })];
+        await createFarmStatesFirst(r.conn, r.wallet, inits, obligation, i, r.emit);
+        ixs = [ixClosePosition(k, f)];
         break;
+      }
       case "transfer_zec":
       case "transfer_usdc": {
         const mint = s.id === "transfer_zec" ? PK.zecMint : PK.usdcMint;

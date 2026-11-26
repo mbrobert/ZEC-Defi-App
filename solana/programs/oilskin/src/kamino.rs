@@ -12,7 +12,7 @@
 
 use crate::errors::OilskinError;
 pub use crate::generated::addresses::*;
-use crate::instructions::kamino_ctx::KaminoCtx;
+use crate::instructions::kamino_ctx::{FarmPair, KaminoCtx};
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::solana_program::program::{invoke, invoke_signed};
@@ -29,6 +29,8 @@ pub const DISC_BORROW_V2: [u8; 8] = [161, 128, 143, 245, 171, 199, 194, 6];
 pub const DISC_REPAY_V2: [u8; 8] = [116, 174, 213, 76, 180, 53, 210, 144];
 pub const DISC_WITHDRAW_V2: [u8; 8] = [235, 52, 119, 152, 149, 197, 20, 7];
 pub const DISC_INITIATE_OWNERSHIP_TRANSFER: [u8; 8] = [127, 42, 81, 218, 147, 171, 76, 153];
+/// `init_obligation_farms_for_reserve` (klend-sdk 12.0.0 codegen; re-derived from sha256, VERIFIED-SOLANA-FACTS Addendum 9).
+pub const DISC_INIT_OBLIGATION_FARMS: [u8; 8] = [136, 63, 15, 186, 211, 152, 168, 164];
 
 /// Anchor account discriminators (`sha256("account:<Name>")[..8]`), from klend-sdk 12.0.0.
 pub const DISC_ACCOUNT_OBLIGATION: [u8; 8] = [168, 206, 141, 106, 88, 76, 172, 167];
@@ -73,6 +75,13 @@ const RS_LAST_UPDATE_SLOT: usize = 16;
 const RS_STALE: usize = 24;
 const RS_PRICE_STATUS: usize = 25;
 const RS_LENDING_MARKET: usize = 32;
+/// The reserve's farms (klend-sdk 12.0.0 `Reserve`: after the lending market; VERIFIED-SOLANA-FACTS Addendum 9).
+/// A non-default key means klend's V2 deposit / withdraw (collateral farm) or borrow / repay (debt farm) needs the
+/// farm accounts, or it refuses with `FarmAccountsMissing` (RT-20261124-27).
+const RS_FARM_COLLATERAL: usize = 64;
+const RS_FARM_DEBT: usize = 96;
+/// The obligation farm user state's PDA seed under Kamino Farms: `["user", farm_state, obligation]`.
+const FARM_USER_SEED: &[u8] = b"user";
 const RS_LIQ_MINT: usize = 128;
 const RS_LIQ_SUPPLY_VAULT: usize = 160;
 const RS_LIQ_FEE_VAULT: usize = 192;
@@ -241,6 +250,9 @@ pub struct ReserveView {
     pub scope_price_feed: Pubkey,
     /// The reserve's Scope price chain, all four slots (`u16::MAX` = unused; facts §ZCASH reserves: [430, 65535…]).
     pub scope_price_chain: [u16; 4],
+    /// The reserve's collateral farm (default key = none) and debt farm (RT-20261124-27).
+    pub farm_collateral: Pubkey,
+    pub farm_debt: Pubkey,
 }
 
 pub fn read_reserve(info: &AccountInfo) -> Result<ReserveView> {
@@ -271,6 +283,167 @@ pub fn read_reserve(info: &AccountInfo) -> Result<ReserveView> {
             let o = RS_SCOPE_PRICE_CHAIN + 2 * i;
             u16::from_le_bytes([d[o], d[o + 1]])
         }),
+        farm_collateral: pubkey_at(&d, RS_FARM_COLLATERAL),
+        farm_debt: pubkey_at(&d, RS_FARM_DEBT),
+    })
+}
+
+// ---------------------------------------------------------------- farms (RT-20261124-27)
+
+/// Which of a reserve's two farms a klend V2 call uses: deposit and withdraw the collateral farm, borrow and repay
+/// the debt farm (klend-sdk 12.0.0 `KaminoAction`; VERIFIED-SOLANA-FACTS Addendum 9).
+#[derive(Clone, Copy)]
+pub enum FarmKind {
+    Collateral,
+    Debt,
+}
+
+/// The farm a reserve has for `kind` (the default key = none), read from the reserve itself — never from the client.
+pub fn reserve_farm(reserve: &AccountInfo, kind: FarmKind) -> Result<Pubkey> {
+    let v = read_reserve(reserve)?;
+    Ok(match kind {
+        FarmKind::Collateral => v.farm_collateral,
+        FarmKind::Debt => v.farm_debt,
+    })
+}
+
+/// The obligation farm user state klend and Kamino Farms expect: PDA `["user", farm_state, obligation]` under Farms.
+pub fn farm_user_state(farm_state: &Pubkey, obligation: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[FARM_USER_SEED, farm_state.as_ref(), obligation.as_ref()], &FARMS_PROGRAM).0
+}
+
+/// What a client passed for one farm slot pair, as plain facts (so the rule below is a pure, unit-tested function).
+/// `None` = the client passed no account for that slot (Anchor's optional-account `None`).
+pub struct FarmPassed {
+    pub state: Option<Pubkey>,
+    pub state_writable: bool,
+    pub user: Option<Pubkey>,
+    pub user_writable: bool,
+    pub user_owner: Pubkey,
+    pub user_has_data: bool,
+}
+
+/// The rule (RT-20261124-27). The CLIENT passes the farm accounts; the PROGRAM decides from the reserve's own field
+/// whether there must be any, and checks them, so a client can neither omit them into a lock nor substitute its own:
+///  - the reserve has no farm: both slots must be empty (Anchor's `None`) → `None`, forwarded as klend's "none";
+///  - the reserve has a farm: the state must be that farm, the user state THIS obligation's PDA under Farms, already
+///    created (owned by Farms, with data; the client prepends klend's permissionless
+///    `init_obligation_farms_for_reserve` when it is not), and both writable → `Some((user_state, farm_state))`.
+/// Anything else is refused by name; never left for klend to answer with `FarmAccountsMissing`.
+pub fn check_farm(field: Pubkey, obligation: &Pubkey, p: &FarmPassed) -> Result<Option<(Pubkey, Pubkey)>> {
+    if field == Pubkey::default() {
+        require!(p.state.is_none() && p.user.is_none(), OilskinError::FarmAccountMismatch);
+        return Ok(None);
+    }
+    let (Some(state), Some(user)) = (p.state, p.user) else {
+        return err!(OilskinError::FarmAccountMismatch);
+    };
+    require!(state == field && user == farm_user_state(&field, obligation), OilskinError::FarmAccountMismatch);
+    require!(p.state_writable && p.user_writable, OilskinError::FarmAccountMismatch);
+    require!(p.user_owner == FARMS_PROGRAM && p.user_has_data, OilskinError::FarmUserStateMissing);
+    Ok(Some((user, state)))
+}
+
+/// The ADDRESSES (and writability) of a farm pair, checked before any klend CPI; `Ok(true)` when the reserve has a
+/// farm whose user state for this obligation has not been created yet. `deposit` uses it so it can re-create a
+/// closed obligation and then that user state itself (RT-20261124-27 review: otherwise a position closed before
+/// Kamino switched a farm on could never be re-opened — klend's init needs a live obligation, and only `deposit`
+/// re-creates one).
+pub fn precheck_farm(reserve: &AccountInfo, kind: FarmKind, obligation: &Pubkey, farm: &FarmPair) -> Result<bool> {
+    let field = reserve_farm(reserve, kind)?;
+    let state = farm.farm_state.as_ref().map(|a| a.to_account_info());
+    let user = farm.user_state.as_ref().map(|a| a.to_account_info());
+    let exists = user.as_ref().is_some_and(|a| *a.owner == FARMS_PROGRAM && !a.data_is_empty());
+    let passed = FarmPassed {
+        state: state.as_ref().map(|a| a.key()),
+        state_writable: state.as_ref().is_some_and(|a| a.is_writable),
+        user: user.as_ref().map(|a| a.key()),
+        user_writable: user.as_ref().is_some_and(|a| a.is_writable),
+        // the address rule only: existence is what the caller is about to create
+        user_owner: FARMS_PROGRAM,
+        user_has_data: true,
+    };
+    Ok(check_farm(field, obligation, &passed)?.is_some() && !exists)
+}
+
+/// klend's permissionless `init_obligation_farms_for_reserve` for this obligation's collateral (mode 0) or debt (mode 1)
+/// farm, paid by `payer` (a signer of this instruction). The obligation's owner, the Account PDA, does not sign.
+pub fn init_obligation_farm<'info>(
+    k: &KaminoCtx<'info>,
+    farm: &FarmPair<'info>,
+    kind: FarmKind,
+    account: &AccountInfo<'info>,
+    obligation: &AccountInfo<'info>,
+    payer: &AccountInfo<'info>,
+    rent: &AccountInfo<'info>,
+    system_program: &AccountInfo<'info>,
+) -> Result<()> {
+    let (Some(state), Some(user)) = (farm.farm_state.as_ref(), farm.user_state.as_ref()) else {
+        return err!(OilskinError::FarmAccountMismatch);
+    };
+    let reserve = match kind {
+        FarmKind::Collateral => &k.zec_reserve,
+        FarmKind::Debt => &k.usdc_reserve,
+    };
+    let mode = match kind {
+        FarmKind::Collateral => 0u8,
+        FarmKind::Debt => 1u8,
+    };
+    let ix = Instruction {
+        program_id: KLEND_PROGRAM,
+        accounts: vec![
+            AccountMeta::new(payer.key(), true),
+            ro(account.key()),
+            w(obligation.key()),
+            ro(k.lending_market_authority.key()),
+            w(reserve.key()),
+            w(state.key()),
+            w(user.key()),
+            ro(ZCASH_LENDING_MARKET),
+            ro(FARMS_PROGRAM),
+            ro(rent.key()),
+            ro(system_program.key()),
+        ],
+        data: data(DISC_INIT_OBLIGATION_FARMS, &[mode]),
+    };
+    invoke(
+        &ix,
+        &[
+            payer.clone(),
+            account.clone(),
+            obligation.clone(),
+            k.lending_market_authority.to_account_info(),
+            reserve.to_account_info(),
+            state.to_account_info(),
+            user.to_account_info(),
+            k.lending_market.to_account_info(),
+            k.farms_program.to_account_info(),
+            rent.clone(),
+            system_program.clone(),
+            k.klend_program.to_account_info(),
+        ],
+    )?;
+    Ok(())
+}
+
+/// The two farm metas for a V2 call, in klend's order (obligation farm user state, then reserve farm state).
+/// Every handler calls this FIRST, before any klend CPI (refreshes included), so a wrong farm account is refused
+/// by name before Kamino is touched at all.
+pub fn farm_metas(reserve: &AccountInfo, kind: FarmKind, obligation: &Pubkey, farm: &FarmPair) -> Result<[AccountMeta; 2]> {
+    let field = reserve_farm(reserve, kind)?;
+    let state = farm.farm_state.as_ref().map(|a| a.to_account_info());
+    let user = farm.user_state.as_ref().map(|a| a.to_account_info());
+    let passed = FarmPassed {
+        state: state.as_ref().map(|a| a.key()),
+        state_writable: state.as_ref().is_some_and(|a| a.is_writable),
+        user: user.as_ref().map(|a| a.key()),
+        user_writable: user.as_ref().is_some_and(|a| a.is_writable),
+        user_owner: user.as_ref().map_or(Pubkey::default(), |a| *a.owner),
+        user_has_data: user.as_ref().is_some_and(|a| !a.data_is_empty()),
+    };
+    Ok(match check_farm(field, obligation, &passed)? {
+        None => [none(), none()],
+        Some((u, s)) => [w(u), w(s)],
     })
 }
 
@@ -358,7 +531,8 @@ fn ix_sysvar() -> AccountMeta {
     ro(Instructions::id())
 }
 
-pub fn ix_deposit_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_source_zec: &Pubkey, amount: u64) -> Instruction {
+pub fn ix_deposit_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_source_zec: &Pubkey, amount: u64, farm: [AccountMeta; 2]) -> Instruction {
+    let [farm_user, farm_state] = farm;
     Instruction {
         program_id: KLEND_PROGRAM,
         accounts: vec![
@@ -376,15 +550,16 @@ pub fn ix_deposit_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_sou
             ro(SPL_TOKEN_PROGRAM),
             ro(SPL_TOKEN_PROGRAM),
             ix_sysvar(),
-            none(), // obligation farm user state
-            none(), // reserve farm state
+            farm_user,  // obligation farm user state (the collateral farm's), or klend's "none"
+            farm_state, // reserve farm state, or klend's "none"
             ro(FARMS_PROGRAM),
         ],
         data: data(DISC_DEPOSIT_V2, &amount.to_le_bytes()),
     }
 }
 
-pub fn ix_borrow_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_destination_usdc: &Pubkey, amount: u64) -> Instruction {
+pub fn ix_borrow_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_destination_usdc: &Pubkey, amount: u64, farm: [AccountMeta; 2]) -> Instruction {
+    let [farm_user, farm_state] = farm;
     Instruction {
         program_id: KLEND_PROGRAM,
         // The obligation's deposit reserves follow as remaining accounts (writable), as Kamino's SDK passes them.
@@ -401,8 +576,8 @@ pub fn ix_borrow_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_dest
             none(), // referrer token state
             ro(SPL_TOKEN_PROGRAM),
             ix_sysvar(),
-            none(),
-            none(),
+            farm_user,  // the debt farm's obligation user state, or "none"
+            farm_state, // the debt farm, or "none"
             ro(FARMS_PROGRAM),
             w(ZEC_RESERVE),
         ],
@@ -410,7 +585,8 @@ pub fn ix_borrow_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_dest
     }
 }
 
-pub fn ix_repay_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_source_usdc: &Pubkey, amount: u64) -> Instruction {
+pub fn ix_repay_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_source_usdc: &Pubkey, amount: u64, farm: [AccountMeta; 2]) -> Instruction {
+    let [farm_user, farm_state] = farm;
     Instruction {
         program_id: KLEND_PROGRAM,
         accounts: vec![
@@ -423,8 +599,8 @@ pub fn ix_repay_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_sourc
             w(*user_source_usdc),
             ro(SPL_TOKEN_PROGRAM),
             ix_sysvar(),
-            none(),
-            none(),
+            farm_user,  // the debt farm's obligation user state, or "none"
+            farm_state, // the debt farm, or "none"
             ro(*lma),
             ro(FARMS_PROGRAM),
         ],
@@ -432,7 +608,8 @@ pub fn ix_repay_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_sourc
     }
 }
 
-pub fn ix_withdraw_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_destination_zec: &Pubkey, collateral_amount: u64) -> Instruction {
+pub fn ix_withdraw_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_destination_zec: &Pubkey, collateral_amount: u64, farm: [AccountMeta; 2]) -> Instruction {
+    let [farm_user, farm_state] = farm;
     Instruction {
         program_id: KLEND_PROGRAM,
         accounts: vec![
@@ -450,8 +627,8 @@ pub fn ix_withdraw_v2(owner: &Pubkey, obligation: &Pubkey, lma: &Pubkey, user_de
             ro(SPL_TOKEN_PROGRAM),
             ro(SPL_TOKEN_PROGRAM),
             ix_sysvar(),
-            none(),
-            none(),
+            farm_user,  // the collateral farm's obligation user state, or "none"
+            farm_state, // the collateral farm, or "none"
             ro(FARMS_PROGRAM),
         ],
         data: data(DISC_WITHDRAW_V2, &collateral_amount.to_le_bytes()),
@@ -537,34 +714,38 @@ fn common_infos<'info>(k: &KaminoCtx<'info>) -> Vec<AccountInfo<'info>> {
     ]
 }
 
-pub fn deposit<'info>(k: &KaminoCtx<'info>, account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_zec: &AccountInfo<'info>, amount: u64, seeds: &[&[u8]]) -> Result<()> {
-    let ix = ix_deposit_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_zec.key(), amount);
+pub fn deposit<'info>(k: &KaminoCtx<'info>, farm: &FarmPair<'info>, metas: [AccountMeta; 2], account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_zec: &AccountInfo<'info>, amount: u64, seeds: &[&[u8]]) -> Result<()> {
+    let ix = ix_deposit_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_zec.key(), amount, metas);
     let mut infos = common_infos(k);
     infos.extend([account.clone(), obligation.clone(), account_zec.clone()]);
+    infos.extend(farm.farm_state.iter().chain(farm.user_state.iter()).map(|a| a.to_account_info()));
     invoke_signed(&ix, &infos, &[seeds])?;
     Ok(())
 }
 
-pub fn borrow<'info>(k: &KaminoCtx<'info>, account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_usdc: &AccountInfo<'info>, amount: u64, seeds: &[&[u8]]) -> Result<()> {
-    let ix = ix_borrow_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_usdc.key(), amount);
+pub fn borrow<'info>(k: &KaminoCtx<'info>, farm: &FarmPair<'info>, metas: [AccountMeta; 2], account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_usdc: &AccountInfo<'info>, amount: u64, seeds: &[&[u8]]) -> Result<()> {
+    let ix = ix_borrow_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_usdc.key(), amount, metas);
     let mut infos = common_infos(k);
     infos.extend([account.clone(), obligation.clone(), account_usdc.clone()]);
+    infos.extend(farm.farm_state.iter().chain(farm.user_state.iter()).map(|a| a.to_account_info()));
     invoke_signed(&ix, &infos, &[seeds])?;
     Ok(())
 }
 
-pub fn repay<'info>(k: &KaminoCtx<'info>, account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_usdc: &AccountInfo<'info>, amount: u64, seeds: &[&[u8]]) -> Result<()> {
-    let ix = ix_repay_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_usdc.key(), amount);
+pub fn repay<'info>(k: &KaminoCtx<'info>, farm: &FarmPair<'info>, metas: [AccountMeta; 2], account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_usdc: &AccountInfo<'info>, amount: u64, seeds: &[&[u8]]) -> Result<()> {
+    let ix = ix_repay_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_usdc.key(), amount, metas);
     let mut infos = common_infos(k);
     infos.extend([account.clone(), obligation.clone(), account_usdc.clone()]);
+    infos.extend(farm.farm_state.iter().chain(farm.user_state.iter()).map(|a| a.to_account_info()));
     invoke_signed(&ix, &infos, &[seeds])?;
     Ok(())
 }
 
-pub fn withdraw<'info>(k: &KaminoCtx<'info>, account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_zec: &AccountInfo<'info>, collateral_amount: u64, seeds: &[&[u8]]) -> Result<()> {
-    let ix = ix_withdraw_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_zec.key(), collateral_amount);
+pub fn withdraw<'info>(k: &KaminoCtx<'info>, farm: &FarmPair<'info>, metas: [AccountMeta; 2], account: &AccountInfo<'info>, obligation: &AccountInfo<'info>, account_zec: &AccountInfo<'info>, collateral_amount: u64, seeds: &[&[u8]]) -> Result<()> {
+    let ix = ix_withdraw_v2(&account.key(), &obligation.key(), &k.lending_market_authority.key(), &account_zec.key(), collateral_amount, metas);
     let mut infos = common_infos(k);
     infos.extend([account.clone(), obligation.clone(), account_zec.clone()]);
+    infos.extend(farm.farm_state.iter().chain(farm.user_state.iter()).map(|a| a.to_account_info()));
     invoke_signed(&ix, &infos, &[seeds])?;
     Ok(())
 }
@@ -584,5 +765,84 @@ mod sp1_tests {
         // anything else is not a Kamino obligation at all
         assert!(obligation_state(&anchor_lang::solana_program::system_program::ID, 16).is_err());
         assert!(obligation_state(&Pubkey::new_unique(), OBLIGATION_LEN).is_err());
+    }
+}
+
+#[cfg(test)]
+mod farm_tests {
+    //! RT-20261124-27: the farm rule. The client passes the farm accounts; the reserve's own field decides.
+    use super::*;
+
+    fn passed(state: Pubkey, user: Pubkey) -> FarmPassed {
+        FarmPassed { state: Some(state), state_writable: true, user: Some(user), user_writable: true, user_owner: FARMS_PROGRAM, user_has_data: true }
+    }
+    fn empty() -> FarmPassed {
+        FarmPassed { state: None, state_writable: false, user: None, user_writable: false, user_owner: Pubkey::default(), user_has_data: false }
+    }
+    fn code(r: Result<Option<(Pubkey, Pubkey)>>) -> u32 {
+        match r {
+            Err(anchor_lang::error::Error::AnchorError(e)) => e.error_code_number,
+            other => panic!("expected a named refusal, got {other:?}"),
+        }
+    }
+    fn err(e: OilskinError) -> u32 {
+        anchor_lang::error::ERROR_CODE_OFFSET + e as u32
+    }
+
+    #[test]
+    fn no_farm_needs_both_slots_empty_and_forwards_klends_none() {
+        let ob = Pubkey::new_unique();
+        assert_eq!(check_farm(Pubkey::default(), &ob, &empty()).unwrap(), None);
+        // klend's id passed as an account is not "none": only Anchor's empty slot is
+        assert_eq!(code(check_farm(Pubkey::default(), &ob, &passed(KLEND_PROGRAM, KLEND_PROGRAM))), err(OilskinError::FarmAccountMismatch));
+        // a farm passed where the reserve has none is a substitution, not a harmless extra
+        let f = Pubkey::new_unique();
+        assert_eq!(code(check_farm(Pubkey::default(), &ob, &passed(f, farm_user_state(&f, &ob)))), err(OilskinError::FarmAccountMismatch));
+    }
+
+    #[test]
+    fn a_farm_needs_the_reserves_own_state_and_this_obligations_pda() {
+        let (ob, field) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let user = farm_user_state(&field, &ob);
+        assert_eq!(check_farm(field, &ob, &passed(field, user)).unwrap(), Some((user, field)));
+        // empty slots while the reserve has a farm: what locked the exits — now refused by name, not by klend
+        assert_eq!(code(check_farm(field, &ob, &empty())), err(OilskinError::FarmAccountMismatch));
+        let mut half = passed(field, user);
+        half.user = None;
+        assert_eq!(code(check_farm(field, &ob, &half)), err(OilskinError::FarmAccountMismatch));
+        // another farm
+        let other = Pubkey::new_unique();
+        assert_eq!(code(check_farm(field, &ob, &passed(other, farm_user_state(&other, &ob)))), err(OilskinError::FarmAccountMismatch));
+        // the right farm, another obligation's user state
+        assert_eq!(code(check_farm(field, &ob, &passed(field, farm_user_state(&field, &Pubkey::new_unique())))), err(OilskinError::FarmAccountMismatch));
+        // an attacker's account in the user slot
+        assert_eq!(code(check_farm(field, &ob, &passed(field, Pubkey::new_unique()))), err(OilskinError::FarmAccountMismatch));
+    }
+
+    #[test]
+    fn a_farm_needs_both_accounts_writable_and_the_user_state_created_by_farms() {
+        let (ob, field) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let user = farm_user_state(&field, &ob);
+        let mut p = passed(field, user);
+        p.state_writable = false;
+        assert_eq!(code(check_farm(field, &ob, &p)), err(OilskinError::FarmAccountMismatch));
+        let mut p = passed(field, user);
+        p.user_writable = false;
+        assert_eq!(code(check_farm(field, &ob, &p)), err(OilskinError::FarmAccountMismatch));
+        let mut p = passed(field, user);
+        p.user_has_data = false;
+        p.user_owner = anchor_lang::solana_program::system_program::ID;
+        assert_eq!(code(check_farm(field, &ob, &p)), err(OilskinError::FarmUserStateMissing));
+        let mut p = passed(field, user);
+        p.user_owner = Pubkey::new_unique(); // at the right address but not Farms' account
+        assert_eq!(code(check_farm(field, &ob, &p)), err(OilskinError::FarmUserStateMissing));
+    }
+
+    #[test]
+    fn the_user_state_pda_is_farms_user_seed_state_obligation() {
+        let (f, ob) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let (want, _) = Pubkey::find_program_address(&[b"user", f.as_ref(), ob.as_ref()], &FARMS_PROGRAM);
+        assert_eq!(farm_user_state(&f, &ob), want);
+        assert_ne!(farm_user_state(&f, &ob), farm_user_state(&ob, &f), "argument order matters");
     }
 }

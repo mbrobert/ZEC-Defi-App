@@ -58,6 +58,8 @@ pub struct KeeperProtect<'info> {
     pub keeper_usdc: Account<'info, TokenAccount>,
     pub kamino: KaminoCtx<'info>,
     pub token_program: Program<'info, Token>,
+    pub zec_farm: FarmPair<'info>,
+    pub usdc_farm: FarmPair<'info>,
 }
 
 /// The most severe rung of `ladder` the grant allows whose threshold `hf_bps` is below. `None` when no allowed
@@ -175,6 +177,9 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     let bump = [account.bump];
     let seeds: &[&[u8]] = &[ACCOUNT_SEED, owner_key.as_ref(), &bump];
     let k = &ctx.accounts.kamino;
+    // RT-20261124-27: the farm accounts are checked against the reserves' own fields first, before any klend CPI.
+    let zec_farm = kamino::farm_metas(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
+    let usdc_farm = kamino::farm_metas(&k.usdc_reserve, kamino::FarmKind::Debt, &ctx.accounts.obligation.key(), &ctx.accounts.usdc_farm)?;
     kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
     let zec_reserve = kamino::read_reserve(&k.zec_reserve)?;
     require!(
@@ -221,7 +226,7 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     if repay_usdc > 0 {
         require!(ctx.accounts.account_usdc.amount >= repay_usdc, OilskinError::InsufficientUsdcToClose);
         let usdc_before = ctx.accounts.account_usdc.amount;
-        kamino::repay(k, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), repay_usdc, seeds)?;
+        kamino::repay(k, &ctx.accounts.usdc_farm, usdc_farm, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), repay_usdc, seeds)?;
         ctx.accounts.account_usdc.reload()?;
         // klend repays at most the debt. The budget was charged on the ARGUMENT before any CPI (so a failed or
         // reverted CPI can never under-charge); what klend did not take is handed back here, so a repay sized
@@ -243,7 +248,7 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
         let ctokens = ctokens_for(sell_zec, zec_reserve.liquidity_available, zec_reserve.liquidity_borrowed_sf, zec_reserve.collateral_total_supply)?;
         require!(ctokens > 0, OilskinError::ZeroAmount);
         let zec_before = ctx.accounts.account_zec.amount;
-        kamino::withdraw(k, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), ctokens, seeds)?;
+        kamino::withdraw(k, &ctx.accounts.zec_farm, zec_farm, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), ctokens, seeds)?;
         ctx.accounts.account_zec.reload()?;
         sold_zec = ctx.accounts.account_zec.amount.saturating_sub(zec_before);
         require!(sold_zec <= sell_zec, OilskinError::SellBudgetExceeded);

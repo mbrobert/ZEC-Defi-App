@@ -7,6 +7,7 @@ import { Buffer } from "buffer";
 import { PublicKey, TransactionInstruction, type AccountMeta } from "@solana/web3.js";
 import { OILSKIN_SOLANA_IDL } from "./idl.generated";
 import { ata, lendingMarketAuthority, obligationPda, PK, userMetadataPda } from "./addresses";
+import { farmPairMetas, type FarmSlot } from "./farms";
 
 type IxName = keyof typeof OILSKIN_SOLANA_IDL.instructions;
 
@@ -79,33 +80,35 @@ export function ixInitAccount(k: AccountKeys): TransactionInstruction {
   });
 }
 
-export function ixDeposit(k: AccountKeys, amountZec: bigint): TransactionInstruction {
+// RT-20261124-27: each Kamino-touching instruction ends with its farm slot pair(s) — `zecFarm` (the ZEC reserve's
+// collateral farm) and/or `usdcFarm` (the USDC reserve's debt farm) — read fresh by lib/solana/farms.ts.
+export function ixDeposit(k: AccountKeys, amountZec: bigint, zecFarm: FarmSlot): TransactionInstruction {
   const d = derived(k);
   return new TransactionInstruction({
     programId: k.program,
-    keys: [w(k.owner, true), w(k.account), w(d.obligation), ro(d.userMetadata), ro(PK.rent), ro(PK.systemProgram), w(d.ownerZec), w(d.accountZec), ...kaminoMetas(), ro(PK.tokenProgram)],
+    keys: [w(k.owner, true), w(k.account), w(d.obligation), ro(d.userMetadata), ro(PK.rent), ro(PK.systemProgram), w(d.ownerZec), w(d.accountZec), ...kaminoMetas(), ro(PK.tokenProgram), ...farmPairMetas(zecFarm, k.program)],
     data: concat(disc("deposit"), u64le(amountZec)),
   });
 }
 
-export function ixBorrow(k: AccountKeys, amountUsdc: bigint): TransactionInstruction {
+export function ixBorrow(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas()], data: concat(disc("borrow"), u64le(amountUsdc)) });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(), ...farmPairMetas(usdcFarm, k.program)], data: concat(disc("borrow"), u64le(amountUsdc)) });
 }
 
-export function ixRepay(k: AccountKeys, amountUsdc: bigint): TransactionInstruction {
+export function ixRepay(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas()], data: concat(disc("repay"), u64le(amountUsdc)) });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(), ...farmPairMetas(usdcFarm, k.program)], data: concat(disc("repay"), u64le(amountUsdc)) });
 }
 
-export function ixWithdraw(k: AccountKeys, collateralAmount: bigint): TransactionInstruction {
+export function ixWithdraw(k: AccountKeys, collateralAmount: bigint, zecFarm: FarmSlot): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), ...kaminoMetas()], data: concat(disc("withdraw"), u64le(collateralAmount)) });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), ...kaminoMetas(), ...farmPairMetas(zecFarm, k.program)], data: concat(disc("withdraw"), u64le(collateralAmount)) });
 }
 
-export function ixClosePosition(k: AccountKeys): TransactionInstruction {
+export function ixClosePosition(k: AccountKeys, farms: { zec: FarmSlot; usdc: FarmSlot }): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), w(d.accountUsdc), ...kaminoMetas()], data: disc("close_position") });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), w(d.accountUsdc), ...kaminoMetas(), ...farmPairMetas(farms.zec, k.program), ...farmPairMetas(farms.usdc, k.program)], data: disc("close_position") });
 }
 
 /** Move `amount` of `mint` from the Account's token account to the owner's wallet (owner-only). */

@@ -110,6 +110,8 @@ export class SolanaMonitor {
   private views = new Map<string, DiscoveredSolanaAccount>();
   /** Rotates the resume budget so a record that waits for ever cannot starve the ones behind it (L-2). */
   private resumeTurn = 0;
+  /** The reserves' farm pair last announced (RT-20261124-27): a change to a non-default pair is said once, by name. */
+  private farmsAnnounced = `${PublicKey.default.toBase58()}|${PublicKey.default.toBase58()}`;
 
   constructor(private readonly d: SolanaMonitorDeps) {
     validateLadder(d.ladder);
@@ -158,6 +160,29 @@ export class SolanaMonitor {
     }
     // The owner rides on every account event, so whatever receives the webhook can route by owner (2026-11-23).
     await this.emit({ kind, severity: "critical", account, owner: this.d.store.getAccount(account)?.owner, reasons, detail: { streak } });
+  }
+
+  /**
+   * RT-20261124-27: Kamino's market owner switched a farm on (or changed one). The keeper now passes the farm accounts
+   * and creates the obligation's user state itself, so nothing breaks — but it is the event that once locked every
+   * exit, so a person hears about it, once per change, by name.
+   */
+  private async announceFarms(zecCollateral: PublicKey, usdcDebt: PublicKey): Promise<void> {
+    const key = `${zecCollateral.toBase58()}|${usdcDebt.toBase58()}`;
+    if (key === this.farmsAnnounced) return;
+    this.farmsAnnounced = key;
+    const on = !zecCollateral.equals(PublicKey.default) || !usdcDebt.equals(PublicKey.default);
+    this.d.log.warn(on ? "a Kamino farm is on for the ZCASH reserves (RT-20261124-27)" : "the Kamino farms on the ZCASH reserves are off again", { zecCollateralFarm: zecCollateral.toBase58(), usdcDebtFarm: usdcDebt.toBase58() });
+    await this.emit({
+      kind: "notify",
+      severity: "warn",
+      reasons: [
+        on
+          ? `Kamino switched a farm on for the ZCASH market (ZEC collateral farm ${zecCollateral.toBase58()}, USDC debt farm ${usdcDebt.toBase58()}). The keeper passes the farm accounts and creates each position's farm state before acting (RT-20261124-27).`
+          : "Kamino's farms on the ZCASH market are off again.",
+      ],
+      detail: { zecCollateralFarm: zecCollateral.toBase58(), usdcDebtFarm: usdcDebt.toBase58() },
+    });
   }
 
   private fatal(e: unknown): boolean {
@@ -326,6 +351,7 @@ export class SolanaMonitor {
     } else {
       try {
         const snap = await this.d.reader.snapshot(view.account, view.view, this.d.simPayer, handle.signal);
+        await this.announceFarms(snap.zecReserve.farmCollateral, snap.usdcReserve.farmDebt);
         valuation = evaluateSolana(snap, this.d.valuationParams);
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;

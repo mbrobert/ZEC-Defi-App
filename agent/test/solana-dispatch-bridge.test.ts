@@ -14,7 +14,7 @@ import { evmAddressToBytes32 } from "@zyo/shared";
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
-import { OILSKIN_ERRORS, PK, SF_ONE, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { expectedRecipientOf, type PairReader, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot } from "../src/solana/valuation.js";
@@ -41,7 +41,7 @@ function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; al
   const view: UserAccountView = { owner: Keypair.generate().publicKey, bump: 255, version: 1, grantEpoch: 0n, obligation: obligationPda(account), createdSlot: slot, entryHfBps: 0n, baseAccount: evmAddressToBytes32(BASE) };
   const reserve = (zec: boolean): ReserveView => {
     const supply = 1_000_000n * (zec ? ONE_ZEC : ONE_USDC);
-    return { slot, stale: false, priceStatus: 63, status: 0, loanToValuePct: 40, liquidationThresholdPct: 65, borrowFactorPct: 100n, liquidityMint: zec ? PK.zecMint : PK.usdcMint, liquidityAvailable: supply, liquidityBorrowedSf: 0n, marketPriceSf: usdSf(zec ? zecUsd : 1), mintDecimals: zec ? 8 : 6, collateralTotalSupply: supply, maxAgePriceSeconds: 180n, scopePriceFeed: PK.scopePrices, scopePriceChain0: zec ? 430 : 13 };
+    return { slot, stale: false, priceStatus: 63, status: 0, loanToValuePct: 40, liquidationThresholdPct: 65, borrowFactorPct: 100n, liquidityMint: zec ? PK.zecMint : PK.usdcMint, liquidityAvailable: supply, liquidityBorrowedSf: 0n, marketPriceSf: usdSf(zec ? zecUsd : 1), mintDecimals: zec ? 8 : 6, collateralTotalSupply: supply, maxAgePriceSeconds: 180n, scopePriceFeed: PK.scopePrices, scopePriceChain0: zec ? 430 : 13, farmCollateral: PublicKey.default, farmDebt: PublicKey.default };
   };
   const collateralUsd = (Number(collateralZec) / 1e8) * zecUsd;
   const debtUsd = Number(debtUsdc) / 1e6;
@@ -67,6 +67,8 @@ function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; al
     },
     confirmTransaction: async () => ({ value: { err: null } }),
     getAccountInfo: async () => null,
+    // RT-20261124-27: the dispatcher reads both reserves' farm fields fresh; neither has a farm (mainnet today)
+    getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map(() => ({ owner: PK.klend, data: new Uint8Array(RESERVE_LEN) })),
   } as never;
   return { account, keeper, view, snapshot, grant, reader, pair, sent, connection, nowS };
 }

@@ -190,10 +190,10 @@ describe("cross-chain (localnet): the entry record, the Base link, deposit_for_b
     await setZecPrice(1000);
     await program.methods.initAccount().accounts({ owner: owner.publicKey, account, zecMint: ZEC_MINT, usdcMint: USDC_MINT, accountZec, accountUsdc, userMetadata, obligation, lendingMarket: MARKET, klendProgram: KLEND, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, tokenProgram: TOKEN_PROGRAM_ID, associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([owner]).rpc();
     await stamp();
-    await program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([owner]).rpc();
+    await program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([owner]).rpc();
     await stamp();
     // Kamino's 40 % cap: 40 % of $10,000 → HF 1.625; 3,990 USDC lands idle in the Account
-    await program.methods.borrow(new BN((3_990n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any).preInstructions(cu).signers([owner]).rpc();
+    await program.methods.borrow(new BN((3_990n * ONE_USDC).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any).preInstructions(cu).signers([owner]).rpc();
     debt = await usdcDebt();
     await createAlt();
   });
@@ -311,7 +311,7 @@ describe("cross-chain (localnet): the entry record, the Base link, deposit_for_b
     const keeperUsdc = getAssociatedTokenAddressSync(USDC_MINT, keeper.publicKey);
     await provider.sendAndConfirm(new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperUsdc, keeper.publicKey, USDC_MINT)), [keeper]);
     const protect = (rung: number) =>
-      program.methods.keeperProtect(rung, new BN((100n * ONE_USDC).toString()), new BN(0), new BN(0)).accounts({ keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([keeper]).rpc();
+      program.methods.keeperProtect(rung, new BN((100n * ONE_USDC).toString()), new BN(0), new BN(0)).accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([keeper]).rpc();
     expect(await errCode(protect(1))).to.equal("RungUnderstated");
     await stamp();
     expect(await errCode(protect(3))).to.equal("RungNotCrossed");

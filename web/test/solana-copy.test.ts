@@ -57,6 +57,7 @@ test("every program error has plain words or is shown by name", () => {
   }
   assert.match(solanaErrorPlain("InsufficientUsdcToClose"), /Top it up/);
   assert.match(solanaErrorPlain(null), /Nothing moved/);
+  for (const n of ["FarmAccountMismatch", "FarmUserStateMissing"]) assert.match(solanaErrorPlain(n), /Reload the page/, `RT-20261124-27: ${n} in plain words`);
 });
 
 test("the cross-chain loop's two disclosures are said: what Circle's part is, and that protection across two chains is not one transaction", () => {

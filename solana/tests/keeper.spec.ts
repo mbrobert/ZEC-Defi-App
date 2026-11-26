@@ -193,10 +193,10 @@ describe("keeper agent (localnet, the real reader/dispatcher/monitor against the
     await setZecPrice(1000);
     await ownerCall(program.methods.initAccount().accounts({ owner: owner.publicKey, account, zecMint: ZEC_MINT, usdcMint: USDC_MINT, accountZec, accountUsdc, userMetadata, obligation, lendingMarket: MARKET, klendProgram: KLEND, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, tokenProgram: TOKEN_PROGRAM_ID, associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID } as any));
     await stamp();
-    await ownerCall(program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
+    await ownerCall(program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
     await stamp();
     // Kamino's 40 % cap: 40 % of $10,000 → HF 1.625, above every rung; the 3,990 USDC stays idle in the Account
-    await ownerCall(program.methods.borrow(new BN((3_990n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.borrow(new BN((3_990n * ONE_USDC).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     // The borrow recorded the entry HF (≈ 1.625); the agent derives the same ladder from it (1.57 / 1.40 / 1.23 /
     // 1.06) — every band below is on THAT ladder, and the program refuses a rung named on any other.
     RUNGS = ladderOf(Number((await program.account.userAccount.fetch(account)).entryHfBps));

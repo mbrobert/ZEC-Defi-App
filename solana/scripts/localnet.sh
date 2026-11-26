@@ -8,6 +8,13 @@
 #   The websocket port is RPC_PORT + 1, so RPC_PORT and RPC_PORT + 1 must BOTH be free — a second validator on
 #   8998 beside one on 8999 starts, then confirms nothing: every spec times out in its `before` hook.)
 #   SOLANA_RPC_URL=<keyed rpc>  …                         # kinder to the clone than the public endpoint
+#   MARKET_OWNER_FIXTURE=1 RPC_PORT=9300 FAUCET_PORT=9903 GOSSIP_PORT=8103 LEDGER=.anchor/test-ledger-farm FIXTURES=fixtures-farm PORT_RANGE=10500-10800 bash solana/scripts/localnet.sh
+#   (the FARM localnet, RT-20261124-27: the ZCASH market is loaded with a throwaway TEST owner — generated per run,
+#   only its pubkey printed — and Kamino Farms' global config is cloned, so the farm specs can run the market
+#   owner's own `init_farms_for_reserve`. On the stock localnet those specs skip themselves. It also loads the
+#   built program at its id and funds a throwaway wallet, so its specs run with
+#   ANCHOR_PROVIDER_URL=http://127.0.0.1:9300 ANCHOR_WALLET=fixtures-farm/local-wallet.json OILSKIN_FIXTURES=fixtures-farm
+#   npx ts-mocha -p ./tsconfig.json -t 1000000 --exit tests/<spec>.spec.ts  — no deploy, no real key.)
 #
 # Then:  cd solana && anchor test --skip-local-validator [--provider.cluster http://127.0.0.1:8999]
 #
@@ -48,6 +55,22 @@ USDC_AUTH="$(gen_key "$FIXTURES/local-usdc-mint-authority.json")"
 node scripts/patch-scope-fixture.mjs --out "$FIXTURES" --zec-mint-authority "$ZEC_AUTH" --usdc-mint-authority "$USDC_AUTH"
 echo "local ZEC mint authority (test only):  $ZEC_AUTH"
 echo "local USDC mint authority (test only): $USDC_AUTH"
+MARKET_ARGS=(--clone GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd)
+if [ "${MARKET_OWNER_FIXTURE:-0}" = "1" ]; then
+  MARKET_OWNER="$(gen_key "$FIXTURES/local-market-owner.json")"
+  node scripts/patch-market-owner.mjs --out "$FIXTURES" --owner "$MARKET_OWNER"
+  echo "local ZCASH market owner (test only):  $MARKET_OWNER"
+  # the patched market instead of the clone, and Kamino Farms' global config (klend-sdk FARMS_GLOBAL_CONFIG_MAINNET)
+  MARKET_ARGS=(--account GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd "$FIXTURES/market-patched.json" --clone 6UodrBjL2ZreDy7QdR4YV1oxqMBjVYSEyrFpctqqwGwL)
+  # Keyless with respect to anyone's real keys: genesis funds a throwaway TEST wallet (pass it to the specs as
+  # ANCHOR_WALLET=$FIXTURES/local-wallet.json), and the program is loaded at its declared id from the built .so —
+  # no `anchor deploy`, no program keypair, no ~/.config/solana read (founder's choice 2026-11-26).
+  PROGRAM_SO="${PROGRAM_SO:-target/deploy/oilskin.so}"   # another build (e.g. the pre-fix one, to show a spec fails on it)
+  [ -f "$PROGRAM_SO" ] || { echo "$PROGRAM_SO missing — run: anchor build"; exit 1; }
+  LOCAL_WALLET="$(gen_key "$FIXTURES/local-wallet.json")"
+  echo "local test wallet (test only):        $LOCAL_WALLET"
+  MARKET_ARGS+=(--mint "$LOCAL_WALLET" --bpf-program Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog "$PROGRAM_SO")
+fi
 
 PROGRAMS=(
   KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD   # Kamino Lend (with its programdata)
@@ -56,7 +79,6 @@ PROGRAMS=(
   CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC   # Circle CCTP V2 MessageTransmitterV2 (send_message)
 )
 ACCOUNTS=(
-  GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd
   6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH 7muPXroaziH8RTD62Ea4gQ3NuAPZswf8Gj7iuPZ6Ae6Y 3oxg1uptz3hSYvPiZEPW1UK2T2G5UUniyc2yjrszQC7R
   FQc32zaNbQnUZmQxd3Fqhg3enqfozyX6K74xcCCHw4NU 8yr67socgzkzXYPMPC8KNCh8eLDPjGvqucLGXmCGdwq4
   EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd C7ipQ9XPEncrVhCLXfHE4aCXPSk1HpPQUr127RwgVG9h HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB
@@ -74,10 +96,11 @@ ACCOUNTS=(
 ARGS=(--reset --url "$RPC" --ledger "$LEDGER" --bind-address 127.0.0.1 --rpc-port "$RPC_PORT" --faucet-port "$FAUCET_PORT" --gossip-port "$GOSSIP_PORT" --dynamic-port-range "${PORT_RANGE:-8000-10000}" --warp-slot "$WARP_SLOT")
 for p in "${PROGRAMS[@]}"; do ARGS+=(--clone-upgradeable-program "$p"); done
 for a in "${ACCOUNTS[@]}"; do ARGS+=(--clone "$a"); done
+ARGS+=("${MARKET_ARGS[@]}")   # the ZCASH lending market: cloned, or the farm localnet's patched copy
 ARGS+=(--bpf-program HFn8GnPADiny6XqUoWE8uRPPxb29ikn4yTuPa9MF2fWJ target/deploy/mock_scope.so)   # the Scope mock, at Scope's id
 ARGS+=(--account A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS "$FIXTURES/zec-mint.json")
 ARGS+=(--account EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v "$FIXTURES/usdc-mint.json")
 
 echo "warp slot $WARP_SLOT (above mainnet, so cloned last_update slots are in the past)"
-echo "starting solana-test-validator on :$RPC_PORT — ${#PROGRAMS[@]} programs + Scope mock, ${#ACCOUNTS[@]}+2 accounts cloned from $RPC"
+echo "starting solana-test-validator on :$RPC_PORT — ${#PROGRAMS[@]} programs + Scope mock, the market + ${#ACCOUNTS[@]} accounts cloned from $RPC (+2 mint fixtures)"
 exec solana-test-validator "${ARGS[@]}"

@@ -70,4 +70,8 @@ pub enum OilskinError {
     ScopeChainMismatch,
     #[msg("The Scope ZEC price is older than the reserve's own maximum age, or dated in the future")]
     ScopePriceStale,
+    #[msg("A Kamino farm account is not the reserve's own farm or this obligation's farm user state, or is not writable")]
+    FarmAccountMismatch,
+    #[msg("The reserve has a Kamino farm but this obligation's farm user state has not been created")]
+    FarmUserStateMissing,
 }

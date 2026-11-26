@@ -24,6 +24,7 @@ pub struct Borrow<'info> {
     #[account(mut, associated_token::mint = kamino::USDC_MINT, associated_token::authority = account)]
     pub account_usdc: Account<'info, TokenAccount>,
     pub kamino: KaminoCtx<'info>,
+    pub usdc_farm: FarmPair<'info>,
 }
 
 pub fn handler(ctx: Context<Borrow>, amount_usdc: u64) -> Result<()> {
@@ -32,9 +33,11 @@ pub fn handler(ctx: Context<Borrow>, amount_usdc: u64) -> Result<()> {
     let bump = [ctx.accounts.account.bump];
     let seeds: &[&[u8]] = &[ACCOUNT_SEED, owner_key.as_ref(), &bump];
     let k = &ctx.accounts.kamino;
+    // RT-20261124-27: the farm accounts are checked against the reserves' own fields first, before any klend CPI.
+    let usdc_farm = kamino::farm_metas(&k.usdc_reserve, kamino::FarmKind::Debt, &ctx.accounts.obligation.key(), &ctx.accounts.usdc_farm)?;
 
     kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
-    kamino::borrow(k, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), amount_usdc, seeds)?;
+    kamino::borrow(k, &ctx.accounts.usdc_farm, usdc_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), amount_usdc, seeds)?;
     kamino::refresh_after(k, &ctx.accounts.obligation)?;
 
     let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;
