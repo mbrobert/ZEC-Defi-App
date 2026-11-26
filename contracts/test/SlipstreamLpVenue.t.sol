@@ -17,9 +17,10 @@ import {TickMath} from "../src/libraries/TickMath.sol";
 import {MockCLPool} from "./mocks/MockCLPool.sol";
 import {MockCLGauge, MockSlipstreamNpm, MockVoter} from "./mocks/MockSlipstream.sol";
 
-/// @notice The direct Slipstream venue (`CBZEC-PATH-2026-09.md` option 1, 2026-09-11) and the
-///         pool-direct swap adapter it swaps through, against mocks that carry the verified
-///         semantics of the second deployment's NPM, gauge and pool (`ISlipstream.sol`).
+/// @notice The direct venue over Aero's USDC/cbZEC pool (D19, `MASTER-PLAN.md` 7b) and the pool-direct
+///         swap adapter it swaps through, against mocks that carry the behaviour read in
+///         `VERIFIED-BASE-FACTS.md` Addenda 26 and 27 (Aero's gauge: `claimEmissions`, `depositBlock`,
+///         deferred emissions, a block-based penalty; the LeafVoter's `isActivated`).
 contract SlipstreamLpVenueTest is Fixture {
     uint256 constant Q96 = 2 ** 96;
     uint256 constant PIPS = 1_000_000;
@@ -227,10 +228,10 @@ contract SlipstreamLpVenueTest is Fixture {
         acct.execWithCallback(address(directVenue), 0, data);
     }
 
-    /// A gauge the Voter has killed refuses `deposit` ("GK"): the position is held UNSTAKED in the
-    /// account, said so, enumerated, and still closes.
-    function test_openWhenTheGaugeIsNotAliveHoldsThePositionUnstaked() public {
-        voter.setAlive(address(gaugeCbzec), false);
+    /// A gauge the LeafVoter has not activated is not staked into: the position is held UNSTAKED in
+    /// the account, said so, enumerated, and still closes.
+    function test_openWhenTheGaugeIsNotActivatedHoldsThePositionUnstaked() public {
+        voter.setActivated(address(gaugeCbzec), false);
         uint256 id = _open(DEPOSIT, 0);
         assertEq(npmCbzec.ownerOf(id), address(acct), "the NFT stays in the account");
         assertFalse(gaugeCbzec.stakedContains(address(acct), id));
@@ -288,7 +289,7 @@ contract SlipstreamLpVenueTest is Fixture {
 
     /// Close an unstaked id: trading fees accrued on the NPM are yield (taxed), principal is not.
     function test_closeUnstakedTakesTheFeeOnAccruedTradingFeesOnly() public {
-        voter.setAlive(address(gaugeCbzec), false);
+        voter.setActivated(address(gaugeCbzec), false);
         uint256 id = _open(DEPOSIT, 0);
         npmCbzec.accrueFees(id, 50e6, 0);
         uint256 idleUsdc = usdc.balanceOf(address(acct));
@@ -341,7 +342,7 @@ contract SlipstreamLpVenueTest is Fixture {
     function test_claimPaysStakedRewardsAndUnstakedFeesNetOfTheFee() public {
         uint256 a = _open(DEPOSIT, 0);
         gaugeCbzec.setPending(a, 40e18);
-        voter.setAlive(address(gaugeCbzec), false);
+        voter.setActivated(address(gaugeCbzec), false);
         uint256 b = _open(DEPOSIT, 0); // unstaked
         npmCbzec.accrueFees(b, 20e6, 0);
         uint256[] memory ids = new uint256[](3);
@@ -359,6 +360,121 @@ contract SlipstreamLpVenueTest is Fixture {
         assertEq(failed[0], 424_242);
         assertTrue(gaugeCbzec.stakedContains(address(acct), a), "a claim does not unstake");
         assertEq(directVenue.positionsOf(address(acct)).length, 2);
+    }
+
+    // ======================================================= Aero (7b-1)
+
+    /// A gauge whose emission cap is zero pays nothing, and a staked position's share of the swap fees
+    /// goes to voters: the venue leaves the position unstaked so it keeps earning fees.
+    function test_openDoesNotStakeIntoAGaugeWithAZeroCap() public {
+        gaugeCbzec.setCap(0);
+        vm.recordLogs();
+        uint256 id = _open(DEPOSIT, 0);
+        assertEq(npmCbzec.ownerOf(id), address(acct), "held, not staked");
+        assertFalse(gaugeCbzec.stakedContains(address(acct), id));
+        assertTrue(_logged(SlipstreamLpVenue.StakeSkipped.selector), "said so");
+    }
+
+    /// Aero's mint can refuse (its ceiling, or a paused chain). A claim that reverts is skipped and
+    /// reported; the other ids are still paid; nothing reverts.
+    function test_claimThatTheGaugeRefusesIsSkippedNotReverted() public {
+        uint256 a = _open(DEPOSIT, 0);
+        gaugeCbzec.setPending(a, 40e18);
+        voter.setActivated(address(gaugeCbzec), false);
+        uint256 b = _open(DEPOSIT, 0); // unstaked
+        npmCbzec.accrueFees(b, 20e6, 0);
+        gaugeCbzec.setClaimReverts(true);
+        uint256[] memory ids = new uint256[](2);
+        ids[0] = a;
+        ids[1] = b;
+        bytes memory ret =
+            _ownerExec(address(directVenue), abi.encodeCall(ILpVenue.claim, (ids, _bandD(), block.timestamp + 1)));
+        (uint256 f0,, uint256 rewards, uint256[] memory failed) = abi.decode(ret, (uint256, uint256, uint256, uint256[]));
+        assertEq(rewards, 0, "nothing minted");
+        assertEq(f0, 18e6, "the unstaked id's fees are still collected");
+        assertEq(failed.length, 1, "the refused claim is reported");
+        assertEq(failed[0], a);
+        assertEq(gaugeCbzec.rewards(a), 40e18, "the emissions are still the position's");
+    }
+
+    /// The close never depends on the claim: with the mint refusing, `withdraw` defers the emissions
+    /// and returns the NFT, the principal comes back in full, and `claimDeferred` pays them later with
+    /// the fee taken once.
+    function test_closeWhenTheMintRefusesReturnsThePrincipalAndDefersTheRewards() public {
+        uint256 id = _open(DEPOSIT, 0);
+        gaugeCbzec.setPending(id, 100e18);
+        gaugeCbzec.setClaimReverts(true);
+        bytes memory ret = _ownerExec(address(directVenue), abi.encodeCall(ILpVenue.close, (id, _bandD())));
+        (,, uint256 rewards) = abi.decode(ret, (uint256, uint256, uint256));
+        assertEq(rewards, 0);
+        assertEq(aero.balanceOf(address(acct)), 0);
+        assertEq(gaugeCbzec.deferredEmissions(address(acct)), 100e18, "deferred, not lost");
+        assertApproxEqRel(usdc.balanceOf(address(acct)) + _usdcValue(cbzec.balanceOf(address(acct))), DEPOSIT, 0.01e18);
+        vm.expectRevert();
+        npmCbzec.ownerOf(id); // burnt
+
+        gaugeCbzec.setClaimReverts(false);
+        ret = _ownerExec(address(directVenue), abi.encodeCall(SlipstreamLpVenue.claimDeferred, (block.timestamp + 1)));
+        assertEq(abi.decode(ret, (uint256)), 90e18, "net of the fee");
+        assertEq(aero.balanceOf(address(acct)), 90e18);
+        assertEq(aero.balanceOf(treasury), 10e18, "the fee, once");
+        assertEq(gaugeCbzec.deferredEmissions(address(acct)), 0);
+    }
+
+    /// Nothing deferred: `claimDeferred` is a no-op, not a revert; and one account can never collect
+    /// another's deferred emissions (the gauge pays only the account that calls it).
+    function test_claimDeferredPaysOnlyTheCallingAccount() public {
+        uint256 id = _open(DEPOSIT, 0);
+        gaugeCbzec.setPending(id, 100e18);
+        gaugeCbzec.setClaimReverts(true);
+        _ownerExec(address(directVenue), abi.encodeCall(ILpVenue.close, (id, _bandD())));
+        gaugeCbzec.setClaimReverts(false);
+
+        OilskinAccount other = OilskinAccount(payable(factory.createAccount(bob)));
+        vm.prank(bob);
+        bytes memory ret = other.execWithCallback(
+            address(directVenue), 0, abi.encodeCall(SlipstreamLpVenue.claimDeferred, (block.timestamp + 1))
+        );
+        assertEq(abi.decode(ret, (uint256)), 0);
+        assertEq(aero.balanceOf(address(other)), 0);
+        assertEq(gaugeCbzec.deferredEmissions(address(acct)), 100e18, "still alice's");
+        vm.expectRevert(abi.encodeWithSelector(SlipstreamLpVenue.Expired.selector, block.timestamp - 1));
+        _ownerExec(address(directVenue), abi.encodeCall(SlipstreamLpVenue.claimDeferred, (block.timestamp - 1)));
+    }
+
+    /// Aero's powers over the reward (a 100 % penalty in a stretched window, a 100 % referral share)
+    /// can take the AERO but never the principal: the close returns all of it, untaxed.
+    function test_penaltyAndReferralTakeOnlyRewardsNeverPrincipal() public {
+        uint256 id = _open(DEPOSIT, 0);
+        gaugeCbzec.setPending(id, 100e18);
+        gaugeCbzec.setPenalty(90_000, 1_000_000);
+        gaugeCbzec.setReferral(1_000_000);
+        bytes memory ret = _ownerExec(address(directVenue), abi.encodeCall(ILpVenue.close, (id, _bandD())));
+        (,, uint256 rewards) = abi.decode(ret, (uint256, uint256, uint256));
+        assertEq(rewards, 0);
+        assertEq(aero.balanceOf(treasury), 0, "no fee on nothing");
+        assertEq(usdc.balanceOf(treasury) + cbzec.balanceOf(treasury), 0, "principal untaxed");
+        assertApproxEqRel(usdc.balanceOf(address(acct)) + _usdcValue(cbzec.balanceOf(address(acct))), DEPOSIT, 0.01e18);
+    }
+
+    /// The owner's own close needs no swap: with every swap through the pool reverting (a hook Aero can
+    /// set), `close` still returns both tokens to the account.
+    function test_ownerCloseNeedsNoSwapEvenWhenThePoolRefusesSwaps() public {
+        uint256 id = _open(DEPOSIT, 0);
+        vm.mockCallRevert(address(poolCbzecUsdc), abi.encodeWithSelector(ISlipstreamPool.swap.selector), "hook refuses");
+        bytes memory ret = _ownerExec(address(directVenue), abi.encodeCall(ILpVenue.close, (id, _bandD())));
+        (uint256 out0, uint256 out1,) = abi.decode(ret, (uint256, uint256, uint256));
+        assertGt(out0, 0);
+        assertGt(out1, 0);
+        vm.clearMockedCalls();
+    }
+
+    function _logged(bytes32 topic) internal returns (bool) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length > 0 && logs[i].topics[0] == topic) return true;
+        }
+        return false;
     }
 
     // ============================================================= increase
@@ -383,7 +499,7 @@ contract SlipstreamLpVenueTest is Fixture {
 
     function test_positionsOfFailsClosedWhenTheGaugeOrTheNpmCannotBeRead() public {
         _open(DEPOSIT, 0);
-        vm.mockCallRevert(address(gaugeCbzec), abi.encodeWithSelector(ISlipstreamGauge.stakedValues.selector), "boom");
+        vm.mockCallRevert(address(gaugeCbzec), abi.encodeWithSelector(ISlipstreamGauge.stakedContains.selector), "boom");
         vm.expectRevert(abi.encodeWithSelector(SlipstreamLpVenue.PositionsUnreadable.selector, bytes("boom")));
         directVenue.positionsOf(address(acct));
         vm.clearMockedCalls();

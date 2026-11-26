@@ -873,10 +873,13 @@ protection, and a partial fill (liquidity running out) is refused by name
 because the whole call is one transaction whose price was checked against the
 band at the start and moved only by the venue's own bounded swap — a
 same-block move inside the band is the same residual as §13's. Proved on the
-fork on the deployment's WETH/USDC ts-10 pool (open → positionsOf → close on
-the live NPM and gauge, `test_fork_directVenueOpenCloseOnTheSecondDeployment`)
-and on the cbZEC pool's live pointers (`test_fork_directVenueBindsToTheCbzecPool`);
-the cbZEC pool's own mint cannot run in a fork EVM (Addendum 3).
+fork against Aero (7b-1, 2026-11-26, block 62,668,608) on its WETH/USDC spacing-100
+pool (open → stake → claim → close on the live NPM and gauge,
+`test_fork_aeroVenueOpenStakeClaimClose`; a close inside the 70-block window
+forfeits only the AERO, `test_fork_aeroCloseInsideTheWindowForfeitsOnlyTheReward`)
+and on the USDC/cbZEC pool's live pointers (`test_fork_aeroVenueBindsToTheCbzecPool`);
+the cbZEC pool's own mint cannot run in a fork EVM (Addendum 3). Aero's own powers
+over a staked position are disclosed in 7b-3.
 
 ## 13 · Price-band and swap floors (MEV)
 

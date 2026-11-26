@@ -3,11 +3,14 @@ pragma solidity ^0.8.24;
 
 import {IAerodromeCLPool} from "./IAerodromeCLPool.sol";
 
-/// @notice The second Aerodrome Slipstream deployment on Base — the one the cbZEC/USDC pool lives
-///         on (CLFactory `0xf8f2…61Ef`, its NonfungiblePositionManager `0xe1f8…8b53`, CLGauge
-///         implementation `0x434B…0f7B` behind EIP-1167 clones from gauge factory `0x3852…6AbB`).
-///         Every signature below is copied from the verified sources (Sourcify exact match, solc
-///         0.7.6) read 2026-09-10 — `VERIFIED-BASE-FACTS.md` Addendum 9 — never from memory.
+/// @notice Aero's concentrated-liquidity deployment on Base — the one the USDC/cbZEC launch pool lives
+///         on (D19): CLFactory `0x9CB2…7a76`, NonfungiblePositionManager `0x4857…C60b`, CLGauge
+///         implementation `0x89E9…14E0` behind EIP-1167 clones from gauge factory `0xf437…589d`, LeafVoter
+///         `0x3824…4078` (`VERIFIED-BASE-FACTS.md` Addenda 26 and 27). Aero's sources are under a
+///         restricted licence (`LicenseRef-Dromos-Restricted-Use-1.0`), so every signature below is
+///         written by hand from the PUBLIC ABI (Sourcify's ABI JSON, read 2026-11-26) and the facts
+///         files — never copied from the source (MASTER-PLAN D23). The NPM, pool and callback shapes
+///         are unchanged from the Aerodrome-era deployment (Addendum 19 §3, Addendum 27 §2).
 ///
 ///         Only the surface Oilskin binds to is declared: the venue mints, unstakes, decreases,
 ///         collects and burns through the NPM; stakes, claims and enumerates through the gauge;
@@ -105,55 +108,54 @@ interface ISlipstreamNpm {
     function factory() external view returns (address);
 }
 
-/// @dev `ICLGauge` subset (CLGauge.sol, verified). `deposit(tokenId)` requires
-///      `nft.ownerOf(tokenId) == msg.sender`, `voter.isAlive(gauge)`, a position in the gauge's
-///      pool; it calls `nft.collect(tokenId → msg.sender)` and `nft.safeTransferFrom(msg.sender,
-///      gauge, tokenId)` — so the depositor must `approve(gauge, tokenId)` first. `withdraw(tokenId)`
-///      collects, pays the reward to `msg.sender` (`_getReward`, less any early-withdraw penalty
-///      the gauge factory sets), unstakes and `safeTransferFrom`s the NFT back — the receiver must
-///      implement `onERC721Received` (the account does). `getReward(tokenId)` pays without
-///      unstaking. `stakedValues(depositor)` lists the depositor's staked ids; there is NO
-///      id → depositor view, which is why `ILpVenue.ownedPool` takes the account.
+/// @dev Aero's CLGauge, the calls the venue makes (Addendum 27 §1). `deposit(tokenId)` requires the
+///      caller to own the NFT and to have approved the gauge; it collects the NFT's fees to the caller,
+///      takes the NFT and records `depositBlock`. `withdraw(tokenId)` collects the fees to the caller,
+///      then pays the position's emissions — or, when Aero's mint refuses, DEFERS them to
+///      `deferredEmissions(caller)` — and returns the NFT (`safeTransferFrom`; the account implements
+///      `onERC721Received`). It never reverts on the reward side. `claimEmissions(account, recipient,
+///      ids)` must be called by `account` (or an operator it approved), every id must be staked by it,
+///      and it also pays the deferred balance; it REVERTS when the mint refuses (Aero's ceiling, or a
+///      paused chain). There is no id → depositor view, which is why `ILpVenue.ownedPool` takes the
+///      account. Emissions are paid in Aero's AERO; there is no `rewardToken()` view to read it from.
 interface ISlipstreamGauge {
     function deposit(uint256 tokenId) external;
     function withdraw(uint256 tokenId) external;
-    function getReward(uint256 tokenId) external;
-    function earned(address account, uint256 tokenId) external view returns (uint256);
+    function claimEmissions(address account, address recipient, uint256[] calldata tokenIds) external;
+    function earned(address account, uint256[] calldata tokenIds) external view returns (uint256);
     function stakedValues(address depositor) external view returns (uint256[] memory);
     function stakedContains(address depositor, uint256 tokenId) external view returns (bool);
     function stakedLength(address depositor) external view returns (uint256);
-    function rewardToken() external view returns (address);
-    function rewardRate() external view returns (uint256);
-    function periodFinish() external view returns (uint256);
+    /// @dev The block `tokenId` was staked at; the early-withdraw window counts from here.
+    function depositBlock(uint256 tokenId) external view returns (uint256);
+    /// @dev Emissions a `withdraw` could not mint, waiting for `claimEmissions(account, …)`.
+    function deferredEmissions(address account) external view returns (uint256);
     function nft() external view returns (address);
     function pool() external view returns (address);
     function voter() external view returns (address);
-    /// @dev The factory whose `penaltyRate()` / `minStakeTimes(pool)` set the early-withdraw penalty.
+    /// @dev The factory whose `effectivePenaltyConfig(gauge)` and `emissionCap(gauge)` the venue reads.
     function gaugeFactory() external view returns (address);
-    /// @dev When `tokenId` was staked (0 = not staked); the penalty window counts from here.
-    function depositTimestamp(uint256 tokenId) external view returns (uint256);
 }
 
-/// @dev `ICLGaugeFactory` subset (CLGaugeFactory.sol, verified): the early-withdraw penalty —
-///      `penaltyRate()` in bps of the reward, applied while `block.timestamp < depositTimestamp +
-///      minStakeTimes(pool)` (read 2026-09-11 at block 51,193,797 for the cbZEC/USDC pool: 10,000
-///      bps for 10 seconds — Addendum 9).
+/// @dev Aero's CLGaugeFactory, three views (Addenda 26 §2, 27 §1). A claim or withdrawal within
+///      `minStakeBlocks` of the stake's `depositBlock` forfeits `penaltyRate / 1,000,000` of the
+///      position's emissions (read (70, 1,000,000) on the USDC/cbZEC gauge; Aero's Safe may set the window
+///      up to 90,000 blocks with no delay). A gauge whose `emissionCap` is 0 pays nothing.
 interface ISlipstreamGaugeFactory {
-    function penaltyRate() external view returns (uint256);
-    function minStakeTimes(address pool) external view returns (uint256);
+    function effectivePenaltyConfig(address gauge) external view returns (uint256 minStakeBlocks, uint256 penaltyRate);
+    function emissionCap(address gauge) external view returns (uint128);
+    function isGauge(address gauge) external view returns (bool);
 }
 
-/// @dev The Aerodrome Voter surface the venue reads: whether a gauge is alive (a killed gauge
-///      refuses `deposit` with "GK"; the position is then held unstaked).
+/// @dev Aero's LeafVoter, the one read the venue makes: whether a gauge is activated. (It has no
+///      `isAlive`; that was Aerodrome's Voter.) No path in its source unregisters a gauge (Addendum 27 §1).
 interface ISlipstreamVoter {
-    function isAlive(address gauge) external view returns (bool);
-    function gauges(address pool) external view returns (address);
+    function isActivated(address gauge) external view returns (bool);
 }
 
 /// @dev `ICLPool` subset over the read-only surface already in `IAerodromeCLPool`: the swap with
-///      its callback, and the two peripheral pointers this deployment's pools expose (`gauge()`
-///      and `nft()` answered live on the cbZEC/USDC pool 2026-09-10; the OLD deployment's pools
-///      revert on `gauge()`).
+///      its callback, and the peripheral pointers Aero's pools expose (`gauge()`, `nft()` and
+///      `factory()` answered live on the USDC/cbZEC pool 2026-11-26, Addendum 26 §1).
 interface ISlipstreamPool is IAerodromeCLPool {
     /// @notice Exact-input when `amountSpecified > 0`. `sqrtPriceLimitX96` must lie strictly between
     ///         the current price and the tick bound in the swap's direction ("SPL" otherwise). The

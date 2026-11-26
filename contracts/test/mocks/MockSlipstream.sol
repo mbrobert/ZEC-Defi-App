@@ -211,52 +211,56 @@ contract MockSlipstreamNpm is ERC721Enumerable {
     }
 }
 
-/// @notice Test double for the Aerodrome Voter's two reads the venue needs.
+/// @notice Test double for Aero's LeafVoter, the one read the venue makes (`isActivated(gauge)`,
+///         `VERIFIED-BASE-FACTS.md` Addendum 27 §1). It has no `isAlive`: that was Aerodrome's.
 contract MockVoter {
-    mapping(address => bool) public isAlive;
-    mapping(address => address) public gauges;
+    mapping(address => bool) public isActivated;
 
-    function setGauge(address pool, address gauge) external {
-        gauges[pool] = gauge;
-        isAlive[gauge] = true;
-    }
-
-    function setAlive(address gauge, bool alive) external {
-        isAlive[gauge] = alive;
+    function setActivated(address gauge, bool activated) external {
+        isActivated[gauge] = activated;
     }
 }
 
-/// @notice Test double for a Slipstream CLGauge (`0x434B…0f7B`, verified source read 2026-09-10):
-///         `deposit` requires the depositor to own the NFT and the gauge to be alive, collects to
-///         the depositor and `safeTransferFrom`s the NFT in (the depositor must have approved);
-///         `withdraw` collects, pays the reward to the depositor and `safeTransferFrom`s the NFT
-///         back; `getReward` pays without unstaking; an early-withdraw penalty goes to the minter
-///         when the factory sets one. `stakedValues` / `stakedContains` are the only depositor views.
+/// @notice Test double for Aero's CLGauge, written from its ABI and the behaviour read in
+///         `VERIFIED-BASE-FACTS.md` Addenda 26 and 27: `deposit` takes the NFT (the depositor must
+///         own and have approved it) and records `depositBlock`; `withdraw` collects the NFT's fees
+///         to the depositor, then pays the emissions — or, when the mint refuses, DEFERS them to
+///         `deferredEmissions[depositor]` and still hands the NFT back; `claimEmissions(account,
+///         recipient, ids)` pays the ids' emissions plus the deferred balance and REVERTS when the
+///         mint refuses (`setClaimReverts`, Aero's mint ceiling or a paused chain). A stake within
+///         `minStakeBlocks` of its `depositBlock` forfeits `penaltyPips / 1e6` of its emissions; a
+///         referral share is taken after the penalty. The mock answers as its own gauge factory
+///         (`effectivePenaltyConfig`, `emissionCap`, `isGauge`).
 contract MockCLGauge is ERC721Holder {
     using SafeERC20 for IERC20;
     using EnumerableSet for EnumerableSet.UintSet;
 
     MockCLPool public immutable POOL;
     MockSlipstreamNpm public immutable NPM;
-    address public immutable rewardToken;
+    /// @dev What a claim pays (AERO). Aero's gauge has no `rewardToken()` view, so neither does this.
+    address internal immutable REWARD;
     MockVoter public immutable VOTER;
     address public minter = address(0xBEEF);
+    address public referral = address(0xF00D);
 
-    uint256 public rewardRate;
-    uint256 public periodFinish;
-    uint256 public penaltyRate; // bps
-    uint256 public minStakeTime;
+    uint256 public minStakeBlocks;
+    uint256 public penaltyPips;
+    uint256 public referralPips;
+    uint128 public cap = 1e18;
+    /// @dev Reverts `deposit` and `withdraw` with a bare reason, to prove the venue's best-effort paths.
+    bool public refuse;
+    /// @dev The mint refuses: `claimEmissions` reverts, `withdraw` defers.
+    bool public claimReverts;
 
     mapping(address => EnumerableSet.UintSet) internal _stakes;
     mapping(uint256 => uint256) public rewards;
-    mapping(uint256 => uint256) public depositTimestamp;
-    /// @dev Reverts `deposit` and `withdraw` with a bare reason, to prove the venue's best-effort paths.
-    bool public refuse;
+    mapping(uint256 => uint256) public depositBlock;
+    mapping(address => uint256) public deferredEmissions;
 
     constructor(MockCLPool pool_, MockSlipstreamNpm npm_, address rewardToken_, MockVoter voter_) {
         POOL = pool_;
         NPM = npm_;
-        rewardToken = rewardToken_;
+        REWARD = rewardToken_;
         VOTER = voter_;
     }
 
@@ -267,18 +271,25 @@ contract MockCLGauge is ERC721Holder {
         rewards[tokenId] = amount;
     }
 
-    function setRewardRate(uint256 r, uint256 finish) external {
-        rewardRate = r;
-        periodFinish = finish;
+    function setPenalty(uint256 minStakeBlocks_, uint256 penaltyPips_) external {
+        minStakeBlocks = minStakeBlocks_;
+        penaltyPips = penaltyPips_;
     }
 
-    function setPenalty(uint256 bps, uint256 minStake) external {
-        penaltyRate = bps;
-        minStakeTime = minStake;
+    function setReferral(uint256 pips) external {
+        referralPips = pips;
+    }
+
+    function setCap(uint128 c) external {
+        cap = c;
     }
 
     function setRefuse(bool r) external {
         refuse = r;
+    }
+
+    function setClaimReverts(bool r) external {
+        claimReverts = r;
     }
 
     // ------------------------------------------------------------ gauge surface
@@ -295,28 +306,45 @@ contract MockCLGauge is ERC721Holder {
         return address(VOTER);
     }
 
-    /// @dev The real gauge points at a CLGaugeFactory whose `penaltyRate()` / `minStakeTimes(pool)`
-    ///      set the early-withdraw penalty; this mock answers both itself.
+    /// @dev The real gauge points at a CLGaugeFactory; this mock answers its three reads itself.
     function gaugeFactory() external view returns (address) {
         return address(this);
     }
 
-    function minStakeTimes(address) external view returns (uint256) {
-        return minStakeTime;
+    function effectivePenaltyConfig(address) external view returns (uint256, uint256) {
+        return (minStakeBlocks, penaltyPips);
+    }
+
+    function emissionCap(address) external view returns (uint128) {
+        return cap;
+    }
+
+    function isGauge(address g) external view returns (bool) {
+        return g == address(this);
     }
 
     function deposit(uint256 tokenId) external {
+        _deposit(tokenId, msg.sender);
+    }
+
+    /// @dev Aero's `depositFor`: the NFT's owner may credit ANY address (Addendum 27 §1; the gauge
+    ///      checks only that the caller owns the NFT) — how a stranger can pad an account's staked list.
+    function depositFor(uint256 tokenId, address owner) external {
+        require(owner != address(0), "ZA");
+        _deposit(tokenId, owner);
+    }
+
+    function _deposit(uint256 tokenId, address owner) internal {
         require(!refuse, "gauge refused");
         require(NPM.ownerOf(tokenId) == msg.sender, "NA");
-        require(VOTER.isAlive(address(this)), "GK");
         (,, address t0, address t1, int24 ts,,,,,,,) = NPM.positions(tokenId);
         require(t0 == POOL.token0() && t1 == POOL.token1() && ts == POOL.tickSpacing(), "PM");
         NPM.collect(
-            ISlipstreamNpm.CollectParams({tokenId: tokenId, recipient: msg.sender, amount0Max: type(uint128).max, amount1Max: type(uint128).max})
+            ISlipstreamNpm.CollectParams({tokenId: tokenId, recipient: owner, amount0Max: type(uint128).max, amount1Max: type(uint128).max})
         );
         NPM.safeTransferFrom(msg.sender, address(this), tokenId);
-        _stakes[msg.sender].add(tokenId);
-        depositTimestamp[tokenId] = block.timestamp;
+        _stakes[owner].add(tokenId);
+        depositBlock[tokenId] = block.number;
     }
 
     function withdraw(uint256 tokenId) external {
@@ -325,21 +353,38 @@ contract MockCLGauge is ERC721Holder {
         NPM.collect(
             ISlipstreamNpm.CollectParams({tokenId: tokenId, recipient: msg.sender, amount0Max: type(uint128).max, amount1Max: type(uint128).max})
         );
-        _getReward(tokenId, msg.sender);
+        uint256 reward = _settle(tokenId);
+        if (reward != 0) {
+            if (claimReverts) deferredEmissions[msg.sender] += reward;
+            else IERC20(REWARD).safeTransfer(msg.sender, reward);
+        }
         _stakes[msg.sender].remove(tokenId);
-        delete depositTimestamp[tokenId];
+        delete depositBlock[tokenId];
         NPM.safeTransferFrom(address(this), msg.sender, tokenId);
     }
 
-    function getReward(uint256 tokenId) external {
-        require(_stakes[msg.sender].contains(tokenId), "NA");
-        _getReward(tokenId, msg.sender);
+    function claimEmissions(address account, address recipient, uint256[] calldata tokenIds) external {
+        require(msg.sender == account, "NA");
+        require(tokenIds.length > 0 || deferredEmissions[account] > 0, "NS");
+        for (uint256 i = 0; i < tokenIds.length; i++) {
+            require(_stakes[account].contains(tokenIds[i]), "NA");
+        }
+        require(!claimReverts, "CeilingExceeded");
+        uint256 total = deferredEmissions[account];
+        delete deferredEmissions[account];
+        for (uint256 i = 0; i < tokenIds.length; i++) {
+            total += _settle(tokenIds[i]);
+        }
+        if (total != 0) IERC20(REWARD).safeTransfer(recipient, total);
     }
 
-    function earned(address account, uint256 tokenId) external view returns (uint256) {
-        require(_stakes[account].contains(tokenId), "NA");
-        uint256 claimable = rewards[tokenId];
-        return claimable - _penalty(claimable, tokenId);
+    function earned(address account, uint256[] calldata tokenIds) external view returns (uint256 total) {
+        for (uint256 i = 0; i < tokenIds.length; i++) {
+            require(_stakes[account].contains(tokenIds[i]), "NA");
+            uint256 r = rewards[tokenIds[i]];
+            uint256 pen = _penalty(r, tokenIds[i]);
+            total += r - pen - ((r - pen) * referralPips) / 1e6;
+        }
     }
 
     function stakedValues(address depositor) external view returns (uint256[] memory staked) {
@@ -360,21 +405,27 @@ contract MockCLGauge is ERC721Holder {
 
     // ------------------------------------------------------------ internal
 
-    function _getReward(uint256 tokenId, address owner) internal {
-        uint256 reward = rewards[tokenId];
-        if (reward == 0) return;
+    /// @dev Takes the id's emissions off its books: the penalty to the minter, the referral share to
+    ///      the referral address, and returns what is owed to the staker.
+    function _settle(uint256 tokenId) internal returns (uint256 reward) {
+        reward = rewards[tokenId];
+        if (reward == 0) return 0;
         delete rewards[tokenId];
-        uint256 penalty = _penalty(reward, tokenId);
-        if (penalty != 0) {
-            reward -= penalty;
-            IERC20(rewardToken).safeTransfer(minter, penalty);
+        uint256 pen = _penalty(reward, tokenId);
+        if (pen != 0) {
+            reward -= pen;
+            IERC20(REWARD).safeTransfer(minter, pen);
         }
-        if (reward != 0) IERC20(rewardToken).safeTransfer(owner, reward);
+        uint256 ref = (reward * referralPips) / 1e6;
+        if (ref != 0) {
+            reward -= ref;
+            IERC20(REWARD).safeTransfer(referral, ref);
+        }
     }
 
     function _penalty(uint256 reward, uint256 tokenId) internal view returns (uint256) {
-        if (penaltyRate != 0 && block.timestamp < depositTimestamp[tokenId] + minStakeTime) {
-            return reward * penaltyRate / 10_000;
+        if (penaltyPips != 0 && block.number < depositBlock[tokenId] + minStakeBlocks) {
+            return (reward * penaltyPips) / 1e6;
         }
         return 0;
     }

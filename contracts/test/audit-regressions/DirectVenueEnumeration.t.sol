@@ -16,8 +16,9 @@ import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
 ///         switched the keeper's protection off for that account; the dashboard showed "positions
 ///         unreadable". The engine venue has no such door: engine ids are minted to the depositor.
 ///
-///         Fixed: the gauge's staked list — the account's own deposits, which nobody else can
-///         pad — is always returned in full; unstaked tokens are scanned through a window of
+///         Fixed: the account's staked positions are always returned in full (since 7b-1, from the
+///         venue's own record of what it staked, because Aero's gauge CAN be padded — see the last
+///         two tests); unstaked tokens are scanned through a window of
 ///         `MAX_ENUMERATION` and filtered by pool; `unstakedOverflow(account)` says how many tokens
 ///         the window did not reach, and the keeper and the dashboard name it instead of failing.
 contract DirectVenueEnumerationTest is Fixture {
@@ -98,17 +99,92 @@ contract DirectVenueEnumerationTest is Fixture {
         assertEq(scanned, 3);
     }
 
-    /// The account's OWN staked list is the one bound that still refuses: it cannot be padded by a
-    /// third party (the gauge stakes for `msg.sender`), so exceeding it is the account's own doing.
-    function test_W3_MED_2_theAccountsOwnStakedListStillHasACap() public {
+    /// 7b-1 (2026-11-26), the fresh-eyes review of the Aero venue: the fix above assumed nobody could pad
+    /// the gauge's staked list. Aero's gauge has `depositFor(tokenId, owner)`, which credits ANY owner (the
+    /// caller need only own the NFT, VERIFIED-BASE-FACTS Addendum 27 §1), so a stranger could push the
+    /// account past the cap and make `positionsOf` revert — the keeper's protection off again. The venue now
+    /// lists only the ids IT staked for the account (still confirmed with the gauge): a stranger's stakes are
+    /// neither listed nor treated as the account's, and the list never reverts on their count.
+    function test_W3_MED_2_aStrangerStakingForTheAccountCannotHideOrBlockItsPositions() public {
+        uint256 mine = _open(10_000e6);
+        uint256 n = directVenue.MAX_ENUMERATION() + 5;
+        uint256[] memory theirs = _padStaked(n);
+        assertEq(gaugeCbzec.stakedLength(address(acct)), n + 1, "the gauge's list is padded past the cap");
+
+        uint256[] memory ids = directVenue.positionsOf(address(acct));
+        assertEq(ids.length, 1, "only the venue's own stake");
+        assertEq(ids[0], mine);
+        (, bool owned) = directVenue.ownedPool(theirs[0], address(acct));
+        assertFalse(owned, "a stranger's stake is not the account's position here");
+        (, owned) = directVenue.ownedPool(mine, address(acct));
+        assertTrue(owned);
+
+        // The keeper's protective close of the account's own id goes through.
+        bytes memory ret = _ownerExec(address(directVenue), abi.encodeCall(ILpVenue.closeMany, (_one(mine), _band(poolCbzecUsdc, 1000))));
+        (uint256 out0,,, uint256[] memory failed) = abi.decode(ret, (uint256, uint256, uint256, uint256[]));
+        assertEq(failed.length, 0);
+        assertGt(out0, 0);
+        assertEq(directVenue.positionsOf(address(acct)).length, 0, "closed, and the record is gone");
+    }
+
+    /// The account's own staked record is bounded: past `MAX_ENUMERATION` stakes the venue holds new
+    /// positions unstaked (they still appear through the NPM window and still close).
+    function test_W3_MED_2_theVenueStakesAtMostTheCapPerAccount() public {
         uint256 cap = directVenue.MAX_ENUMERATION();
-        // Pretend the gauge lists cap + 1 staked ids for the account.
-        uint256[] memory many = new uint256[](cap + 1);
-        for (uint256 i = 0; i < many.length; i++) {
-            many[i] = i + 1;
+        for (uint256 i = 0; i < cap; i++) {
+            _openDual();
         }
-        vm.mockCall(address(gaugeCbzec), abi.encodeCall(gaugeCbzec.stakedValues, (address(acct))), abi.encode(many));
-        vm.expectRevert(abi.encodeWithSelector(SlipstreamLpVenue.TooManyPositions.selector, cap));
-        directVenue.positionsOf(address(acct));
+        assertEq(gaugeCbzec.stakedLength(address(acct)), cap);
+        uint256 extra = _openDual();
+        assertFalse(gaugeCbzec.stakedContains(address(acct), extra), "past the cap: held unstaked");
+        assertEq(npmCbzec.ownerOf(extra), address(acct));
+        uint256[] memory ids = directVenue.positionsOf(address(acct));
+        assertEq(ids.length, cap + 1, "every position listed, none reverts");
+    }
+
+    function _openDual() internal returns (uint256 id) {
+        usdc.mint(address(acct), 20e6);
+        cbzec.mint(address(acct), 2e6);
+        bytes memory ret = _ownerExec(
+            address(directVenue), abi.encodeCall(ILpVenue.open, (_openParams(POOL_ID_DIRECT, 20e6, 2e6, poolCbzecUsdc)))
+        );
+        id = abi.decode(ret, (uint256));
+    }
+
+    function _one(uint256 id) internal pure returns (uint256[] memory a) {
+        a = new uint256[](1);
+        a[0] = id;
+    }
+
+    /// The griefer mints dust positions in the pool and stakes each one FOR the account (`depositFor`).
+    function _padStaked(uint256 n) internal returns (uint256[] memory ids) {
+        ids = new uint256[](n);
+        usdc.mint(griefer, n * 2e6);
+        cbzec.mint(griefer, n * 1e6);
+        vm.startPrank(griefer);
+        usdc.approve(address(npmCbzec), type(uint256).max);
+        cbzec.approve(address(npmCbzec), type(uint256).max);
+        npmCbzec.setApprovalForAll(address(gaugeCbzec), true);
+        for (uint256 i = 0; i < n; i++) {
+            (uint256 id,,,) = npmCbzec.mint(
+                ISlipstreamNpm.MintParams({
+                    token0: address(usdc),
+                    token1: address(cbzec),
+                    tickSpacing: 200,
+                    tickLower: -24_000,
+                    tickUpper: -22_800,
+                    amount0Desired: 2e6,
+                    amount1Desired: 1e6,
+                    amount0Min: 0,
+                    amount1Min: 0,
+                    recipient: griefer,
+                    deadline: block.timestamp + 1,
+                    sqrtPriceX96: 0
+                })
+            );
+            gaugeCbzec.depositFor(id, address(acct));
+            ids[i] = id;
+        }
+        vm.stopPrank();
     }
 }

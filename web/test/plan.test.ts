@@ -461,15 +461,16 @@ test("W3-LOW-4: a quote with an oracle cross-check says how close; a quote witho
 });
 
 // W3-LOW-5 (wave 3): the Close plan states the gauge's early-withdraw penalty while its window is open.
-test("W3-LOW-5: a Close inside the gauge's penalty window says what is forfeited and until when; none outside it", () => {
+test("W3-LOW-5: a Close inside Aero's penalty window says what is forfeited and for how many blocks; none outside it", () => {
   const cbzec: QuotedSwap = { ...QUOTE, tokenSymbol: "cbZEC", tokenAddress: BASE_TOKENS.cbZEC.address, tokenDecimals: 8, tickSpacing: 200, quotedIn: 10n ** 8n, quotedOut: 1_075_500_000n, minOutForQuotedIn: 1_064_745_000n, crossCheckDelta: null };
-  const inside = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: cbzec, positionVenue: "direct", earlyPenalty: { bps: 10_000, until: "2026-09-11T20:00:10.000Z" } });
-  assert.match(inside[0].plain, /forfeits ALL of the AERO this position has earned so far to the gauge's minter/);
-  assert.match(inside[0].plain, /Closing before 2026-09-11 20:00:10 UTC/);
+  const inside = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: cbzec, positionVenue: "direct", earlyPenalty: { bps: 10_000, untilBlock: 62_668_678, secondsLeft: 14 } });
+  assert.match(inside[0].plain, /forfeits ALL of the AERO this position has earned so far to Aero/);
+  assert.match(inside[0].plain, /Closing within about 14 seconds \(before Base block 62,668,678\)/);
   assert.match(inside[0].plain, /your USDC and cbZEC come back in full either way/);
   assert.equal(inside[0].encodable, true, "stated, not blocked");
-  const partial = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: cbzec, positionVenue: "direct", earlyPenalty: { bps: 2_500, until: "2026-09-11T20:00:10.000Z" } });
+  const partial = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: cbzec, positionVenue: "direct", earlyPenalty: { bps: 2_500, untilBlock: 62_758_608, secondsLeft: 18_000 } });
   assert.match(partial[0].plain, /forfeits 25\.00% of the AERO/);
+  assert.match(partial[0].plain, /within about 5 hours \(before Base block 62,758,608\)/, "a window Aero stretched to 90,000 blocks");
   const outside = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: cbzec, positionVenue: "direct", earlyPenalty: null });
   assert.doesNotMatch(outside[0].plain, /forfeits/);
 });

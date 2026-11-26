@@ -181,12 +181,12 @@ abstract contract Fixture is Test {
         engine.addPool(POOL_WETH_USDC, address(poolWethUsdc), address(weth), address(usdc), 871);
         engine.addPool(POOL_CBZEC_USDC, address(poolCbzecUsdc), address(usdc), address(cbzec), 2000);
 
-        // The second Slipstream deployment: the cbZEC/USDC pool's own position manager and gauge,
-        // the Voter that says the gauge is alive, and the pool funded to fill the to-ratio swaps.
+        // Aero: the USDC/cbZEC pool's own position manager and gauge, the LeafVoter that says the
+        // gauge is activated, and the pool funded to fill the to-ratio swaps.
         voter = new MockVoter();
         npmCbzec = new MockSlipstreamNpm(poolCbzecUsdc, makeAddr("clfactory-2"));
         gaugeCbzec = new MockCLGauge(poolCbzecUsdc, npmCbzec, address(aero), voter);
-        voter.setGauge(address(poolCbzecUsdc), address(gaugeCbzec));
+        voter.setActivated(address(gaugeCbzec), true);
         poolCbzecUsdc.setGaugeAndNft(address(gaugeCbzec), address(npmCbzec), makeAddr("clfactory-2"));
         usdc.mint(address(poolCbzecUsdc), 5_000_000e6);
         cbzec.mint(address(poolCbzecUsdc), 5_000e8);
