@@ -179,6 +179,7 @@ contract DeploySepolia is Deploy {
         c.cbbtc = BaseSepoliaAddresses.WBTC;
         c.cbzec = address(s.cbzec);
         c.aero = address(s.aero);
+        c.engineRewardToken = address(s.aero);
         c.aaveProvider = BaseSepoliaAddresses.AAVE_POOL_ADDRESSES_PROVIDER;
         c.chainlinkCbbtcUsd = BaseSepoliaAddresses.CHAINLINK_BTC_USD;
         c.chainlinkEthUsd = BaseSepoliaAddresses.CHAINLINK_ETH_USD;

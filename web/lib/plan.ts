@@ -32,6 +32,7 @@ import { ERC20_ABI } from "./abi/aave";
 import { ABI_STATUS, ACCOUNT_ABI, FACTORY_ABI, LP_VENUE_ABI, ROUTER_ABI, SELECTORS } from "./abi/oilskin";
 import { toAtomic } from "./math";
 import type { PriceBand } from "./tickmath";
+import type { EarlyPenalty } from "./reads";
 
 export const DEADLINE_MINUTES = 20;
 /** Product policy: price may move this much between quote and execution before the venue refuses (Simple mode). */
@@ -545,11 +546,11 @@ export interface UnwindPlanInput {
   /** Which venue holds the position being closed — wording only; the router resolves the ids. */
   positionVenue?: "engine" | "direct";
   /**
-   * Direct venue (W3-LOW-5): the gauge's early-withdraw penalty if the position is unstaked now —
-   * `bps` of the AERO earned so far goes to the gauge's minter until `until`. The plan states it
-   * before the button; it does not block the Close (the principal is unaffected).
+   * Direct venue (W3-LOW-5): Aero's early-withdraw penalty if the position is unstaked now — `bps` of
+   * the AERO earned so far is forfeited until a Base block. The plan states it before the button; it
+   * does not block the Close (the principal is unaffected).
    */
-  earlyPenalty?: { bps: number; until: string } | null;
+  earlyPenalty?: EarlyPenalty | null;
   /**
    * FS-2 (2026-11-23): whether this Close takes the collateral back (`withdrawAmount = max`) or leaves it
    * where it is (`0`). Decided by `decideUnwindWithdraw` (execute.ts) from the chain, never from what the
@@ -558,6 +559,17 @@ export interface UnwindPlanInput {
   withdrawCollateral?: boolean;
   /** Why this Close keeps the collateral (the chain's refusal of max, or the price dispute) — shown before the button. */
   withdrawKeptReason?: string | null;
+}
+
+/**
+ * When Aero's early-withdraw window closes, in words: "within about 14 seconds (before Base block
+ * 62,668,678)". Aero's Safe may stretch the window to about five hours (Addendum 26 §2), so the unit
+ * follows the length.
+ */
+export function earlyPenaltyWhen(p: EarlyPenalty): string {
+  const s = Math.max(1, Math.ceil(p.secondsLeft));
+  const about = s < 90 ? `${s} second${s === 1 ? "" : "s"}` : s < 90 * 60 ? `${Math.ceil(s / 60)} minutes` : `${Math.ceil(s / 3600)} hours`;
+  return `within about ${about} (before Base block ${p.untilBlock.toLocaleString("en-US")})`;
 }
 
 export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
@@ -573,8 +585,8 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
       ? ` Your ${asset.symbol} sits in ${places} places, because Oilskin changed the lending contract while your position was open; this same transaction returns it from every one of them — nothing is left behind for a second signature.`
       : "";
   const penalty = i.earlyPenalty && i.earlyPenalty.bps > 0
-    // Seconds matter here: the live window is ten seconds long.
-    ? ` Closing before ${i.earlyPenalty.until.replace("T", " ").slice(0, 19)} UTC forfeits ${i.earlyPenalty.bps >= 10_000 ? "ALL" : `${(i.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO this position has earned so far to the gauge's minter — Aerodrome's early-unstake rule, not Oilskin's; your USDC and cbZEC come back in full either way.`
+    // Seconds matter here: the live window is 70 blocks, about fourteen seconds.
+    ? ` Closing ${earlyPenaltyWhen(i.earlyPenalty)} forfeits ${i.earlyPenalty.bps >= 10_000 ? "ALL" : `${(i.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO this position has earned so far to Aero — Aero's early-unstake rule, not Oilskin's; your USDC and cbZEC come back in full either way.`
     : "";
   const abiOk = ABI_STATUS === "verified" && !!d && !d.demo && !refused;
   const q = i.quote;

@@ -24,7 +24,19 @@ import {IPermit2} from "../src/interfaces/IPermit2.sol";
 import {IPyth} from "../src/interfaces/IPyth.sol";
 import {ILpVenue} from "../src/interfaces/ILpVenue.sol";
 import {ISwapAdapter} from "../src/interfaces/ISwapAdapter.sol";
-import {ISlipstreamGauge, ISlipstreamNpm, ISlipstreamPool} from "../src/interfaces/ISlipstream.sol";
+import {
+    ISlipstreamGauge, ISlipstreamGaugeFactory, ISlipstreamNpm, ISlipstreamPool, ISlipstreamVoter
+} from "../src/interfaces/ISlipstream.sol";
+
+/// @dev The five pointers from Aero's LeafVoter to the token its claims pay, one per contract, written from
+///      their public ABIs (VERIFIED-BASE-FACTS Addendum 27 §4). Script-only: no contract calls these.
+interface IAeroRootChain {
+    function ORCHESTRATOR() external view returns (address);
+    function adapter() external view returns (address);
+    function ROOT_MESSAGE_ORCHESTRATOR() external view returns (address);
+    function VOTER() external view returns (address);
+    function TOKEN() external view returns (address);
+}
 import {SlipstreamLpVenue} from "../src/venues/SlipstreamLpVenue.sol";
 import {SlipstreamPoolSwapAdapter} from "../src/swap/SlipstreamPoolSwapAdapter.sol";
 import {KeeperTwapGuard} from "../src/libraries/KeeperTwapGuard.sol";
@@ -41,7 +53,12 @@ library BaseAddresses {
     address internal constant WETH = 0x4200000000000000000000000000000000000006;
     address internal constant CBBTC = 0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf;
     address internal constant CBZEC = 0xB2000000000000000000008501b13360000cb2EC;
-    address internal constant AERO = 0x940181a94A35A4569E4529A3CDfB74e38FD98631;
+    /// @dev Aero's AERO — what Aero's gauges pay (VERIFIED-BASE-FACTS Addendum 26 §3; the root Voter's
+    ///      `TOKEN()`, read through the LeafVoter's chain in Addendum 27 §4). The direct venue's reward token.
+    address internal constant AERO = 0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee;
+    /// @dev AERODROME's old AERO token, which Aerodrome's gauges paid until they stopped on 2026-10-22. Kept
+    ///      only as the MaxFi/Snuggle engine venue's reward token; nothing pays it to an Oilskin position now.
+    address internal constant AERODROME_AERO = 0x940181a94A35A4569E4529A3CDfB74e38FD98631;
 
     address internal constant AAVE_POOL_ADDRESSES_PROVIDER = 0xe20fCBdBfFC4Dd138cE8b2E6FBb6CB49777ad64D;
     address internal constant AAVE_POOL = 0xA238Dd80C259a72e81d7e4664a9801593F98d1c5;
@@ -64,22 +81,22 @@ library BaseAddresses {
     address internal constant PYTH = 0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a;
     bytes32 internal constant PYTH_ZEC_USD = 0xbe9b59d178f0d6a97ab4c343bff2aa69caa1eaae3e9048a65788c529b125bb24;
 
-    address internal constant AERODROME_VOTER = 0x16613524e02ad97eDfeF371bC883F2F5d6C480A5;
+    /// @dev The Aerodrome-era cbZEC/USDC pool (gauge dead since 2026-10-22). Read only by the September fork
+    ///      suite's historical reads; the direct venue binds to Aero's pool (`AERO_USDC_CBZEC_POOL`).
     address internal constant AERODROME_CBZEC_USDC_POOL = 0x0Fc47C17AF86078d809358db1b4db2DeBC988566;
     /// @dev The Slipstream CLFactory the SwapRouter `0xBE6D…18a5` is bound to: read as `factory()` from the
     ///      router and the NonfungiblePositionManager 2026-09-06, and from the WETH/USDC CL100 pool
-    ///      `0xb2cc…DC59` 2026-09-10 at block 51,145,283 (VERIFIED-BASE-FACTS, the 2026-09-06 addendum and Addendum 5). The
-    ///      cbZEC/USDC pool was created by a DIFFERENT factory (`0xf8f2…61Ef`, Addendum 3).
+    ///      `0xb2cc…DC59` 2026-09-10 at block 51,145,283 (VERIFIED-BASE-FACTS, the 2026-09-06 addendum and Addendum 5).
     address internal constant AERODROME_CL_FACTORY = 0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A;
-    /// @dev The SECOND Slipstream deployment — the one the cbZEC/USDC pool was created by and the
-    ///      direct venue binds to (VERIFIED-BASE-FACTS Addendum 8, read 2026-09-10 at blocks
-    ///      51,146,581–674, and Addendum 9, 2026-09-10 at block 51,149,6xx): CLFactory `0xf8f2…61Ef`
-    ///      (`isPool(cbZEC pool)` = true; approved by the FactoryRegistry), its NonfungiblePosition
-    ///      Manager (`pool.nft()`, ERC-721 Enumerable, "Slipstream Position NFT v1") and the pool's
-    ///      gauge (`pool.gauge()` = `voter.gauges(pool)`, `rewardToken()` = AERO, `nft()` = the NPM).
-    address internal constant AERODROME_CL_FACTORY_2 = 0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef;
-    address internal constant AERODROME_NPM_2 = 0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53;
-    address internal constant AERODROME_CBZEC_USDC_GAUGE = 0x8779E34E5d38358B0cB957c553B40cC1208C81FB;
+    /// @dev Aero's concentrated-liquidity deployment, the one the direct venue binds to (D19; VERIFIED-BASE-FACTS
+    ///      Addenda 26 and 27, read 2026-11-26, block 62,668,608): the CLFactory the USDC/cbZEC pool, the NPM and
+    ///      the SwapRouter all answer as `factory()`; the NPM (`pool.nft()` = `gauge.nft()`); the pool's gauge
+    ///      (`pool.gauge()`, `isGauge` and `isActivated` true); its gauge factory; and the LeafVoter.
+    address internal constant AERO_CL_FACTORY = 0x9CB220581b91b0C83223012FE69688b92aD07a76;
+    address internal constant AERO_NPM = 0x4857DB576eE0e45F10525eC59527BfD10beeC60b;
+    address internal constant AERO_USDC_CBZEC_GAUGE = 0xCBa7452690663D6789C0115fe889C9da85Bf8c56;
+    address internal constant AERO_GAUGE_FACTORY = 0xf437f62053ACB121665b8fDBfeA8F214FB8E589d;
+    address internal constant AERO_LEAF_VOTER = 0x382409fad8503FbCdbB27A4211551fa03e884078;
 
     address internal constant MORPHO_BLUE = 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb;
     /// @dev Morpho Blue markets, read from `idToMarketParams` 2026-09-07 at block 51,003,524
@@ -137,13 +154,16 @@ library BaseAddresses {
 ///                            two verified Base markets). Empty on a chain with no market → the
 ///                            venue deploys DISABLED. The registry keeps pointing at Aave either
 ///                            way; moving an asset to Morpho is proposeVenue → timelock → acceptVenue.
-///   DEPLOY_DIRECT_LP_VENUE   default true: deploy the direct Slipstream venue for the cbZEC/USDC
-///                            pool (`SlipstreamLpVenue` + `SlipstreamPoolSwapAdapter`) and hand
-///                            both to the router; "false" (Base Sepolia, no such pool) leaves the
+///   DEPLOY_DIRECT_LP_VENUE   default true: deploy the direct venue for Aero's USDC/cbZEC pool
+///                            (`SlipstreamLpVenue` + `SlipstreamPoolSwapAdapter`) and hand both
+///                            to the router; "false" (Base Sepolia, no such pool) leaves the
 ///                            router with the engine venue only
-///   AERODROME_CBZEC_USDC_NPM / AERODROME_CBZEC_USDC_GAUGE  the second deployment's position
-///                            manager and the pool's gauge (defaults: the verified addresses; the
-///                            guard checks the pool names both)
+///   AERO_CBZEC_USDC_POOL / AERO_CBZEC_USDC_NPM / AERO_CBZEC_USDC_GAUGE  Aero's pool, position
+///                            manager and gauge (defaults: the verified addresses; the guard checks
+///                            the pool names both, the factory, the gauge's registration and the
+///                            reward token)
+///   AERO                     the direct venue's reward token (default: Aero's AERO)
+///   ENGINE_REWARD_TOKEN      the engine venue's reward token (default: Aerodrome's old AERO)
 ///   CBZEC GUARD (MASTER-PLAN D18, D20, D21) — deployed when MORPHO_MARKET_IDS includes a market whose
 ///   collateral is cbZEC (the default does). The Morpho venue is then a GuardedMorphoBlueVenue, cbZEC is
 ///   registered at it DISABLED, and the registry owner switches it on later (`setEnabled`, one call).
@@ -173,14 +193,17 @@ contract Deploy is Script {
         address weth;
         address cbbtc;
         address cbzec;
+        /// @dev The direct venue's reward token (Aero's AERO).
         address aero;
+        /// @dev The engine venue's reward token (Aerodrome's old AERO).
+        address engineRewardToken;
         address aaveProvider;
         address chainlinkCbbtcUsd;
         address chainlinkEthUsd;
         address pyth;
         bytes32 pythZecUsd;
         address cbzecUsdcPool;
-        /// @dev The second deployment's position manager and the pool's gauge (direct venue).
+        /// @dev Aero's position manager and the pool's gauge (direct venue).
         address cbzecUsdcNpm;
         address cbzecUsdcGauge;
         bool deployDirectLpVenue;
@@ -296,14 +319,15 @@ contract Deploy is Script {
         c.cbbtc = vm.envOr("CBBTC", BaseAddresses.CBBTC);
         c.cbzec = vm.envOr("CBZEC", BaseAddresses.CBZEC);
         c.aero = vm.envOr("AERO", BaseAddresses.AERO);
+        c.engineRewardToken = vm.envOr("ENGINE_REWARD_TOKEN", BaseAddresses.AERODROME_AERO);
         c.aaveProvider = vm.envOr("AAVE_POOL_ADDRESSES_PROVIDER", BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER);
         c.chainlinkCbbtcUsd = vm.envOr("CHAINLINK_CBBTC_USD", BaseAddresses.CHAINLINK_CBBTC_USD);
         c.chainlinkEthUsd = vm.envOr("CHAINLINK_ETH_USD", BaseAddresses.CHAINLINK_ETH_USD);
         c.pyth = vm.envOr("PYTH", BaseAddresses.PYTH);
         c.pythZecUsd = vm.envOr("PYTH_ZEC_USD", BaseAddresses.PYTH_ZEC_USD);
-        c.cbzecUsdcPool = vm.envOr("AERODROME_CBZEC_USDC_POOL", BaseAddresses.AERODROME_CBZEC_USDC_POOL);
-        c.cbzecUsdcNpm = vm.envOr("AERODROME_CBZEC_USDC_NPM", BaseAddresses.AERODROME_NPM_2);
-        c.cbzecUsdcGauge = vm.envOr("AERODROME_CBZEC_USDC_GAUGE", BaseAddresses.AERODROME_CBZEC_USDC_GAUGE);
+        c.cbzecUsdcPool = vm.envOr("AERO_CBZEC_USDC_POOL", BaseAddresses.AERO_USDC_CBZEC_POOL);
+        c.cbzecUsdcNpm = vm.envOr("AERO_CBZEC_USDC_NPM", BaseAddresses.AERO_NPM);
+        c.cbzecUsdcGauge = vm.envOr("AERO_CBZEC_USDC_GAUGE", BaseAddresses.AERO_USDC_CBZEC_GAUGE);
         c.deployDirectLpVenue = vm.envOr("DEPLOY_DIRECT_LP_VENUE", true);
         c.morpho = vm.envOr("MORPHO_BLUE", BaseAddresses.MORPHO_BLUE);
         c.morphoMarketIds = vm.envOr("MORPHO_MARKET_IDS", ",", defaultMorphoMarketIds());
@@ -369,6 +393,7 @@ contract Deploy is Script {
         _requireCode("WETH", c.weth);
         _requireCode("cbBTC", c.cbbtc);
         _requireCode("AERO", c.aero);
+        _requireCode("engine reward token", c.engineRewardToken);
         _requireCode("Aave PoolAddressesProvider", c.aaveProvider);
         _requireCode("Permit2", c.permit2);
         _requireCode("Snuggle engine", c.engine);
@@ -399,17 +424,39 @@ contract Deploy is Script {
         // The direct venue's three contracts, after the Aave checks so an Aave drift is named first.
         if (c.deployDirectLpVenue) {
             _requireCode("cbZEC/USDC pool", c.cbzecUsdcPool);
-            _requireCode("Slipstream NPM (second deployment)", c.cbzecUsdcNpm);
+            _requireCode("Aero NPM", c.cbzecUsdcNpm);
             _requireCode("cbZEC/USDC gauge", c.cbzecUsdcGauge);
-            // The pool must name the manager and the gauge the venue binds to, and the gauge must
-            // pay AERO — the venue's constructor re-checks, this names the drift first.
+            // The pool must name the manager and the gauge the venue binds to; the gauge must be one its
+            // factory made and the LeafVoter has activated — the venue's constructor re-checks the
+            // pointers, this names the drift first.
             ISlipstreamPool pool = ISlipstreamPool(c.cbzecUsdcPool);
+            ISlipstreamGauge gauge = ISlipstreamGauge(c.cbzecUsdcGauge);
             if (pool.nft() != c.cbzecUsdcNpm) revert SlipstreamDrift("pool.nft", c.cbzecUsdcNpm, pool.nft());
             if (pool.gauge() != c.cbzecUsdcGauge) revert SlipstreamDrift("pool.gauge", c.cbzecUsdcGauge, pool.gauge());
-            address rt = ISlipstreamGauge(c.cbzecUsdcGauge).rewardToken();
-            if (rt != c.aero) revert SlipstreamDrift("gauge.rewardToken", c.aero, rt);
-            if (isBase && pool.factory() != BaseAddresses.AERODROME_CL_FACTORY_2) {
-                revert SlipstreamDrift("pool.factory", BaseAddresses.AERODROME_CL_FACTORY_2, pool.factory());
+            if (!ISlipstreamGaugeFactory(gauge.gaugeFactory()).isGauge(c.cbzecUsdcGauge)) {
+                revert SlipstreamDrift("gaugeFactory.isGauge", c.cbzecUsdcGauge, address(0));
+            }
+            if (!ISlipstreamVoter(gauge.voter()).isActivated(c.cbzecUsdcGauge)) {
+                revert SlipstreamDrift("voter.isActivated", c.cbzecUsdcGauge, address(0));
+            }
+            if (isBase) {
+                if (pool.factory() != BaseAddresses.AERO_CL_FACTORY) {
+                    revert SlipstreamDrift("pool.factory", BaseAddresses.AERO_CL_FACTORY, pool.factory());
+                }
+                address npmFactory = ISlipstreamNpm(c.cbzecUsdcNpm).factory();
+                if (npmFactory != BaseAddresses.AERO_CL_FACTORY) {
+                    revert SlipstreamDrift("npm.factory", BaseAddresses.AERO_CL_FACTORY, npmFactory);
+                }
+                if (gauge.gaugeFactory() != BaseAddresses.AERO_GAUGE_FACTORY) {
+                    revert SlipstreamDrift("gauge.gaugeFactory", BaseAddresses.AERO_GAUGE_FACTORY, gauge.gaugeFactory());
+                }
+                if (gauge.voter() != BaseAddresses.AERO_LEAF_VOTER) {
+                    revert SlipstreamDrift("gauge.voter", BaseAddresses.AERO_LEAF_VOTER, gauge.voter());
+                }
+                // Aero's gauge has no `rewardToken()`: what a claim pays is the root Voter's `TOKEN()`,
+                // reached through the LeafVoter's own pointers (Addendum 27 §4). Read the whole chain.
+                address paid = _aeroRewardToken(gauge.voter());
+                if (paid != c.aero) revert SlipstreamDrift("rootVoter.TOKEN", c.aero, paid);
             }
             // The keeper's price guard (AUDIT-2026-11-22 RC-2) fails closed on a pool that cannot answer
             // `observe` over its window: a venue over such a pool would deploy and then never let a keeper
@@ -475,7 +522,7 @@ contract Deploy is Script {
 
     function deploy(Config memory c) public returns (Deployed memory d) {
         d.factory = new OilskinAccountFactory(c.permit2);
-        d.lpVenue = new SnuggleLpVenue(ISnuggleVault(c.engine), c.aero, c.treasury, c.performanceBps);
+        d.lpVenue = new SnuggleLpVenue(ISnuggleVault(c.engine), c.engineRewardToken, c.treasury, c.performanceBps);
         // Registry FIRST: the collateral venue enforces the registry's entry floor and offer flags
         // itself, so it needs the registry address at construction (and the registry only needs the
         // venue when an asset is registered, after both exist).
@@ -580,6 +627,16 @@ contract Deploy is Script {
     }
 
     // ------------------------------------------------------------- internal
+
+    /// @dev LeafVoter → `ORCHESTRATOR()` → `adapter()` → `ROOT_MESSAGE_ORCHESTRATOR()` → `VOTER()` →
+    ///      `TOKEN()`: the token `processRedeem` pays every Aero claim in (VERIFIED-BASE-FACTS Addendum 26 §3).
+    function _aeroRewardToken(address leafVoter) internal view returns (address) {
+        address orchestrator = IAeroRootChain(leafVoter).ORCHESTRATOR();
+        address adapter = IAeroRootChain(orchestrator).adapter();
+        address rootOrchestrator = IAeroRootChain(adapter).ROOT_MESSAGE_ORCHESTRATOR();
+        address rootVoter = IAeroRootChain(rootOrchestrator).VOTER();
+        return IAeroRootChain(rootVoter).TOKEN();
+    }
 
     function _requireCode(string memory name, address a) internal view {
         if (a.code.length == 0) revert NoCode(name, a);

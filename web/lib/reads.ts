@@ -40,6 +40,16 @@ export type ReadClient = {
 
 export type ReadSource = "live" | "snapshot";
 
+/**
+ * Aero's early-withdraw window, as the direct venue reports it (in blocks, `VERIFIED-BASE-FACTS.md`
+ * Addendum 27): `bps` of the AERO earned so far is forfeited until Base block `untilBlock`, which is
+ * about `secondsLeft` from the read.
+ */
+export type EarlyPenalty = { bps: number; untilBlock: number; secondsLeft: number };
+
+/** Base makes a block every 0.2 s (`VERIFIED-BASE-FACTS.md` Addendum 24 §1, read 2026-11-23). */
+export const BASE_SECONDS_PER_BLOCK = 0.2;
+
 export interface ReserveParams {
   symbol: CollateralSymbol | "USDC";
   liquidationThresholdBps: number;
@@ -182,11 +192,11 @@ export interface LpPositionRead {
   /** Direct venue only: whether the NFT is staked in the pool's gauge (earning AERO). */
   staked?: boolean;
   /**
-   * Direct venue only (W3-LOW-5): the gauge's early-withdraw penalty if the position is unstaked
-   * now — `bps` of the AERO earned so far goes to the minter until `until` (ISO time). Null when no
-   * window is open. Read live from `earlyWithdrawPenalty(id, account)`.
+   * Direct venue only (W3-LOW-5): Aero's early-withdraw penalty if the position is unstaked now —
+   * `bps` of the AERO earned so far is forfeited until Base block `untilBlock`, about `secondsLeft`
+   * from the read. Null when no window is open. Read live from `earlyWithdrawPenalty(id, account)`.
    */
-  earlyPenalty?: { bps: number; until: string } | null;
+  earlyPenalty?: EarlyPenalty | null;
   rangeWidthBps: number;
   tickLower: number;
   tickUpper: number;
@@ -809,9 +819,9 @@ export async function readDirectPositions(client: ReadClient, venue: Address, ac
     const lower = Number(r[0]);
     const upper = Number(r[1]);
     const pen = penalties[idx];
-    const earlyPenalty =
-      Array.isArray(pen) && typeof pen[0] === "bigint" && typeof pen[1] === "bigint" && (pen[0] as bigint) > 0n
-        ? { bps: Number(pen[0]), until: new Date(Number(pen[1]) * 1000).toISOString() }
+    const earlyPenalty: EarlyPenalty | null =
+      Array.isArray(pen) && typeof pen[0] === "bigint" && typeof pen[1] === "bigint" && typeof pen[2] === "bigint" && (pen[0] as bigint) > 0n
+        ? { bps: Number(pen[0]), untilBlock: Number(pen[1]), secondsLeft: Math.ceil(Number(pen[2]) * BASE_SECONDS_PER_BLOCK) }
         : null;
     out.push({
       positionId: ids[idx],

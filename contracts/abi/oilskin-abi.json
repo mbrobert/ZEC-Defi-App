@@ -7505,6 +7505,11 @@
           "stateMutability": "nonpayable",
           "outputs": "uint256,uint256,uint256,uint256[]"
         },
+        "claimDeferred(uint256)": {
+          "selector": "0x41aea139",
+          "stateMutability": "nonpayable",
+          "outputs": "uint256"
+        },
         "close(uint256,(uint160,uint160))": {
           "selector": "0x2623a0a9",
           "stateMutability": "nonpayable",
@@ -7518,7 +7523,7 @@
         "earlyWithdrawPenalty(uint256,address)": {
           "selector": "0xb31e1567",
           "stateMutability": "view",
-          "outputs": "uint256,uint256"
+          "outputs": "uint256,uint256,uint256"
         },
         "increase(uint256,uint256,uint256,(uint160,uint160),uint256)": {
           "selector": "0x02efe039",
@@ -7582,11 +7587,26 @@
         }
       },
       "events": {
+        "ClaimRefused(address,uint256,bytes)": {
+          "topic0": "0xb41dd1b996b6db5c1dec6e6b5b62842c509043fd17396c9af0e11be19232e3f9",
+          "indexed": [
+            true,
+            true,
+            false
+          ]
+        },
         "ClaimSkipped(address,uint256)": {
           "topic0": "0x599569fdf6fbb754934e33ac5e59aa36948fe1a015bec21a0d389b0c5c83bb49",
           "indexed": [
             true,
             true
+          ]
+        },
+        "DeferredRewardsClaimed(address,uint256)": {
+          "topic0": "0x1e8544487e18be748e356bd46a330326949fe5314800c274e1b19c5ce9e864fc",
+          "indexed": [
+            true,
+            false
           ]
         },
         "FeeSkipped(address,address,uint256)": {
@@ -8070,6 +8090,25 @@
         },
         {
           "type": "function",
+          "name": "claimDeferred",
+          "inputs": [
+            {
+              "name": "deadline",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "rewards",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
           "name": "close",
           "inputs": [
             {
@@ -8187,7 +8226,12 @@
               "internalType": "uint256"
             },
             {
-              "name": "until",
+              "name": "untilBlock",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "blocksLeft",
               "type": "uint256",
               "internalType": "uint256"
             }
@@ -8560,6 +8604,31 @@
         },
         {
           "type": "event",
+          "name": "ClaimRefused",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "positionId",
+              "type": "uint256",
+              "indexed": true,
+              "internalType": "uint256"
+            },
+            {
+              "name": "reason",
+              "type": "bytes",
+              "indexed": false,
+              "internalType": "bytes"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
           "name": "ClaimSkipped",
           "inputs": [
             {
@@ -8572,6 +8641,25 @@
               "name": "positionId",
               "type": "uint256",
               "indexed": true,
+              "internalType": "uint256"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "DeferredRewardsClaimed",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "net",
+              "type": "uint256",
+              "indexed": false,
               "internalType": "uint256"
             }
           ],

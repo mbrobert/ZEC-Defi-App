@@ -31,6 +31,7 @@ contract DeployTest is Fixture {
         c.cbbtc = address(cbbtc);
         c.cbzec = address(cbzec);
         c.aero = address(aero);
+        c.engineRewardToken = address(aero);
         c.aaveProvider = address(aave);
         c.chainlinkCbbtcUsd = makeAddrView("feed-cbbtc");
         c.chainlinkEthUsd = makeAddrView("feed-eth");
@@ -82,6 +83,14 @@ contract DeployTest is Fixture {
         assertEq(BaseAddresses.PERMIT2, 0x000000000022D473030F116dDEE9F6B43aC78BA3);
         assertEq(BaseAddresses.SNUGGLE_ENGINE, 0x7D27CDfBFcC878F7E7349e216d44204BFd2AFd55);
         assertEq(BaseAddresses.AERODROME_CBZEC_USDC_POOL, 0x0Fc47C17AF86078d809358db1b4db2DeBC988566);
+        // VERIFIED-BASE-FACTS Addenda 26 and 27 (Aero, read 2026-11-26, block 62,668,608)
+        assertEq(BaseAddresses.AERO, 0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee);
+        assertEq(BaseAddresses.AERODROME_AERO, 0x940181a94A35A4569E4529A3CDfB74e38FD98631);
+        assertEq(BaseAddresses.AERO_CL_FACTORY, 0x9CB220581b91b0C83223012FE69688b92aD07a76);
+        assertEq(BaseAddresses.AERO_NPM, 0x4857DB576eE0e45F10525eC59527BfD10beeC60b);
+        assertEq(BaseAddresses.AERO_USDC_CBZEC_GAUGE, 0xCBa7452690663D6789C0115fe889C9da85Bf8c56);
+        assertEq(BaseAddresses.AERO_GAUGE_FACTORY, 0xf437f62053ACB121665b8fDBfeA8F214FB8E589d);
+        assertEq(BaseAddresses.AERO_LEAF_VOTER, 0x382409fad8503FbCdbB27A4211551fa03e884078);
         // VERIFIED-SOLANA-FACTS Addenda 1 and 3 (CCTP V2 on Base, the domains)
         assertEq(BaseAddresses.CCTP_TOKEN_MESSENGER_V2, 0x28b5a0e9C621a5BadaA536219b3a228C8168cf5d);
         assertEq(BaseAddresses.CCTP_MESSAGE_TRANSMITTER_V2, 0x81D40F21F12A8F0E3252Bccb954D722d4c464B64);
@@ -281,6 +290,23 @@ contract DeployTest is Fixture {
         script.guard(c); // not deployed → not checked
     }
 
+    /// 7b-1: a gauge its factory did not make, or one the LeafVoter has not activated, is named before
+    /// anything is deployed over it (Aero's gauge has no `rewardToken()`; these are the reads it does have).
+    function test_guardNamesAGaugeThatIsNotRegisteredOrNotActivated() public {
+        Deploy.Config memory c = _config();
+        vm.mockCall(address(gaugeCbzec), abi.encodeWithSignature("isGauge(address)", address(gaugeCbzec)), abi.encode(false));
+        vm.expectRevert(
+            abi.encodeWithSelector(Deploy.SlipstreamDrift.selector, "gaugeFactory.isGauge", address(gaugeCbzec), address(0))
+        );
+        script.guard(c);
+        vm.clearMockedCalls();
+        voter.setActivated(address(gaugeCbzec), false);
+        vm.expectRevert(
+            abi.encodeWithSelector(Deploy.SlipstreamDrift.selector, "voter.isActivated", address(gaugeCbzec), address(0))
+        );
+        script.guard(c);
+    }
+
     /// AUDIT-2026-11-22 RC-2: the keeper's price guard fails closed on a pool with no observation
     /// history over its window, so the guard names such a pool before anything is deployed over it.
     function test_guardRefusesAPoolThatCannotAnswerTheKeeperGuardsWindow() public {
@@ -355,6 +381,7 @@ contract DeployCbzecGuardTest is Fixture {
         c.cbbtc = address(cbbtc);
         c.cbzec = address(cbzec);
         c.aero = address(aero);
+        c.engineRewardToken = address(aero);
         c.aaveProvider = address(aave);
         c.chainlinkCbbtcUsd = address(uint160(uint256(keccak256("feed-cbbtc"))));
         c.chainlinkEthUsd = address(uint160(uint256(keccak256("feed-eth"))));

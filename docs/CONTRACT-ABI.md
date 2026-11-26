@@ -355,12 +355,18 @@ truncated). Its ONE pool id is
 Semantics that differ from §4: a single-sided `open` is swapped to the centred range's ratio through
 `SWAP` (the pool-direct adapter, §6b) under a floor derived from the caller's band and capped at the
 adapter's 5 %; the mint is two-sided, centred on the current tick, rounded outward to the tick
-spacing; the NFT is `approve`d to the gauge and `deposit`ed when `VOTER.isAlive(gauge)`, else held
-unstaked (`StakeSkipped`); `rebalanceDelay` / `autoCompound` are accepted and ignored (no
-rebalancer); `close` = gauge `withdraw` (pays the AERO) or NPM `collect` (fees while unstaked) — fee
-once per distinct token — then `decreaseLiquidity` / `collect` / `burn`, principal untaxed;
-`closeMany` reports an id the gauge or the NPM refused and leaves it where it is; `claim` = gauge
-`getReward` or NPM `collect`; `positionsOf` = gauge `stakedValues` + NPM `tokenOfOwnerByIndex`
+spacing; the NFT is `approve`d to the gauge and `deposit`ed when Aero's LeafVoter says
+`isActivated(gauge)` and the gauge factory's `emissionCap(gauge)` is above zero, else held unstaked
+(`StakeSkipped`); `rebalanceDelay` / `autoCompound` are accepted and ignored (no rebalancer);
+`close` = gauge `withdraw` (pays the AERO, or defers it when Aero's mint refuses — never reverts on
+the reward side) or NPM `collect` (fees while unstaked) — fee once per distinct token — then
+`decreaseLiquidity` / `collect` / `burn`, principal untaxed; `closeMany` reports an id the gauge or the
+NPM refused and leaves it where it is; `claim` = gauge `claimEmissions(account, account, [id])` or NPM
+`collect`, per id, a refused claim reported in `failed` (`ClaimRefused`); **`claimDeferred(uint256
+deadline) returns (uint256 rewards)`** collects what a `withdraw` deferred; **`earlyWithdrawPenalty(uint256,
+address) returns (uint256 penaltyBps, uint256 untilBlock, uint256 blocksLeft)`** reads the window in
+BLOCKS (`depositBlock` + `effectivePenaltyConfig`, rate rounded up from pips) (7b-1, 2026-11-26,
+`VERIFIED-BASE-FACTS.md` Addendum 27); `positionsOf` = gauge `stakedValues` + NPM `tokenOfOwnerByIndex`
 filtered by pool, failing closed with **`PositionsUnreadable(bytes reason)`** `0x66c1607b`.
 
 Events: `LpOpened` (as §4) · **`LpMinted(address indexed account,uint256 indexed positionId,int24
@@ -517,12 +523,16 @@ Cross-chain errors (2026-09-13): `ZeroAmount()` `0x1f2a2005` · `UsdcShort(uint2
 
 ## 10. Addresses (Base 8453) — from VERIFIED-BASE-FACTS only, mirrored in `script/Deploy.s.sol::BaseAddresses`
 
-*Added 2026-09-11 (Addenda 8–9):* the second Slipstream CLFactory `0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef`
-(`AERODROME_CL_FACTORY_2`), its NonfungiblePositionManager `0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53`
-(`AERODROME_NPM_2`) and the cbZEC/USDC gauge `0x8779E34E5d38358B0cB957c553B40cC1208C81FB`
-(`AERODROME_CBZEC_USDC_GAUGE`) — what `SlipstreamLpVenue` binds to; the deploy guard checks the pool
-names all three.
+*Changed 2026-11-26 (7b-1, Addenda 26–27):* `SlipstreamLpVenue` binds to Aero, not to the
+Aerodrome-era deployment (whose gauge died 2026-10-22): CLFactory `0x9CB220581b91b0C83223012FE69688b92aD07a76`
+(`AERO_CL_FACTORY`), NonfungiblePositionManager `0x4857DB576eE0e45F10525eC59527BfD10beeC60b` (`AERO_NPM`),
+the USDC/cbZEC pool `0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C` (`AERO_USDC_CBZEC_POOL`) and its gauge
+`0xCBa7452690663D6789C0115fe889C9da85Bf8c56` (`AERO_USDC_CBZEC_GAUGE`), gauge factory
+`0xf437f62053ACB121665b8fDBfeA8F214FB8E589d` and LeafVoter `0x382409fad8503FbCdbB27A4211551fa03e884078`;
+the reward token is Aero's AERO `0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee` (`AERO`). The deploy guard checks
+the pool names the NPM and gauge, the factories, the gauge's registration and activation, and the token
+through the LeafVoter → root Voter `TOKEN()` chain.
 
-USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` · WETH `0x4200000000000000000000000000000000000006` · cbBTC `0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf` · cbZEC `0xB2000000000000000000008501b13360000cb2EC` (B20) · AERO `0x940181a94A35A4569E4529A3CDfB74e38FD98631` · Aave provider `0xe20fCBdBfFC4Dd138cE8b2E6FBb6CB49777ad64D` / pool `0xA238Dd80C259a72e81d7e4664a9801593F98d1c5` / data provider `0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A` / oracle `0x2Cc0Fc26eD4563A5ce5e8bdcfe1A2878676Ae156` · Chainlink cbBTC/USD `0x07DA0E54543a844a80ABE69c8A12F22B3aA59f9D`, ETH/USD `0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70` · Pyth `0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a`, ZEC/USD id `0xbe9b59d1…bb24` · Aerodrome cbZEC/USDC pool `0x0Fc47C17AF86078d809358db1b4db2DeBC988566` · **Aerodrome Slipstream SwapRouter `0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5`** and **Multicall3 `0xcA11bde05977b3631167028862bE2a173976CA11`** (both code-verified 2026-09-06) · Morpho `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb` · Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3` · Snuggle engine `0x7D27CDfBFcC878F7E7349e216d44204BFd2AFd55`.
+USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` · WETH `0x4200000000000000000000000000000000000006` · cbBTC `0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf` · cbZEC `0xB2000000000000000000008501b13360000cb2EC` (B20) · Aerodrome's old AERO `0x940181a94A35A4569E4529A3CDfB74e38FD98631` (`AERODROME_AERO`, the engine venue's reward token only) · Aave provider `0xe20fCBdBfFC4Dd138cE8b2E6FBb6CB49777ad64D` / pool `0xA238Dd80C259a72e81d7e4664a9801593F98d1c5` / data provider `0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A` / oracle `0x2Cc0Fc26eD4563A5ce5e8bdcfe1A2878676Ae156` · Chainlink cbBTC/USD `0x07DA0E54543a844a80ABE69c8A12F22B3aA59f9D`, ETH/USD `0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70` · Pyth `0x8250f4aF4B972684F7b336503E2D6dFeDeB1487a`, ZEC/USD id `0xbe9b59d1…bb24` · Aerodrome-era cbZEC/USDC pool `0x0Fc47C17AF86078d809358db1b4db2DeBC988566` (gauge dead since 2026-10-22) · **Aerodrome Slipstream SwapRouter `0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5`** and **Multicall3 `0xcA11bde05977b3631167028862bE2a173976CA11`** (both code-verified 2026-09-06) · Morpho `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb` · Permit2 `0x000000000022D473030F116dDEE9F6B43aC78BA3` · Snuggle engine `0x7D27CDfBFcC878F7E7349e216d44204BFd2AFd55`.
 
 **Our own deployment addresses do not exist: nothing is deployed and nothing has been broadcast.**

@@ -737,7 +737,7 @@ test("W3-LOW-5: readDirectPositions reads positionRange, the pool's tick and ear
         if (c.functionName === "positionRange") return { status: "success" as const, result: [-24_000, -23_600, 123_456n, true] };
         if (c.functionName === "earlyWithdrawPenalty") {
           const id = c.args?.[0] as bigint;
-          return { status: "success" as const, result: id === 7n ? [10_000n, 1_789_156_810n] : [0n, 1_789_156_800n] };
+          return { status: "success" as const, result: id === 7n ? [10_000n, 62_668_678n, 70n] : [0n, 62_668_600n, 0n] };
         }
         if (c.functionName === "slot0") return { status: "success" as const, result: [24_158_478_068_572_882_064_475_621_010n, -23_756, 0, 1, 1, true] };
         return { status: "failure" as const };
@@ -756,6 +756,6 @@ test("W3-LOW-5: readDirectPositions reads positionRange, the pool's tick and ear
   assert.equal(rows[0].staked, true);
   assert.equal(rows[0].pool?.id, "aero-cbzec-usdc");
   assert.equal(rows[0].inRange, true);
-  assert.deepEqual(rows[0].earlyPenalty, { bps: 10_000, until: new Date(1_789_156_810 * 1000).toISOString() });
+  assert.deepEqual(rows[0].earlyPenalty, { bps: 10_000, untilBlock: 62_668_678, secondsLeft: 14 }, "70 blocks at 0.2 s");
   assert.equal(rows[1].earlyPenalty, null, "no open window → null");
 });

@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {KeeperTwapGuard} from "../libraries/KeeperTwapGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 import {Peripheral} from "../account/Peripheral.sol";
 import {Call} from "../interfaces/IOilskinAccount.sol";
 import {ILpVenue, LpOpenParams, PriceBand} from "../interfaces/ILpVenue.sol";
@@ -13,15 +14,18 @@ import {ISlipstreamGauge, ISlipstreamGaugeFactory, ISlipstreamNpm, ISlipstreamPo
 import {LiquidityAmounts} from "../libraries/LiquidityAmounts.sol";
 import {TickMath} from "../libraries/TickMath.sol";
 
-/// @title SlipstreamLpVenue — ILpVenue directly over ONE Aerodrome Slipstream pool, its
-///        NonfungiblePositionManager and its gauge, bypassing the MaxFi/Snuggle engine
-///        (`docs/CBZEC-PATH-2026-09.md` option 1, decided 2026-09-10).
+/// @title SlipstreamLpVenue — ILpVenue directly over ONE Aero concentrated-liquidity pool, its
+///        NonfungiblePositionManager and its gauge, bypassing the MaxFi/Snuggle engine.
 ///
-/// @notice Built for the cbZEC/USDC pool on Base's SECOND Slipstream deployment (CLFactory
-///         `0xf8f2…61Ef`, NPM `0xe1f8…8b53`, gauge `0x8779…81FB` — `VERIFIED-BASE-FACTS.md`
-///         Addenda 8 and 9), which the engine does not list and the verified SwapRouter cannot
-///         reach. Stateless and admin-free like `SnuggleLpVenue`: every position is an NPM token
-///         minted to the calling account, every movement is instructed back into that account.
+/// @notice Built for Aero's USDC/cbZEC pool (MASTER-PLAN D19, 7b; CLFactory `0x9CB2…7a76`, NPM
+///         `0x4857…C60b`, gauge `0xCBa7…8c56` — `VERIFIED-BASE-FACTS.md` Addenda 26 and 27). It was
+///         first written for the Aerodrome-era cbZEC pool, whose gauge died on 2026-10-22, and was
+///         changed in place to Aero's gauge in 7b-1. Admin-free like `SnuggleLpVenue`: every position
+///         is an NPM token minted to the calling account, every movement is instructed back into that
+///         account. Its one piece of state is each account's record of the ids THIS venue staked for
+///         it, written only by that account's own calls: Aero's gauge lets anyone stake a position
+///         FOR any address (`depositFor`), so the gauge's list cannot say which ids are the account's
+///         (7b-1 fresh-eyes review; `DirectVenueEnumeration.t.sol`).
 ///
 ///         What it does differently from the engine venue, on purpose:
 ///           • the position is DUAL-SIDED and CENTRED on the current tick: a single-sided deposit
@@ -29,9 +33,14 @@ import {TickMath} from "../libraries/TickMath.sol";
 ///             pool-direct adapter, floor from the caller's own price band), then minted — the
 ///             shape the yield model prices, not the engine's one-sided range below the price
 ///             (`RISKS.md` §12, measured 2026-09-10);
-///           • the NFT is STAKED in the gauge (`approve` + `deposit`) so it earns the epoch's AERO
-///             emissions; a gauge that is not alive leaves it unstaked and says so (`StakeSkipped`),
-///             the position still exists and still closes;
+///           • the NFT is STAKED in the gauge (`approve` + `deposit`) so it earns AERO emissions —
+///             only when the LeafVoter has activated the gauge and its emission cap is above zero
+///             (a staked position's swap fees go to voters, so staking into a gauge that pays
+///             nothing would only lose them); otherwise it stays unstaked and says so
+///             (`StakeSkipped`), the position still exists and still closes;
+///           • a close NEVER depends on the reward: it unstakes with `withdraw`, which returns the
+///             NFT even when Aero's mint refuses (the emissions are then deferred and collected
+///             later with `claimDeferred`); a `claim` the gauge refuses is skipped and reported;
 ///           • there is no rebalancer: the range is static (`rebalanceDelay` and `autoCompound`
 ///             are accepted for interface parity and ignored); a position that drifts out of
 ///             range earns nothing until closed and re-opened — the dashboard shows the range;
@@ -46,6 +55,8 @@ import {TickMath} from "../libraries/TickMath.sol";
 ///      transaction whose pool price was checked against the caller's band at the start and moved
 ///      only by the venue's own bounded swap: nothing can enter between the check and the mint.
 contract SlipstreamLpVenue is ILpVenue, Peripheral {
+    using EnumerableSet for EnumerableSet.UintSet;
+
     // ---------------------------------------------------------------- config
 
     ISlipstreamPool public immutable POOL;
@@ -57,7 +68,8 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     address public immutable TOKEN0;
     address public immutable TOKEN1;
     int24 public immutable TICK_SPACING;
-    /// @notice The gauge's reward token (AERO on Base).
+    /// @notice What the gauge pays: Aero's AERO on Base. Aero's gauge has no `rewardToken()` view, so
+    ///         the deploy script checks this against the root Voter's `TOKEN()` (Addendum 27 §4).
     address public immutable REWARD_TOKEN;
     /// @notice The one `poolId` this venue serves: the pool address, left-padded to 32 bytes.
     bytes32 public immutable POOL_ID;
@@ -79,6 +91,14 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     uint256 private constant Q96 = 2 ** 96;
     /// @dev Reference liquidity for the to-ratio sizing: only the RATIO of the two amounts matters.
     uint128 private constant REF_LIQUIDITY = 1e24;
+
+    // ----------------------------------------------------------------- state
+
+    /// @dev The ids this venue staked in the gauge for each account (added when its own `deposit`
+    ///      succeeds, removed when its own `withdraw` does). At most `MAX_ENUMERATION` per account.
+    ///      Read together with the gauge: an id counts only while the gauge still lists it as the
+    ///      account's, so a stake the account withdrew some other way drops out by itself.
+    mapping(address account => EnumerableSet.UintSet) private _stakedHere;
 
     // ---------------------------------------------------------------- events
 
@@ -112,12 +132,17 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     event LpClosed(address indexed account, uint256 indexed positionId, uint256 out0, uint256 out1, uint256 rewards);
     event LpCloseFailed(address indexed account, uint256 indexed positionId, bytes reason);
     event ClaimSkipped(address indexed account, uint256 indexed positionId);
+    /// @notice The gauge refused a claim (Aero's mint ceiling, a paused chain): the emissions stay the
+    ///         position's, and the id is reported in `claim`'s `failed`.
+    event ClaimRefused(address indexed account, uint256 indexed positionId, bytes reason);
+    /// @notice Emissions a `withdraw` deferred were collected (`net` after the fee).
+    event DeferredRewardsClaimed(address indexed account, uint256 net);
     event PerformanceFee(address indexed account, address indexed token, uint256 gross, uint256 fee);
     event FeeSkipped(address indexed account, address indexed token, uint256 fee);
     /// @notice Deposit the pool did not take (the ratio after the swap, or a rounding remainder)
     ///         stays in the account; nothing is swept anywhere else.
     event RefundLeft(address indexed account, address indexed token, uint256 amount);
-    /// @notice The gauge refused the stake (not alive, or any revert); the position is held unstaked.
+    /// @notice The stake was not made (gauge not activated, a zero emission cap, or any revert); the position is held unstaked.
     event StakeSkipped(address indexed account, uint256 indexed positionId, bytes reason);
     /// @notice The to-ratio swap on open: `amountIn` of `tokenIn` for `amountOut` of the other token.
     event SwappedToRatio(address indexed account, address indexed tokenIn, uint256 amountIn, uint256 amountOut);
@@ -173,8 +198,6 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         if (gauge.nft() != address(npm)) revert PoolMismatch("gauge.nft");
         // aderyn-ignore-next-line(reentrancy-state-change)
         if (gauge.pool() != address(pool)) revert PoolMismatch("gauge.pool");
-        // aderyn-ignore-next-line(reentrancy-state-change)
-        if (gauge.rewardToken() != rewardToken) revert PoolMismatch("gauge.rewardToken");
         (bool ok, bytes memory ret) = address(swapAdapter).staticcall(abi.encodeWithSignature("POOL()"));
         if (!ok || ret.length < 32 || abi.decode(ret, (address)) != address(pool)) revert PoolMismatch("swap.POOL");
         POOL = pool;
@@ -203,7 +226,7 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     /// @dev Invariant: width ∈ [150, 5000]; the pool price is inside `band` (read live) or the call
     ///      reverts; a single-sided deposit is swapped to the centred range's ratio through `SWAP`
     ///      under a floor derived from the band; the id is minted to the calling account and
-    ///      staked when the gauge is alive; what the pool did not take stays in the account; no
+    ///      staked when the gauge is activated and paying; what the pool did not take stays in the account; no
     ///      allowance survives.
     function open(LpOpenParams calldata p) external override returns (uint256 positionId) {
         _validate(p.rangeWidthBps, p.rebalanceDelay, p.deadline);
@@ -251,6 +274,7 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         uint256[] memory one = new uint256[](1);
         one[0] = positionId;
         (uint256 f0, uint256 f1, uint256 fr) = _collect(one, true);
+        _stakedHere[msg.sender].remove(positionId); // unstaked (or never staked here): no longer a record
         (uint256 p0, uint256 p1) = _withdrawPrincipal(positionId);
         out0 = p0 + f0;
         out1 = p1 + f1;
@@ -285,6 +309,7 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
                 emit LpCloseFailed(msg.sender, id, why);
                 continue;
             }
+            _stakedHere[msg.sender].remove(id); // unstaked: the NFT is back in the account
             (bool okW, uint256 p0, uint256 p1, bytes memory reason) = _tryWithdrawPrincipal(id);
             if (!okW) {
                 failedBuf[nFailed++] = id;
@@ -304,9 +329,11 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     }
 
     /// @inheritdoc ILpVenue
-    /// @dev Invariant: the single fee chokepoint (with `close`); ids the account does not own are
-    ///      reported in `failed`; staked ids are paid by the gauge (`getReward`), unstaked ids by
-    ///      the NPM (`collect`); fee = gain × performanceBps / 10 000 per distinct token.
+    /// @dev Invariant: the single fee chokepoint (with `close` and `claimDeferred`); ids the account
+    ///      does not own, and ids whose claim the gauge refused, are reported in `failed` and never
+    ///      revert the rest; staked ids are paid by the gauge (`claimEmissions`, which also pays any
+    ///      deferred balance), unstaked ids by the NPM (`collect`); fee = gain × performanceBps /
+    ///      10 000 per distinct token, per id.
     function claim(uint256[] calldata positionIds, PriceBand calldata band, uint256 deadline)
         external
         override
@@ -315,55 +342,78 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         if (positionIds.length == 0) revert ZeroAmounts();
         if (deadline < block.timestamp) revert Expired(deadline);
         _checkBand(band);
-        uint256[] memory keep = new uint256[](positionIds.length);
         uint256[] memory failedBuf = new uint256[](positionIds.length);
-        uint256 nKeep;
         uint256 nFailed;
         for (uint256 i = 0; i < positionIds.length; i++) {
             uint256 id = positionIds[i];
             if (!_owned(id)) {
                 failedBuf[nFailed++] = id;
                 emit ClaimSkipped(msg.sender, id);
-            } else {
-                keep[nKeep++] = id;
+                continue;
             }
-        }
-        uint256[] memory ids = new uint256[](nKeep);
-        for (uint256 i = 0; i < nKeep; i++) {
-            ids[i] = keep[i];
+            (bool ok, uint256 f0, uint256 f1, uint256 fr, bytes memory why) = _tryCollectOne(id, false);
+            if (!ok) {
+                failedBuf[nFailed++] = id;
+                emit ClaimRefused(msg.sender, id, why);
+                continue;
+            }
+            fees0 += f0;
+            fees1 += f1;
+            rewards += fr;
         }
         failed = new uint256[](nFailed);
         for (uint256 i = 0; i < nFailed; i++) {
             failed[i] = failedBuf[i];
         }
-        (fees0, fees1, rewards) = _collect(ids, false);
+    }
+
+    /// @notice Collect the emissions a `withdraw` deferred because Aero's mint refused at the time
+    ///         (`ISlipstreamGauge.deferredEmissions`), into the calling account, net of the fee.
+    /// @dev Invariant: the gauge pays only the account that calls it (`claimEmissions(account,
+    ///      account, [])`), so one account can never collect another's; nothing deferred is a no-op,
+    ///      not a revert; the fee is on the AERO the account actually gained, once.
+    function claimDeferred(uint256 deadline) external returns (uint256 rewards) {
+        if (deadline < block.timestamp) revert Expired(deadline);
+        address acct = msg.sender;
+        if (GAUGE.deferredEmissions(acct) == 0) return 0;
+        uint256 before = _bal(REWARD_TOKEN, acct);
+        Call[] memory calls = new Call[](1);
+        calls[0] = Call({
+            target: address(GAUGE),
+            value: 0,
+            data: abi.encodeCall(ISlipstreamGauge.claimEmissions, (acct, acct, new uint256[](0))),
+            callback: false
+        });
+        _execMany(calls);
+        rewards = _takeFee(REWARD_TOKEN, acct, before);
+        emit DeferredRewardsClaimed(acct, rewards);
     }
 
     // ----------------------------------------------------------------- views
 
     /// @inheritdoc ILpVenue
-    /// @dev The gauge's `stakedValues(account)` — the account's OWN deposits, in full: the gauge
-    ///      stakes for `msg.sender`, so nobody else can pad that list — plus the NPM tokens the
-    ///      account holds that sit in this pool, scanned through a window of `MAX_ENUMERATION`
-    ///      (ERC-721 transfers are permissionless, so a stranger CAN pad the account's holdings;
-    ///      audit wave 3, W3-MED-2: counting them against the cap let 512 dust tokens switch the
-    ///      keeper's protection off). `unstakedOverflow` says what the window did not reach; the
-    ///      keeper and the dashboard name it. Fails closed by name when the gauge or the NPM cannot
-    ///      be read — never "owns nothing" — and still refuses a staked list past the cap, which
-    ///      only the account itself can produce.
+    /// @dev The ids THIS venue staked for the account that the gauge still lists as the account's —
+    ///      in full, at most `MAX_ENUMERATION`, and never padded by a stranger: Aero's `depositFor`
+    ///      lets anyone stake for anyone, which is why the gauge's own `stakedValues` is not used
+    ///      (7b-1) — plus the NPM tokens the account holds that sit in this pool, scanned through a
+    ///      window of `MAX_ENUMERATION` (ERC-721 transfers are permissionless, so a stranger CAN pad
+    ///      the account's holdings; audit wave 3, W3-MED-2: counting them against the cap let 512
+    ///      dust tokens switch the keeper's protection off). `unstakedOverflow` says what the window
+    ///      did not reach; the keeper and the dashboard name it. Fails closed by name when the gauge
+    ///      or the NPM cannot be read — never "owns nothing".
     function positionsOf(address account) external view override returns (uint256[] memory ids) {
-        uint256[] memory staked;
-        try GAUGE.stakedValues(account) returns (uint256[] memory s) {
-            staked = s;
-        } catch (bytes memory r) {
-            revert PositionsUnreadable(r);
-        }
-        if (staked.length > MAX_ENUMERATION) revert TooManyPositions(MAX_ENUMERATION);
+        EnumerableSet.UintSet storage mine = _stakedHere[account];
+        uint256 nMine = mine.length();
         (uint256 held, uint256 window) = _unstakedWindow(account);
-        uint256[] memory buf = new uint256[](staked.length + window);
+        uint256[] memory buf = new uint256[](nMine + window);
         uint256 kept;
-        for (uint256 i = 0; i < staked.length; i++) {
-            buf[kept++] = staked[i];
+        for (uint256 i = 0; i < nMine; i++) {
+            uint256 id = mine.at(i);
+            try GAUGE.stakedContains(account, id) returns (bool still) {
+                if (still) buf[kept++] = id;
+            } catch (bytes memory r) {
+                revert PositionsUnreadable(r);
+            }
         }
         for (uint256 i = 0; i < window; i++) {
             uint256 id;
@@ -426,23 +476,25 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         return sqrtP;
     }
 
-    /// @notice The gauge's early-withdraw penalty on `positionId`'s AERO if `account` unstakes it
-    ///         now (`close`, `closeMany`, or a `claim` — `getReward` applies it too): `penaltyBps`
-    ///         of the reward goes to the minter while `block.timestamp < until`; (0, until) once the
-    ///         window has passed, (0, 0) for an id the account has not staked. Read live from the
-    ///         gauge factory (`penaltyRate`, `minStakeTimes(pool)`) and the gauge (`depositTimestamp`)
-    ///         — wave 3, W3-LOW-5; on Base the cbZEC/USDC pool read 10,000 bps for 10 seconds.
+    /// @notice The gauge's early-withdraw penalty on `positionId`'s AERO if `account` unstakes or claims
+    ///         it now (`close`, `closeMany`, `claim`): `penaltyBps` of the emissions go to Aero while
+    ///         `block.number < untilBlock`; (0, untilBlock) once the window has passed, (0, 0) for an id
+    ///         the account has not staked. Read live from the gauge factory's
+    ///         `effectivePenaltyConfig(gauge)` (window in BLOCKS, rate in pips) and the gauge's
+    ///         `depositBlock` — wave 3, W3-LOW-5, rewritten for Aero; on Base the USDC/cbZEC gauge read
+    ///         (70 blocks, 100 %), about 14 seconds, which Aero's Safe may stretch to 90,000 blocks.
+    ///         The rate is rounded UP to whole basis points, so a penalty is never reported as none.
+    ///         `blocksLeft` is how many blocks the window still has (0 once it has passed), so a reader
+    ///         needs no second read of the chain's height to say how long.
     function earlyWithdrawPenalty(uint256 positionId, address account)
         external
         view
-        returns (uint256 penaltyBps, uint256 until)
+        returns (uint256 penaltyBps, uint256 untilBlock, uint256 blocksLeft)
     {
-        if (!GAUGE.stakedContains(account, positionId)) return (0, 0);
+        if (!GAUGE.stakedContains(account, positionId)) return (0, 0, 0);
         uint256 deposited;
-        uint256 rate;
-        uint256 minStake;
-        try GAUGE.depositTimestamp(positionId) returns (uint256 t) {
-            deposited = t;
+        try GAUGE.depositBlock(positionId) returns (uint256 b) {
+            deposited = b;
         } catch (bytes memory r) {
             revert PenaltyUnreadable(r);
         }
@@ -452,18 +504,17 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         } catch (bytes memory r) {
             revert PenaltyUnreadable(r);
         }
-        try ISlipstreamGaugeFactory(factory).penaltyRate() returns (uint256 p) {
-            rate = p;
+        uint256 minStakeBlocks;
+        uint256 ratePips;
+        try ISlipstreamGaugeFactory(factory).effectivePenaltyConfig(address(GAUGE)) returns (uint256 m, uint256 p) {
+            minStakeBlocks = m;
+            ratePips = p;
         } catch (bytes memory r) {
             revert PenaltyUnreadable(r);
         }
-        try ISlipstreamGaugeFactory(factory).minStakeTimes(address(POOL)) returns (uint256 m) {
-            minStake = m;
-        } catch (bytes memory r) {
-            revert PenaltyUnreadable(r);
-        }
-        until = deposited + minStake;
-        penaltyBps = (rate != 0 && block.timestamp < until) ? rate : 0;
+        untilBlock = deposited + minStakeBlocks;
+        blocksLeft = block.number < untilBlock ? untilBlock - block.number : 0;
+        penaltyBps = (ratePips != 0 && blocksLeft != 0) ? Math.ceilDiv(ratePips, PIPS / BPS) : 0;
     }
 
     /// @notice The range and liquidity of `positionId`, and whether it is staked in the gauge by
@@ -625,14 +676,26 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         (id, liquidity, used0, used1) = abi.decode(_execMany(calls)[2], (uint256, uint128, uint256, uint256));
     }
 
-    /// @dev Best effort: a gauge that is not alive, or refuses, leaves the NFT in the account.
+    /// @dev Best effort: a gauge the LeafVoter has not activated, one whose emission cap is zero (it
+    ///      would pay nothing while the position's swap fees went to voters), one whose state cannot
+    ///      be read, or one that refuses, leaves the NFT in the account.
     function _stake(uint256 id) internal returns (bool) {
-        bool alive;
-        try VOTER.isAlive(address(GAUGE)) returns (bool a) {
-            alive = a;
+        bool payable_;
+        try VOTER.isActivated(address(GAUGE)) returns (bool a) {
+            if (a) {
+                try GAUGE.gaugeFactory() returns (address f) {
+                    try ISlipstreamGaugeFactory(f).emissionCap(address(GAUGE)) returns (uint128 c) {
+                        payable_ = c != 0;
+                    } catch {}
+                } catch {}
+            }
         } catch {}
-        if (!alive) {
-            emit StakeSkipped(msg.sender, id, "gauge not alive");
+        if (!payable_) {
+            emit StakeSkipped(msg.sender, id, "gauge not activated or pays nothing");
+            return false;
+        }
+        if (_stakedHere[msg.sender].length() >= MAX_ENUMERATION) {
+            emit StakeSkipped(msg.sender, id, "staked-position cap reached");
             return false;
         }
         Call[] memory calls = new Call[](2);
@@ -644,6 +707,7 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         });
         calls[1] = Call({target: address(GAUGE), value: 0, data: abi.encodeCall(ISlipstreamGauge.deposit, (id)), callback: false});
         try _account().execFromPeripheral(calls) {
+            _stakedHere[msg.sender].add(id);
             return true;
         } catch (bytes memory r) {
             emit StakeSkipped(msg.sender, id, r);
@@ -652,7 +716,7 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     }
 
     /// @dev Collect what `ids` have earned into the account and take the fee once per distinct
-    ///      token. `unstake` = withdraw the NFT from the gauge (a close) rather than `getReward`.
+    ///      token. `unstake` = withdraw the NFT from the gauge (a close) rather than `claimEmissions`.
     function _collect(uint256[] memory ids, bool unstake) internal returns (uint256 n0, uint256 n1, uint256 nr) {
         address acct = msg.sender;
         bool rewardIsPoolToken = REWARD_TOKEN == TOKEN0 || REWARD_TOKEN == TOKEN1;
@@ -691,15 +755,16 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         _execMany(_collectCalls(id, unstake));
     }
 
-    /// @dev Staked: the gauge pays the reward (`withdraw` also hands the NFT back). Unstaked: the
-    ///      NPM pays the accrued trading fees to the account.
+    /// @dev Staked: the gauge pays the reward — `withdraw` (a close: also hands the NFT back, and
+    ///      defers the reward rather than revert when Aero's mint refuses) or `claimEmissions` (a claim:
+    ///      may revert, which `claim` reports per id). Unstaked: the NPM pays the accrued trading fees.
     function _collectCalls(uint256 id, bool unstake) internal view returns (Call[] memory calls) {
         calls = new Call[](1);
         if (GAUGE.stakedContains(msg.sender, id)) {
             calls[0] = Call({
                 target: address(GAUGE),
                 value: 0,
-                data: unstake ? abi.encodeCall(ISlipstreamGauge.withdraw, (id)) : abi.encodeCall(ISlipstreamGauge.getReward, (id)),
+                data: unstake ? abi.encodeCall(ISlipstreamGauge.withdraw, (id)) : abi.encodeCall(ISlipstreamGauge.claimEmissions, (msg.sender, msg.sender, _one(id))),
                 callback: false
             });
         } else {
@@ -797,6 +862,11 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
 
     // ---- ownership and pool checks
 
+    function _one(uint256 id) internal pure returns (uint256[] memory a) {
+        a = new uint256[](1);
+        a[0] = id;
+    }
+
     function _requireOwned(uint256 id) internal view {
         if (!_owned(id)) revert NotPositionOwner(id, _npmOwner(id));
     }
@@ -805,8 +875,11 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         return _ownedBy(id, msg.sender);
     }
 
+    /// @dev Staked: only an id THIS venue staked for the account and the gauge still lists as its (a
+    ///      stranger's `depositFor` gift is not the account's position here; the account can still take
+    ///      it from the gauge directly). Held: the NPM owner, in this pool.
     function _ownedBy(uint256 id, address account) internal view returns (bool) {
-        if (GAUGE.stakedContains(account, id)) return true;
+        if (_stakedHere[account].contains(id)) return GAUGE.stakedContains(account, id);
         return _npmOwner(id) == account && _isThisPool(id);
     }
 

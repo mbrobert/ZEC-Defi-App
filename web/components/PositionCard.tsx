@@ -4,6 +4,7 @@ import { useState } from "react";
 import { FEES, feeBreakdown, shouldClaim } from "@zyo/shared";
 import { fmtHalfWidth } from "@/lib/math";
 import type { PositionView } from "@/lib/positions";
+import { earlyPenaltyWhen } from "@/lib/plan";
 import { fmtAgo, fmtUsd } from "@/lib/format";
 import Chip from "./Chip";
 import { MagicCard } from "./magicui/MagicCard";
@@ -94,7 +95,7 @@ export default function PositionCard({
               </div>
               {p.earlyPenalty && p.earlyPenalty.bps > 0 && (
                 <div className="mt-1.5 text-oil-ink3" data-testid="early-penalty">
-                  Unstaking before {p.earlyPenalty.until.replace("T", " ").slice(0, 19)} UTC forfeits {p.earlyPenalty.bps >= 10_000 ? "all" : `${(p.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO earned so far.
+                  Unstaking {earlyPenaltyWhen(p.earlyPenalty)} forfeits {p.earlyPenalty.bps >= 10_000 ? "all" : `${(p.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO earned so far.
                 </div>
               )}
               <div className="mt-1.5 text-oil-ink3">Claim: {claim.claim ? "worth claiming" : claim.reason === "below-floor" ? "below the claim floor" : claim.reason === "gas-too-high" ? "gas would eat too much" : "wait"}. {p.autoCompound ? "Auto-compound is on." : "Auto-compound is off."}</div>
