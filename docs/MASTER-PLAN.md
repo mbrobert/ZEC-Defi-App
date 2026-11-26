@@ -129,6 +129,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 0. [~ 2026-11-24 builder] **RT-20261124-8** (High): pin the LP venues `readDeployment` takes from the
    read RPC, and refuse a callback target that is not pinned. Money path. touches: `web/lib`,
    `packages/shared`, `web/test`.
+0. [~ 2026-11-26 builder] **RT-20261124-21** (High): a returning user's Solana open re-signs the keeper
+   grant sized from the new slice only (FS-4 fixed on Base, never on Solana). Money path. touches:
+   `web/lib/solana`, `web/app/solana`, `web/test`, possibly `solana/programs/oilskin`.
 1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
