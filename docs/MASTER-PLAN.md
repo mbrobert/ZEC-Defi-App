@@ -197,7 +197,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `VERIFIED-ZEC-ROUTES-<date>.md` facts file and Door 1's first lock.
 7. [ ] blocked: the founder's stage-2 calls (Aero licence, range width, no re-range, which pools
    leave) — then the Aero facts pass and the USDC/cbZEC venue.
-8. [ ] **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
+8. [~ 2026-11-26 builder] **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
    touches: `packages/shared`, `web/lib`, `web/test`.
@@ -281,7 +281,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Founder question first (§6): whether the exit reuses the entry's 100 bps allowance and 2 h deadline. touches: `packages/shared`,
    `services/yield`, `web/lib`, `web/components`, `web/app/solana`, `web/app/dashboard`, `web/test`,
    `docs/ZEC-FORMS-AND-DOORS-2026-09-15.md`, `SETUP.md`.
-21. [ ] blocked: the founder's §6 answer on where the Solana half of the loop is first run. If a devnet
+23. [ ] blocked: the founder's §6 answer on where the Solana half of the loop is first run. If a devnet
    build: read Circle's devnet USDC mint and the CCTP accounts keyed to it into `VERIFIED-SOLANA-FACTS.md`,
    generate a second address set behind a build switch that cannot reach a mainnet deploy, let `init_account`
    open without Kamino there, and add `devnet` to `NEXT_PUBLIC_SOLANA_CLUSTER`. Money path, plan mode.
@@ -356,7 +356,7 @@ build. Three ways, with what each costs:
 | No devnet for the loop: the first crossing is a few dollars on mainnet-beta ↔ Base, after the audit | the real path end to end, Kamino included | real money at risk on the first crossing; it waits for the audit |
 | Devnet for the deploy and Squads rehearsal only now; decide the loop later | the deploy, the reads, the hand-over and an upgrade through Squads | stage 3 stays undecided |
 
-Next up item 21 waits on this answer.
+Next up item 23 waits on this answer.
 
 **The new freeze date.** Set after stage 1 items 1 and 2 are read, because
 those two facts passes decide the size of the work. Until then there is no
