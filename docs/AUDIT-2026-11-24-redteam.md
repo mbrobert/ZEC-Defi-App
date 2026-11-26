@@ -184,7 +184,7 @@ Circle's attestation service.
 | RT-20261124-13 | Low | Open | An observe-only restart (no `KEEPER_PRIVATE_KEY` for one tick) turns in-flight Base sends into ABANDONED "permanent" records and latches their rungs after the key returns (`agent/src/dispatch/observeOnly.ts:49`, `:53`; `healthMonitor.ts:365-369`, `:821`). K-8 was fixed on perps only · operator error, or anyone who can unset the env var | local `redteam/RT-20261124-13` @ db2133a1a9702ab423ce45bee3916b1b9df1b329, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-base-observe-restart.test.ts` (from `agent/`) (3 fail) | — |
 | RT-20261124-15 | Low | Open | A contract that is not an Oilskin account can pose as a paired Base account: `setSolanaRecipient` takes any `msg.sender` (`StrategyRouter.sol:547-550`), and the cross-chain keeper sends to it with gas from `eth_estimateGas` and no cap, and never closes the record it leaves (`keeperDispatcher.ts:720-747`, `:797`, `:823-826`, `:856-858`). `summarizeBurns` also takes `MessageSent` from any emitter. Latent until `KeeperBaseBurner` is wired · outsider · keeper gas drained, real crossings delayed | local `redteam/RT-20261124-15` @ 7149a11f99c42376f3aaed802650787f1e5919b5, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-fake-pair.test.ts` (from `agent/`) (4 fail) | — |
 | RT-20261124-17 | Low | Open | Disabling an asset (`setEnabled`, immediate, documented as harmless to exits) silently switches off keeper protection for that asset's positions on a non-Aave venue, because the keeper reads collateral and thresholds only for ENABLED assets (`agent/src/services/venues.ts:249-251`, `:291-299`), while the dashboard still says "active" · the registry owner, or the honest founder pulling the safety valve | local `redteam/RT-20261124-17` @ c33a129553fec4ae71d8756dd96705fe28654622, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-disabled-asset-protection.test.ts` (from `agent/`) (3 fail) | — |
-| RT-20261124-19 | Suspected | Open | On Solana, the ZEC a keeper pays for stays in the owner's own token account under a revocable SPL delegation (`keeper_protect.rs:257-268`, `token::approve`), and `collect` is a second transaction (`agent/src/solana/dispatcher.ts:298-310`). The owner can `transfer_out` (`transfer_out.rs:27-43`) the keeper's purchase first · any outsider who opens an account and grants the public keeper · keeper capital stolen per Sybil account, and then honest users refused for "keeper capital short" in the same crash | none (a localnet proof needs `target/deploy`'s program keypair, which the red team may not read) | — |
+| RT-20261124-19 | High | Open | On Solana, the ZEC a keeper pays for stays in the owner's own token account under a revocable SPL delegation (`keeper_protect.rs:257-268`, `token::approve`), and the agent's `collect` is a second transaction, sent after the first confirms (`agent/src/solana/dispatcher.ts:310`, `:580-596`). The owner's `transfer_out` (`transfer_out.rs:27-43`, owner-only, no other gate) takes the purchase first · any outsider who opens an Account and grants the public keeper, once ZEC's price reaches that Account's de-risk band · proven on localnet: the keeper paid 1,488.920677 USDC into the attacker's debt, the attacker's `transfer_out` took the 1 ZEC it bought, and the keeper's collect failed (SPL `0x1`); repeated per Sybil Account until keeper capital runs out, and then honest users go unprotected in the same crash | local `redteam/RT-20261124-19` @ 426b9d548fbc4acd6f13effb3ec3366e087161a5, `solana/tests/redteam-collect.spec.ts` (stock localnet; 0 passing, 1 failing on 86cca3f) | — |
 | RT-20261124-20 | Suspected | Open | The spot page never checks the CoW quote against a market price (`web/lib/cow.ts:141-166`), and shows amounts in tokens only (`web/app/spot/page.tsx:288-309`), so whoever controls the quote sets the signed minimum · a compromised CoW backend (third party) · the gap between market and the signed limit | none (third-party compromise) | — |
 
 ## RT-20261124-6 — a keeper key alone sells LP legs at 61 % (Critical: stop the line)
@@ -311,15 +311,50 @@ does not fix this.
 change; evaluate every tick only accounts with a live grant for this keeper or non-zero debt, and the rest
 on a slow, bounded schedule. Do the same in `agent/src/perps/monitor.ts`.
 
-## RT-20261124-19 — the keeper's ZEC can be taken back (Suspected, High if proven)
+## RT-20261124-19 — the keeper's ZEC can be taken back (High, proven 2026-11-26)
 
-`keeper_protect` pays the keeper by approving it to pull `sold_zec` from the account's ZEC ATA in a later
-`collect` transaction. Between the two, the owner can `transfer_out` everything. An outsider who opens an
-account and grants the public keeper can therefore be bought out at the rung and walk away with both the
-USDC and the ZEC, once per Sybil account, until the keeper's capital is gone. **What would prove it:** a
-localnet spec doing `keeper_protect`, then the owner's `transfer_out`, then `collect`, asserting the
-keeper holds the ZEC. **Fix:** in `keeper_protect`, `token::transfer` the ZEC to a keeper-owned token
-account in the same instruction, and delete the `collect` step.
+**Attacker:** any outsider. Open an Oilskin Account on Solana, borrow, and grant the public keeper. No key but
+the attacker's own is needed.
+
+**Preconditions:** ZEC's price reaches the de-risk band of the attacker's own ladder, so the keeper sells.
+The attacker sets the grant's sell budget, and so how much the keeper buys per period. The attacker waits for
+the crash that already puts honest users in their bands, or opens near the rung so a smaller dip is enough.
+
+**Steps (as proven):** 10 ZEC deposited at $1,000, 3,990 USDC borrowed and taken home with `transfer_out`, and the
+keeper granted (sell budget 5 ZEC). The price moves to the middle of the de-risk band. The keeper sends
+`keeper_protect(derisk, repay = pay = 1,488.920677 USDC, sell = 1 ZEC)`, the honest sale `redteam.spec.ts`
+sizes: its USDC repays the attacker's debt, 1 ZEC is released into the Account's ZEC account, and the keeper
+is approved as delegate for it. Before the keeper's second transaction, the attacker calls
+`transfer_out(1 ZEC)`, which succeeds. The keeper's collect (one SPL `transfer` of the delegated amount, the
+keeper signing as delegate, exactly as `dispatcher.ts` builds it) fails with SPL `0x1`, insufficient funds.
+The dispatcher treats a failed collect as "best-effort … pulled on a later tick", so nothing alarms.
+
+**What the attacker walks away with:** the keeper's USDC, $1,488.92 of debt repaid, and the ZEC it paid
+for. That is the full sale value, per sale, per Sybil Account, up to the sell budget the attacker granted
+itself, until the keeper's USDC is gone. Once it is gone, the keeper has no USDC left to buy
+collateral for honest Accounts in the same crash. The design's statement that collateral "leaves that account only under a
+delegation sized by a payment" (`SOLANA-ARCHITECTURE.md:185`, "Keeper — one instruction") does not hold against the owner, who
+is the attacker here.
+
+**How it was run:** the same keypair-free localnet as RT-20261124-27: the program built from source, loaded at its
+declared id with `--bpf-program`, a throwaway `--mint` wallet, and its own LEDGER and FIXTURES. This spec needs
+no patched account and runs on the stock `scripts/localnet.sh` world:
+`OILSKIN_FIXTURES=<dir> npx ts-mocha -p ./tsconfig.json -t 1000000 --exit tests/redteam-collect.spec.ts`.
+
+**Smallest fix I would accept:** pay the keeper inside `keeper_protect`: after the floor check, `token::transfer`
+`sold_zec` from the Account's ZEC account to a keeper-owned ZEC token account named and checked in the
+instruction (`token::authority = keeper`, `token::mint = ZEC_MINT`). Delete the `approve` and the agent's
+`collect`. The same root cause, ZEC left under a delegation instead of moved, is behind RT-20261126-4 (Low, an
+uncollected sale's delegation overwritten by the next `approve`). This spec does not exercise that overwrite;
+the fix above removes both.
+
+**Telling a fix from a bypass:** the original spec must pass unchanged, apart from naming the keeper's ZEC
+account in `keeper_protect` if the fix adds it. The spec measures the ZEC released from collateral, not the
+delegation, so a correct fix that pays the keeper directly also passes. Three more checks: the keeper's ZEC
+account in the instruction must be refused when it belongs to the owner or to the Account (the S-PA family);
+no delegation may remain on the Account's ZEC account after a sale; and a fix that only makes the agent bundle
+`collect` into the same transaction is not enough, because the program would still let any other keeper
+client, or a split transaction, leave the window open.
 
 ## RT-20261124-20 — the CoW quote is its own reference (Suspected)
 
