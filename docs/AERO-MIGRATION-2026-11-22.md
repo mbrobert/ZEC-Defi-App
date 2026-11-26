@@ -50,6 +50,14 @@ old pools at zero emissions.
    repository must not copy Aero's source or interface files. Hand-written interfaces from the public
    ABI are what the existing `ISlipstream.sol` already is; whether that is enough is for the lawyer
    (`AUDIT-SHORTLIST` §5b).
+8. **A claim can revert; a withdrawal cannot be stopped by it** (read 2026-11-26, `VERIFIED-BASE-FACTS.md`
+   Addendum 26 §3). The AERO paid is minted on the spot through Aero's root Voter, which refuses when its
+   mint headroom is short or the chain is paused; `claimEmissions` then reverts, while `withdraw` stores the
+   emissions as deferred and still returns the NFT. The venue's close must withdraw first and never depend
+   on the claim succeeding.
+9. **Staked liquidity earns emissions only.** The staked share of every swap fee goes to voters, plus 5 %
+   of the unstaked share (`unstakedFee`); and every swap's fee is set by a hook the factory owner chooses,
+   up to 10 % (Addendum 26 §4).
 
 ## 3 · The options
 
@@ -72,7 +80,9 @@ pool that can only lose is not something to list.
 
 In dependency order. Nothing here is started.
 
-1. **Facts first.** Read and record: the LeafVoter's source for `projectedCumulativeRewardShare`
+1. **Facts first** — done 2026-11-26, `VERIFIED-BASE-FACTS.md` Addendum 26 (who holds each power and that
+   none is timelocked, the token a claim pays, when a claim reverts, the hook, the pool's price history).
+   Read and record: the LeafVoter's source for `projectedCumulativeRewardShare`
    (is the unit AERO wei; what happens at an epoch boundary), the pool's `stake` / `settleToBlock`
    path, the factory's admin roles (who can move the penalty window and the referral share, and
    whether a timelock stands in front), and whether `emergencyWithdraw` can be enabled without notice.

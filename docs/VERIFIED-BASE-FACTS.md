@@ -1301,7 +1301,7 @@ Read-only. Source: Sourcify's verified sources for CLGauge `0x89E9…14E0` (exac
 - **Early-exit penalty, in blocks.** A claim or withdrawal within `minStakeBlocks` of the position's
   `depositBlock` forfeits `penaltyRate / 1,000,000` of the pending emissions. Read from the
   CLGaugeFactory `0xf437f62053ACB121665b8fDBfeA8F214FB8E589d`: `effectivePenaltyConfig(gauge)` =
-  **(70 blocks, 1,000,000)** on all four gauges below — the whole pending amount, for about 140 s
+  **(70 blocks, 1,000,000)** on all four gauges below — the whole pending amount, for about 14 s (first written here as 140 s at a 2 s block; corrected in Addendum 26)
   after each stake. `penaltyConfig()` = (75, 1,000,000); `maxMinStakeBlocks()` = 90,000. Every
   re-stake resets the clock, so a strategy that rebalances often forfeits what accrued in each window.
 - **Referral cut.** `referralConfig(gauge)` = (zero address, 0) on all four: none today; it is an
@@ -1536,3 +1536,140 @@ Every pair matches its entry's `token0` / `token1` symbols. The three `uni-*` po
 60 and the 0.05 % one answers 10, as Uniswap v3 fixes per fee tier; the Slipstream pools answer the spacing
 they were created with (Slipstream fees are dynamic, the spacing is not). `pools.test.ts` ties every pin to
 this table.
+
+## Addendum 26 — 2026-11-26: the rest of Aero's step-1 facts (who can change what, which token a claim pays, the USDC/cbZEC pool's price history)
+
+Read for Next up item 7 (stage 2, D23–D25), `AERO-MIGRATION-2026-11-22.md` §4 step 1. Read-only. Sources:
+Sourcify's verified sources (fetched 2026-11-26) for LeafVoter `0x3824…4078` (match), CLGaugeFactory
+`0xf437…589d` (exact match, which carries `CLGauge.sol`), CLPool `0x1642…89f8` (match), CLFactory
+`0x9CB2…7a76`, `DynamicSwapFeeHook` `0xC0ed…e434`, `ReceiptToken` `0x6CdD…EceE7`, `RootEmissionsHandler`
+`0x8C37…22C3`, `LeafMessageOrchestrator` `0x7EA1…14fe`, `RootLocalAdapter` `0x8Daa…eE90` and
+`RootMessageOrchestrator` `0x4F34…6194`; and `cast call` against `https://mainnet.base.org` at blocks
+**62,656,465 → 62,659,585** (2026-11-26 19:34–19:45 UTC). Nothing was copied into this repository; every
+source file read is headed `LicenseRef-Dromos-Restricted-Use-1.0` (D23).
+
+**Correction to Addendum 19 §1.** Its "70 blocks … about 140 s" used a 2 s block. Base makes a block every
+0.2 s (Addendum 24 §1), so the early-exit window is about **14 s**, and the factory's 90,000-block ceiling
+about **5 hours**.
+
+### 1 · The pool and gauge are clones of the verified code
+
+`cast code` of the USDC/cbZEC pool `0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C` and its gauge
+`0xCBa7452690663D6789C0115fe889C9da85Bf8c56` is the 45-byte EIP-1167 (minimal proxy) stub, pointing at CLPool
+`0x1642634C8CB1C9f1B84c9a1a08534F8c3F4E89f8` and CLGauge `0x89E91A960154b1ed6c093039a8F0725ab67D14E0`. The
+pool reads `token0` USDC, `token1` cbZEC (`decimals()` 8), `tickSpacing` 200, `gauge()` the gauge above,
+`factory()` **CLFactory `0x9CB220581b91b0C83223012FE69688b92aD07a76`**. (Addendum 25's `aero-cbzec-usdc`
+row is a different pool, `0x0Fc4…8566`, on the second Aerodrome-era factory; it is not this one.)
+
+### 2 · Who can change what, and how fast
+
+There is **no timelock** in front of any setter below: each takes effect in the transaction that calls it.
+The holders are Safe v1.5.0 multisigs (`VERSION()`, `getThreshold()`, `getOwners()`); none has a module
+(`getModulesPaginated` empty) or a transaction guard (guard slot zero), so nothing delays them either.
+
+| Contract | Power | Holder |
+|---|---|---|
+| CLGaugeFactory `0xf437…589d` | `setPenaltyConfig` / `setMinStakeBlocks` (the early-exit window, up to the immutable `maxMinStakeBlocks` = 90,000 blocks ≈ 5 h; penalty rate up to 100 %) | **Safe A** `0x42255e3C2d0b71a0b006243148fdF1a71d054cE0`, 3 of 7 |
+| | `setReferralConfig` (a share of every claim to a referral address, up to `maxShareCap` = 50,000 pips = 5 %, and the admin can raise that cap to 100 %) | Safe A |
+| | `setDefaultCap`, `setEmissionCap(s)`, `setOperatorCapRange` | Safe A (`CAP_ADMIN_ROLE`) |
+| | `setEmissionCap` within [`operatorMinCap` 1e14, `operatorMaxCap` 7.5e18] wei/s on a gauge whose cap is not 0 | `CAP_OPERATOR_ROLE`: Safe B `0xEC76fE4133d1CCe8b9194ed9F219De1Ba11576a0` (3 of 7, the same seven owners as Safe A) and `0x2Aa22bC3F8F77853aF0471baF2f1F1e339cac6C2`, an account whose code is an EIP-7702 delegation (`0xef0100…`) to a verified contract named `KeeperDelegate` `0x3ddc…bc8e` — an automated key |
+| | `setEmergencyWithdrawEnabled` (opens `emergencyWithdraw`, which returns the position NFT — the non-fungible token that is the LP position — and pays **no** emissions) | Safe C `0x15Ad691083b3D31Ee0ad8664E606Febd62CD8892`, 4 of 7 (different owners) |
+| LeafVoter `0x3824…4078` | `clearEmissionCap` (a gauge's cap to 0: it stops emitting, and its `collectFees` returns nothing), `setChainStatus` (Paused / Suspended / Sunset, below), adapter and registry config | Safe A (`EMERGENCY_COUNCIL_ROLE`, `CHAIN_STATUS_ROLE`, `GOVERNANCE_ROLE`, `ADAPTER_CONFIG_ROLE`, `FACTORY_REGISTRY_ADMIN_ROLE`; one member each) |
+| CLFactory `0x9CB2…7a76` | `setPoolSwapHook`, `setDefaultSwapHook` (which contract sets every swap's fee, §4), unstaked fee | Safe A (`owner`, `swapFeeManager`, `unstakedFeeManager`) |
+
+Read at block 62,656,465: `emergencyWithdrawEnabled()` false; `penaltyConfig()` (75, 1,000,000) and
+`effectivePenaltyConfig(cbZEC gauge)` (70, 1,000,000); `referralConfig(cbZEC gauge)` (zero address, 0);
+`maxShareCap()` 50,000; `DEFAULT_ADMIN_ROLE` has no member on either the gauge factory or the LeafVoter.
+
+**What this means for a staked Oilskin position:** one 3-of-7 group can, without notice, stretch the window
+in which leaving forfeits the pending emissions to about five hours, take up to 5 % (or, after raising the
+cap, all) of every claim as a referral share, stop the gauge's emissions, change every swap's fee, or pause
+claiming (§3). None of these touches the position's liquidity: the NFT and the tokens it holds always come
+back on `withdraw`.
+
+### 3 · What a claim pays, and when it can fail
+
+- **The unit is AERO wei.** The gauge accrues a share from `LeafVoter.projectedCumulativeRewardShare`;
+  `mintEmissions` mints that amount of `ReceiptToken` `0x6CdDa0E730744DC6fF67654B35350Adad05EceE7` to the
+  `RootEmissionsHandler` `0x8C37F30F3c8fd48bEddb14086fa5148291D422C3`, which in the same transaction calls
+  `LeafVoter.redeem` per recipient; that burns the receipt and, through `RootLocalAdapter` →
+  `RootMessageOrchestrator` → root Voter `0x49d7d4f17Ec56Ef8fA04E464AF5D1A4942CC31e6` `processRedeem`, pays
+  the same amount of the Voter's `TOKEN()` = **AERO `0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee`** ("Aero",
+  18 decimals; not Aerodrome's AERO `0x9401…8631`), minted through Minter `0x5926…9C97`. Addendum 19's
+  "inferred" unit is now read from source. Below `MIN_REDEEM_AMOUNT` (1,000,000 wei) a recipient's amount
+  waits in the handler's `pendingRedeems` until its total reaches it.
+- **A claim can revert; a withdrawal cannot be blocked by the mint.** `processRedeem` reverts
+  `CeilingExceeded` when the root's mint headroom and the chain's donated buffer cannot cover the payout, and
+  reverts while the chain is `Suspended`; `LeafVoter.mintEmissions` and `redeem` run only while the chain is
+  `Active` (read: status 1) or `Sunset`. On Base the "transport" is the same-transaction local adapter, so
+  the revert reaches the gauge. `claimEmissions` then reverts. `withdraw` wraps the mint in `try/catch`
+  (`_claimOrDeferPositionEmissions`): on failure the emissions move to `deferredEmissions[account]`, claimable
+  later by `claimEmissions`, and the NFT still comes back. A keeper or user close that withdraws first is
+  never stopped by the reward side. One revert remains on every settle: the gauge factory relays each settle
+  to a "gauge tape" in a gas-capped call (`clGaugeTapeGasLimit()` = 200,000) and requires `gasleft()` above
+  that cap, so a transaction sent with too little gas reverts; an estimate-based gas limit covers it.
+- **The rate.** A gauge accrues, per second, the lesser of what voters' allocations give it and its
+  `emissionCap`. Allocations decay on a slope schedule walked in weekly segments (`WEEK`), and the cap applies
+  per segment; a vote changes the rate when it lands, not only at the week boundary.
+- **Staked liquidity earns emissions, not swap fees.** `CLPool.splitFees`: the staked share of each swap's
+  fee, plus `unstakedFee` (50,000 pips = 5 %) of the unstaked share, goes to the gauge for voters
+  (`collectFees`); an unstaked position keeps 95 % of its share. Emissions accrue to a position only while the
+  pool's current tick is inside its range (`rewardGrowthInside`); while no staked liquidity is in range they
+  roll over and are forfeited back to the LeafVoter.
+
+### 4 · Every swap's fee comes from a hook Safe A chooses
+
+`CLPool.swap` asks the factory's `getPoolSwapHook(pool)` (the pool's own hook, else `defaultSwapHook`) for the
+fee before the swap and may charge a second fee after it (`SwapHookLib`; each capped at `_SWAP_FEE_CEIL` =
+100,000 pips = **10 %**). The hook is an external call on every swap, so a hook that reverts stops swaps
+through the pool. Read at block 62,658,363: `poolSwapHook(USDC/cbZEC)` zero, `defaultSwapHook()` =
+**`DynamicSwapFeeHook` `0xC0ed888AfE87ed1AcF01D9f19bB850159e3ce434`** (code 15,623 B, verified). Its own
+bounds: base fee and per-pool fee cap at most 50,000 pips (5 %) each, plus an "MEV tax" module (MEV = maximal extractable value)
+(`mevTaxModule()` = `0x29F1…99a4a`) whose fee is added after the swap; every setter is `swapFeeManager`-only
+(Safe A). For this pool: `customFee` 1,384 pips (0.1384 %, the same as the pool's `fee()`), `secondsAgo()` 120,
+`defaultScalingFactor()` 0 (no dynamic surcharge by default), `defaultFeeCap()` 50,000. `tickSpacingToFee(200)`
+= 20,000 pips is the factory's fallback when no hook answers. **For the venue and the keeper:** a close that
+swaps through this pool can be charged up to 10 % by a change Safe A makes with no notice, so the venue's
+slippage floor, not the fee read at quote time, is what bounds a close (relevant to Next up item 9).
+
+### 5 · How fast the USDC/cbZEC gauge pays now
+
+| Read | Value |
+|---|---|
+| `emissionCap(gauge)` | 885,609,942,315,678,143 wei/s at block 62,656,465; **894,015,359,026,374,996** at 62,657,278 and 62,659,585 (the cap moved between reads; the 2026-11-22 value was 87,991,451,886,830,879) |
+| `projectedCumulativeRewardShare(gauge)` | 323,203,329,170,773,605,303,071 at block 62,657,278 (ts 1795721831); 323,248,552,732,951,385,704,670 at 62,658,778 (ts 1795722131); 323,272,823,728,956,861,925,029 at 62,659,585 (ts 1795722292) |
+| Measured pace | **1.5075 × 10¹⁷ wei/s** over both windows (300 s and 161 s) — about 0.151 AERO a second, ≈ 13,000 AERO a day — **below** the cap, so allocations, not the cap, set the rate today (on 2026-11-22 it sat at its cap, 0.088 AERO/s) |
+| `stakedLiquidity()` / `liquidity()` | 11,375,842,453,838 / 11,381,174,282,617 at block 62,658,778 (99.95 % staked) |
+
+A forecast must take this rate as a reading that moves: the cap has changed at least twice since 2026-11-22 (once by about
+10×), and an automated key holds the power to move it within the operator range (§2).
+
+### 6 · The USDC/cbZEC pool's price history, for D24's preset widths
+
+The pool keeps only minutes of its own history (Addendum 24 §2), so the series was rebuilt from pinned-block
+reads: `slot0()` at 874 blocks about one hour of chain time apart, from block 52,886,771 (2026-10-21 06:08 UTC)
+to 62,658,000 (2026-11-26 19:39 UTC), **36.56 days**, back to the pool's first hours (it has no code at block
+52,884,971). Each sample's own block timestamp is kept; the spacing is 3,600 s except one 14,628 s gap where
+the block time changed from 2 s to 0.2 s. Fifteen random samples re-read on `https://base.drpc.org` returned
+identical values. Raw series: `docs/research/aero-usdc-cbzec-pool-hourly-2026-11-26.json`. cbZEC ranged
+**682.64 to 1,380.97 USDC** (first sample 1,259.47, last 715.99).
+
+**Method.** A width of ±w means a range from p₀ ÷ (1 + w) to p₀ × (1 + w) around the price p₀ at the start
+(symmetric in ticks: |tick − tick₀| ≤ ln(1 + w) ÷ ln(1.0001)). For each sample as a start, the share of the
+following horizon the price sat inside, weighted by the real time between samples; "never left" is the share
+of starts whose price stayed inside at every sample of the horizon. Hourly samples miss moves inside an hour,
+so "never left" is an upper bound. Bounds snap to multiples of 200 ticks (about 2 %) on this pool.
+
+| Width | 1 day: mean in range | 1 day: never left | 7 days: mean in range | 7 days: median | 7 days: worst | 7 days: never left |
+|---|---|---|---|---|---|---|
+| ±2 % | 48.0 % | 2.1 % | 21.6 % | 19.0 % | 0.6 % | 0.0 % |
+| ±5 % | 79.3 % | 35.9 % | 46.7 % | 48.2 % | 0.6 % | 0.0 % |
+| ±10 % | 95.2 % | 79.6 % | 69.6 % | 80.5 % | 1.2 % | 3.0 % |
+| ±15 % | 99.1 % | 95.3 % | 79.4 % | 95.0 % | 7.1 % | 35.7 % |
+| ±20 % | 99.9 % | 98.5 % | 85.2 % | 100.0 % | 22.6 % | 54.4 % |
+| ±30 % | 100.0 % | 100.0 % | 93.9 % | 100.0 % | 53.0 % | 62.6 % |
+| ±50 % | 100.0 % | 100.0 % | 99.9 % | 100.0 % | 97.0 % | 96.0 % |
+
+850 starts for the 1-day horizon, 706 for 7 days. This is one month in which ZEC fell by almost half; it is a
+reading of that month, not a forecast (D4). The widths are the ones read, not the presets: choosing those is
+the venue item's, with this table as its input.
