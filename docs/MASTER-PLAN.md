@@ -291,8 +291,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 21. [ ] **RT-20261126-13: a lower bound on the registry's entry-HF floor** (1.10 = `MIN_LADDER_ENTRY_HF`).
    Built and taken back out of `7a702e5`: with the bound, the red team's RT-12 test
    (`contracts/test/audit-regressions/RedTeamKeeperWithdrawFloor.t.sol`) fails in its setup, because its first
-   step `setEntryHfFloor(1e18 + 1)` reverts `InvalidHfFloor`, and a red-team test may not be edited. Needs the
-   red team's word on that test first (a variant that lowers to 1.10). Then: `CollateralRegistry._setEntryHfFloor`
+   step `setEntryHfFloor(1e18 + 1)` reverts `InvalidHfFloor`, and a red-team test may not be edited. Unblocked
+   2026-11-26 (red team, record `e65e494`): RT-13 is proven (Low) by `redteam/RT-20261126-13` @ `82bd0867`
+   (`contracts/test/redteam/RedTeamFloorLowerBound.t.sol`, which carries the RT-12 regression to the 1.10 floor);
+   import it by that sha, and the RT-12 import (`RedTeamKeeperWithdrawFloor.t.sol`) may then be retired, since its
+   setup reverting is the attack failing. Then: `CollateralRegistry._setEntryHfFloor`
    `wad < MIN_ENTRY_HF_FLOOR_WAD`, the `testFuzz_maxOfferedLtv…` bound and `test_floorBounds` edge, a pin
    test against shared. Money path. touches: `contracts/src/registry`, `contracts/test`.
 22. [ ] **Collateral venues have no keeper-path guard** (Info, review of `7a702e5`): the keeper-withdraw
