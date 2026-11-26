@@ -163,7 +163,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 3. [ ] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
    `chains.ts`) and the prototype mirror, which pins some of it verbatim; do not flip `enabled`.
    touches: `packages/shared`, `prototype`.
-4. [~ 2026-11-26 builder] **Scope bridge-out** (reading only, 2026-11-26). What Door 1 is today, and why it cannot
+4. [x] 13f7d90 **Scope bridge-out** (reading only, 2026-11-26). What Door 1 is today, and why it cannot
    simply be switched on once Step Z1 is read:
    - **It moves the wrong coin from the wrong place.** It offers only USDC → ZEC and is mounted only
      after the Base dashboard's unwind (`web/app/dashboard/page.tsx:476-482`). But a Base unwind repays
