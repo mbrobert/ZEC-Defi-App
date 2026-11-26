@@ -151,6 +151,13 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 0. [~ 2026-11-26 builder] **RT-20261124-27** (High): a Kamino farm on the ZEC or USDC reserve locks the Solana
    program's exits; read the farm fields and forward the farm accounts. Money path. touches:
    `solana/programs/oilskin`, `solana/tests`, `web/lib/solana`, `agent/src/solana`, `docs/VERIFIED-SOLANA-FACTS.md`.
+0. [ ] **RT-20261124-19** (High, proven 2026-11-26): on Solana the ZEC a keeper buys is left in the owner's
+   account under an SPL delegation and collected in a second transaction, so the owner's `transfer_out` takes
+   it first. Red team's smallest fix: `keeper_protect` transfers `sold_zec` to a keeper-owned ZEC token account
+   checked in the instruction; delete the `approve` and the agent's `collect` (closes RT-20261126-4 too).
+   Exploit test: `redteam/RT-20261124-19` @ `426b9d54`, `solana/tests/redteam-collect.spec.ts`. **Take it after
+   RT-20261124-27**: same files, and that item is claimed. Money path, plan mode. touches:
+   `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `solana/idl`.
 1. [~ 2026-11-26 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
@@ -171,7 +178,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    USDC per cbZEC, 542,910 USDC free, cbZEC `multiplier()` 1e18); read `borrowRateRay(cbZEC)` never
    `(USDC)`; `SettingStep.tsx:49` and grant sizing (`page.tsx:181-198`) crash or block on a cbZEC row
    with no Aave reserve; hide LP cards for cbZEC (hold and spot only in stage 1).
-2. [ ] **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
+2. [~ 2026-11-26 builder] **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
    valuing a cbZEC Morpho position it reads `checkEntry`, and when the guard would refuse it tells the owner.
    No new action; never blocks a protective step. touches: `agent/src`, `agent/test`.
 3. [ ] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
