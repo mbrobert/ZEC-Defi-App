@@ -356,7 +356,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (tokens, spacing); the minimum output and price band cap the loss at the slippage. No product path opens a
    Uniswap position (`offerablePools` is Aerodrome only). Refuse a non-Slipstream entry in `quoteUnwindSwap`
    (or quote only `dex === "AERODROME"`). Money path. touches: `web/lib/quote.ts`, `web/test`.
-28. [x] 91384df **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
+28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
    found moves to the top and is preselected (an enabled form before a disabled one); a wallet read as empty
