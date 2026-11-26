@@ -43,6 +43,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "The deepest pool on Base (~$114M TVL, ~$46M/day). Workhorse ETH exposure with maximum depth.",
     poolAddress: "0xd0b53d9277642d899df5c87a3966a349a798f224",
+    tickSpacing: 10, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0x12fc2fd09d3d3bfeca3b2a731167f3740c3a543755afa8d0d93fd95889e41796",
   },
   {
@@ -58,6 +59,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "Hardest-working BTC pool on Base ($5.7M TVL, $21.1M/day sampled 2026-08-27) — outstanding fee capture per dollar.",
     poolAddress: "0x4e962bb3889bf030368f56810a9c96b83cb3e778",
+    tickSpacing: 100, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0xb1830be2f9077713501ee7b52c92f6c8307ea8ceb16309d1f7fb1ad2643837e6",
   },
   {
@@ -73,6 +75,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "Aerodrome's flagship ETH pool ($8.8M TVL, $31.8M/day sampled 2026-08-27). High volume-to-TVL ratio.",
     poolAddress: "0xb2cc224c1c9fee385f8ad6a55b4d94e92359dc59",
+    tickSpacing: 100, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0x0ea72f44ccaf524e3fda5e4a6682fda7a79e42dc2858ee27be311e9337aa72a8",
   },
   {
@@ -88,6 +91,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "ETH/BTC ratio pair (~$5M TVL, ~$13M/day) — correlated majors, softer IL profile.",
     poolAddress: "0x8c7080564b5a792a33ef2fd473fba6364d5495e5",
+    tickSpacing: 60, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0xd00032c5356ba77952924467593bd81eb2d0fee239d8ac8ca15873f1453095e1",
   },
   {
@@ -103,6 +107,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "Secondary Uni ETH pool (~$10M TVL, ~$9M/day) at the 0.30% tier — higher fee per trade.",
     poolAddress: "0x6c561b446416e1a00e8e93e221854d6ea4171372",
+    tickSpacing: 60, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0x022308ba60b98b6699d60756ceb9f1a231ad765711a6cb9ddc445cee23e9c5b6",
   },
   {
@@ -118,6 +123,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "0.30% BTC pool — wider effective ranges, calmer companion to the tight cbBTC venue.",
     poolAddress: "0xec558e484cc9f2210714e345298fdc53b253c27d",
+    tickSpacing: 60, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0xdf0833111a892124c686f451f63fd1a091a082c40239bf6904b89a6dc3d0cfce",
   },
   {
@@ -133,6 +139,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "ETH/BTC ratio pair ($15.4M TVL, $5.5M/day sampled 2026-08-27) — correlated majors, softer IL profile.",
     poolAddress: "0x70acdf2ad0bf2402c957154f944c19ef4e1cbae1",
+    tickSpacing: 100, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0xc97cb5ca633aa7364b3c5789cb0b59b6de362ec48a09b5e4c8e805cedd99c35f",
   },
   {
@@ -148,6 +155,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "Top-15 LINK against ETH ($1.7M TVL, $0.6M/day sampled 2026-08-27) — the only blue-chip LINK venue the engine supports.",
     poolAddress: "0x72be417afb0abea66913141c605d313bb389b59c",
+    tickSpacing: 100, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0x477c2374e9cc1a6d42b8ad7a59ffbc2769932d7f659162824276c0b396f7ab24",
   },
   {
@@ -163,6 +171,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "Stable/stable ($1.3M TVL, $3.7M/day sampled 2026-08-27) — minimal IL, thin fees.",
     poolAddress: "0xa41bc0affba7fd420d186b84899d7ab2ac57fcd1",
+    tickSpacing: 1, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0x0ff8167e00d9a34d07034a4a6a8a6dec2ef8caffca0a5178ec940f7fb76babd7",
   },
   {
@@ -178,6 +187,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "Correlated LST pair ($3.7M TVL, $5.9M/day sampled 2026-08-27) — tracks the staking rate, near-zero IL. Conservative WETH entry.",
     poolAddress: "0x47ca96ea59c13f72745928887f84c9f52c3d7348",
+    tickSpacing: 1, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0xcfdea513927b5d64e00e0096e4263b6b67f4e209017f1dde6f9f82856805d419",
   },
   {
@@ -193,6 +203,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "The venue's own token ($1.4M TVL, $1.1M/day sampled 2026-08-27) — big sampled fees, brutal IL.",
     poolAddress: "0x82321f3beb69f503380d6b233857d5c43562e2d0",
+    tickSpacing: 200, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0x6d9490cf9c55426c33c1259073a54bcd6ac78bc43d62796ac62154188ee4c1d1",
   },
   {
@@ -208,6 +219,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     description:
       "AERO against BTC ($1.3M TVL, $3.9M/day sampled 2026-08-27) — extreme sampled fees on thin TVL, brutal IL.",
     poolAddress: "0xdfe5f275020def30993f042174fc2d335678b626",
+    tickSpacing: 200, // read 2026-11-26, Base block 62,654,381 (VERIFIED-BASE-FACTS Addendum 25)
     enginePoolId: "0xa893d6d3bc3a29d7424223766ebfb8aed8d3b1ec5329d3ae1d7624b0e96d9bfc",
   },
   {
@@ -256,6 +268,16 @@ export function directPoolId(poolAddress: string): `0x${string}` {
   const hex = poolAddress.toLowerCase().replace(/^0x/, "");
   if (!/^[0-9a-f]{40}$/.test(hex)) throw new RangeError(`not an address: ${poolAddress}`);
   return `0x${"0".repeat(24)}${hex}`;
+}
+
+/**
+ * The curated pool at this address, whatever its letter case; undefined for any other address. The web
+ * quotes a swap only for a pool found here, with this entry's pinned tick spacing (RT-20261124-22).
+ */
+export function curatedPoolByAddress(address: string): CuratedPool | undefined {
+  const k = address.toLowerCase();
+  if (!/^0x[0-9a-f]{40}$/.test(k)) return undefined;
+  return CURATED_POOLS.find((p) => p.poolAddress?.toLowerCase() === k);
 }
 
 /** The pool a direct pool id names, if it is a curated DIRECT pool. */

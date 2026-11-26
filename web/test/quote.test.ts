@@ -160,3 +160,54 @@ test("a pool that does not hold USDC is refused, and says the position is untouc
 test("the cross-check reads the Aave oracle the rest of the app reads", () => {
   assert.match(AAVE_V3.oracle, /^0x[0-9a-fA-F]{40}$/);
 });
+
+// ── Next up 8 (RT-20261124-22, web half): the route's tick spacing is the pinned one, never the RPC's ──
+
+/** `usdcToken0Client` with a chosen `tickSpacing` answer, logging every read it is asked for. */
+function spacingClient(spacing: unknown): { read: ReadClient; calls: string[] } {
+  const base = usdcToken0Client();
+  const calls: string[] = [];
+  const read: ReadClient = {
+    ...base,
+    readContract: async (a: { functionName: string; args?: readonly unknown[] }) => {
+      calls.push(a.functionName);
+      if (a.functionName === "tickSpacing") return spacing;
+      return base.readContract(a as never);
+    },
+  };
+  return { read, calls };
+}
+
+test("a read RPC that names another tick spacing is refused before the minimum is read, and nothing is signed", async () => {
+  const { read, calls } = spacingClient(1);
+  await assert.rejects(
+    () => quoteUnwindSwap({ read, deployment: LIVE, poolAddress: POOL, maxSlippageBps: 100 }),
+    (e: unknown) => {
+      assert.ok(e instanceof QuoteRefused, String(e));
+      assert.match(e.plain, /does not match the pool Oilskin verified/);
+      assert.match(e.plain, /Nothing was signed/);
+      return true;
+    },
+  );
+  assert.ok(!calls.includes("minOutFor"), `no swap minimum is read for a refused route: ${calls.join(",")}`);
+});
+
+test("a pool that is not on the curated list is refused before any read", async () => {
+  const { read, calls } = spacingClient(100);
+  await assert.rejects(
+    () => quoteUnwindSwap({ read, deployment: LIVE, poolAddress: "0x1111111111111111111111111111111111111111" as Address, maxSlippageBps: 100 }),
+    (e: unknown) => {
+      assert.ok(e instanceof QuoteRefused, String(e));
+      assert.match(e.plain, /not on Oilskin's list/);
+      return true;
+    },
+  );
+  assert.deepEqual(calls, [], "nothing is read for a pool the app does not know");
+});
+
+test("the curated pool is found whatever the address's letter case, and the route carries the pinned spacing", async () => {
+  const { read } = spacingClient(100);
+  const q = await quoteUnwindSwap({ read, deployment: LIVE, poolAddress: POOL.toUpperCase().replace("0X", "0x") as Address, maxSlippageBps: 100 });
+  assert.equal(q.tickSpacing, 100);
+  assert.equal(q.routeData, `0x${"0".repeat(62)}64`);
+});

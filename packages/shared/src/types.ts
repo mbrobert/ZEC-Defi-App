@@ -121,8 +121,11 @@ export interface CuratedPool {
   enginePoolId?: string;
   /** Aerodrome gauge (DIRECT pools). rewardRate()/periodFinish() read live by the yield service. */
   gauge?: string;
-  /** Slipstream tick spacing (DIRECT pools). */
-  tickSpacing?: number;
+  /**
+   * The pool's tick spacing, read on chain and dated (VERIFIED-BASE-FACTS Addendum 25). The web builds the
+   * swap route from this pin and refuses a read RPC that answers otherwise (RT-20261124-22, web half).
+   */
+  tickSpacing: number;
   /** Extra caveat the UI must show verbatim. */
   note?: string;
 }

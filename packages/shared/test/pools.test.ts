@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   CURATED_POOLS,
   ENGINE_REGISTRY_SNAPSHOT,
@@ -13,6 +14,7 @@ import {
   lpPoolId,
   directPoolId,
   poolByLpPoolId,
+  curatedPoolByAddress,
   AERODROME,
   REWARD_CLAIM_POLICY,
   shouldClaim,
@@ -84,4 +86,32 @@ test("reward-claim policy and decision", () => {
   assert.deepEqual(shouldClaim(3, 1, 30), { claim: true, reason: "max-hold-reached" });
   assert.deepEqual(shouldClaim(0.5, 1, 30), { claim: false, reason: "below-floor" }, "never claim when gas exceeds accrual");
   assert.deepEqual(shouldClaim(NaN, 1, 1), { claim: false, reason: "below-floor" }, "fail closed");
+});
+
+// Next up 8 (RT-20261124-22, web half): the web builds a swap route from the curated pool's tick spacing,
+// never from the read RPC's answer, so every spacing is a dated on-chain read tied to the facts file.
+test("every curated pool pins its tick spacing, and each pin is the one VERIFIED-BASE-FACTS Addendum 25 recorded", () => {
+  const facts = readFileSync(new URL("../../../docs/VERIFIED-BASE-FACTS.md", import.meta.url), "utf8");
+  const start = facts.indexOf("## Addendum 25");
+  assert.ok(start >= 0, "Addendum 25 is in the facts file");
+  const add = facts.slice(start);
+  for (const p of CURATED_POOLS) {
+    assert.ok(Number.isInteger(p.tickSpacing) && p.tickSpacing > 0, `${p.id} tickSpacing`);
+    const row = add.split("\n").find((l) => l.toLowerCase().includes(String(p.poolAddress).toLowerCase()));
+    assert.ok(row, `${p.id}: no Addendum 25 row for ${p.poolAddress}`);
+    const cells = row.split("|").map((c) => c.trim().replace(/`/g, ""));
+    // | id | pool | tickSpacing | token0 | token1 | factory | → cells[3] is the spacing column
+    assert.equal(cells[1], p.id, `${p.id}: the facts row names another pool: ${row}`);
+    assert.equal(cells[3], String(p.tickSpacing), `${p.id}: pinned ${p.tickSpacing}, the facts row says ${row}`);
+  }
+  assert.equal(poolById("aero-cbzec-usdc")?.tickSpacing, AERODROME.pools.cbZEC_USDC.tickSpacing);
+});
+
+test("curatedPoolByAddress finds a curated pool in any letter case and nothing else", () => {
+  const p = poolById("aero-cbbtc-usdc");
+  assert.equal(curatedPoolByAddress("0x4E962BB3889BF030368F56810A9C96B83CB3E778")?.id, "aero-cbbtc-usdc");
+  assert.equal(curatedPoolByAddress(String(p?.poolAddress))?.id, "aero-cbbtc-usdc");
+  assert.equal(curatedPoolByAddress(AERODROME.pools.cbZEC_USDC.address)?.id, "aero-cbzec-usdc");
+  assert.equal(curatedPoolByAddress("0x1111111111111111111111111111111111111111"), undefined);
+  assert.equal(curatedPoolByAddress(""), undefined);
 });

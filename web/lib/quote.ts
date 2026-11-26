@@ -27,6 +27,7 @@
  * Every failure here is a refusal with a sentence, never a smaller number.
  */
 import type { Address } from "viem";
+import { curatedPoolByAddress } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS } from "./chain";
 import { AAVE_ORACLE_ABI, ERC20_ABI } from "./abi/aave";
 import { AERODROME_CLPOOL_ABI, SWAP_ADAPTER_ABI } from "./abi/oilskin";
@@ -79,6 +80,12 @@ export interface QuoteInputs {
  */
 export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
   const slippageBps = Math.min(Math.max(Math.round(i.maxSlippageBps), 1), MAX_SWAP_SLIPPAGE_BPS);
+  // The route is built only for a curated pool, from its pinned tick spacing (RT-20261124-22, web half): the
+  // spacing names the pool the swap runs through, so the read RPC's answer is checked against the pin, never used.
+  const pinned = curatedPoolByAddress(i.poolAddress);
+  if (!pinned) {
+    throw new QuoteRefused("This pool is not on Oilskin's list, so the app will not build a swap route for it. Nothing was signed.");
+  }
   const [slot0, tickSpacingRaw, token0Raw, token1Raw] = await safeMulticall(i.read, [
     { address: i.poolAddress, abi: AERODROME_CLPOOL_ABI, functionName: "slot0" },
     { address: i.poolAddress, abi: AERODROME_CLPOOL_ABI, functionName: "tickSpacing" },
@@ -92,7 +99,12 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
     throw new QuoteRefused("The pool's own settings could not be read, so the swap route cannot be built. Nothing was signed — try again in a minute.");
   }
   const sqrtPriceX96 = slot0[0] as bigint;
-  const tickSpacing = Number(tickSpacingRaw);
+  if (Number(tickSpacingRaw) !== pinned.tickSpacing) {
+    throw new QuoteRefused(
+      "The network's answer for this pool's settings does not match the pool Oilskin verified, so the swap could be routed through a different pool. Nothing was signed — try again, or switch to another network connection.",
+    );
+  }
+  const tickSpacing = pinned.tickSpacing;
   const token0 = token0Raw as Address;
   const token1 = token1Raw as Address;
 

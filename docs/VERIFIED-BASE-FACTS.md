@@ -1507,3 +1507,32 @@ trailing a moving price, not cbZEC trading away from ZEC; spot never left 0.38 %
 **A reading to distrust.** One `latestRoundData()` from `mainnet.base.org` at block 61,165,394 returned all
 zeros; three providers, and the same one on a second try, returned 792.9945 USD for that block. A scan that
 takes one provider's answer can record a zero price that never existed.
+
+## Addendum 25 — 2026-11-26: every curated pool's tick spacing, pinned for the web's swap route
+
+Read for Next up 8 (RT-20261124-22, web half): the web builds the unwind's `routeData` from the pool's tick
+spacing, so the spacing is now pinned in `packages/shared/src/pools.ts` and the web refuses a read RPC that
+answers otherwise. Read-only `eth_call` of `tickSpacing()`, `token0()`, `token1()` and `factory()` on each
+`CURATED_POOLS` address, all at **Base block 62,654,381** (2026-11-26 19:27 UTC), `https://mainnet.base.org`.
+WETH, USDC and cbBTC are the `BASE_TOKENS` addresses; the others are shortened here.
+
+| Pool id | Pool | tickSpacing | token0 | token1 | factory |
+|---|---|---|---|---|---|
+| uni-weth-usdc-5 | `0xd0b53d9277642d899df5c87a3966a349a798f224` | 10 | WETH | USDC | Uniswap v3 `0x3312…fdfd` |
+| aero-cbbtc-usdc | `0x4e962bb3889bf030368f56810a9c96b83cb3e778` | 100 | USDC | cbBTC | Slipstream `0x5e7B…809A` |
+| aero-usdc-weth-5 | `0xb2cc224c1c9fee385f8ad6a55b4d94e92359dc59` | 100 | WETH | USDC | Slipstream `0x5e7B…809A` |
+| uni-cbbtc-weth-30 | `0x8c7080564b5a792a33ef2fd473fba6364d5495e5` | 60 | WETH | cbBTC | Uniswap v3 `0x3312…fdfd` |
+| uni-usdc-weth-30 | `0x6c561b446416e1a00e8e93e221854d6ea4171372` | 60 | WETH | USDC | Uniswap v3 `0x3312…fdfd` |
+| uni-usdc-cbbtc-30 | `0xec558e484cc9f2210714e345298fdc53b253c27d` | 60 | USDC | cbBTC | Uniswap v3 `0x3312…fdfd` |
+| aero-weth-cbbtc | `0x70acdf2ad0bf2402c957154f944c19ef4e1cbae1` | 100 | WETH | cbBTC | Slipstream `0x5e7B…809A` |
+| aero-weth-link | `0x72be417afb0abea66913141c605d313bb389b59c` | 100 | WETH | LINK `0x88fb…e196` | Slipstream `0x5e7B…809A` |
+| aero-usdt-usdc | `0xa41bc0affba7fd420d186b84899d7ab2ac57fcd1` | 1 | USDC | USDT `0xfde4…9bb2` | Slipstream `0x5e7B…809A` |
+| cbeth-weth | `0x47ca96ea59c13f72745928887f84c9f52c3d7348` | 1 | cbETH `0x2ae3…ec22` | WETH | Slipstream `0x5e7B…809A` |
+| aero-aero-weth | `0x82321f3beb69f503380d6b233857d5c43562e2d0` | 200 | WETH | AERO `0x9401…8631` | Slipstream `0x5e7B…809A` |
+| aero-aero-cbbtc | `0xdfe5f275020def30993f042174fc2d335678b626` | 200 | AERO `0x9401…8631` | cbBTC | Slipstream `0x5e7B…809A` |
+| aero-cbzec-usdc | `0x0Fc47C17AF86078d809358db1b4db2DeBC988566` | 200 | USDC | cbZEC `0xb200…b2ec` | second CL factory `0xf8f2…61Ef` |
+
+Every pair matches its entry's `token0` / `token1` symbols. The three `uni-*` pools with a 0.30 % fee answer
+60 and the 0.05 % one answers 10, as Uniswap v3 fixes per fee tier; the Slipstream pools answer the spacing
+they were created with (Slipstream fees are dynamic, the spacing is not). `pools.test.ts` ties every pin to
+this table.
