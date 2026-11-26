@@ -644,3 +644,43 @@ Also re-read the same day, on Base (`cast call`, `https://mainnet.base.org`, blo
 `TokenMessengerV2.localMinter()` = `0xfd78EE919681417d192449715b2594ab58f5D002` and its
 `burnLimitsPerMessage(USDC)` = **10,000,000 USDC** (1e13 base units) — unchanged since Addendum 1, and now read
 live by `StrategyRouter` at every burn (`AUDIT-2026-11-16.md` C-L3).
+
+## Addendum 8 (2026-11-26 19:17–19:20 UTC) · Which of the program's mainnet accounts exist on devnet
+
+Read for the devnet pre-flight (`SOLANA-DEPLOY.md` §0b) with `curl` (JSON-RPC `getAccountInfo`,
+unauthenticated) against `https://api.devnet.solana.com`, slots 526,610,681–526,610,905; that endpoint
+answered `getGenesisHash` = `EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` (devnet, Addendum 6). Every address
+is the one `programs/oilskin/src/generated/addresses.rs` and `solana/scripts/lookup-table.mjs` carry.
+
+| Account | Address | On devnet |
+|---|---|---|
+| klend (Kamino lending) program | `KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD` | executable, upgradeable loader |
+| Kamino farms program | `FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr` | executable, upgradeable loader |
+| Scope program | `HFn8GnPADiny6XqUoWE8uRPPxb29ikn4yTuPa9MF2fWJ` | **absent** |
+| ZCASH lending market | `GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd` | **absent** |
+| Scope oracle prices | `3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH` | **absent** |
+| bridged ZEC mint | `A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS` | **absent** |
+| ZEC reserve | `6e8XcrdencrXBjXtTqYkRS63nS36petvzkV3gBf2ezbH` | **absent** |
+| USDC reserve | `EW9vT7g2VH2aTFfcbaXRUCbF7jEfaLwMiJpckwDZwUZd` | **absent** |
+| mainnet USDC mint | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` | a system-owned account holding lamports — **not a mint** |
+| CCTP V2 token messenger minter program | `CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe` | executable, upgradeable loader |
+| CCTP V2 message transmitter program | `CCTPV2Sm4AdWt5296sk4P66VBZ7bEhcARwFaaS9YPbeC` | executable, upgradeable loader |
+| token messenger | `AawthJCGRmggpfv9MMWV6Jmo9cue4gL9wUZgRBShg58W` | owned by the token messenger minter |
+| token minter | `E1bQJ8eMMn3zmeSewW3HQ8zmJr7KR75JonbwAtWx2bux` | owned by the token messenger minter |
+| remote token messenger, domain 6 | `BwmDYtQ7jFj8ddaTmKa7fz9hyuK9n58mvc8G7DYNcKjM` | owned by the token messenger minter |
+| message transmitter | `W1k5ijkaSTo5iA5zChNpfzcy796fLhkBxfmJuR8W8HU` | owned by the message transmitter |
+| local token (mainnet USDC) | `CRBBbuLCyrkQy4dCTHxqstSmDQv4ajBeUVb9qUdMVaP1` | **absent** (on mainnet-beta, slot 474,262,527: owned by the token messenger minter) |
+| token pair (domain 6) | `3udrkuozTYGBVMyMdxmXWVTUrnpmSh7kEZiq67A8jTws` | **absent** |
+| custody token account | `6xTBTqJMBr5m7BKqVxmW2x11DfqUwtD3TJsqpxELx72L` | **absent** |
+| Circle's fee recipient token account | `6zNSMmZGMhNyqZMHkx2L63DLuqh5qoqBhaQJPJD7Fvt3` | **absent** |
+| Squads Protocol v4 program | `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu` | executable, upgradeable loader |
+
+Five more table addresses — klend's `["lma", market]` authority `DHb8…PaSn`, the sender authority `45hz…6BFE`,
+`6TCC…xHNd`, the message transmitter authority `DsAd…S2up` and its event authority `2PcX…CWoV` — are absent
+on devnet **and on mainnet-beta** (read there at slots 474,262,510–474,262,523): they are program-derived
+signers with no account data, so their absence says nothing about the cluster.
+
+What follows: on devnet the program's Kamino path and its USDC burn have nothing to act on. The local-token,
+token-pair and custody accounts are keyed to the mint, so devnet's would be different addresses, derived from
+Circle's devnet USDC mint, which is not read here. The CCTP state the program checks by address that is not
+keyed to the mint (the token messenger, the domain-6 remote messenger) is at the same address on both clusters.

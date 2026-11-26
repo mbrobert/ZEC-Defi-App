@@ -1,4 +1,4 @@
-# Solana deploy and the Squads hand-over — runbook (2026-09-13; nothing deployed yet)
+# Solana deploy and the Squads hand-over — runbook (2026-09-13; pre-flight re-read 2026-11-26; nothing deployed yet)
 
 The founder runs every signing step here, in his terminal, with his keys (`CLAUDE.md` rule 1). Claude Code's
 part is the read-only checks and this page. Abbreviations: PDA = program-derived address; IDL = interface
@@ -18,6 +18,40 @@ Squads Protocol v4's own program (`SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu`)
 **immutable** — its ProgramData carries no upgrade authority (read 2026-09-13 02:42 UTC, slot 446,591,426;
 `VERIFIED-SOLANA-FACTS.md` Addendum 2). The multisig program cannot be changed under the vault that will hold
 our authority.
+
+## 0b. Devnet: what a rehearsal there proves, and what it cannot (pre-flight, 2026-11-26)
+
+Master plan stage 1 item 5 names "the founder's devnet deploy". Read against the code, a devnet deploy of
+this build proves the deploy and the hand-over, and nothing a user does:
+
+- **The program carries mainnet-beta's accounts.** `programs/oilskin/src/generated/addresses.rs` (generated from
+  `@zyo/shared`) names the Kamino ZCASH lending market, its two reserves, the bridged ZEC mint, Scope's price
+  account, mainnet USDC and Circle's USDC accounts. Read on devnet on 2026-11-26 (`VERIFIED-SOLANA-FACTS.md`
+  Addendum 8): Kamino's lending program (klend), its farms program, both CCTP V2 programs (CCTP = Circle's
+  Cross-Chain Transfer Protocol) with their token messenger, minter, Base-domain remote messenger and message
+  transmitter, and Squads v4 are all there. The ZCASH market, both reserves, the ZEC mint, Scope's program and
+  price account, and Circle's mainnet-USDC local-token, token-pair, custody and fee accounts are not. The
+  mainnet USDC address on devnet is a plain system account, not a mint.
+- **So no user action runs.** Every instruction needs an Account, and `init_account` calls Kamino's
+  `init_obligation` on the ZCASH market (`instructions/init_account.rs:101`), which devnet does not have.
+  `deposit_for_burn` would fail as well: it requires mainnet USDC and its local-token account by address
+  (`instructions/deposit_for_burn.rs:51-54`).
+- **The web cannot point at devnet.** `NEXT_PUBLIC_SOLANA_CLUSTER` accepts only `mainnet-beta` or `localnet`
+  (`web/lib/solana/env.ts:9-11`); anything else is demo mode.
+- **The keeper starts but has nothing to watch.** Observe-only, with
+  `SOLANA_EXPECTED_GENESIS_HASH=EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG` (devnet's hash, Addendum 6), it
+  passes its cluster check; there is no Account for it to read.
+
+What a devnet run does prove, and is worth doing before mainnet: the build deploys (its size, the rent, the
+deployer's balance); `authority.mjs` reads real loader accounts (§3); the Squads hand-over (§4) and a
+Squads-proposed upgrade (§5) run end to end against Squads v4's own program, which is on devnet at the same
+address; `anchor idl init` and `anchor idl fetch` work; and the lookup-table commands (§2b) run, although the
+table then holds mainnet addresses that devnet lacks. Add `--url devnet` (or the devnet RPC) to every command
+below, and record the run in `DEPLOYMENTS.md` as a rehearsal, as the Base Sepolia one is.
+
+The cross-chain loop's devnet ↔ Sepolia run (master plan stage 3) cannot run on this build. It needs a devnet
+address set — Circle's devnet USDC and the CCTP accounts keyed to it, read and recorded first — and an Account
+that can exist without the ZCASH market. Which way to go is the founder's decision (master plan §6).
 
 ## 1. Before anything is deployed
 
@@ -53,18 +87,19 @@ mainnet (it exists only so the localnet can stamp Scope prices — `Anchor.toml`
 
 ## 2b. The address lookup table both cross-chain transactions need (2026-09-13)
 
-`deposit_for_burn` and `receive_message` each carry more accounts than a legacy transaction holds — the
-delivery measured **1,264 bytes against the 1,232 limit** on localnet — so both ride v0 transactions with an
+`deposit_for_burn` and `receive_message` each carry more accounts than a legacy transaction holds — the burn
+measured **1,422 bytes** and the delivery **1,264** against the 1,232 limit on localnet (`lookup-table.mjs`
+header) — so both ride v0 transactions with an
 address lookup table. One table, created once, covering Kamino's context and Circle's accounts.
 
 ```bash
-# read-only: the exact 31 addresses and the commands below, filled in
+# read-only: the exact 31 addresses and the commands below, filled in (--rpc sets the --url they carry)
 node solana/scripts/lookup-table.mjs --rpc <url>
 # the authority may be the deployer key; the table is public data and holds no funds
-solana address-lookup-table create --authority <KEY>
-solana address-lookup-table extend <TABLE> --addresses <twelve per call, three calls — the script prints them>
+solana address-lookup-table create --authority <AUTHORITY_KEYPAIR> --payer <PAYER_KEYPAIR> --url <url>
+solana address-lookup-table extend <TABLE> --addresses <twelve per call, three calls — the script prints them> --url <url>
 # then, a slot or two later
-node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <url>     # exit 0 = complete, 1 = short (says which), 2 = absent
+node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <url>     # exit 0 = complete, 1 = short (says which), 2 = absent or deactivated
 ```
 
 The addresses are every static account of the burn and the delivery — the ones `docs/VERIFIED-SOLANA-FACTS.md`
@@ -88,6 +123,25 @@ point), decoded from the BPF upgradeable loader's own account layouts — no SDK
 `getAccountInfo` reads. Then confirm the IDL the site and keeper carry is the deployed program's:
 `anchor idl fetch <program id> --provider.cluster mainnet` (if the IDL account was initialised with
 `anchor idl init`) or compare `solana program dump` output's hash with the built `.so`.
+
+### 3b. The public reads to run after the deploy (pre-flight, 2026-11-26)
+
+All read-only; any shell can run them, and each answer goes into `DEPLOYMENTS.md` with its date. `<rpc>` is the
+cluster the deploy went to.
+
+| # | Read | What it must show |
+|---|---|---|
+| 1 | `solana genesis-hash --url <rpc>` | the cluster you meant: mainnet-beta `5eykt4Us…2N9d`, devnet `EtWTRABZ…rZBG` (`VERIFIED-SOLANA-FACTS.md` Addendum 6) |
+| 2 | `node solana/scripts/authority.mjs --program <program id> --rpc <rpc>` | the ProgramData address, the deploy slot, and the deployer as upgrade authority |
+| 3 | `cd solana && node scripts/sync-idl.mjs --check` on the deployed commit | "matches the build"; that commit is `idlCommit` |
+| 4 | `anchor idl fetch <program id> --provider.cluster <cluster>` (after `anchor idl init`) | the same instructions as `solana/idl/oilskin.json` |
+| 5 | `node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <rpc>` | exit 0 (all 31 addresses present) |
+| 6 | the keeper, observe-only (§4b), against `<rpc>` | its `cluster` log line with the hash from read 1, no refusal; the program id it names |
+| 7 | `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --rpc <rpc>` | PENDING before the hand-over; DONE after it (§4) |
+
+On mainnet, before reads 5 and 6 mean anything, the generated constants must still match the chain:
+`node solana/scripts/gen-addresses.mjs --check` proves the file matches `@zyo/shared`, not that the market and
+reserves are unchanged on chain, so re-read them first as `VERIFIED-SOLANA-FACTS.md` did.
 
 ## 4. The hand-over
 
@@ -116,10 +170,17 @@ Squads multisig (threshold m of n)" — and must still say that this multisig ca
 ## 4b. After the hand-over: point the services at the deployment
 
 - Yield service: `SOLANA_RPC_URL=<rpc>` (it samples Kamino's market and serves `/v1/solana/borrow`).
-- Keeper: `OILSKIN_SOLANA_PROGRAM_ID=<program id>`, `SOLANA_RPC_URL`, observe-only until a keeper key exists
-  (`solana/SETUP.md`); the keeper's public key goes to the web as `NEXT_PUBLIC_OILSKIN_SOLANA_KEEPER`.
-- Web: `NEXT_PUBLIC_SOLANA_CLUSTER=mainnet-beta`, `NEXT_PUBLIC_OILSKIN_SOLANA_PROGRAM=<program id>`,
-  `NEXT_PUBLIC_SOLANA_RPC_URL=<rpc>`; the web's encoders are pinned to `solana/idl/oilskin.json` — after any IDL
+- Keeper: `OILSKIN_SOLANA_PROGRAM_ID=<program id>`, `SOLANA_RPC_URL`, `SOLANA_STORE_PATH` (absolute; a store
+  belongs to one cluster and one program). Observe-only, until a keeper key exists, also needs
+  `SOLANA_SIM_PAYER` (a funded public key the read-only simulations name as fee payer). With a key,
+  `KEEPER_SOLANA_KEYPAIR` replaces it and `KEEPER_MAX_SALE_USDC` stays 0 (never sells) until the founder sets it.
+  `SOLANA_PRICE_SOURCE` defaults to `jupiter`, which runs on mainnet-beta only; a devnet run sets
+  `SOLANA_EXPECTED_GENESIS_HASH`. `CCTP_LOOKUP_TABLE` is the table from §2b. The full list is
+  `agent/src/solana/config.ts`; `solana/SETUP.md` has the worked example. The keeper's public key goes to the
+  web as `NEXT_PUBLIC_OILSKIN_SOLANA_KEEPER`.
+- Web: `NEXT_PUBLIC_SOLANA_CLUSTER=mainnet-beta` (the only deployed value it accepts; `localnet` is the
+  harness), `NEXT_PUBLIC_OILSKIN_SOLANA_PROGRAM=<program id>`, `NEXT_PUBLIC_SOLANA_RPC_URL=<rpc>`, and
+  `NEXT_PUBLIC_CROSS_CHAIN_LOOP` left unset until the devnet ↔ Sepolia run has passed; the web's encoders are pinned to `solana/idl/oilskin.json` — after any IDL
   change run `node solana/scripts/sync-idl.mjs` then `node web/scripts/sync-solana-idl.mjs`, and both seams
   (`npm test -w @zyo/agent`, `npm test -w @zyo/web`) must be green before the deploy.
 

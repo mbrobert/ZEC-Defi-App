@@ -99,7 +99,10 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
    refusal (`d36f792`, `4d136bf`). Left: the keeper's read, a Base cbZEC wizard that reads the Morpho
    market (no user can reach a cbZEC-on-Base open without it), and the founder's deploy and
    `setEnabled` switch.
-5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`).
+5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`). Pre-flight read 2026-11-26
+   (§0b there, `VERIFIED-SOLANA-FACTS.md` Addendum 8): on devnet this build rehearses the deploy, the public
+   reads and the Squads hand-over only — the ZCASH market, its reserves, the ZEC mint and Scope are
+   mainnet-only, so no Account can be opened there. What the loop's test run needs is a question in §6.
 
 **Stage 2 — Earn (row 3).**
 Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4 step 1), then the direct
@@ -108,7 +111,8 @@ pools come off the menu in the same commit.
 
 **Stage 3 — Loop (row 4).**
 The devnet ↔ Sepolia run (`CROSSCHAIN-RUNBOOK-2026-09-13.md`; the two
-sequencing facts are in the founder-blockers note). Destination pool becomes
+sequencing facts are in the founder-blockers note). This build cannot run its Solana half on devnet
+(`SOLANA-DEPLOY.md` §0b); see §6. Destination pool becomes
 the ZEC pool from stage 2.
 
 **Stage 4 — Long/short (row 5).**
@@ -274,6 +278,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Founder question first (§6): whether the exit reuses the entry's 100 bps allowance and 2 h deadline. touches: `packages/shared`,
    `services/yield`, `web/lib`, `web/components`, `web/app/solana`, `web/app/dashboard`, `web/test`,
    `docs/ZEC-FORMS-AND-DOORS-2026-09-15.md`, `SETUP.md`.
+21. [ ] blocked: the founder's §6 answer on where the Solana half of the loop is first run. If a devnet
+   build: read Circle's devnet USDC mint and the CCTP accounts keyed to it into `VERIFIED-SOLANA-FACTS.md`,
+   generate a second address set behind a build switch that cannot reach a mainnet deploy, let `init_account`
+   open without Kamino there, and add `devnet` to `NEXT_PUBLIC_SOLANA_CLUSTER`. Money path, plan mode.
+   touches: `packages/shared/src/solana.ts`, `solana/scripts`, `solana/programs`, `web/lib/solana`,
+   `docs/VERIFIED-SOLANA-FACTS.md`, `docs/SOLANA-DEPLOY.md`.
 
 21. [ ] **RT-20261126-13: a lower bound on the registry's entry-HF floor** (1.10 = `MIN_LADDER_ENTRY_HF`).
    Built and taken back out of `7a702e5`: with the bound, the red team's RT-12 test
@@ -328,6 +338,19 @@ Solana addresses side by side, so today it does not).
 route from USDC on Base as well as Solana ZEC out (on Base it is a purchase of ZEC; 1Click lists no
 cbZEC, and its terms need the send to come from the wallet, so the account sweeps first). Still open:
 does the exit reuse the entry's 1 % allowance and two-hour request deadline?
+
+**Where the Solana half of the loop is first run for real (found 2026-11-26, devnet pre-flight).** The
+program names mainnet-beta's Kamino market, mints and Circle accounts, and devnet has none of the Kamino or
+mainnet-USDC ones (`VERIFIED-SOLANA-FACTS.md` Addendum 8), so the devnet ↔ Sepolia run cannot happen on this
+build. Three ways, with what each costs:
+
+| Way | What it proves | What it costs |
+|---|---|---|
+| A devnet build: a second address set (Circle's devnet USDC and the CCTP accounts keyed to it, read first) and an Account that opens without Kamino on devnet | the burn, Circle's attestation and the delivery, on test money | the devnet program differs from the audited one in its constants and in `init_account`; Kamino is never exercised there; a build switch must never reach mainnet |
+| No devnet for the loop: the first crossing is a few dollars on mainnet-beta ↔ Base, after the audit | the real path end to end, Kamino included | real money at risk on the first crossing; it waits for the audit |
+| Devnet for the deploy and Squads rehearsal only now; decide the loop later | the deploy, the reads, the hand-over and an upgrade through Squads | stage 3 stays undecided |
+
+Next up item 21 waits on this answer.
 
 **The new freeze date.** Set after stage 1 items 1 and 2 are read, because
 those two facts passes decide the size of the work. Until then there is no

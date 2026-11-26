@@ -176,8 +176,10 @@ dry run that cleared the live guard, and a runbook (`docs/DEPLOY-SEPOLIA.md`).
 The founder holds the keys; nothing has been broadcast. The cross-chain loop is
 built on both chains but **has never moved value across one**: it still needs a
 process holding a Base key beside the Solana one, the address lookup table both
-transactions need, and a devnet ↔ Sepolia run
-(`docs/CROSSCHAIN-RUNBOOK-2026-09-13.md`).
+transactions need, and a first real run
+(`docs/CROSSCHAIN-RUNBOOK-2026-09-13.md`). That run cannot happen on Solana
+devnet with today's build, which names mainnet's Kamino market and USDC
+(`docs/SOLANA-DEPLOY.md` §0b); where it happens is the founder's call.
 
 **Internal audits, not an external one:** three adversarial waves, each with its
 fix round — wave 1 (`docs/AUDIT-2026-09-06.md`), wave 2
