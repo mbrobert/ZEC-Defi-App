@@ -133,9 +133,8 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 0. [x] c5e44f5 **RT-20261124-21** (High): the Solana open's grant is sized from the whole position after
    the open plus a live grant's carried spend, re-read at Sign, refused before any prompt when unread or
    moved (FS-4 ported from Base). No program change.
-0. [~ 2026-11-26 builder] **RT-20261126-12** (High): the keeper path refuses a collateral withdraw, and the
-   registry's entry-HF floor gets a lower bound (closes RT-20261126-13 too). Money path. touches:
-   `contracts/src/router`, `contracts/src/registry`, `contracts/test`, `docs/RISKS.md`.
+0. [x] 7a702e5 **RT-20261126-12** (High): the keeper path refuses any collateral withdraw
+   (`KeeperCannotWithdraw`). The floor's lower bound was taken back out: see item 21.
 1. [~ 2026-11-26 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
@@ -275,6 +274,19 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Founder question first (§6): whether the exit reuses the entry's 100 bps allowance and 2 h deadline. touches: `packages/shared`,
    `services/yield`, `web/lib`, `web/components`, `web/app/solana`, `web/app/dashboard`, `web/test`,
    `docs/ZEC-FORMS-AND-DOORS-2026-09-15.md`, `SETUP.md`.
+
+21. [ ] **RT-20261126-13: a lower bound on the registry's entry-HF floor** (1.10 = `MIN_LADDER_ENTRY_HF`).
+   Built and taken back out of `7a702e5`: with the bound, the red team's RT-12 test
+   (`contracts/test/audit-regressions/RedTeamKeeperWithdrawFloor.t.sol`) fails in its setup, because its first
+   step `setEntryHfFloor(1e18 + 1)` reverts `InvalidHfFloor`, and a red-team test may not be edited. Needs the
+   red team's word on that test first (a variant that lowers to 1.10). Then: `CollateralRegistry._setEntryHfFloor`
+   `wad < MIN_ENTRY_HF_FLOOR_WAD`, the `testFuzz_maxOfferedLtv…` bound and `test_floorBounds` edge, a pin
+   test against shared. Money path. touches: `contracts/src/registry`, `contracts/test`.
+22. [ ] **Collateral venues have no keeper-path guard** (Info, review of `7a702e5`): the keeper-withdraw
+   refusal lives only in the router. A grant aimed straight at a venue's `withdraw` (which the product never
+   issues; `CollateralVenues.t.sol` shows it working) would still land the collateral in the account with no
+   floor. Consider refusing `withdraw` from a keeper in `AaveV3Venue` and `MorphoBlueVenue` too. Money path.
+   touches: `contracts/src/venues`.
 
 ### Signatures and friction
 
