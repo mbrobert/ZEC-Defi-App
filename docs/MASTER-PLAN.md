@@ -162,7 +162,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 3. [ ] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
    `chains.ts`) and the prototype mirror, which pins some of it verbatim; do not flip `enabled`.
    touches: `packages/shared`, `prototype`.
-4. [ ] **Scope bridge-out** (reading only): Door 1 is built and switched off (`ZecExitStep.tsx`,
+4. [~ 2026-11-26 builder] **Scope bridge-out** (reading only): Door 1 is built and switched off (`ZecExitStep.tsx`,
    `exit.ts`, `zecExit.ts`, §4 row 6), but its quote path predates bridge-in's browser-to-1Click
    route. Write into this item what is left to build and its done-when, then queue the build as a
    money-path item. touches: this file.
