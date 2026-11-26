@@ -185,7 +185,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    USDC per cbZEC, 542,910 USDC free, cbZEC `multiplier()` 1e18); read `borrowRateRay(cbZEC)` never
    `(USDC)`; `SettingStep.tsx:49` and grant sizing (`page.tsx:181-198`) crash or block on a cbZEC row
    with no Aave reserve; hide LP cards for cbZEC (hold and spot only in stage 1).
-2. [~ 2026-11-26 builder] **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
+2. [x] 2316a68 **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
    valuing a cbZEC Morpho position it reads `checkEntry`, and when the guard would refuse it tells the owner.
    No new action; never blocks a protective step. touches: `agent/src`, `agent/test`.
 3. [ ] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
