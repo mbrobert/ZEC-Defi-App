@@ -201,7 +201,7 @@ account.grant(keeper, Permission{
 ```
 
 **`allowCallback: true` is required.** The router must call back into the
-account to close, repay and withdraw; a grant without it *looks live in the UI*
+account to close and repay (a keeper's unwind may not withdraw collateral: the router refuses it, RT-20261126-12); a grant without it *looks live in the UI*
 and every dispatch reverts `NotActivePeripheral` inside the router while the
 position rides to liquidation. The keeper classifies that as a permanent
 configuration error, escalates it, and broadcasts nothing; the dashboard's

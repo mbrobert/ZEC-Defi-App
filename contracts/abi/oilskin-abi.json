@@ -9981,6 +9981,9 @@
         "KeeperCannotSetAsset(address)": {
           "selector": "0x41898568"
         },
+        "KeeperCannotWithdraw(address)": {
+          "selector": "0xbe9f78f6"
+        },
         "KeeperQuoteOffSpot(uint256,uint256,uint256)": {
           "selector": "0xb1edbaa6"
         },
@@ -11499,6 +11502,17 @@
         {
           "type": "error",
           "name": "KeeperCannotSetAsset",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "KeeperCannotWithdraw",
           "inputs": [
             {
               "name": "account",

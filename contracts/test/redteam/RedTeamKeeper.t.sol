@@ -242,13 +242,20 @@ contract RedTeamKeeperTest is RedTeamBase {
         assertEq(cbbtc.balanceOf(alice), 10e8, "nothing pulled from the wallet");
     }
 
+    /// Since RT-20261126-12 a keeper's unwind cannot withdraw collateral at all (it used to withdraw into the account,
+    /// bounded only by a floor the registry owner moves at once). The properties this test guards still hold: the
+    /// keeper's full repay pays nobody but the account, and it cannot move its own ladder.
     function test_keeper_fullUnwind_paysOnlyTheAccount_andCannotRewriteTheLadder() public {
         uint256 hfOpen = _openBorrowOnly(1);
         assertEq(router.entryHfWad(address(acct)), hfOpen);
         _routerGrant(StrategyRouter.unwind.selector, 20_000e6);
+        (bool ok, bytes4 s) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (_unwindP(address(cbbtc), new uint256[](0), type(uint256).max, type(uint256).max))))));
+        assertFalse(ok, "a keeper unwind that withdraws collateral is refused");
+        assertEq(s, StrategyRouter.KeeperCannotWithdraw.selector);
         vm.prank(keeper);
-        acct.execAsKeeper(_one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (_unwindP(address(cbbtc), new uint256[](0), type(uint256).max, type(uint256).max))))));
-        assertEq(cbbtc.balanceOf(address(acct)), COLLATERAL, "collateral back in the ACCOUNT");
+        acct.execAsKeeper(_one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (_unwindP(address(cbbtc), new uint256[](0), type(uint256).max, 0))))));
+        assertEq(aaveVenue.debt(address(acct), address(usdc)), 0, "the keeper's full repay went through");
+        assertEq(aaveVenue.collateral(address(acct), address(cbbtc)), COLLATERAL, "the collateral stays with the venue");
         assertEq(cbbtc.balanceOf(keeper), 0);
         assertEq(usdc.balanceOf(keeper), 0);
         assertEq(router.entryHfWad(address(acct)), hfOpen, "the keeper did not move its own ladder");

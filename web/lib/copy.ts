@@ -9,9 +9,12 @@
  * except where they occur inside one of the TERMS_OF_ART below.
  */
 
-// The last two entries came from audit wave 2 (G-MED-1): the keeper grant permits a collateral
-// withdraw into the account and a keeper-chosen swap quote, so neither absolute claim about what
-// the keeper "cannot" do was true of the permission as signed.
+// The last two entries came from audit wave 2 (G-MED-1): the keeper grant then permitted a collateral
+// withdraw into the account and a keeper-chosen swap quote, so neither absolute claim about what the
+// keeper "cannot" do was true of the permission as signed. The router has refused a keeper's collateral
+// withdraw since RT-20261126-12, but both phrases still overclaim: the withdraw one ignores the owner's
+// own withdraw and a timelocked venue change by the registry owner, and the token one ignores that a
+// keeper still names its own swap quote inside the router's bounds.
 export const BANNED_WORDS: readonly string[] = ["private", "shielded", "non-custodial", "locked payout address", "no operator custody", "no owner powers", "can never withdraw", "move a token on its own"];
 
 /**

@@ -532,9 +532,12 @@ single Oilskin keeper process. If it is down, wrong, or refused, nobody acts.
 grant the user signed (`OilskinAccount.grant`), bounded per token per period,
 revocable in one transaction (`revokeAll`); it pays nobody but the account
 (`StrategyRouter.unwind` pays `msg.sender`); its own plans never withdraw
-collateral (`withdrawAmount: 0` in `policy.ts`) — but the **permission** does
-allow an `unwind` with a withdraw, bounded by the router's exit health-factor
-floor and always into the account, and the pre-sign copy says so; a token mover
+collateral (`withdrawAmount: 0` in `policy.ts`), and since 2026-11-26 the router
+refuses a withdraw on the keeper path outright (`KeeperCannotWithdraw`,
+RT-20261126-12). Before that the **permission** allowed an `unwind` with a
+withdraw, bounded only by the registry's entry-HF floor — a number the registry
+owner sets at once — so the keeper key together with the registry owner could
+pull every protected account to HF ~1.0 in one block; a token mover
 the budget cannot parse is refused, not passed; the swap quote it sends must
 imply a pool price inside the close's own price band (wave-2 G-MED-1) — and,
 because a keeper names that band itself and could move the pool's live price
@@ -1469,7 +1472,12 @@ is a keeper knob, not a venue rule.
    in two steps) for which assets are offered, the entry floor, and which venue
    contract each asset points at. It cannot move existing funds directly, but
    the venue it names receives peripheral rights on every subsequent router
-   call, and only the venue replacement is timelocked (§16).
+   call, and only the venue replacement is timelocked (§16). The entry floor
+   takes effect at once and was, until 2026-11-26, the only bound on a
+   keeper's collateral withdraw: with the keeper key it could pull every
+   protected account to HF ~1.0 (RT-20261126-12, fixed by refusing the keeper's
+   withdraw). The floor may still be set anywhere in (1.0, 10]; a lower bound
+   at the ladder's lowest entry, 1.10, is RT-20261126-13, still open.
 5. The keeper key, bounded by the user's grant (§10), and the four contracts
    the grant's call tree nests into, which are trusted code (§19).
 6. The Oilskin treasury address as the fee recipient (immutable per venue).

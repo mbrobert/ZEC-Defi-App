@@ -316,6 +316,10 @@ contract StrategyRouter is Peripheral {
     error KeeperQuoteOffSpot(uint256 impliedPriceX96, uint256 spotPriceX96, uint256 maxSkewBps);
     /// @notice On the keeper path the swap's slippage is above KEEPER_MAX_SLIPPAGE_BPS (RT-20261124-6).
     error KeeperSlippageAboveCap(uint16 given, uint16 cap);
+    /// @notice A keeper's `unwind` named a collateral withdraw. The keeper never withdraws collateral (its planner
+    ///         sends 0); the bound it used to have, the registry's entry-HF floor, is a lever the registry owner can
+    ///         move at once, so keeper key + owner could pull every protected account to HF ~1.0 (RT-20261126-12).
+    error KeeperCannotWithdraw(address account);
 
     constructor(
         CollateralRegistry registry,
@@ -452,7 +456,8 @@ contract StrategyRouter is Peripheral {
     {
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         address account = msg.sender;
-        if (_onKeeperPath(account) && !keeperAssetAllowed[account][p.collateralAsset]) {
+        bool keeper = _onKeeperPath(account);
+        if (keeper && !keeperAssetAllowed[account][p.collateralAsset]) {
             revert KeeperAssetNotAllowed(account, p.collateralAsset);
         }
         // Every venue the registry has ever named for this asset, current pointer first. The REPAY
@@ -475,6 +480,10 @@ contract StrategyRouter is Peripheral {
 
         if (p.withdrawAmount != 0) {
             withdrawn = _withdrawAcross(venues, venue, p.collateralAsset, account, p.withdrawAmount);
+            // RT-20261126-12: a keeper never withdraws collateral. Checked AFTER the venue's floor check on purpose,
+            // so a withdraw under the floor keeps its own name (`ExitHfTooLow`); either way the whole call reverts and
+            // nothing moves. The owner's withdraw is unchanged.
+            if (keeper) revert KeeperCannotWithdraw(account);
         }
 
         // Reported: the account's WORST health factor across every venue named for the asset — the

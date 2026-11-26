@@ -126,7 +126,7 @@ export default function KeeperPanel({
               ))}
             </ul>
             <p className="mt-1.5 text-oil-ink3">
-              These cap direct transfers and approvals the keeper&rsquo;s call makes. Value that Aave or the Snuggle engine moves inside that same call — an Aave withdrawal, an engine withdrawal — is not bounded by them.
+              These cap direct transfers and approvals the keeper&rsquo;s call makes. Value the Snuggle engine moves inside that same call — the withdrawal of an LP position&rsquo;s tokens when it is closed — is not bounded by them. The keeper cannot withdraw your loan&rsquo;s collateral: the router refuses it.
             </p>
           </div>
         )}

@@ -135,13 +135,15 @@ tokenLimits = [ {USDC, ≥ 2× debt},        // repay approval
                 {AERO, …} ]                   // reward-token fee transfer
 period = 86400, expiry ≤ 30 d ahead, maxValuePerPeriod = 0, allowCallback = TRUE
 ```
-`allowCallback: true` is mandatory: the router must call back into the account to close, repay and
-withdraw. A grant without it looks live in the UI and every dispatch reverts `NotActivePeripheral`
+`allowCallback: true` is mandatory: the router must call back into the account to close and repay
+(and, for the owner, withdraw). A grant without it looks live in the UI and every dispatch reverts `NotActivePeripheral`
 inside the router while nothing is broadcast — treat that as a configuration error, not a retryable
 one. Every token the tree may *approve or transfer* must be listed — **each in its own decimals at
 its own price** (a cbBTC user in the WETH/USDC pool needs a WETH line in wei; wave-2 G-HIGH-1).
-`unwind` always pays the **account** (never the keeper); `withdrawAmount` is HF-gated and lands in
-the account; and the swap quote must imply a pool price inside the close's price band
+`unwind` always pays the **account** (never the keeper); a keeper's `withdrawAmount` must be 0 — the
+router refuses any other value on the keeper path (`KeeperCannotWithdraw(address)` `0xbe9f78f6`,
+RT-20261126-12; it used to be bounded only by the registry's entry-HF floor, which the registry owner
+moves at once); and the swap quote must imply a pool price inside the close's price band
 (`QuoteOutsideBand`, wave-2 G-MED-1), so a compromised keeper key can at worst churn within
 budgets and within the band it committed to. Do **not** grant `openLeveragedLp`, `openBorrowOnly`, `openLpOnly`, `setSolanaRecipient`, `borrow`, `sweep`,
 `closeMany` or raw token selectors to a keeper — the keeper's surface is one `unwind` per pool and, on a cross-chain account, one `closeLpAndBurn` per pool.

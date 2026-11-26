@@ -399,9 +399,9 @@ function grantCall(
       { name: "target · selector", value: `StrategyRouter.unwind only (${d ? short(d.router) : "router"} · ${UNWIND_SELECTOR}) — the keeper cannot open, borrow, sweep, claim or call a token directly` },
       { name: "which collateral", value: `${asset.symbol} only — the collateral you open through Oilskin. The router refuses a keeper's unwind that names any asset you have not opened or allowed yourself.` },
       { name: "token limits per day", value: `USDC (repay), ${asset.symbol} and the tokens of every pool your account holds (swap), AERO — sized for your whole loan, not this position alone; any line your current permission holds for another token is kept. These cap DIRECT transfers and approvals the keeper's call tree makes in each token, per day` },
-      { name: "what the limits do NOT cap", value: "value moved by Aave or the Snuggle engine inside that call (an Aave withdraw, an engine withdrawal) — those are protocol internals the budget cannot see" },
-      { name: "allowCallback", value: "true — required: the router must act back on your account to close, repay and withdraw. Only you, the owner, can set this." },
-      { name: "what it could still do", value: "an unwind can also withdraw collateral. The Oilskin keeper's own plans set that amount to zero, but this permission does not force it to — the limit is the router's exit health-factor floor, not the grant." },
+      { name: "what the limits do NOT cap", value: "value the Snuggle engine moves inside that call (the withdrawal of your LP position's tokens when it is closed) — a protocol internal the budget cannot see" },
+      { name: "allowCallback", value: "true — required: the router must act back on your account to close and repay. Only you, the owner, can set this." },
+      { name: "what it could still do", value: "close your LP positions and repay your loan, within these limits. It cannot withdraw your loan's collateral: the router refuses a keeper's unwind that asks to. A change of lending venue by the registry owner waits two days and is shown on your dashboard; that is a separate risk." },
       {
         name: "period · expiry",
         value: coveredByLiveGrant
