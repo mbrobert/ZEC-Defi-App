@@ -12,6 +12,13 @@ Acronyms: RPC = remote procedure call; LP = liquidity provision; ABI = applicati
 The parsers look for the first `0x…` (40 hex characters) on each row whose first cell is the key
 in the table; an empty or non-address second cell means "not deployed". Keep the keys as they are.
 
+The web build pins five of these rows (RT-20261124-8), because it refuses to sign over a router view the
+read RPC answers differently: `OilskinAccountFactory` → `NEXT_PUBLIC_OILSKIN_FACTORY`, `StrategyRouter` →
+`NEXT_PUBLIC_OILSKIN_ROUTER`, `CollateralRegistry` → `NEXT_PUBLIC_OILSKIN_REGISTRY`, the engine LP venue
+(`SnuggleLpVenue`) → `NEXT_PUBLIC_OILSKIN_LP_VENUE`, the router's swap adapter (`AerodromeSwapAdapter`) →
+`NEXT_PUBLIC_OILSKIN_SWAP_ADAPTER`; and `NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT` is the direct Slipstream
+venue the deploy logged, or `none` where the router has none (Base Sepolia).
+
 ## Base Sepolia (chain id 84532) — rehearsal, not a product deployment
 
 | Key | Value | Where it comes from |

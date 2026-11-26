@@ -293,7 +293,9 @@ export default function SignStep({
 
       {!signable && !finished && (
         <div className="note note-warn" data-testid="sign-blocked">
-          Signing is off: the Oilskin contracts are not configured for this site yet (NEXT_PUBLIC_OILSKIN_FACTORY and _ROUTER).
+          Signing is off: either this site has no Oilskin contracts configured yet, or the chain&apos;s answers did not match the
+          addresses this site has on record, and nothing is signed against an address the chain chose (NEXT_PUBLIC_OILSKIN_FACTORY,
+          _ROUTER, _REGISTRY, _LP_VENUE, _SWAP_ADAPTER, _LP_VENUE_DIRECT).
         </div>
       )}
 

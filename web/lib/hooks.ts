@@ -137,8 +137,9 @@ export function useIndexed(owner: Address | undefined, enabled: boolean) {
 }
 
 /**
- * The Oilskin deployment: env names the factory + router (+ keeper); the
- * rest is READ from the router/registry. Demo mode → the synthetic
+ * The Oilskin deployment: env names the factory + router (+ keeper) and pins the
+ * router's registry, LP venues and swap adapter (RT-20261124-8); readDeployment
+ * reads them from the router and refuses a difference. Demo mode → the synthetic
  * DEMO_DEPLOYMENT (never signable). `null` while unknown or unconfigured.
  */
 export function useDeployment(): { deployment: Deployment | null; configured: boolean; error: string | null } {
@@ -146,7 +147,8 @@ export function useDeployment(): { deployment: Deployment | null; configured: bo
   const client = usePublicClient({ chainId: CHAIN_ID });
   const configured = contractsConfigured();
   const q = useQuery<Deployment | null>({
-    queryKey: ["deployment", s.mode, ENV.oilskinFactory, ENV.oilskinRouter],
+    // The pins are part of the key (RT-20261124-8): readDeployment checks the router's views against them.
+    queryKey: ["deployment", s.mode, ENV.oilskinFactory, ENV.oilskinRouter, ENV.oilskinRegistry, ENV.oilskinLpVenue, ENV.oilskinSwapAdapter, ENV.oilskinLpVenueDirect],
     enabled: s.mode === "live" && configured && !!client,
     staleTime: 10 * 60_000,
     queryFn: async () => {

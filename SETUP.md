@@ -138,8 +138,12 @@ double; `web/lib/chain.ts`, slice 6), `NEXT_PUBLIC_BASE_RPC_URL` (default: the c
 endpoint), `NEXT_PUBLIC_YIELD_URL` (default
 `http://localhost:8787`), `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` (WalletConnect
 wallets only; Coinbase Wallet and injected wallets work without it),
-`NEXT_PUBLIC_OILSKIN_FACTORY`, `NEXT_PUBLIC_OILSKIN_ROUTER` (registry, venues and
-engine are read from the router — `readDeployment`), `NEXT_PUBLIC_OILSKIN_KEEPER`
+`NEXT_PUBLIC_OILSKIN_FACTORY`, `NEXT_PUBLIC_OILSKIN_ROUTER`, and the router's views pinned beside
+them — `NEXT_PUBLIC_OILSKIN_REGISTRY`, `NEXT_PUBLIC_OILSKIN_LP_VENUE`, `NEXT_PUBLIC_OILSKIN_SWAP_ADAPTER`,
+`NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT` (an address, or `none`). `readDeployment` reads each from the router
+and refuses to sign when the chain's answer differs (RT-20261124-8: a read RPC can lie, and Claim names
+the LP venue as a callback target); any of the six missing leaves signing off. The engine is still read
+from the LP venue. `NEXT_PUBLIC_OILSKIN_KEEPER`
 (optional), `NEXT_PUBLIC_COW_APP_CODE`, `NEXT_PUBLIC_FORCE_DEMO=1` (e2e),
 `NEXT_PUBLIC_ZEC_EXIT_ENABLED=1` (Door 1 — sending withdrawn USDC out as ZEC; **leave it unset**, and
 see below), `NEXT_PUBLIC_ZEC_ENTRY_ENABLED=1` (the in-app ZEC entry — bridging native ZEC into Solana;

@@ -658,7 +658,9 @@ engine `positions(id)` → pool `slot0`, plus `CollateralRegistry.pendingVenue`
 (`lib/keeper.ts`: `grantOf` + `grantTokens` + `tokenBudgetOf` → one of
 `not-configured` / `not-granted` / `expired` / `cannot-act` / `no-budget` /
 `active`, with the expiry date and per-token budgets already spent).
-`readDeployment` discovers `router.SWAP()` and refuses a deployment without it.
+`readDeployment` reads `router.REGISTRY()`, `LP_VENUE()`, `SWAP()` and `LP_VENUE_DIRECT()` and refuses
+the deployment unless each equals the build's pin (`NEXT_PUBLIC_OILSKIN_*`, RT-20261124-8), as `PERMIT2()` must
+equal the canonical one, and refuses a router without a swap adapter.
 Demo mode whenever no wallet is connected: snapshot market pinned to
 `VERIFIED-BASE-FACTS.md`, gate pinned to the regenerated model numbers
 (`lib/demo-gate.json`, produced by calling the real gate), simulated signing.

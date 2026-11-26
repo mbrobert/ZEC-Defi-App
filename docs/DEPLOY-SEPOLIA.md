@@ -314,7 +314,10 @@ the boxes is `docs/SEPOLIA-REHEARSAL.md`; what the rehearsal proves and cannot p
    startup log. The 2026-09-12 figures (2,460 s and 172,848 s) came from the old six-round probe and
    are superseded; `SEPOLIA-REHEARSAL.md` has the gaps behind them.
 5. **Web.** `cp deploy/sepolia/web.env.example web/.env.local`, fill the same four addresses under
-   their `NEXT_PUBLIC_` names (`NEXT_PUBLIC_CBZEC_ADDRESS` / `NEXT_PUBLIC_AERO_ADDRESS` are the
+   their `NEXT_PUBLIC_` names, plus the three pins the web signs over — `CollateralRegistry`,
+   `SnuggleLpVenue`, `AerodromeSwapAdapter` as `NEXT_PUBLIC_OILSKIN_REGISTRY` / `_LP_VENUE` /
+   `_SWAP_ADAPTER`, with `NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT=none` (RT-20261124-8; the web refuses to
+   sign when the router's answer differs or a pin is missing) (`NEXT_PUBLIC_CBZEC_ADDRESS` / `NEXT_PUBLIC_AERO_ADDRESS` are the
    keeper's `CBZEC_ADDRESS` / `AERO_ADDRESS` twins — same two doubles, same reason: Base Sepolia
    has neither token, and a build pointed at 84532 refuses to read the mainnet ones), then
    `npm run web`. Wallets are asked for Base Sepolia, explorer links go to sepolia.basescan.org,

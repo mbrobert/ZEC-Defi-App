@@ -8,8 +8,9 @@ compares the outer *and* inner selectors of every write against the compiled
 artifact and fails on drift), and what the contracts then do. The wallet is
 asked to sign only after `estimateGas` and an ETH-balance check pass and the
 chain id is 8453 (`execute.ts: guardedWrite`). Nothing is signable until
-`NEXT_PUBLIC_OILSKIN_FACTORY` / `_ROUTER` point at a deployment
-(`plan.ts: planIsSignable`), and there is no deployment yet.
+`NEXT_PUBLIC_OILSKIN_FACTORY` / `_ROUTER` point at a deployment and the router's registry, LP
+venues and swap adapter match the four pins beside them (`reads.ts: readDeployment`, RT-20261124-8;
+`plan.ts: planIsSignable`), and there is no deployment yet.
 
 Abbreviations: HF = health factor, LT = liquidation threshold, LTV =
 loan-to-value, LP = liquidity provision, EIP = Ethereum Improvement Proposal.

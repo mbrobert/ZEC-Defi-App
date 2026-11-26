@@ -155,7 +155,7 @@ cd agent && BASE_RPC_URL=<rpc> ACCOUNT_FACTORY_ADDRESS=<factory> DISCOVERY_FROM_
 # Yield service — http://127.0.0.1:8787 (rates 503 until BASE_RPC_URL yields a sample)
 BASE_RPC_URL=<rpc> npm run yield
 
-# Web — http://localhost:3000; demo mode until NEXT_PUBLIC_OILSKIN_FACTORY / _ROUTER are set
+# Web — http://localhost:3000; demo mode until NEXT_PUBLIC_OILSKIN_FACTORY / _ROUTER and the four pins are set (SETUP.md)
 npm run web
 
 # Prototypes — open prototype/simple.html or prototype/index.html, or `bash start-demo.command`

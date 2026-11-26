@@ -17,6 +17,9 @@ const FACTORY = "0x1111111111111111111111111111111111111111";
 const ROUTER = "0x2222222222222222222222222222222222222222";
 const CBZEC = "0x3333333333333333333333333333333333333333";
 const AERO = "0x4444444444444444444444444444444444444444";
+const REGISTRY = "0x5555555555555555555555555555555555555555";
+const LP_VENUE = "0x6666666666666666666666666666666666666666";
+const SWAP_ADAPTER = "0x7777777777777777777777777777777777777777";
 
 function filled(overrides: Partial<Record<string, string>> = {}): string {
   const rows: Record<string, string> = {
@@ -25,6 +28,9 @@ function filled(overrides: Partial<Record<string, string>> = {}): string {
     StrategyRouter: `\`${ROUTER}\``,
     "cbZEC double (MockB20)": `\`${CBZEC}\``,
     "AERO double (MockERC20)": `\`${AERO}\``,
+    CollateralRegistry: `\`${REGISTRY}\``,
+    SnuggleLpVenue: `\`${LP_VENUE}\``,
+    AerodromeSwapAdapter: `\`${SWAP_ADAPTER}\``,
     ...overrides,
   };
   const table = Object.entries(rows)
@@ -46,14 +52,18 @@ test("the committed docs/DEPLOYMENTS.md holds no Base Sepolia addresses yet, so 
   assert.equal(readSepoliaDeployment(), null, "an address appeared in the template — was a deployment recorded? then this test's expectation must flip");
 });
 
-test("a filled Base Sepolia table yields the four addresses and the block; the mainnet section is never read for it", () => {
+test("a filled Base Sepolia table yields the seven addresses and the block; the mainnet section is never read for it", () => {
   const dep = readSepoliaDeployment(tmpDoc(filled()));
-  assert.deepEqual(dep, { factory: FACTORY, router: ROUTER, cbzec: CBZEC, aero: AERO, block: "46800000" });
+  assert.deepEqual(dep, { factory: FACTORY, router: ROUTER, cbzec: CBZEC, aero: AERO, registry: REGISTRY, lpVenue: LP_VENUE, swapAdapter: SWAP_ADAPTER, block: "46800000" });
 });
 
 test("one missing double (or the router) is null — the suite must not start a build without every address", () => {
   assert.equal(readSepoliaDeployment(tmpDoc(filled({ "AERO double (MockERC20)": "" }))), null);
   assert.equal(readSepoliaDeployment(tmpDoc(filled({ StrategyRouter: "`pending`" }))), null);
+  // RT-20261124-8: the web build refuses to sign without its deployment pins, so the suite needs them too.
+  assert.equal(readSepoliaDeployment(tmpDoc(filled({ CollateralRegistry: "" }))), null);
+  assert.equal(readSepoliaDeployment(tmpDoc(filled({ SnuggleLpVenue: "" }))), null);
+  assert.equal(readSepoliaDeployment(tmpDoc(filled({ AerodromeSwapAdapter: "" }))), null);
   assert.equal(readSepoliaDeployment(tmpDoc(filled({ deployedAtBlock: "" })))?.block, null, "a missing block is tolerated, reported as null");
 });
 

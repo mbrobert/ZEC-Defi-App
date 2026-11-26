@@ -32,6 +32,9 @@ export default defineConfig({
       ? {
           command:
             `NEXT_PUBLIC_CHAIN_ID=84532 NEXT_PUBLIC_OILSKIN_FACTORY=${dep.factory} NEXT_PUBLIC_OILSKIN_ROUTER=${dep.router} ` +
+            `NEXT_PUBLIC_OILSKIN_REGISTRY=${dep.registry} NEXT_PUBLIC_OILSKIN_LP_VENUE=${dep.lpVenue} NEXT_PUBLIC_OILSKIN_SWAP_ADAPTER=${dep.swapAdapter} ` +
+            // RT-20261124-8: Base Sepolia deploys no direct Slipstream venue (DeploySepolia.s.sol), so it is pinned none.
+            `NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT=none ` +
             `NEXT_PUBLIC_CBZEC_ADDRESS=${dep.cbzec} NEXT_PUBLIC_AERO_ADDRESS=${dep.aero} npx next dev -p 3112 -H 127.0.0.1`,
           url: "http://127.0.0.1:3112",
           // false: a :3112 held by another worktree's server fails loudly instead of testing the wrong tree. A lane that needs its own

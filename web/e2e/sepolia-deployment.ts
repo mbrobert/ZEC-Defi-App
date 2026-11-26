@@ -16,6 +16,10 @@ export interface SepoliaDeployment {
   router: string;
   cbzec: string;
   aero: string;
+  /** The deployment pins the web build needs before it will sign (RT-20261124-8). Sepolia deploys no direct venue: pinned none. */
+  registry: string;
+  lpVenue: string;
+  swapAdapter: string;
   block: string | null;
 }
 
@@ -44,7 +48,10 @@ export function readSepoliaDeployment(path: string = DEPLOYMENTS_PATH): SepoliaD
   const router = addr("StrategyRouter");
   const cbzec = addr("cbZEC double (MockB20)");
   const aero = addr("AERO double (MockERC20)");
-  if (!factory || !router || !cbzec || !aero) return null;
+  const registry = addr("CollateralRegistry");
+  const lpVenue = addr("SnuggleLpVenue");
+  const swapAdapter = addr("AerodromeSwapAdapter");
+  if (!factory || !router || !cbzec || !aero || !registry || !lpVenue || !swapAdapter) return null;
   const block = rowValue(section, "deployedAtBlock");
-  return { factory, router, cbzec, aero, block: block && /^\d+$/.test(block) ? block : null };
+  return { factory, router, cbzec, aero, registry, lpVenue, swapAdapter, block: block && /^\d+$/.test(block) ? block : null };
 }

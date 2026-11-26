@@ -87,6 +87,8 @@ echo "--- 5.1 wiring"
 check "router.REGISTRY()" "$(call "$ROUTER" 'REGISTRY()(address)')" "$REGISTRY"
 optional LP_VENUE "$LP_VENUE" && check "router.LP_VENUE()" "$(call "$ROUTER" 'LP_VENUE()(address)')" "$LP_VENUE"
 optional SWAP_ADAPTER "$SWAP_ADAPTER" && check "router.SWAP()" "$(call "$ROUTER" 'SWAP()(address)')" "$SWAP_ADAPTER"
+# The web pins LP_VENUE_DIRECT=none on Sepolia (RT-20261124-8): DeploySepolia.s.sol deploys no direct venue.
+check "router.LP_VENUE_DIRECT() is zero (the web pins it none)" "$(call "$ROUTER" 'LP_VENUE_DIRECT()(address)')" "0x0000000000000000000000000000000000000000"
 check "router.USDC() is Aave's test USDC, not Circle's" "$(call "$ROUTER" 'USDC()(address)')" "$USDC"
 check "router.PERMIT2()" "$(call "$ROUTER" 'PERMIT2()(address)')" "$PERMIT2"
 optional AAVE_VENUE "$AAVE_VENUE" && {

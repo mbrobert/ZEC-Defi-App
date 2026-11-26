@@ -5,7 +5,8 @@ import { decodeReserve, readAccount, readDeployment, readKeeperGrant, readMarket
 import { accountHf, hfBand } from "../lib/math";
 import { DEMO_MARKET } from "../lib/demo";
 import { UNWIND_SELECTOR } from "../lib/plan";
-import { ContractFunctionRevertedError, encodeErrorResult } from "viem";
+import { ContractFunctionRevertedError, encodeErrorResult, getAddress } from "viem";
+import { parseDeploymentPins } from "../lib/env";
 import { LP_VENUE_ABI } from "../lib/abi/oilskin";
 
 /** Tuples shaped exactly as Aave's PoolDataProvider returns them, carrying the demo snapshot's words (the
@@ -291,8 +292,15 @@ const deploymentAnswer =
     return v;
   };
 
+/**
+ * The deployment pins these fixtures are read against (RT-20261124-8). The factory/router pair is
+ * the demo pair, whose default pins are the demo record's (swap adapter 0x0a0a…), so every call here
+ * names its own pins: the router views above, with no direct venue.
+ */
+const PINS = { registry: REGISTRY, lpVenue: LP_VENUE, swapAdapter: SWAP, lpVenueDirect: null } as const;
+
 test("readDeployment discovers the swap adapter, and refuses a router without one", async () => {
-  const d = await readDeployment(chainClient(deploymentAnswer()), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER);
+  const d = await readDeployment(chainClient(deploymentAnswer()), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS);
   assert.equal(d.swapAdapter, SWAP);
   assert.equal(d.registry, REGISTRY);
   assert.equal(d.lpVenue, LP_VENUE);
@@ -301,28 +309,75 @@ test("readDeployment discovers the swap adapter, and refuses a router without on
   assert.equal(d.entryHfFloor, 1.25, "the registry's floor, read — the slider's minimum");
   assert.equal(d.demo, false);
   // Without a readable floor the slider has no minimum: refused, not assumed.
-  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ entryHfFloorWad: 0n })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER), /entry floor unreadable/);
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ entryHfFloorWad: 0n })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS), /entry floor unreadable/);
   // Without the adapter the UI cannot show the floor the chain will enforce on
   // an unwind, so the deployment is refused rather than half-trusted.
-  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ SWAP: ZERO })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER), /swap adapter/);
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ SWAP: ZERO })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS), /swap adapter/);
   await assert.rejects(
-    () => readDeployment(chainClient(deploymentAnswer({ PERMIT2: "0x000000000000000000000000000000000000dEaD" })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER),
+    () => readDeployment(chainClient(deploymentAnswer({ PERMIT2: "0x000000000000000000000000000000000000dEaD" })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS),
     /canonical Permit2/,
   );
 });
 
-test("readDeployment: LP_VENUE_DIRECT is read (zero or an old router without the view → null; an address → the direct venue)", async () => {
-  const none = await readDeployment(chainClient(deploymentAnswer()), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER);
+test("readDeployment: a direct venue pinned none reads as none (a router without the view, or zero); a pinned direct venue reads as that venue", async () => {
+  const none = await readDeployment(chainClient(deploymentAnswer()), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS);
   assert.equal(none.lpVenueDirect, null, "a router without the view: the row fails, read as none");
-  const zero = await readDeployment(chainClient(deploymentAnswer({ LP_VENUE_DIRECT: ZERO })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER);
+  const zero = await readDeployment(chainClient(deploymentAnswer({ LP_VENUE_DIRECT: ZERO })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS);
   assert.equal(zero.lpVenueDirect, null);
   const DIRECT = "0x1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d";
-  const some = await readDeployment(chainClient(deploymentAnswer({ LP_VENUE_DIRECT: DIRECT })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER);
+  const some = await readDeployment(chainClient(deploymentAnswer({ LP_VENUE_DIRECT: DIRECT })), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, { ...PINS, lpVenueDirect: DIRECT });
   assert.equal(some.lpVenueDirect, DIRECT);
 });
 
+// ---------------------------------------------------------------------------
+// RT-20261124-8: a lying read RPC must not choose a venue the owner signs over. Every router view
+// readDeployment reads is compared with the deployment's pins (env), the way PERMIT2 always was.
+
+const FACTORY_PAIR = "0x3333333333333333333333333333333333333333" as const;
+const ATK = "0xa77ac4e5a77ac4e5a77ac4e5a77ac4e5a77ac4e5" as const;
+const DIRECT_PIN = "0x1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d" as const;
+
+test("RT-20261124-8: readDeployment refuses a REGISTRY, LP_VENUE or SWAP answer that is not the pinned one", async () => {
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ REGISTRY: ATK })), FACTORY_PAIR, ROUTER, KEEPER, PINS), /REGISTRY .* not the pinned/);
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ LP_VENUE: ATK })), FACTORY_PAIR, ROUTER, KEEPER, PINS), /LP_VENUE .* not the pinned/);
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ SWAP: ATK })), FACTORY_PAIR, ROUTER, KEEPER, PINS), /SWAP .* not the pinned/);
+});
+
+test("RT-20261124-8: a direct venue pinned none refuses an RPC that names one (no quiet none → address flip)", async () => {
+  await assert.rejects(
+    () => readDeployment(chainClient(deploymentAnswer({ LP_VENUE_DIRECT: ATK })), FACTORY_PAIR, ROUTER, KEEPER, PINS),
+    /LP_VENUE_DIRECT .* pinned none/,
+  );
+});
+
+test("RT-20261124-8: a pinned direct venue refuses a different, a zero or an unreadable answer (no quiet downgrade to engine only)", async () => {
+  const pins = { ...PINS, lpVenueDirect: DIRECT_PIN };
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ LP_VENUE_DIRECT: ATK })), FACTORY_PAIR, ROUTER, KEEPER, pins), /LP_VENUE_DIRECT .* not the pinned/);
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ LP_VENUE_DIRECT: ZERO })), FACTORY_PAIR, ROUTER, KEEPER, pins), /LP_VENUE_DIRECT .* not the pinned/);
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer()), FACTORY_PAIR, ROUTER, KEEPER, pins), /LP_VENUE_DIRECT .* not the pinned/);
+});
+
+test("RT-20261124-8: a factory/router pair with no pinned record is refused", async () => {
+  const other = "0x4545454545454545454545454545454545454545" as const;
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer()), FACTORY_PAIR, other, KEEPER), /no pinned deployment record/);
+  await assert.rejects(() => readDeployment(chainClient(deploymentAnswer()), FACTORY_PAIR, ROUTER, KEEPER, null), /no pinned deployment record/);
+});
+
+test("RT-20261124-8: pins compare without regard to case; the Deployment carries the pinned values", async () => {
+  const mixed = { registry: REGISTRY.toUpperCase().replace("0X", "0x"), lpVenue: LP_VENUE, swapAdapter: SWAP.toUpperCase().replace("0X", "0x"), lpVenueDirect: null } as never;
+  const d = await readDeployment(chainClient(deploymentAnswer()), FACTORY_PAIR, ROUTER, KEEPER, mixed);
+  assert.equal(d.registry.toLowerCase(), REGISTRY);
+  assert.equal(d.swapAdapter.toLowerCase(), SWAP);
+});
+
+test("RT-20261124-8: the env pins reach the Deployment checksummed, whatever case they were typed in", async () => {
+  const pins = parseDeploymentPins({ registry: REGISTRY, lpVenue: LP_VENUE, swapAdapter: SWAP.toUpperCase().replace("0X", "0x"), lpVenueDirect: "none" });
+  const d = await readDeployment(chainClient(deploymentAnswer()), FACTORY_PAIR, ROUTER, KEEPER, pins);
+  assert.equal(d.swapAdapter, getAddress(SWAP));
+});
+
 test("readDeployment: every enabled asset on an AaveV3Venue over the shared provider → no unsupported venues", async () => {
-  const d = await readDeployment(chainClient(deploymentAnswer()), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER);
+  const d = await readDeployment(chainClient(deploymentAnswer()), "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS);
   assert.deepEqual(d.unsupportedVenues, []);
 });
 
@@ -341,7 +396,7 @@ test("M-HIGH-2: a Morpho venue that answers ICollateralVenue is SUPPORTED even t
     if (c.functionName === "liquidationThresholdBps" && c.address.toLowerCase() === MORPHO_VENUE) return 8600n; // the LLTV, read live
     return deploymentAnswer()(c);
   });
-  const d = await readDeployment(client, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER);
+  const d = await readDeployment(client, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS);
   assert.deepEqual(d.unsupportedVenues, ["WETH"], "cbBTC on Morpho is readable; WETH on a venue that answers nothing is not; cbZEC is disabled");
 });
 
@@ -351,20 +406,20 @@ test("M-HIGH-2: a venue over a DIFFERENT Aave provider is readable too; a zero t
     if (c.functionName === "PROVIDER") return OTHER_PROVIDER;
     return deploymentAnswer()(c);
   });
-  assert.deepEqual((await readDeployment(readable, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER)).unsupportedVenues, []);
+  assert.deepEqual((await readDeployment(readable, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS)).unsupportedVenues, []);
 
   const zeroLt = chainClient((c) => {
     if (c.functionName === "isEnabled") return String(c.args?.[0] ?? "").toLowerCase() !== BASE_TOKENS.cbZEC.address.toLowerCase();
     if (c.functionName === "liquidationThresholdBps") return String(c.args?.[0] ?? "").toLowerCase() === BASE_TOKENS.WETH.address.toLowerCase() ? 0n : 7800n;
     return deploymentAnswer()(c);
   });
-  assert.deepEqual((await readDeployment(zeroLt, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER)).unsupportedVenues, ["WETH"]);
+  assert.deepEqual((await readDeployment(zeroLt, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS)).unsupportedVenues, ["WETH"]);
 
   const venueOff = chainClient((c) => {
     if (c.functionName === "isEnabled") return String(c.args?.[0] ?? "").toLowerCase() !== BASE_TOKENS.cbZEC.address.toLowerCase();
     return c.functionName === "enabled" ? false : deploymentAnswer()(c);
   });
-  assert.deepEqual((await readDeployment(venueOff, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER)).unsupportedVenues, ["cbBTC", "WETH"], "a venue that reports enabled() == false serves nothing; the disabled cbZEC is not reported");
+  assert.deepEqual((await readDeployment(venueOff, "0x3333333333333333333333333333333333333333", ROUTER, KEEPER, PINS)).unsupportedVenues, ["cbBTC", "WETH"], "a venue that reports enabled() == false serves nothing; the disabled cbZEC is not reported");
 });
 
 // ---------------------------------------------------------------------------

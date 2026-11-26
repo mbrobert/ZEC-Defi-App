@@ -22,7 +22,8 @@ import { AAVE_ORACLE_ABI, ERC20_ABI, POOL_ABI, POOL_DATA_PROVIDER_ABI } from "./
 import { AAVE_VENUE_ABI, ACCOUNT_ABI, AERODROME_CLPOOL_ABI, COLLATERAL_REGISTRY_ABI, COLLATERAL_VENUE_ABI, DIRECT_LP_VENUE_ABI, FACTORY_ABI, LP_VENUE_ABI, ROUTER_ABI, SNUGGLE_VAULT_ABI } from "./abi/oilskin";
 import { baseUnitsToUsd, fromAtomic, rayToAprPct, wadHealthFactor } from "./math";
 import type { KeeperGrantRead } from "./keeper";
-import { UNWIND_SELECTOR, type Deployment } from "./plan";
+import { DEMO_DEPLOYMENT, UNWIND_SELECTOR, type Deployment } from "./plan";
+import { ENV, contractsConfigured, deploymentPins, type DeploymentPins } from "./env";
 import { isInRange } from "./tickmath";
 import { CURATED_POOLS, PERMIT2, directPoolId, type CuratedPool } from "@zyo/shared";
 
@@ -360,27 +361,83 @@ export interface AccountReadOptions {
   getBalance?: (args: { address: Address }) => Promise<bigint>;
 }
 
+const sameAddress = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /**
- * Discover the rest of the deployment from the router and registry — the
- * env only names the factory and router; everything else is read, and the
- * router's Permit2 must be the canonical one or we refuse to proceed.
+ * The pinned record for a factory/router pair (RT-20261124-8): the build's env pins for the env pair;
+ * the demo record's own values for the demo pair, but only while no real deployment is configured
+ * (so a configured build never accepts the synthetic pair, and the branch serves env-less tests);
+ * otherwise null, and readDeployment refuses. `ctx` defaults to this build's env; tests pass their own.
  */
-export async function readDeployment(client: ReadClient, factory: Address, router: Address, keeper: Address | null): Promise<Deployment> {
+export function pinsFor(
+  factory: Address,
+  router: Address,
+  ctx: { factory: string; router: string; pins: DeploymentPins | null; configured: boolean } = {
+    factory: ENV.oilskinFactory,
+    router: ENV.oilskinRouter,
+    pins: deploymentPins(),
+    configured: contractsConfigured(),
+  },
+): DeploymentPins | null {
+  if (ctx.configured && ctx.pins && sameAddress(factory, ctx.factory) && sameAddress(router, ctx.router)) return ctx.pins;
+  if (!ctx.configured && sameAddress(factory, DEMO_DEPLOYMENT.factory) && sameAddress(router, DEMO_DEPLOYMENT.router)) {
+    return {
+      registry: DEMO_DEPLOYMENT.registry,
+      lpVenue: DEMO_DEPLOYMENT.lpVenue,
+      swapAdapter: DEMO_DEPLOYMENT.swapAdapter,
+      lpVenueDirect: DEMO_DEPLOYMENT.lpVenueDirect,
+    };
+  }
+  return null;
+}
+
+/**
+ * Discover the rest of the deployment from the router and registry. The env names the factory and
+ * router, and PINS every router view this reads (RT-20261124-8): a read RPC can lie, and Claim makes
+ * the LP venue a callback target the owner signs, so REGISTRY, LP_VENUE, SWAP and LP_VENUE_DIRECT must
+ * each equal its pin — as PERMIT2 must equal the canonical one — or we refuse to proceed. What stays a
+ * read is owner-mutable registry state (venueOf, the entry floor) and the venue's ENGINE, none of which
+ * is ever a target the owner signs over.
+ */
+export async function readDeployment(
+  client: ReadClient,
+  factory: Address,
+  router: Address,
+  keeper: Address | null,
+  pins: DeploymentPins | null = pinsFor(factory, router),
+): Promise<Deployment> {
+  if (!pins) throw new Error(`no pinned deployment record for router ${router} — refusing`);
   const [registry, lpVenue, swapAdapter, permit2, lpVenueDirectRaw] = await safeMulticall(client, [
     { address: router, abi: ROUTER_ABI, functionName: "REGISTRY" },
     { address: router, abi: ROUTER_ABI, functionName: "LP_VENUE" },
     { address: router, abi: ROUTER_ABI, functionName: "SWAP" },
     { address: router, abi: ROUTER_ABI, functionName: "PERMIT2" },
     // Zero on a deployment without the direct venue; a router from before it has no such view and
-    // the row simply fails — both read as "engine venue only" (2026-09-11).
+    // the row simply fails — both read as "no direct venue", which is accepted only when the pin
+    // says none (2026-09-11; RT-20261124-8).
     { address: router, abi: ROUTER_ABI, functionName: "LP_VENUE_DIRECT" },
   ]);
-  const lpVenueDirect = typeof lpVenueDirectRaw === "string" && !isZeroAddress(lpVenueDirectRaw) ? (lpVenueDirectRaw as Address) : null;
+  const directAnswer = typeof lpVenueDirectRaw === "string" && !isZeroAddress(lpVenueDirectRaw) ? (lpVenueDirectRaw as Address) : null;
   if (typeof registry !== "string" || typeof lpVenue !== "string" || typeof permit2 !== "string") throw new Error("router views unreadable");
   if (permit2.toLowerCase() !== PERMIT2.toLowerCase()) throw new Error(`router Permit2 ${permit2} is not the canonical Permit2 — refusing`);
   // The swap adapter is what enforces the unwind's price floor; without it the
   // UI cannot show the number the chain will apply, so refuse rather than guess.
   if (typeof swapAdapter !== "string" || isZeroAddress(swapAdapter)) throw new Error("router has no swap adapter");
+  // RT-20261124-8: every view the owner may sign over is the pinned one, or nothing goes further.
+  const mustBePinned = (view: string, answer: string, pin: string) => {
+    if (!sameAddress(answer, pin)) throw new Error(`router ${view} ${answer} is not the pinned ${pin} — refusing`);
+  };
+  mustBePinned("REGISTRY", registry, pins.registry);
+  mustBePinned("LP_VENUE", lpVenue, pins.lpVenue);
+  mustBePinned("SWAP", swapAdapter, pins.swapAdapter);
+  if (pins.lpVenueDirect === null) {
+    if (directAnswer !== null) throw new Error(`router LP_VENUE_DIRECT ${directAnswer} but the deployment is pinned none — refusing`);
+  } else {
+    // A pinned direct venue that reads as zero or unreadable is refused too: no quiet downgrade to
+    // "engine venue only", which would hide the user's direct positions from the dashboard.
+    mustBePinned("LP_VENUE_DIRECT", directAnswer ?? "unreadable", pins.lpVenueDirect);
+  }
+  const lpVenueDirect = pins.lpVenueDirect;
   const [aaveVenue, engine, floorWad] = await safeMulticall(client, [
     { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [BASE_TOKENS.cbBTC.address] },
     { address: lpVenue as Address, abi: LP_VENUE_ABI, functionName: "ENGINE" },
@@ -394,11 +451,12 @@ export async function readDeployment(client: ReadClient, factory: Address, route
   return {
     factory,
     router,
-    registry: registry as Address,
-    lpVenue: lpVenue as Address,
+    // The pinned values (equal to the answers after the checks above).
+    registry: pins.registry,
+    lpVenue: pins.lpVenue,
     lpVenueDirect,
     aaveVenue: aaveVenue as Address,
-    swapAdapter: swapAdapter as Address,
+    swapAdapter: pins.swapAdapter,
     engine: engine as Address,
     keeper,
     unsupportedVenues,

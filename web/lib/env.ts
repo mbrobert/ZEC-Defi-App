@@ -4,6 +4,7 @@
  * user's behalf — the wallet does.
  */
 
+import { getAddress } from "viem";
 import { chainTable, isSupportedChainId } from "@zyo/shared";
 import { mockWalletEnabled } from "./mock-wallet-flag";
 
@@ -82,10 +83,21 @@ export const ENV = {
   walletConnectProjectId: process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID ?? "",
   /** CoW app code stamped on every order's app-data. */
   cowAppCode: process.env.NEXT_PUBLIC_COW_APP_CODE ?? "oilskin",
-  /** Oilskin contracts (from the contracts engineer's deploy). Unset = writes disabled, reads skipped. Registry, venues, engine are READ from the router. */
+  /**
+   * Oilskin contracts, filled from docs/DEPLOYMENTS.md after the founder's deploy. Unset = writes
+   * disabled, reads skipped. The router's registry, LP venues and swap adapter are PINNED here too
+   * (RT-20261124-8): readDeployment reads them from the router and refuses any answer that differs,
+   * because the read RPC can lie and Claim names the LP venue as a callback target the owner signs.
+   * Each is read literally (`process.env.NEXT_PUBLIC_…`) so Next.js inlines it into the client bundle.
+   */
   oilskinFactory: process.env.NEXT_PUBLIC_OILSKIN_FACTORY ?? "",
   oilskinRouter: process.env.NEXT_PUBLIC_OILSKIN_ROUTER ?? "",
-  /** Oilskin keeper address (optional): enables the revocable protection grant step. Everything else is read from the router. */
+  oilskinRegistry: process.env.NEXT_PUBLIC_OILSKIN_REGISTRY ?? "",
+  oilskinLpVenue: process.env.NEXT_PUBLIC_OILSKIN_LP_VENUE ?? "",
+  oilskinSwapAdapter: process.env.NEXT_PUBLIC_OILSKIN_SWAP_ADAPTER ?? "",
+  /** The direct Slipstream venue: an address, or exactly `none` for a deployment without one (Base Sepolia). */
+  oilskinLpVenueDirect: process.env.NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT ?? "",
+  /** Oilskin keeper address (optional): enables the revocable protection grant step. */
   oilskinKeeper: process.env.NEXT_PUBLIC_OILSKIN_KEEPER ?? "",
   /**
    * Door 1 — sending withdrawn USDC out as ZEC (docs/ZEC-FORMS-AND-DOORS-2026-09-15.md §3).
@@ -110,6 +122,51 @@ export const ENV = {
   mockWallet: mockWalletEnabled({ flag: process.env.NEXT_PUBLIC_E2E_MOCK_WALLET, nodeEnv: process.env.NODE_ENV }),
 } as const;
 
+const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+
+/** The router views the web signs over, as pinned by the build (RT-20261124-8). `lpVenueDirect: null` = pinned none. */
+export interface DeploymentPins {
+  registry: `0x${string}`;
+  lpVenue: `0x${string}`;
+  swapAdapter: `0x${string}`;
+  lpVenueDirect: `0x${string}` | null;
+}
+
+/**
+ * Pure parser for the four pin variables. Any missing or malformed value → null, so a half-filled env
+ * leaves writes off instead of signing against a half-pinned deployment. The direct venue is an
+ * address or exactly `none` (trimmed, any case); an empty value is malformed, never `none`. Every
+ * address comes back checksummed, whatever case it was typed in.
+ */
+export function parseDeploymentPins(raw: { registry?: string; lpVenue?: string; swapAdapter?: string; lpVenueDirect?: string }): DeploymentPins | null {
+  // Checksummed on the way in: the comparison is case-blind, but the pin is what gets encoded into
+  // the signed call, and viem refuses an address whose mixed case is not a valid checksum.
+  const addr = (v: string | undefined): `0x${string}` | null => {
+    const t = (v ?? "").trim();
+    return ADDRESS_RE.test(t) ? getAddress(t.toLowerCase()) : null;
+  };
+  const registry = addr(raw.registry);
+  const lpVenue = addr(raw.lpVenue);
+  const swapAdapter = addr(raw.swapAdapter);
+  if (!registry || !lpVenue || !swapAdapter) return null;
+  const directRaw = (raw.lpVenueDirect ?? "").trim();
+  if (directRaw.toLowerCase() === "none") return { registry, lpVenue, swapAdapter, lpVenueDirect: null };
+  const lpVenueDirect = addr(directRaw);
+  if (!lpVenueDirect) return null;
+  return { registry, lpVenue, swapAdapter, lpVenueDirect };
+}
+
+/** This build's deployment pins, or null when any of the four is missing or malformed. */
+export function deploymentPins(): DeploymentPins | null {
+  return parseDeploymentPins({
+    registry: ENV.oilskinRegistry,
+    lpVenue: ENV.oilskinLpVenue,
+    swapAdapter: ENV.oilskinSwapAdapter,
+    lpVenueDirect: ENV.oilskinLpVenueDirect,
+  });
+}
+
+/** Writes need the factory, the router AND the deployment pins (RT-20261124-8); any one missing → writes off. */
 export function contractsConfigured(): boolean {
-  return /^0x[0-9a-fA-F]{40}$/.test(ENV.oilskinFactory) && /^0x[0-9a-fA-F]{40}$/.test(ENV.oilskinRouter);
+  return ADDRESS_RE.test(ENV.oilskinFactory) && ADDRESS_RE.test(ENV.oilskinRouter) && deploymentPins() !== null;
 }
