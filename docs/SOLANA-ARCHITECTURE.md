@@ -638,8 +638,8 @@ but the user's own account on the other chain, whoever holds the key that trigge
 | | `receive_message` — mints to the Account's USDC token account | Solana | anyone (the keeper's Solana key) |
 | | `keeper_protect(rung, repay, 0)` | Solana | the keeper's Solana key under its grant |
 
-**Open for the founder (product, not code):** whether the keeper may ALSO perform the deploy-direction
-`openLpOnly` automatically. The account's grant bounds tokens and selectors, not a pool or a range, so an
+**Decided by the founder 2026-11-26 (MASTER-PLAN D36): the keeper does NOT perform the deploy-direction
+`openLpOnly`; the user signs it.** The account's grant bounds tokens and selectors, not a pool or a range, so an
 "automatic deploy" grant would let the keeper choose the pool; v1 leaves that signature with the user.
 
 ### 14.7 The keeper's cross-chain position class (A5, `agent/`)

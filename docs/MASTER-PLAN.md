@@ -58,8 +58,9 @@ possible, or bring closer to a real ZEC holder?**
 | D33 | **A perp's margin USDC comes first from the user's Base account by CCTP, and a user may instead fund it from a ZEC loan** (founder, 2026-11-26), replacing §10 item 5's "Kamino-funded in v1.1". | Both are launch scope; the Base-account route is built first. The loan route is a new design section in the perps redraft (D30), since HyperEVM is CCTP domain 19, Standard transfer only. |
 | D34 | **The ZEC exit reuses the entry's 1 % allowance and two-hour request deadline** (founder, 2026-11-26). | Next up item 20 has no founder question left. |
 | D35 | **The Solana half of the loop is first run on mainnet-beta ↔ Base with a few dollars, after the audit; devnet is used now only for the deploy and Squads rehearsal** (the founder chose "faster to ship and safer", 2026-11-26; §6's second and third ways together). | No devnet build of the program: no second address set and no build switch that could ever reach mainnet, and the first crossing exercises the audited program with Kamino included. Until then the loop is proven by the localnet and Foundry suites only. Next up item 23 is not built. |
+| D36 | **The user signs every move of borrowed USDC into the pool; the keeper never deploys it** (founder, 2026-11-26). | A grant names tokens and actions, not a pool or a range, so an automatic deploy would let the keeper choose where a user's money goes. The keeper protects; it does not invest. Settles `SOLANA-ARCHITECTURE.md` §14's open question on an automatic `openLpOnly`. |
 
-Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D35
+Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D36
 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
 refusals and the launch limits (D8) are untouched.
 
@@ -327,7 +328,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 25. [ ] **The keeper's reserve top-up threshold** (D29): the Solana-side reserve is topped up when it falls
    below 1× the repay rung's need. Read `MODEL-RESERVE-2026-09-19.md` §5 item 4 for the threshold before
    choosing one. Money path, plan mode. touches: `agent/src`, `agent/test`.
-26. [ ] blocked: the founder's answer on the keeper and the borrowed USDC (§6, asked 2026-11-26) — then redraft
+26. [ ] **Beta scope redraft** (unblocked 2026-11-26 by D36): redraft
    `BETA-SCOPE-2026-09-13.md` against §4 of this file for the founder to sign (answer 19, 2026-11-26).
    touches: `docs/BETA-SCOPE-2026-09-13.md`.
 27. [ ] **D35 sweep** (rule 6): the code comments and docs that still name a "devnet ↔ Sepolia run" as the
@@ -352,10 +353,8 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
-**Asked 2026-11-26, waiting on the founder.** May the keeper put a user's borrowed USDC into the
-pool by itself (proposed: no for v1, the user signs that move)? The founder asked first where that USDC
-comes from. Also open: how the fee in D30 is charged (a facts pass on Hyperliquid's builder fee from a
-contract-owned account, and the counsel's read).
+**Asked 2026-11-26, still open.** How the fee in D30 is charged: a facts pass on Hyperliquid's builder
+fee from a contract-owned account, and the counsel's read.
 
 **The cbZEC guard's numbers (D18, D20) — approved by the founder 2026-11-23 (D21).** Each is
 fixed when the guard is deployed; changing one means a new guard and the registry's timelock. The
