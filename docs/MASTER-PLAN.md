@@ -129,9 +129,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 0. [x] 2cefccf **RT-20261124-8** (High): the build pins the router's `REGISTRY`, `LP_VENUE`, `SWAP` and
    `LP_VENUE_DIRECT` (`NEXT_PUBLIC_OILSKIN_*`, env not `packages/shared` by the founder's choice
    2026-11-26) and `readDeployment` refuses a router answer that differs. Awaiting the red team's verify.
-0. [~ 2026-11-26 builder] **RT-20261124-21** (High): a returning user's Solana open re-signs the keeper
-   grant sized from the new slice only (FS-4 fixed on Base, never on Solana). Money path. touches:
-   `web/lib/solana`, `web/app/solana`, `web/test`, possibly `solana/programs/oilskin`.
+0. [x] c5e44f5 **RT-20261124-21** (High): the Solana open's grant is sized from the whole position after
+   the open plus a live grant's carried spend, re-read at Sign, refused before any prompt when unread or
+   moved (FS-4 ported from Base). No program change.
 1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
@@ -211,6 +211,16 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 17. [ ] blocked: founder approval (a skill change) — the builder skill's step-1 grep uses `\s`, which
    `git grep -E` does not match, so on 2026-11-24 it listed no open Critical/High while RT-6 and RT-8 were
    open; `[[:space:]]` works. touches: `.claude/skills/builder/SKILL.md`.
+18. [ ] **A failed Solana open's retry replays steps that landed** (fresh-eyes review of `c5e44f5`,
+   Medium, older than it): `SolanaSignStep` re-enables Sign after a failure and `runSolanaOpen` sends every
+   step again, so a grant rejected after the deposit and borrow re-borrows on "try again", and a fresh
+   account's retry fails at init with the loan and no grant. Re-read the position after any run, skip steps
+   already on chain, and add a grant-only "resize protection" action. Money path. touches: `web/lib/solana`,
+   `web/components/solana`, `web/app/solana`.
+19. [ ] **Solana review shows the new slice's health, not the account's** (review of `c5e44f5`, Medium):
+   on a returning account the borrow step's "at a health factor of …" and `liquidationRisk`'s drop describe
+   only this open, while Kamino and `borrow.rs` (`entry_hf_bps`) use the combined obligation. touches:
+   `web/lib/solana/plan.ts`, `web/components/solana/wizard`.
 
 ### Signatures and friction
 
