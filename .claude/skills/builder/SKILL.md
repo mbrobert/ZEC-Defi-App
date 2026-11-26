@@ -17,7 +17,7 @@ CLAUDE.md is already loaded. Its hard rules win over anything here.
 
 1. `git pull --ff-only` on `main`. If the tree holds changes you did not make, stop and ask.
 2. **Open red-team findings come first:**
-   `git grep -n -E '^\|\s*RT-[0-9]{8}-[0-9]+\s*\|\s*\**(Critical|High)\**\s*\|\s*\**(Open|Reopened)' -- 'docs/AUDIT-*-redteam.md'`
+   `git grep -n -E '^\|[[:space:]]*RT-[0-9]{8}-[0-9]+[[:space:]]*\|[[:space:]]*\**(Critical|High)\**[[:space:]]*\|[[:space:]]*\**(Open|Reopened)' -- 'docs/AUDIT-*-redteam.md'`
    Skip an id that already has a fix on main (`git log origin/main --grep="Fixes: <id>"` is not
    empty): it is waiting for the red team to verify, not a task.
 3. Otherwise the first `[ ]` item in MASTER-PLAN §5 "Next up" that is not `blocked:`. Apply the §2
