@@ -684,3 +684,24 @@ What follows: on devnet the program's Kamino path and its USDC burn have nothing
 token-pair and custody accounts are keyed to the mint, so devnet's would be different addresses, derived from
 Circle's devnet USDC mint, which is not read here. The CCTP state the program checks by address that is not
 keyed to the mint (the token messenger, the domain-6 remote messenger) is at the same address on both clusters.
+
+## Addendum 9 (2026-11-26) · Kamino farms: the V2 farm slots, the user-state PDA, and both reserves' farm fields
+
+Read for RT-20261124-27 (`docs/AUDIT-2026-11-24-redteam.md`): a farm switched on for either reserve makes every
+V2 call that passes "no farm" fail with klend's `FarmAccountsMissing` (code 6120, "Farm accounts to refresh are
+missing"). Interface from the pinned klend-sdk 12.0.0 under `solana/readers/node_modules/@kamino-finance/klend-sdk/src`
+(codegen and `idl/klend.json` 1.25.0); no klend Rust source is in the repo.
+
+| Subject | What was read | Source |
+|---|---|---|
+| V2 farm slots | deposit and withdraw: [14] obligation farm user state, [15] reserve farm state, [16] farms program. borrow: [12], [13], [14]. repay: [9], [10], then lending-market authority [11], farms program [12]. "No farm" = the klend program id, read-only; present farm accounts are writable | `@codegen/klend/instructions/{depositReserveLiquidityAndObligationCollateralV2,borrowObligationLiquidityV2,repayObligationLiquidityV2,withdrawObligationCollateralAndRedeemReserveCollateralV2}.ts` (keys and the `isSome` / `programAddress` fallbacks) |
+| Which farm each call uses | deposit and withdraw: the ZEC reserve's `farm_collateral`; borrow and repay: the USDC reserve's `farm_debt` | `classes/action.ts` `addDepositIxV2` :2187-2195, `addWithdrawIxV2` :2521-2530, `addBorrowIxV2` :2326-2342, `addRepayIxV2` :2637-2655; `getFarmAccountsForReserve` :4968-5017 |
+| Obligation farm user state | PDA `["user", reserve farm state, obligation]` under Kamino Farms `FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr` | `utils/seeds.ts` :283-293; farms-sdk 3.2.26 `getUserStatePDA` |
+| `init_obligation_farms_for_reserve` | discriminator `[136,63,15,186,211,152,168,164]` (re-derived from `sha256("global:init_obligation_farms_for_reserve")`); arg `mode` u8 (Collateral 0, Debt 1); accounts: payer (writable, signer), owner (read-only, NOT a signer), obligation (w), lending-market authority, reserve (w), reserve farm state (w), obligation farm (w), lending market, farms program, rent, system program. Any payer may create it ("keeper-cranked", `action.ts` :4207-4209) | `@codegen/klend/instructions/initObligationFarmsForReserve.ts`; `types/ReserveFarmKind.ts` |
+| Reserve farm fields | `farm_collateral` at offset 64, `farm_debt` at 96 (after the 8-byte discriminator, version u64, a 16-byte LastUpdate and the lending market at 32) | `@codegen/klend/accounts/Reserve.ts` :71-80, `types/LastUpdate.ts` |
+| Both reserves today | Read-only `getMultipleAccounts` on `https://api.mainnet-beta.solana.com`, slot **474,266,447** (2026-11-26): ZEC reserve `6e8Xcr…ezbH` and USDC reserve `EW9vT7…wUZd` are owned by klend, carry the Reserve discriminator and lending market `GBJ3bz…Eowd`, and both have `farm_collateral` and `farm_debt` = the default key: **no farm on either**. Agrees with the red team's read at slot 474,261,096 and with Addendum-era row "Farms none / none" | read in this session |
+
+**Not established (no klend Rust source):** whether klend itself checks the farm state it is given against the
+reserve's field; the exact condition that raises `FarmAccountsMissing`; whether `init_obligation_farms_for_reserve`
+checks `owner` against the obligation. The program therefore checks the farm accounts itself (RT-20261124-27's
+fix). Kamino Farms' upgrade authority remains the open question it was (see "Not verified" above).
