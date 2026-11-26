@@ -126,9 +126,9 @@ items get plan mode, `/effort high` and a fresh-eyes review before they are push
 unblock note on an item counts as the §8 rule 2 go-ahead for it. **Deploy gate:** the founder
 deploys only a commit the red team has reviewed through, with no Open or Reopened Critical/High.
 
-0. [~ 2026-11-24 builder] **RT-20261124-8** (High): pin the LP venues `readDeployment` takes from the
-   read RPC, and refuse a callback target that is not pinned. Money path. touches: `web/lib`,
-   `packages/shared`, `web/test`.
+0. [x] 2cefccf **RT-20261124-8** (High): the build pins the router's `REGISTRY`, `LP_VENUE`, `SWAP` and
+   `LP_VENUE_DIRECT` (`NEXT_PUBLIC_OILSKIN_*`, env not `packages/shared` by the founder's choice
+   2026-11-26) and `readDeployment` refuses a router answer that differs. Awaiting the red team's verify.
 0. [~ 2026-11-26 builder] **RT-20261124-21** (High): a returning user's Solana open re-signs the keeper
    grant sized from the new slice only (FS-4 fixed on Base, never on Solana). Money path. touches:
    `web/lib/solana`, `web/app/solana`, `web/test`, possibly `solana/programs/oilskin`.
@@ -193,6 +193,24 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    stops scaling at the first non-zero `quotedOut`, so rounding can exceed the router's 1 % keeper skew
    and the rung waits forever on `KeeperQuoteOffSpot`; scale until `quotedOut` ≥ 1e6, and cap how long a
    rung may wait on that refusal. touches: `agent/src/dispatch`.
+13. [ ] **Keeper re-grant carries token lines the read RPC chose** (found by the RT-20261124-8 sweep):
+   `mergeGrantLines` (`web/lib/keeper.ts:279-293`) carries forward `grantTokens` / `tokenBudgetOf`
+   answers, any address and any amount, into the grant the owner signs. Keep only `BASE_TOKENS` lines and
+   refuse a carried amount above what the fresh sizing would give. Money path. touches: `web/lib`, `web/test`.
+14. [ ] **Signed numbers still taken from the read RPC** (RT-20261124-8 sweep; item 8 covers the tick
+   spacing only): the open/unwind/claim price band (`poolSqrtPriceX96`, `web/lib/execute.ts:133-137`)
+   and the unwind quote's `token0` / `token1` / `decimals` (`web/lib/quote.ts:84-111`) are RPC answers.
+   Take the tokens and decimals from `CURATED_POOLS` / `BASE_TOKENS`, and bound the band's centre
+   against the Aave oracle the way the quote's cross-check does. Money path. touches: `web/lib`, `web/test`.
+15. [ ] **Say why signing is off** (Low): `useDeployment`'s `error` (a pin mismatch, a wrong Permit2) is
+   never shown; `SignStep` gives one sentence for both "not configured" and "refused". Show the refusal
+   in plain words on `/new` and the dashboard. touches: `web/app`, `web/components/wizard`, `web/lib/hooks.ts`.
+16. [ ] **When stage 4 wires the perps wizard**: `encodePerpArrival` (`web/lib/crosschain.ts:153-187`) takes
+   its `callback: true` venue and its factory from the caller; both must come from env or `packages/shared`
+   pins, never a read, or RT-20261124-8 repeats on HyperEVM. touches: `web/lib`.
+17. [ ] blocked: founder approval (a skill change) — the builder skill's step-1 grep uses `\s`, which
+   `git grep -E` does not match, so on 2026-11-24 it listed no open Critical/High while RT-6 and RT-8 were
+   open; `[[:space:]]` works. touches: `.claude/skills/builder/SKILL.md`.
 
 ### Signatures and friction
 
