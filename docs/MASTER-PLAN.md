@@ -334,7 +334,7 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
-**Asked 2026-11-26, waiting on the founder.** He asked what the keeper is before answering the
+**Asked 2026-11-26, waiting on the founder.** The founder asked what the keeper is before answering the
 questions that depend on it: may the keeper put borrowed USDC into the pool by itself (proposed: no for
 v1); may it close a whole perp short at the emergency rung (the founder leaned yes); where its HyperEVM key lives
 (proposed: one keeper process holding the three keys, each with its own budget); and whether its budget is
