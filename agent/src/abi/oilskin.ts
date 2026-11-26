@@ -527,6 +527,85 @@ export const collateralVenueAbi = [
   { type: "function", name: "enabled", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "bool" }] },
 ] as const;
 
+/**
+ * GuardedMorphoBlueVenue's entry check (MASTER-PLAN D18, D22) — read by the keeper once per tick, ONLY to
+ * warn an owner holding cbZEC that the guard would refuse a new entry right now. It never feeds a valuation
+ * or gates an action. `checkEntry` returns nothing: it passes, or reverts with the venue's own errors or
+ * the ChainlinkOracleAdapter's, listed below so a revert decodes to its name. Functions pinned by
+ * verify-abi against the GuardedMorphoBlueVenue artifact; every error selector pinned against the
+ * committed bundle (`contracts/abi/oilskin-abi.json`) by `agent/test/cbzec-guard-alert.test.ts`.
+ */
+export const guardedMorphoVenueAbi = [
+  {
+    type: "function",
+    name: "entryGuardOf",
+    stateMutability: "view",
+    inputs: [{ name: "", type: "address" }],
+    outputs: [{ name: "", type: "address" }],
+  },
+  { type: "function", name: "checkEntry", stateMutability: "view", inputs: [{ name: "collateralToken", type: "address" }], outputs: [] },
+] as const;
+
+export const entryGuardErrorsAbi = [
+  { type: "error", name: "GuardPriceZero", inputs: [{ name: "collateralToken", type: "address" }] },
+  {
+    type: "error",
+    name: "MarketOracleDiverges",
+    inputs: [
+      { name: "collateralToken", type: "address" },
+      { name: "marketPrice", type: "uint256" },
+      { name: "guardPrice", type: "uint256" },
+      { name: "gapBps", type: "uint256" },
+    ],
+  },
+  {
+    type: "error",
+    name: "StalePrice",
+    inputs: [
+      { name: "updatedAt", type: "uint256" },
+      { name: "nowTs", type: "uint256" },
+      { name: "maxAge", type: "uint256" },
+    ],
+  },
+  {
+    type: "error",
+    name: "PegBreak",
+    inputs: [
+      { name: "feedPrice", type: "uint256" },
+      { name: "twapPrice", type: "uint256" },
+      { name: "deviationBps", type: "uint256" },
+    ],
+  },
+  { type: "error", name: "SequencerDown", inputs: [{ name: "answer", type: "int256" }] },
+  { type: "error", name: "SequencerFeedUninitialized", inputs: [] },
+  {
+    type: "error",
+    name: "SequencerGracePeriodNotOver",
+    inputs: [
+      { name: "startedAt", type: "uint256" },
+      { name: "nowTs", type: "uint256" },
+      { name: "gracePeriod", type: "uint256" },
+    ],
+  },
+  { type: "error", name: "NonPositivePrice", inputs: [{ name: "answer", type: "int256" }] },
+  {
+    type: "error",
+    name: "RoundNotComplete",
+    inputs: [
+      { name: "roundId", type: "uint80" },
+      { name: "answeredInRound", type: "uint80" },
+    ],
+  },
+  {
+    type: "error",
+    name: "FutureTimestamp",
+    inputs: [
+      { name: "updatedAt", type: "uint256" },
+      { name: "nowTs", type: "uint256" },
+    ],
+  },
+] as const;
+
 /** AerodromeSwapAdapter — the keeper never calls it directly; it decodes its reverts. */
 export const swapAdapterAbi = [
   {

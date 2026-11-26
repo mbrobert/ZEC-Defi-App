@@ -2,7 +2,7 @@ import type { TokenSymbol } from "@zyo/shared";
 import { evaluateSnapshot, type ValuationParams } from "../engine/valuation.js";
 import { evaluateVenues, type AccountValuation } from "../engine/venueValuation.js";
 import type { Address } from "../types/evm.js";
-import type { AaveReader, ReserveContextResult } from "./chain.js";
+import type { AaveReader, ReserveContextResult, VenueFeedResult } from "./chain.js";
 import { AbortedError } from "./deadline.js";
 import type { VenueContext, VenueReader } from "./venues.js";
 
@@ -19,6 +19,8 @@ import type { VenueContext, VenueReader } from "./venues.js";
 
 export interface TickContexts {
   reserves: Map<TokenSymbol, ReserveContextResult>;
+  /** Feed-only prices for collateral Aave does not list (cbZEC → ZEC/USD), read beside `reserves`. */
+  venueFeeds: Map<TokenSymbol, VenueFeedResult>;
   /** null when no VenueReader is configured (Aave-only). */
   venues: VenueContext | null;
   /** Set when the venue context could not be read this tick: every account is then UNKNOWN. */
@@ -36,8 +38,9 @@ function errMsg(e: unknown): string {
 
 /** Per-tick context: Aave reserve contexts, and the registry's venues when a reader exists. */
 export async function readTickContexts(v: Valuer, signal?: AbortSignal): Promise<TickContexts> {
-  const [reserves, venueRes] = await Promise.all([
+  const [reserves, venueFeeds, venueRes] = await Promise.all([
     v.reader.readReserveContexts(signal),
+    v.reader.readVenueFeeds(signal),
     v.venues
       ? v.venues
           .readContext(signal)
@@ -48,7 +51,7 @@ export async function readTickContexts(v: Valuer, signal?: AbortSignal): Promise
           })
       : Promise.resolve({ ctx: null, error: null as string | null }),
   ]);
-  return { reserves, venues: venueRes.ctx, venueError: venueRes.error };
+  return { reserves, venueFeeds, venues: venueRes.ctx, venueError: venueRes.error };
 }
 
 /**
@@ -77,6 +80,7 @@ export async function valueAccount(v: Valuer, account: Address, ctx: TickContext
       venues: venueSnap,
       context: ctx.venues,
       reserves: ctx.reserves,
+      venueFeeds: ctx.venueFeeds,
       usdc: { asset: v.venues.usdc, decimals: usdcSpec?.decimals ?? 6 },
     },
     params

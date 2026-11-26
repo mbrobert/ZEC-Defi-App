@@ -9,6 +9,7 @@ import { readTickContexts, valueAccount, type TickContexts } from "../services/a
 import type { AaveReader } from "../services/chain.js";
 import type { AccountDiscovery } from "../services/discovery.js";
 import type { EntryHfReader } from "../services/entryHf.js";
+import { isKnownRefusal, type GuardCheck } from "../services/entryGuard.js";
 import { AbortedError, DeadlineError, mapBounded, withDeadline } from "../services/deadline.js";
 import type { VenueReader } from "../services/venues.js";
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord } from "../store/keeperStore.js";
@@ -42,6 +43,13 @@ import type { TickHandle } from "../watchdog.js";
  *
  * Time comes from the CHAIN HEAD, not the host clock (audit C-LOW-1).
  */
+
+/**
+ * Clear (or unguarded) guard answers in a row that end a cbZEC-guard warning episode (D22). A debounce on
+ * the owner's messages, not a price parameter: one clear answer between two refusals of a guard hovering
+ * at its threshold must not send the owner a second warning.
+ */
+export const GUARD_CLEAR_ANSWERS_TO_END = 10;
 
 export interface MonitorConfig {
   concurrency: number;
@@ -102,6 +110,12 @@ export interface MonitorDeps {
   onEscalate?: (e: { account: Address; reasons: string[]; streak: number }) => void;
   /** Called when the store can no longer be trusted: the process must stop. */
   onFatal?: (e: Error) => void;
+  /**
+   * The cbZEC entry guard, read as a second price check that ONLY alerts (MASTER-PLAN D22, Next up 2).
+   * Asked once per tick, after every account has been evaluated and dispatched, and only when some
+   * account holds `symbol` on the venue the registry currently names for it. Absent: no guard alerts.
+   */
+  entryGuard?: { asset: Address; symbol: string; read: (venue: Address, asset: Address, signal?: AbortSignal) => Promise<GuardCheck> };
 }
 
 export interface AccountOutcome {
@@ -135,6 +149,20 @@ export class HealthMonitor {
   private handledThisTick = new Set<string>();
   /** Accounts already told about a live venue/feed price disagreement; cleared on a tick that reads none. */
   private readonly disagreementTold = new Set<string>();
+  /** Accounts holding the guarded asset this tick, with the venues they hold it on (D22). */
+  private guardHolders = new Map<string, { account: Address; venues: Set<string> }>();
+  /**
+   * Accounts a CLEAN read showed holding none of the guarded asset this tick. Only these leave
+   * `guardTold`: a failed or partial read (an unreadable venue or registry entry) is never taken for "no
+   * longer holds", which would re-send the warning after every flaky read.
+   */
+  private guardNotHolding = new Set<string>();
+  /** Accounts already told the entry guard refuses, this episode. */
+  private readonly guardTold = new Set<string>();
+  /** Consecutive clear (or unguarded) answers; the episode ends at GUARD_CLEAR_ANSWERS_TO_END. */
+  private guardClearStreak = 0;
+  /** The detached guard check, if one is running; at most one at a time. */
+  private guardInFlight: Promise<void> | null = null;
 
   constructor(private readonly d: MonitorDeps) {
     validateLadder(d.ladder);
@@ -178,6 +206,88 @@ export class HealthMonitor {
     await this.emit({ kind: "oracle-disagreement", severity: "warn", account, reasons, detail: { venues: av.oracleDisagreements.map((d) => d.venue) } });
   }
 
+  private noteGuardHolding(account: Address, av: AccountValuation, contexts: TickContexts): void {
+    const g = this.d.entryGuard;
+    if (!g || !av.venues) return;
+    const venues = av.venues.filter((v) => v.held?.includes(g.symbol)).map((v) => v.venue.toLowerCase());
+    if (venues.length) {
+      this.guardHolders.set(account.toLowerCase(), { account, venues: new Set(venues) });
+      return;
+    }
+    // "Holds none" only from a clean read: every registry entry readable, every non-Aave venue read.
+    const clean =
+      contexts.venueError === null &&
+      contexts.venues !== null &&
+      contexts.venues.unreadableAssets.length === 0 &&
+      av.venues.every((v) => v.kind === "aave" || v.held !== undefined);
+    if (clean) this.guardNotHolding.add(account.toLowerCase());
+  }
+
+  /** Resolves when the detached guard check, if any, has finished. For tests and an orderly stop. */
+  async guardSettled(): Promise<void> {
+    await this.guardInFlight;
+  }
+
+  /**
+   * MASTER-PLAN D22. Start the guard check DETACHED from the tick: the tick never awaits it, so neither a
+   * slow guard read nor a slow notification can delay the next tick's protective steps. At most one runs
+   * at a time; a tick that finds one still running skips its own. It reads its own snapshot of this tick.
+   */
+  private startGuardCheck(contexts: TickContexts, log: Logger): void {
+    const g = this.d.entryGuard;
+    if (!g) return;
+    if (this.guardInFlight) {
+      log.debug(`${g.symbol} entry guard check still running from an earlier tick — skipped this tick`);
+      return;
+    }
+    const holders = [...this.guardHolders.values()];
+    const notHolding = new Set(this.guardNotHolding);
+    const current = contexts.venues?.venues.find((v) => v.assets.some((a) => a.symbol === g.symbol && a.role === "current"))?.venue ?? null;
+    this.guardInFlight = this.noteGuard(holders, notHolding, current, log)
+      .catch((e: unknown) => log.warn(`${g.symbol} entry guard check failed — no warning sent`, { error: errMsg(e) }))
+      .finally(() => {
+        this.guardInFlight = null;
+      });
+  }
+
+  /**
+   * Ask the guard on the asset's CURRENT venue whether it would refuse a new entry; when it would, tell
+   * each owner holding the asset there once per episode. GUARD_CLEAR_ANSWERS_TO_END clear (or unguarded)
+   * answers in a row end the episode, so a guard hovering at its threshold does not warn every other
+   * tick. An unreadable answer, or a read that throws, is logged and changes nothing.
+   */
+  private async noteGuard(holders: { account: Address; venues: Set<string> }[], notHolding: Set<string>, current: Address | null, log: Logger): Promise<void> {
+    const g = this.d.entryGuard!;
+    for (const k of notHolding) this.guardTold.delete(k);
+    if (holders.length === 0 || !current) return;
+    let check: GuardCheck;
+    try {
+      check = await g.read(current, g.asset);
+    } catch (e) {
+      log.warn(`${g.symbol} entry guard read failed — no warning sent this tick`, { error: errMsg(e) });
+      return;
+    }
+    if (check.kind === "unreadable") {
+      log.warn(`${g.symbol} entry guard unreadable — no warning sent this tick`, { reason: check.reason });
+      return;
+    }
+    if (check.kind !== "refused") {
+      this.guardClearStreak += 1;
+      if (this.guardClearStreak >= GUARD_CLEAR_ANSWERS_TO_END) this.guardTold.clear();
+      return;
+    }
+    this.guardClearStreak = 0;
+    log.warn(`${g.symbol} entry guard would refuse a new entry — owners holding it are told once`, { refusal: check.name, venue: check.venue });
+    const refusal = isKnownRefusal(check.name) ? check.name : "unrecognised";
+    for (const h of holders) {
+      if (!h.venues.has(current.toLowerCase())) continue;
+      const key = h.account.toLowerCase();
+      if (this.guardTold.has(key)) continue;
+      this.guardTold.add(key);
+      await this.emit({ kind: "cbzec-guard-refuses", severity: "warn", account: h.account, reasons: [check.reason], detail: { refusal, venue: check.venue, guard: check.guard } });
+    }
+  }
+
   private async escalate(account: Address, reasons: string[], streak: number, kind: KeeperEvent["kind"] = "escalation"): Promise<void> {
     try {
       this.d.onEscalate?.({ account, reasons, streak });
@@ -198,6 +308,8 @@ export class HealthMonitor {
     const { signal } = handle;
     const log = this.d.log.child({ tick: ++this.tickCount });
     this.handledThisTick.clear();
+    this.guardHolders = new Map();
+    this.guardNotHolding = new Set();
     const report: TickReport = { blockNumber: null, discovered: 0, resumed: 0, evaluated: 0, outcomes: [], aborted: false };
 
     try {
@@ -249,6 +361,7 @@ export class HealthMonitor {
       const contexts = await readTickContexts({ reader: this.d.reader, venues: this.d.venues ?? null }, signal);
       handle.bump();
       for (const [sym, r] of contexts.reserves) if (!r.ok) log.warn("reserve context unreadable", { reserve: sym, reason: r.reason });
+      for (const [sym, r] of contexts.venueFeeds) if (!r.ok) log.warn("feed-only price unreadable — accounts holding it are UNKNOWN this tick", { collateral: sym, reason: r.reason });
       if (contexts.venueError !== null) log.error("venue context unreadable — every account is UNKNOWN this tick", { error: contexts.venueError });
       if (contexts.venues) {
         for (const u of contexts.venues.unreadableAssets) log.warn("registry unreadable for an asset", { asset: u.symbol, reason: u.reason });
@@ -286,6 +399,10 @@ export class HealthMonitor {
           if (r.reason instanceof AbortedError) report.aborted = true;
         }
       }
+
+      // D22: the entry guard is read only now — after every account has been evaluated and dispatched —
+      // so it can neither delay nor stop a protective step, and it never feeds a verdict.
+      if (!signal.aborted) this.startGuardCheck(contexts, log);
 
       if (!signal.aborted) {
         try {
@@ -543,6 +660,7 @@ export class HealthMonitor {
         });
       }
       await this.noteDisagreements(rec.account, av, l);
+      this.noteGuardHolding(rec.account, av, contexts);
     } catch (e) {
       if (e instanceof AbortedError || handle.signal.aborted) throw e;
       valuation = { kind: "UNKNOWN", reasons: [`read failed: ${errMsg(e)}`] };

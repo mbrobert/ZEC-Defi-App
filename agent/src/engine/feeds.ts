@@ -51,7 +51,7 @@ export interface FeedPolicy {
   observedGapsS: number[];
   /** The staleness bound that will be enforced for this feed. */
   maxAgeS: number;
-  source: "probe" | "probe-short" | "override" | "fallback" | "no-feed";
+  source: "probe" | "probe-short" | "override" | "fallback" | "no-feed" | "floor";
   /** Wall-clock seconds spanned by the sampled rounds (newest − oldest). */
   windowCoveredS: number | null;
   /** How many rounds the walk actually read. */
@@ -78,6 +78,13 @@ export interface FeedPolicyOptions {
   minWindowS: number;
   /** Per-symbol operator overrides (PRICE_MAX_AGE_S_<SYMBOL>). */
   overrides?: Readonly<Record<string, number>>;
+  /**
+   * Per-symbol floors under a probed or fallback bound, for a feed whose cadence a probe cannot measure:
+   * ZEC/USD publishes on 0.5 % moves only and has never shown its heartbeat (VERIFIED-BASE-FACTS, ZEC/USD
+   * "publishes on deviation only"), so one active day's largest gap would become a bound a quiet afternoon
+   * breaks. An operator override still wins.
+   */
+  floorsS?: Readonly<Record<string, number>>;
 }
 
 export interface FeedSelfCheck {
@@ -155,7 +162,10 @@ export async function buildFeedPolicies(
     // ~40 minutes, not 3 hours) and LOOSER for the pegged one that publishes
     // daily. `minMaxAgeS` only stops a very fast feed getting a hair trigger.
     const probedBound = probed === null ? null : short ? Math.max(probed, opts.fallbackMaxAgeS) : Math.max(probed, opts.minMaxAgeS);
-    const maxAgeS = override ?? (probedBound === null ? opts.fallbackMaxAgeS : probedBound);
+    const measured = probedBound === null ? opts.fallbackMaxAgeS : probedBound;
+    const floor = opts.floorsS?.[spec.symbol];
+    const floored = floor !== undefined && floor > measured;
+    const maxAgeS = override ?? (floored ? floor : measured);
     const ageS = latest ? Number(nowS - latest.updatedAt) : null;
     out.push({
       symbol: spec.symbol,
@@ -163,7 +173,7 @@ export async function buildFeedPolicies(
       observedHeartbeatS: observed,
       observedGapsS: gaps,
       maxAgeS,
-      source: override !== undefined ? "override" : probed === null ? "fallback" : short ? "probe-short" : "probe",
+      source: override !== undefined ? "override" : floored ? "floor" : probed === null ? "fallback" : short ? "probe-short" : "probe",
       windowCoveredS,
       windowRounds: rounds.length,
       ageS,

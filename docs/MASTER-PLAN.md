@@ -111,8 +111,9 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
    includes the cbZEC market, builds the guard over the Aero USDC/cbZEC pool, registers cbZEC there
    switched off, raises the pool's history to 9,000 records, and stops if the guard would refuse an
    entry at that moment. The web asks `checkEntry` before a user signs and the review shows a
-   refusal (`d36f792`, `4d136bf`). Left: the keeper's read, a Base cbZEC wizard that reads the Morpho
-   market (no user can reach a cbZEC-on-Base open without it), and the founder's deploy and
+   refusal (`d36f792`, `4d136bf`). The keeper's read landed with Next up 2 (2026-11-26): it values cbZEC
+   by Chainlink ZEC/USD and warns a cbZEC owner when the guard would refuse an entry (D22). Left: a Base
+   cbZEC wizard that reads the Morpho market (no user can reach a cbZEC-on-Base open without it), and the founder's deploy and
    `setEnabled` switch.
 5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`). Pre-flight read 2026-11-26
    (§0b there, `VERIFIED-SOLANA-FACTS.md` Addendum 8): on devnet this build rehearses the deploy, the public
@@ -172,8 +173,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Founder answers (2026-11-24): (a) the registry is the one switch — the lane opens when
    `registry.isEnabled(cbZEC)` reads true, the shared `enabled: false` stays and a `switch: "registry"`
    field marks the row; (b) the open is refused, with a sentence, while the keeper cannot value cbZEC
-   (it prices only `collateralFeeds`, `agent/src/services/chain.ts:50`) or the dashboard cannot (its
-   cross-check has no cbZEC price, `web/lib/reads.ts:143`). Confirmed defect to design around: a borrow
+   (it prices only `collateralFeeds`, `agent/src/services/chain.ts:50` — **no longer true since Next up 2:
+   the keeper prices cbZEC by ZEC/USD as a feed-only price, so only the dashboard half of this refusal
+   remains**) or the dashboard cannot (its cross-check has no cbZEC price, `web/lib/reads.ts:143`). Confirmed defect to design around: a borrow
    sized at exactly HF 1.25 reverts `EntryHfTooLow` — the venue reads debt rounded up (`_marketDebt`)
    and max borrow rounded down twice, while `web/lib/plan.ts:254` sizes with `toFixed` — so size in
    bigint with the venue's own arithmetic minus 2 wei. Also: read `venueOf` once and require

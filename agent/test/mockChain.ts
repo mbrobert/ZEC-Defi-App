@@ -76,6 +76,11 @@ export class MockChain {
   blockNumber = 1_000n;
   nowS = 1_800_000_000n;
   reserves = new Map<string, MockReserve>(); // key: asset lowercase
+  /**
+   * Chainlink feeds for collateral that is NOT an Aave reserve (cbZEC's ZEC/USD): served exactly like a
+   * reserve's feed, keyed by asset lowercase; nothing else about them exists on the mock pool.
+   */
+  feedOnly = new Map<string, MockReserve>();
   users = new Map<string, Map<string, MockUserReserve>>(); // account → asset → data
   overrides = new Map<string, MockAccountOverride>();
   logs: MockLog[] = [];
@@ -331,7 +336,7 @@ export class MockChain {
         return encodeFunctionResult({ abi: aaveOracleAbi, functionName, result: r?.aavePrice ?? 0n });
       }
     }
-    for (const r of this.reserves.values()) {
+    for (const r of [...this.reserves.values(), ...this.feedOnly.values()]) {
       if (r.feed && to === r.feed.toLowerCase()) {
         const { functionName } = decodeFunctionData({ abi: chainlinkAggregatorAbi, data: tx.data });
         const label = `${functionName}(${r.symbol})`;

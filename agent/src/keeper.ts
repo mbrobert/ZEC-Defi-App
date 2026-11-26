@@ -12,7 +12,8 @@ import { Logger, stdoutSink, type LogSink } from "./log.js";
 import { logChannel, MultiNotifier, webhookChannel, type Channel, type KeeperEvent, type Notifier } from "./notify/notifier.js";
 import { ownerHistoryChannel } from "./notify/ownerNotifier.js";
 import { HealthMonitor, type TickReport } from "./monitors/healthMonitor.js";
-import { AaveReader, aaveAddressesFor, reserveSpecsFor } from "./services/chain.js";
+import { AaveReader, aaveAddressesFor, reserveSpecsFor, venueFeedSpecsFor } from "./services/chain.js";
+import { readGuardCheck } from "./services/entryGuard.js";
 import { sleep } from "./services/deadline.js";
 import { AccountDiscovery } from "./services/discovery.js";
 import { RouterEntryHfReader } from "./services/entryHf.js";
@@ -55,6 +56,14 @@ export interface RunOptions {
   onEscalate?: (e: { account: `0x${string}`; reasons: string[]; streak: number }) => void;
 }
 
+/**
+ * Floors under a feed's staleness bound, per collateral symbol (Next up 2 review, founder's choice
+ * 2026-11-26): ZEC/USD gets the 90,000 s D21 approved for the cbZEC guard — Chainlink's declared 86,400 s
+ * heartbeat plus an hour. The feed publishes only on a 0.5 % move, so a price that old has stayed within
+ * 0.5 %; past it the feed has missed a publication it promised. `PRICE_MAX_AGE_S_CBZEC` still overrides.
+ */
+export const FEED_AGE_FLOORS_S: Readonly<Record<string, number>> = { cbZEC: 90_000 };
+
 export const KEEPER_DEFAULTS = {
   unknownEscalationStreak: 3,
   maxDispatchAttempts: 5,
@@ -83,6 +92,8 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
   }
   const reserveSpecs = reserveSpecsFor(config.chain, config.tokens);
   const collateral = collateralAssetsFor(config.chain, config.tokens);
+  // Collateral Aave does not list, priced by its Chainlink feed alone (cbZEC → ZEC/USD on Base, Next up 2).
+  const venueFeedSpecs = venueFeedSpecsFor(config.chain, collateral);
 
   const client =
     opts.makeClient?.(config) ??
@@ -94,10 +105,16 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
   let currentHandle: TickHandle | null = null;
   const onProgress = () => currentHandle?.bump();
 
-  const reader = new AaveReader(client, aaveAddressesFor(config.chain), reserveSpecs, {
-    deadlineMs: config.rpcDeadlineMs,
-    onProgress,
-  });
+  const reader = new AaveReader(
+    client,
+    aaveAddressesFor(config.chain),
+    reserveSpecs,
+    {
+      deadlineMs: config.rpcDeadlineMs,
+      onProgress,
+    },
+    venueFeedSpecs
+  );
 
   // Chain identity before anything else: a wrong RPC must not populate a store.
   const chainId = await reader.chainId();
@@ -165,7 +182,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
   // for ever and protects nobody (audit C-HIGH-2).
   const feedPolicies: FeedPolicy[] = await buildFeedPolicies(
     reader,
-    reserveSpecs,
+    [...reserveSpecs, ...venueFeedSpecs],
     (await reader.head()).timestamp,
     {
       fallbackMaxAgeS: config.priceMaxAgeS,
@@ -174,10 +191,13 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
       rounds: config.feedHeartbeatRounds,
       minWindowS: config.feedHeartbeatWindowS,
       overrides: config.priceMaxAgeOverridesS,
+      floorsS: FEED_AGE_FLOORS_S,
     }
   );
   logFeedPolicies(log, feedPolicies);
   const priceMaxAgeBySymbol = policyMap(feedPolicies);
+  // The fatal rule stays on the Aave collateral set: a fresh ZEC/USD must not let a keeper whose cbBTC and
+  // WETH feeds are both stale start as if it protected anyone. A stale feed-only row is a warning below.
   const check = selfCheckFeeds(feedPolicies, BORROW_ASSET, (Object.keys(collateral) as CollateralSymbol[]).filter((s) => config.chain.aaveReserves.includes(s)));
   if (check.fatal) {
     log.error("FEED SELF-CHECK FAILED — the configured staleness policy would make every account UNKNOWN", {
@@ -307,6 +327,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
   // The entry HF the router recorded per account is what each account's ladder derives from (A4);
   // without a router every account runs the floor's ladder and its record says so.
   const entryHf = config.routerAddress ? new RouterEntryHfReader(client, config.routerAddress, { deadlineMs: config.rpcDeadlineMs }) : null;
+  const hasGuardTable = new Map<string, boolean>();
   const monitor = new HealthMonitor({
     reader,
     venues,
@@ -314,6 +335,15 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
     store,
     ladder: HF_LADDER,
     entryHf,
+    // MASTER-PLAN D22: the cbZEC entry guard, read once per tick after the accounts, ONLY to warn a cbZEC
+    // owner. Needs the registry (hence a venue reader) to know cbZEC's current venue.
+    entryGuard: venues
+      ? {
+          asset: collateral.cbZEC.address as Address,
+          symbol: "cbZEC",
+          read: (venue, asset, signal) => readGuardCheck(client, venue, asset, { deadlineMs: config.rpcDeadlineMs, signal, hasGuardTable }),
+        }
+      : undefined,
     dispatcher,
     log,
     config: {

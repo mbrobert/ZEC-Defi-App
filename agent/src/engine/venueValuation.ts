@@ -1,6 +1,6 @@
 import type { TokenSymbol } from "@zyo/shared";
 import { isLoanDust } from "@zyo/shared";
-import type { ReserveContextResult } from "../services/chain.js";
+import type { ReserveContextResult, VenueFeedResult } from "../services/chain.js";
 import type { VenueAccountRead, VenueContext, VenueKind, VenueSnapshot } from "../services/venues.js";
 import type { Address } from "../types/evm.js";
 import { MAX_UINT256 } from "../types/evm.js";
@@ -75,6 +75,8 @@ export interface VenueVerdict {
   kind: VenueKind;
   /** Symbols the registry routes to this venue (current or previous), for the log. */
   assets: string[];
+  /** Symbols this account holds collateral in on this venue (non-Aave venues only; read, not routed). */
+  held?: string[];
   /** The venue's own `healthFactor(account)`; null when the venue could not be read. */
   healthFactorWad: bigint | null;
   valuation: Valuation;
@@ -116,14 +118,22 @@ export interface VenueValuationInput {
   context: VenueContext;
   /** The tick's reserve contexts — the feed reads every non-Aave venue is priced from. */
   reserves: Map<TokenSymbol, ReserveContextResult>;
+  /**
+   * The tick's feed-only prices, for collateral Aave does not list (cbZEC → ZEC/USD, Next up 2). Absent
+   * in callers that predate it; a symbol in neither map has no price, which V2 refuses as before.
+   */
+  venueFeeds?: Map<TokenSymbol, VenueFeedResult>;
   usdc: { asset: Address; decimals: number };
 }
 
-function feedOf(reserves: Map<TokenSymbol, ReserveContextResult>, symbol: string) {
+function feedOf(reserves: Map<TokenSymbol, ReserveContextResult>, venueFeeds: Map<TokenSymbol, VenueFeedResult> | undefined, symbol: string) {
   const r = reserves.get(symbol as TokenSymbol);
-  if (!r) return null;
-  if (r.ok) return r.ctx.chainlink;
-  return r.chainlink === undefined ? null : r.chainlink;
+  if (r) {
+    if (r.ok) return r.ctx.chainlink;
+    return r.chainlink === undefined ? null : r.chainlink;
+  }
+  const f = venueFeeds?.get(symbol as TokenSymbol);
+  return f?.ok ? f.chainlink : null;
 }
 
 function hfToNumber(wad: bigint): number {
@@ -161,7 +171,7 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
     const lt = c.liquidationThresholdBps ?? 0n;
     if (lt === 0n) reasons.push(`V3 ${tag} ${c.symbol}: liquidation threshold is 0 for an asset with collateral`);
     if (lt > BPS) reasons.push(`V3 ${tag} ${c.symbol}: liquidation threshold ${lt} > 100%`);
-    const price8 = usableFeedPrice8(c.symbol, feedOf(input.reserves, c.symbol), p, reasons, `V2 ${tag}`);
+    const price8 = usableFeedPrice8(c.symbol, feedOf(input.reserves, input.venueFeeds, c.symbol), p, reasons, `V2 ${tag}`);
     if (price8 === null) continue;
     const unit = 10n ** BigInt(c.decimals);
     const value = (c.amount * price8) / unit;
@@ -182,7 +192,7 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
     return { kind: "NO_DEBT", collateralBase };
   }
 
-  const usdcPrice8 = usableFeedPrice8("USDC", feedOf(input.reserves, "USDC"), p, reasons, `V2 ${tag}`);
+  const usdcPrice8 = usableFeedPrice8("USDC", feedOf(input.reserves, input.venueFeeds, "USDC"), p, reasons, `V2 ${tag}`);
   if (held.length === 0) reasons.push(`V4 ${tag}: debt ${read.debtUsdc} USDC with zero collateral in any asset the registry names here — nothing to protect, escalate`);
   if (read.healthFactorWad === MAX_UINT256) reasons.push(`V4 ${tag}: debt present but venue HF is MAX_UINT256 (infinite)`);
   if (read.healthFactorWad > HF_SANITY_MAX_WAD) reasons.push(`V4 ${tag}: venue HF above sanity bound`);
@@ -292,7 +302,8 @@ export function evaluateVenues(input: VenueValuationInput, p: ValuationParams): 
       verdicts.push({ venue: read.venue, kind: "aave", assets, healthFactorWad: read.healthFactorWad, valuation: mismatch.length ? { kind: "UNKNOWN", reasons: mismatch } : input.aave });
       continue;
     }
-    verdicts.push({ venue: read.venue, kind: "other", assets, healthFactorWad: read.healthFactorWad, valuation: evaluateOtherVenue(read, spec, input, p) });
+    const held = read.collateral.filter((c) => c.amount > 0n).map((c) => c.symbol);
+    verdicts.push({ venue: read.venue, kind: "other", assets, held, healthFactorWad: read.healthFactorWad, valuation: evaluateOtherVenue(read, spec, input, p) });
   }
 
   // Combine: the Aave pool verdict (always) plus every non-Aave venue. An Aave-kind venue

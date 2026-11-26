@@ -31,6 +31,7 @@ const {
   collateralRegistryAbi,
   aaveVenueAbi,
   collateralVenueAbi,
+  guardedMorphoVenueAbi,
   KEEPER_SELECTORS,
   GRANT_SELECTORS,
   KEEPER_GRANT_SHAPE,
@@ -136,6 +137,8 @@ compare("MorphoBlueVenue", collateralVenueAbi, loadArtifact("MorphoBlueVenue"));
 // The venue the deploy now registers for cbZEC (MASTER-PLAN D18): a MorphoBlueVenue with an entry guard,
 // read by the keeper through the same views. Pinned so the inheritance is proved, not assumed.
 compare("GuardedMorphoBlueVenue", collateralVenueAbi, loadArtifact("GuardedMorphoBlueVenue"));
+// …and its entry check, which the keeper reads once per tick only to warn a cbZEC owner (D22).
+compare("GuardedMorphoBlueVenue", guardedMorphoVenueAbi, loadArtifact("GuardedMorphoBlueVenue"));
 // The perps keeper (BUILD-PLAN Stream D step D4, 2026-09-26): the venue's views, its one root call and every
 // refusal `protect` can raise, so a simulated revert decodes to its real name.
 compare("HyperliquidPerpVenue", hyperliquidPerpVenueAbi, loadArtifact("HyperliquidPerpVenue"));

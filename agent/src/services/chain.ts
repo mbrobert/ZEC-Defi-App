@@ -1,6 +1,6 @@
 import type { PublicClient } from "viem";
-import { BASE_TOKENS, BORROW_ASSET, CHAINS } from "@zyo/shared";
-import type { ChainTable, TokenInfo, TokenSymbol } from "@zyo/shared";
+import { BASE_TOKENS, BORROW_ASSET, CHAINS, COLLATERAL_ASSETS } from "@zyo/shared";
+import type { ChainTable, CollateralAsset, CollateralSymbol, TokenInfo, TokenSymbol } from "@zyo/shared";
 import { aaveOracleAbi, aavePoolAbi, aavePoolDataProviderAbi, chainlinkAggregatorAbi } from "../abi/aave.js";
 import type { AccountSnapshot, ChainlinkRead, ReserveRow } from "../engine/valuation.js";
 import type { Address } from "../types/evm.js";
@@ -53,6 +53,29 @@ export function reserveSpecsFor(chain: ChainTable, tokens: Readonly<Record<Token
   });
 }
 
+/**
+ * Collateral the keeper prices by its Chainlink feed ALONE: a collateral asset that is not an Aave reserve
+ * on this chain (so there is no Aave context to read) and whose price source in @zyo/shared is a Chainlink
+ * feed. Today that is cbZEC on Base mainnet, priced by ZEC/USD (Next up 2, D22): it sits on the Morpho
+ * venue and was UNKNOWN — "no independent price feed" — on every tick. A Pyth-priced row (cbZEC on Base
+ * Sepolia) gets no spec: the keeper does not read Pyth, so that position stays UNKNOWN, as before.
+ */
+export function venueFeedSpecsFor(chain: ChainTable, collateral: Readonly<Record<CollateralSymbol, CollateralAsset>>): ReserveSpec[] {
+  const out: ReserveSpec[] = [];
+  for (const symbol of Object.keys(collateral) as CollateralSymbol[]) {
+    if (chain.aaveReserves.includes(symbol)) continue;
+    const c = collateral[symbol];
+    if (c.feed.kind !== "chainlink") continue;
+    out.push({ symbol, asset: c.address as Address, decimals: c.decimals, feed: c.feed.address as Address });
+  }
+  return out;
+}
+
+/** Base mainnet's feed-only collateral (cbZEC → ZEC/USD). */
+export function venueFeedSpecsFromShared(): ReserveSpec[] {
+  return venueFeedSpecsFor(CHAINS[8453], COLLATERAL_ASSETS);
+}
+
 /** Base mainnet, as before slice 6 — what the tests and the mock chain are built on. */
 export function aaveAddressesFromShared(): AaveAddresses {
   return aaveAddressesFor(CHAINS[8453]);
@@ -77,6 +100,9 @@ export interface ReserveContext {
  * keeper to a position held elsewhere. `chainlink` is absent, not null, when the feed itself failed.
  */
 export type ReserveContextResult = { ok: true; ctx: ReserveContext } | { ok: false; reason: string; chainlink?: ChainlinkRead | null };
+
+/** One feed-only price read (`venueFeedSpecsFor`), per tick. A failure is recorded, never defaulted. */
+export type VenueFeedResult = { ok: true; chainlink: ChainlinkRead } | { ok: false; reason: string };
 
 /** One published aggregator round, reduced to what a cadence probe needs. */
 export interface RoundRead {
@@ -111,13 +137,23 @@ export class AaveReader {
     private readonly client: PublicClient,
     private readonly addresses: AaveAddresses,
     private readonly reserves: ReserveSpec[],
-    private readonly opts: ReaderOptions
+    private readonly opts: ReaderOptions,
+    /** Collateral priced by its Chainlink feed alone (`venueFeedSpecsFor`); read with no Aave legs. */
+    private readonly venueFeedList: ReserveSpec[] = []
   ) {
     if (reserves.length === 0) throw new RangeError("AaveReader: no reserves");
+    for (const v of venueFeedList) {
+      if (!v.feed) throw new RangeError(`AaveReader: feed-only price ${v.symbol} has no feed`);
+      if (reserves.some((r) => r.symbol === v.symbol)) throw new RangeError(`AaveReader: ${v.symbol} is both an Aave reserve and a feed-only price`);
+    }
   }
 
   get reserveSpecs(): readonly ReserveSpec[] {
     return this.reserves;
+  }
+
+  get venueFeedSpecs(): readonly ReserveSpec[] {
+    return this.venueFeedList;
   }
 
   private async call<T>(label: string, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
@@ -155,6 +191,25 @@ export class AaveReader {
         } catch (e) {
           if (e instanceof ContextError) out.set(spec.symbol, e.chainlink === undefined ? { ok: false, reason: e.message } : { ok: false, reason: e.message, chainlink: e.chainlink });
           else out.set(spec.symbol, { ok: false, reason: errMsg(e) });
+        }
+      })
+    );
+    return out;
+  }
+
+  /**
+   * The feed-only prices, read once per tick beside the reserve contexts: `latestRoundData` and
+   * `decimals` of each feed, nothing from Aave. Kept out of the reserve map so an asset Aave does not
+   * list is never reported as an unreadable Aave reserve.
+   */
+  async readVenueFeeds(signal?: AbortSignal): Promise<Map<TokenSymbol, VenueFeedResult>> {
+    const out = new Map<TokenSymbol, VenueFeedResult>();
+    await Promise.all(
+      this.venueFeedList.map(async (spec) => {
+        try {
+          out.set(spec.symbol, { ok: true, chainlink: await this.readChainlink(spec, spec.feed!, signal) });
+        } catch (e) {
+          out.set(spec.symbol, { ok: false, reason: errMsg(e) });
         }
       })
     );

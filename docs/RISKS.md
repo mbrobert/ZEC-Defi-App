@@ -136,8 +136,27 @@ Chainlink price can be stale while still looking fresh. The feed address and
 the grace period are constructor parameters; like `maxAge`, the grace period
 has no chosen value yet and is the founder's to pick before any deploy.
 
+**Added 2026-11-26 (MASTER-PLAN D22, Next up 2): the keeper.** The Base
+keeper now values a cbZEC position on the Morpho venue, with Chainlink ZEC/USD
+read as a feed-only price (cbZEC is not an Aave reserve); before, such an
+account was UNKNOWN and unprotected. ZEC/USD publishes only on a 0.5 % move and
+has never shown its heartbeat, so its staleness bound has a floor of 90,000 s
+(D21's number, the founder's choice for the keeper on 2026-11-26) under the
+probed one: a quiet afternoon must not switch every cbZEC account's protection
+off. Like the
+market's own oracle it prices **ZEC, not cbZEC**, so a depeg moves neither the
+keeper's health factor nor the ladder. Once per tick, after every account has
+been evaluated and dispatched, the keeper asks the cbZEC entry guard
+(`checkEntry`) in a check the tick does not wait for; when the guard would
+refuse a new entry (`PegBreak` among its reasons) each owner holding cbZEC
+there is told once per episode, which ends after ten clear answers in a row. That warning
+gains no action, never changes a verdict and never delays or stops a protective
+step — the founder's choice (alert only). An unreadable guard is logged, not
+told.
+
 **Does not.** Spot buyers of cbZEC and cbZEC LP holders carry the peg risk in
-full; nothing in the product hedges it.
+full; nothing in the product hedges it. The keeper's ladder does not react to a
+cbZEC depeg; only the owner's warning does.
 
 ## 6 · cbZEC liquidity for liquidations
 

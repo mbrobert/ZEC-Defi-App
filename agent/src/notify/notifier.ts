@@ -43,7 +43,12 @@ export type KeeperEventKind =
    * book and a book owed at dispatch was left for the retry (slice 5 `judgeUntouched`). Told to
    * the owner ONCE per dispatch, at warn; the re-armed rung's retry is bookkeeping (RISKS §8).
    */
-  | "shortfall";
+  | "shortfall"
+  /**
+   * The cbZEC entry guard would refuse a new entry right now (MASTER-PLAN D22): told to an owner holding
+   * cbZEC on that venue once per episode, at warn. It changes no verdict and gates no action.
+   */
+  | "cbzec-guard-refuses";
 
 export type Severity = "info" | "warn" | "critical";
 
