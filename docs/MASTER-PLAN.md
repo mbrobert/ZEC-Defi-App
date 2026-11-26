@@ -59,6 +59,7 @@ possible, or bring closer to a real ZEC holder?**
 | D34 | **The ZEC exit reuses the entry's 1 % allowance and two-hour request deadline** (founder, 2026-11-26). | Next up item 20 has no founder question left. |
 | D35 | **The Solana half of the loop is first run on mainnet-beta ↔ Base with a few dollars, after the audit; devnet is used now only for the deploy and Squads rehearsal** (the founder chose "faster to ship and safer", 2026-11-26; §6's second and third ways together). | No devnet build of the program: no second address set and no build switch that could ever reach mainnet, and the first crossing exercises the audited program with Kamino included. Until then the loop is proven by the localnet and Foundry suites only. Next up item 23 is not built. |
 | D36 | **The user signs every move of borrowed USDC into the pool; the keeper never deploys it** (founder, 2026-11-26). | A grant names tokens and actions, not a pool or a range, so an automatic deploy would let the keeper choose where a user's money goes. The keeper protects; it does not invest. Settles `SOLANA-ARCHITECTURE.md` §14's open question on an automatic `openLpOnly`. |
+| D37 | **The Aero venue keeps the 5,000-tick width cap (presets up to about ±28 %), all eight Aerodrome engine pools and the old direct cbZEC entry leave the menu, and 7b lands in three stages with the new pool off the menu until they and Next up item 9 are done** (founder, 2026-11-26, answering the 7b plan). | The plan is `SlipstreamLpVenue` changed in place to Aero's gauge shape (no second venue, no router change). Widths are chosen from `VERIFIED-BASE-FACTS.md` Addendum 26 §6. |
 
 Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D36
 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
@@ -221,18 +222,24 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    who holds each Aero power (one 3-of-7 Safe, no timelock), the token a claim pays (Aero's AERO
    `0x3f5b…a4Ee`), when a claim reverts, the swap-fee hook, the cbZEC gauge's pace, and 36.56 days of the
    USDC/cbZEC pool's price with time in range at ±2 % to ±50 % (`docs/research/aero-usdc-cbzec-pool-hourly-2026-11-26.json`).
-7b. [~ 2026-11-26 builder: planning] **Stage 2: the Aero USDC/cbZEC venue** (D19, D23–D25, D36): an interface written from the ABI, a
-   user-chosen range with preset widths (forecast APY and time in range each, the widths chosen from Addendum
-   26 §6), no re-ranging, and the three Aerodrome pools removed in the same commit. What the facts pass adds:
-   the close **withdraws first and never depends on the claim** (a claim can revert on the root's mint
-   ceiling or a paused chain; `withdraw` defers the emissions and returns the NFT; deferred emissions are
-   claimable later); the reward token is a constructor argument the deploy script checks against the root
-   Voter's `TOKEN()`; a staked position earns emissions only, so its forecast reads the gauge's pace, not the
-   pool's fees; the swap fee comes from a hook Aero can raise to 10 % without notice, so the slippage floor
-   bounds a close (with item 9); the early-exit window is 70 blocks (≈ 14 s) today and up to ≈ 5 h by Aero's
-   choice; `RISKS.md` and the copy disclose those powers and that none is timelocked. Money path, plan mode.
-   touches: `contracts/src/venues`, `contracts/src/interfaces`, `contracts/script`, `contracts/test`,
-   `packages/shared`, `services/yield`, `web`, `prototype`, `docs/RISKS.md`.
+7b. **Stage 2: the Aero USDC/cbZEC venue** (D19, D23–D25, D36, D37), plan approved 2026-11-26: `SlipstreamLpVenue`
+   changed in place to Aero's gauge shape. The close withdraws first and never depends on the claim; a claim
+   that reverts is skipped; `claimDeferred` collects what `withdraw` deferred; it stakes only into an activated
+   gauge with a non-zero cap; the penalty is read in blocks; the deploy script checks the reward token through
+   the LeafVoter → orchestrator → root Voter `TOKEN()` chain. Money path. Three stages:
+   - 7b-1. [~ 2026-11-26 builder] contracts, deploy script and ABI seams, with Addendum 27's facts first.
+     touches: `contracts/src/venues/SlipstreamLpVenue.sol`, `contracts/src/interfaces/ISlipstream.sol`,
+     `contracts/script/Deploy.s.sol`, `contracts/test` (mocks/MockSlipstream, SlipstreamLpVenue, Deploy,
+     fork/AeroFork, audit-regressions/DirectVenuePenalty), `docs/VERIFIED-BASE-FACTS.md`; and, shared with item
+     9, the generated ABI files (`contracts/abi/oilskin-abi.json`, `web/lib/abi/oilskin.generated.ts`,
+     `web/scripts/sync-abi.mjs`, `agent/src/abi/oilskin.ts`): whichever lands second regenerates them.
+   - 7b-2. [ ] shared pool entry on Aero (off the menu), the eight Aerodrome engine pools and the old cbZEC entry
+     removed, Aero's AERO, presets inside the cap; the yield service's Aero emissions source, σ and calibration
+     at the new widths, time in range per preset; prototype parity. touches: `packages/shared`,
+     `services/yield`, `prototype`.
+   - 7b-3. [ ] web presets with forecast and time in range, the penalty window and claim-may-fail on the review,
+     a "collect deferred rewards" action, copy; `RISKS.md` discloses Aero's powers (Addendum 26 §2); the pool
+     is switched on only after item 9. touches: `web`, `docs/RISKS.md`.
 8. [x] e2b2931 **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
