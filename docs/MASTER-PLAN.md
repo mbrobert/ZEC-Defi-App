@@ -41,11 +41,20 @@ possible, or bring closer to a real ZEC holder?**
 | D16 | **Bridging happens inside the app, and the user signs every move.** Oilskin never holds the coin in transit. | The app fetches the quote, shows the full deposit address and tracks arrival. Nothing is offered until the route's facts are read (§5 stage 1). `CLAUDE.md` rule 1 is unchanged. |
 | D17 | **The ZEC scope wins over the 2026-12-11 freeze.** That date no longer binds. | The founder sets a new freeze date once stage 1's facts passes are in. Both audit firms get a scope note. |
 | D18 | **cbZEC becomes collateral on Base through the existing Morpho Blue market**, once its oracle is read and recorded. Oilskin still creates no market of its own. | Replaces D3's "stays disabled" (its condition, an outside market listing cbZEC, is met). `MorphoBlueVenue` returns to the audited scope, reversing that part of D12. The facts pass is done (`VERIFIED-BASE-FACTS.md` Addenda 20 and 21): the market's oracle is immutable, prices ZEC rather than cbZEC and does not check its price's age. Oilskin cannot change it, so entry goes through `GuardedMorphoBlueVenue`, which refuses a supply or borrow while a fresh-price-and-peg guard (`ChainlinkOracleAdapter`) is tripped or the market's oracle has moved away from it; exits are never gated. Built and tested 2026-11-22, not wired into the deploy script. The switch is flipped only after the founder sets the guard's four numbers (§6). |
-| D19 | **The launch pool is USDC/cbZEC on Aero, integrated directly**, one pool, fixed wide range. | Option B of `AERO-MIGRATION-2026-11-22.md`, cut down. Settles the open LP decision; the engine route is not used at launch. Aero's contracts were one month old on this date, and the venue code is new: both are stated in `RISKS.md` when it is built. |
+| D19 | **The launch pool is USDC/cbZEC on Aero, integrated directly**, one pool; the user chooses the range (D24). | Option B of `AERO-MIGRATION-2026-11-22.md`, cut down. Settles the open LP decision; the engine route is not used at launch. Aero's contracts were one month old on this date, and the venue code is new: both are stated in `RISKS.md` when it is built. |
 | D20 | **The cbZEC entry guard reads Chainlink's free ZEC/USD feed** (founder, 2026-11-23, after first choosing Pyth and then reading its cost). | The guard is `ChainlinkOracleAdapter`: a maximum price age, Base's sequencer check, and a cbZEC/USDC pool average compared with the ZEC price on every entry. Pyth was ruled out because its signed prices have needed a paid API key since 2026-08-26, from $500 a month (`VERIFIED-BASE-FACTS.md` Addendum 23). The feed publishes on a 0.5 % move or every 24 hours, so while it runs its price stays within about 0.5 % of the market whatever its age; the age limit catches a stalled feed, not drift. The market's own Chainlink oracle is unchanged and still decides liquidations. |
 | D21 | **The cbZEC guard's numbers** (founder, 2026-11-23): oldest price 90,000 s, peg bound 300 bps, average over 1,800 s, gap to Morpho's oracle 50 bps, 3,600 s after a sequencer restart; and the cbZEC pool's price history raised to 9,000 records. | The table in §6 gives the reasons. `Deploy.s.sol` takes them as its defaults. Raising the history is about ten transactions at Base's 40 million gas per block (about 23,000 gas per record, simulated 2026-11-23). |
+| D22 | **The Base keeper reads the cbZEC entry guard as a second price check and only alerts** (founder, 2026-11-26). | When the guard would refuse an entry, the keeper tells the owner. It gains no new action and never blocks a protective step. Unblocks Next up item 2. |
+| D23 | **Oilskin writes its own Aero interface from the public ABI** (ABI = application binary interface, the contract's published function list) rather than copying Aero's source, whose licence is `LicenseRef-Dromos-Restricted-Use-1.0` (founder, 2026-11-26). | Whether that is within the licence goes on the lawyer's list beside `AUDIT-SHORTLIST-2026-09.md` §5. |
+| D24 | **The user chooses the LP range** (founder, 2026-11-26), replacing D19's fixed wide range. | The screen offers preset boxes at set widths; each shows the forecast APY (annual percentage yield, a forecast, D4) and the share of time the price stayed inside that width over a stated history, plus a manual width. The preset widths and the history window are read from the pool and dated, not chosen by hand (rule 3). |
+| D25 | **No automatic re-ranging at launch; the three Aerodrome pools leave; Aero (aero.xyz) is the venue** (founder, 2026-11-26). | Out of range, a position stops earning until its owner moves it; the keeper gets no re-range power (§7 keeps it for later). |
+| D26 | **The registry owner gets a switch that closes new LP entries** (founder, 2026-11-26). | Entry only: closing, unwinding and exits are never gated. It is an owner power and is disclosed in `RISKS.md` and the copy. Next up item 24. |
+| D27 | **Bridge-in keeps its 30-minute minimum deposit window and 1 % allowance; an issued quote is not stored in the browser; no NEAR Intents partner key for now** (founder, 2026-11-26). | The window and allowance are revisited once the founder's real transfer measures the delay. A partner key is a later fee question. |
+| D28 | **Perps: one position per account, cross margin** (founder, 2026-11-26; §10 item 2 of `PERPS-DESIGN-2026-09-25.md`). | As built. |
+| D29 | **The cross-chain reserve stays at 1× the repay rung's need, plus a keeper top-up threshold** (founder, 2026-11-26; `MODEL-RESERVE-2026-09-19.md` §7). | Revisited after the devnet run measures the bridge time. Next up item 25. |
+| D30 | **Perps leverage goes up to the venue's own maximum, and Oilskin takes a small fee on it** (founder's direction, 2026-11-26). | Hyperliquid's ZEC maximum read 2026-11-26 from its `meta` endpoint: 10× up to 20,000,000 USD of position, 5× above. This replaces `PERPS-DESIGN-2026-09-25.md` §0 ("not leverage") and §10 item 1's 2× floor, and it reverses "no fees yet" (2026-09-12) for perps. Not settled yet: how a fee is charged from a contract-owned account (Hyperliquid's builder fee is a facts pass), the counsel's read on charging it, and how the keeper's ladder behaves near 10×. The design is redrafted before any perps code changes. |
 
-Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D21
+Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D30
 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
 refusals and the launch limits (D8) are untouched.
 
@@ -58,7 +67,7 @@ counts and deployments are in `docs/STATUS.md`. Nothing is deployed anywhere.
 |---|---|---|---|
 | 1 | **Get ZEC in** | "Where is your ZEC?" → an in-app route from a Zcash address, an exchange, Solana or Base to a form a venue accepts (NEAR Intents for native ZEC). | Route is described (`zecRoutes.ts`). The in-app step for the Solana lane is built and switched off (`ZecBridgeIn.tsx`, not on a page yet), behind its own facts line. Fees and a minimum are read (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §6); the delay, the signer set and a refund are not. |
 | 2 | **Borrow USDC against ZEC** | Two lanes: bridged ZEC on Kamino (Solana), and cbZEC on a Morpho Blue market (Base). Slider, ladder and keeper as built. | Solana lane built, proven on localnet. cbZEC is disabled; the Morpho market exists and is not wired or reviewed. |
-| 3 | **Earn on it** | Put borrowed USDC into one ZEC liquidity pool: USDC/cbZEC on Aero. Fixed wide range. | The LP code targets Aerodrome, whose rewards ended 2026-10-22. Aero migration is not started (`AERO-MIGRATION-2026-11-22.md`). |
+| 3 | **Earn on it** | Put borrowed USDC into one ZEC liquidity pool: USDC/cbZEC on Aero. The user chooses the range, with preset widths (D24). | The LP code targets Aerodrome, whose rewards ended 2026-10-22. Aero migration is not started (`AERO-MIGRATION-2026-11-22.md`). |
 | 4 | **Loop across chains** | USDC borrowed on Kamino crosses by CCTP to the user's Base account and enters the pool in row 3. | Built on both chains. Nothing has crossed a chain for real. |
 | 5 | **Go long or short** | One ZEC perpetual position on Hyperliquid, owned by the user's account, watched by the keeper. | Account and keeper path built; the wizard, the testnet crossing and the audit pass are not (`PERPS-DESIGN-2026-09-25.md` §12). |
 | 6 | **Get ZEC out** | Withdrawn USDC leaves as native ZEC to the user's own Zcash address. | Built and switched off (`NEXT_PUBLIC_ZEC_EXIT_ENABLED`), waiting on the same facts as row 1 and on counsel. Scoped 2026-11-26: built for USDC after a Base unwind through the superseded proxy; the rebuild (Solana ZEC out, and USDC on Base kept by the founder, both sent from the wallet, browser → 1Click) is Next up item 20. |
@@ -162,10 +171,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    USDC per cbZEC, 542,910 USDC free, cbZEC `multiplier()` 1e18); read `borrowRateRay(cbZEC)` never
    `(USDC)`; `SettingStep.tsx:49` and grant sizing (`page.tsx:181-198`) crash or block on a cbZEC row
    with no Aave reserve; hide LP cards for cbZEC (hold and spot only in stage 1).
-2. [ ] blocked: the Base keeper makes no entries (it only unwinds and burns), so "read `checkEntry`
-   before an entry" has nothing to gate. Founder: should the keeper instead read the guard as a
-   second price signal when valuing a cbZEC Morpho position, and tell the owner when it would
-   refuse? touches: `agent/src`, `agent/test`.
+2. [ ] **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
+   valuing a cbZEC Morpho position it reads `checkEntry`, and when the guard would refuse it tells the owner.
+   No new action; never blocks a protective step. touches: `agent/src`, `agent/test`.
 3. [ ] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
    `chains.ts`) and the prototype mirror, which pins some of it verbatim; do not flip `enabled`.
    touches: `packages/shared`, `prototype`.
@@ -195,8 +203,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    fix stale steps, list the public reads to run after the deploy. touches: `docs/SOLANA-DEPLOY.md`.
 6. [ ] blocked: the founder's real NEAR Intents transfer and signer source — then a
    `VERIFIED-ZEC-ROUTES-<date>.md` facts file and Door 1's first lock.
-7. [ ] blocked: the founder's stage-2 calls (Aero licence, range width, no re-range, which pools
-   leave) — then the Aero facts pass and the USDC/cbZEC venue.
+7. [ ] **Stage 2, unblocked 2026-11-26 (D23–D25):** the Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4
+   step 1, plus the USDC/cbZEC pool's price history for D24's presets), then the venue with an interface
+   written from the ABI, a user-chosen range with preset widths (forecast APY and time in range each), no
+   re-ranging, and the three Aerodrome pools removed in the same commit. Money path, plan mode.
 8. [~ 2026-11-26 builder] **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
@@ -236,7 +246,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 16. [ ] **When stage 4 wires the perps wizard**: `encodePerpArrival` (`web/lib/crosschain.ts:153-187`) takes
    its `callback: true` venue and its factory from the caller; both must come from env or `packages/shared`
    pins, never a read, or RT-20261124-8 repeats on HyperEVM. touches: `web/lib`.
-17. [ ] blocked: founder approval (a skill change) — the builder skill's step-1 grep uses `\s`, which
+17. [x] 182ddc6 approved 2026-11-26 — the builder skill's step-1 grep used `\s`, which
    `git grep -E` does not match, so on 2026-11-24 it listed no open Critical/High while RT-6 and RT-8 were
    open; `[[:space:]]` works. touches: `.claude/skills/builder/SKILL.md`.
 18. [ ] **A failed Solana open's retry replays steps that landed** (fresh-eyes review of `c5e44f5`,
@@ -303,6 +313,16 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    issues; `CollateralVenues.t.sol` shows it working) would still land the collateral in the account with no
    floor. Consider refusing `withdraw` from a keeper in `AaveV3Venue` and `MorphoBlueVenue` too. Money path.
    touches: `contracts/src/venues`.
+24. [ ] **A registry switch that closes new LP entries** (D26): the registry owner can stop `openLeveragedLp`,
+   `openLpOnly` and any other LP entry; closes, unwinds and exits stay open. Disclosed in `RISKS.md` and the
+   copy. Money path, plan mode. touches: `contracts/src/router`, `contracts/src/registry`, `contracts/test`,
+   `docs/RISKS.md`.
+25. [ ] **The keeper's reserve top-up threshold** (D29): the Solana-side reserve is topped up when it falls
+   below 1× the repay rung's need. Read `MODEL-RESERVE-2026-09-19.md` §5 item 4 for the threshold before
+   choosing one. Money path, plan mode. touches: `agent/src`, `agent/test`.
+26. [ ] blocked: the founder's answers on the keeper and perps questions asked 2026-11-26 (§6) — then redraft
+   `BETA-SCOPE-2026-09-13.md` against §4 of this file for the founder to sign (answer 19, 2026-11-26).
+   touches: `docs/BETA-SCOPE-2026-09-13.md`.
 
 ### Signatures and friction
 
@@ -313,6 +333,15 @@ change that lowers a count without widening what the keeper or Oilskin can do
 is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
+
+**Asked 2026-11-26, waiting on the founder.** He asked what the keeper is before answering the
+questions that depend on it: may the keeper put borrowed USDC into the pool by itself (proposed: no for
+v1); may it close a whole perp short at the emergency rung (the founder leaned yes); where its HyperEVM key lives
+(proposed: one keeper process holding the three keys, each with its own budget); and whether its budget is
+charged when an order is sent rather than filled (proposed: keep). Also open: where a perp position's
+margin USDC comes from (proposed for beta: the user's Base account by CCTP; the Kamino loan later), how the
+fee in D30 is charged, whether the exit reuses the entry's 100 bps allowance and 2 h deadline (item 20),
+and where the Solana half of the loop is first run (item 23).
 
 **The cbZEC guard's numbers (D18, D20) — approved by the founder 2026-11-23 (D21).** Each is
 fixed when the guard is deployed; changing one means a new guard and the registry's timelock. The
