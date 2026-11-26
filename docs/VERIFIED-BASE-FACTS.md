@@ -1673,3 +1673,68 @@ so "never left" is an upper bound. Bounds snap to multiples of 200 ticks (about 
 850 starts for the 1-day horizon, 706 for 7 days. This is one month in which ZEC fell by almost half; it is a
 reading of that month, not a forecast (D4). The widths are the ones read, not the presets: choosing those is
 the venue item's, with this table as its input.
+
+## Addendum 27 — 2026-11-26: what the Aero venue (Next up 7b-1) calls, read before the code depends on it
+
+Read-only, for the plan approved 2026-11-26 (`MASTER-PLAN.md` 7b, D37). Sourcify's ABI JSON for CLGauge
+`0x89E91A960154b1ed6c093039a8F0725ab67D14E0` (the ABI, not the source, per D23) and the sources named in
+Addendum 26; `cast call` against `https://mainnet.base.org` at **block 62,668,608** (timestamp 1795724097,
+2026-11-26 20:14:57 UTC) unless another block is named. **This block is the Aero fork tests' pinned block.**
+
+### 1 · The gauge calls `SlipstreamLpVenue` will make (from the ABI)
+
+| Function | Shape |
+|---|---|
+| `deposit(uint256)` / `withdraw(uint256)` | nonpayable; `withdraw` also collects the NFT's fees and claims or defers its emissions (Addendum 26 §3) |
+| `claimEmissions(address account, address recipient, uint256[] tokenIds)` | nonpayable; caller must be `account` or approved by it; every id must be staked by `account`; also pays `deferredEmissions[account]`; with an empty list it needs `deferredEmissions[account] > 0` |
+| `earned(address account, uint256[] tokenIds)` | view → `uint256` |
+| `stakedContains(address, uint256)` / `stakedValues(address)` / `stakedLength(address)` | view (present on Aero's gauge, as on Aerodrome's) |
+| `depositBlock(uint256)` | view → `uint256`, the block of the stake |
+| `deferredEmissions(address)` | view → `uint256` |
+| `nft()`, `pool()`, `voter()`, `gaugeFactory()` | view → `address` |
+
+Absent: `getReward`, `rewardToken`, `rewardRate`, `periodFinish`, `depositTimestamp`, `earned(address,uint256)`.
+The 40-function ABI also carries `emergencyWithdraw`, `depositFor`, `withdrawFrom` and claim approvals, which
+the venue does not call.
+
+Gauge factory `0xf437…589d`: `effectivePenaltyConfig(address)` → `(uint256 minStakeBlocks, uint256 penaltyRate)`
+(rate in pips, 1,000,000 = 100 %), `emissionCap(address)` → `uint128`, `isGauge(address)` → `bool`. LeafVoter
+`0x3824…4078`: `isActivated(address)` → `bool`; it has **no `isAlive`** (its ABI's function names were listed),
+so the venue's old liveness read would answer "not alive" by reverting and never stake. No path in the
+LeafVoter's source or its allocation library sets a registered gauge back to unregistered, and the LeafVoter is
+not a proxy (Sourcify `proxyResolution.isProxy` false), so `forfeitEmissions` (which reverts only for an
+unregistered gauge) cannot start blocking an existing gauge's `withdraw`.
+
+### 2 · The pool, NPM and router agree
+
+`CLPool.swap` calls `ICLSwapCallback(msg.sender).uniswapV3SwapCallback(amount0, amount1, data)` (source lines
+712, 718), so `SlipstreamPoolSwapAdapter` is unchanged; `slot0()` returns the same six fields
+`IAerodromeCLPool` declares. NonfungiblePositionManager `0x4857DB576eE0e45F10525eC59527BfD10beeC60b` and
+SwapRouter `0x9Ee35Bf1bd69a03c6F0393582030fCe8Bb93D418` both answer `factory()` =
+**`0x9CB220581b91b0C83223012FE69688b92aD07a76`**, the USDC/cbZEC pool's factory.
+
+### 3 · The gauges, at the pinned block
+
+| Pool (spacing) | Gauge | `isActivated` | `isGauge` | `emissionCap` (wei/s) | `effectivePenaltyConfig` | `nft()` |
+|---|---|---|---|---|---|---|
+| USDC/cbZEC (200) `0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C` | `0xCBa7452690663D6789C0115fe889C9da85Bf8c56` | true | true | 844,982,743,618,119,306 | (70, 1,000,000) | NPM above |
+| WETH/USDC (100) `0x2A430bEbD2082d8e05D56d64DEDE8944279bbC24` | `0x14018f5AFaeCA44BB49d5036267d836723B57c91` | true | true | 135,111,297,343,367,338 | (70, 1,000,000) | NPM above |
+
+`getPool(WETH, USDC, 50)` is a second WETH/USDC pool `0x4A7af46bC8aBc00048c6c7920a1488DAF568366c` (gauge
+`0x46a9…89fB`). The fork tests use the spacing-100 pool: both tokens are ordinary ERC-20s, which a fork EVM can
+move (cbZEC cannot be moved on a fork, Addendum 18's B20 note). The cbZEC gauge's cap has now read three
+different values on this one day.
+
+### 4 · The reward token, through the chain the deploy script will walk
+
+`LeafVoter.ORCHESTRATOR()` `0x7EA1…14fe` → `adapter()` `0x8Daa…eE90` → `ROOT_MESSAGE_ORCHESTRATOR()`
+`0x4F34…6194` → `VOTER()` `0x49d7d4f17Ec56Ef8fA04E464AF5D1A4942CC31e6` → `TOKEN()` =
+**`0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee`** (AERO, "Aero", 18 decimals).
+
+### 5 · Where AERO can be sold for USDC on Aero (read 2026-11-26, block ≈ 62,657,000)
+
+`CLFactory.getPool(AERO, USDC, spacing)`: spacing 1 `0xb274…f863` (26 USDC, 2,668 AERO held), spacing 100
+`0x422d…A1cF` (111,178 USDC, 1,618,498 AERO; `fee()` 163 pips), spacing 200 `0xD0Ac…6816` (3,141,712 USDC,
+1,536,644 AERO; `fee()` 10,500 pips = 1.05 %); no AERO/USDC pool at 10, 50 or 2,000; one AERO/WETH pool, at
+spacing 200 `0xc85D…C9B3`. The venue does not sell AERO (the owner's claim sweeps it to the wallet); this is
+recorded for the forecast's AERO price and any later sale route.
