@@ -6,7 +6,7 @@
 import { ComputeBudgetProgram, Transaction, type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { grantPda, PK } from "./addresses";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
-import { DEFAULT_GRANT_CHOICE, grantParamsFor, openSteps, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
+import { DEFAULT_GRANT_CHOICE, grantParamsFor, openSteps, SolanaGrantUnsizedError, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
 import { solanaErrorPlain } from "./copy";
 
@@ -94,13 +94,22 @@ export interface OpenRun {
   nowS: number;
   /** The owner's one choice inside the grant (Advanced mode); Oilskin's default lets the keeper sell. */
   grantChoice?: SolanaGrantChoice;
+  /**
+   * What an existing account already holds, read on chain before the open. Required when the account exists and a
+   * grant will be signed: the grant replaces the keeper's budgets, so it is sized from this plus the open
+   * (RT-20261124-21). Absent on such an open → `SolanaGrantUnsizedError` before any wallet prompt.
+   */
+  existing?: SolanaExistingPosition;
   emit: SolanaEmit;
 }
 /** The open: init (if needed) → deposit → borrow → grant, one prompt each; stops at the first refusal. */
 export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   const k: AccountKeys = { program: r.programId, owner: r.wallet.publicKey, account: r.account };
   const choice = r.grantChoice ?? DEFAULT_GRANT_CHOICE;
-  const steps = openSteps(r.plan, { accountExists: r.accountExists, keeperConfigured: r.keeper !== null, keeperMaySell: choice.keeperMaySell });
+  const steps = openSteps(r.plan, { accountExists: r.accountExists, keeperConfigured: r.keeper !== null, keeperMaySell: choice.keeperMaySell, existing: r.existing });
+  // A returning account's grant cannot be sized without the position it already holds: refuse before the first prompt,
+  // never after a deposit and a borrow have been signed (RT-20261124-21).
+  if (r.accountExists && !r.existing && steps.some((s) => s.id === "grant")) throw new SolanaGrantUnsizedError();
   const sigs: string[] = [];
   for (let i = 0; i < steps.length; i++) {
     const s = steps[i]!;
@@ -111,7 +120,7 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
           ? [ixDeposit(k, r.plan.collateralUnits)]
           : s.id === "borrow"
             ? [ixBorrow(k, r.plan.borrowUnits)]
-            : [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(r.plan, r.nowS, choice))];
+            : [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(r.plan, r.nowS, choice, r.existing))];
     sigs.push(await sendStep(r.conn, r.wallet, ixs, i, r.emit));
   }
   return sigs;

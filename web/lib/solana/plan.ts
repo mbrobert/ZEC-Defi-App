@@ -6,6 +6,7 @@
  */
 import { ENTRY_HF_FLOOR, HF_MARKS, ladderFor, MIN_LADDER_ENTRY_HF, type HfRung } from "@zyo/shared";
 import type { SolanaBorrowView } from "./yield";
+import type { SolanaPosition } from "./reads";
 
 /** The five screens (SOLANA-ARCHITECTURE.md §8): one decision each. */
 export const SOLANA_WIZARD_STEPS = ["ZEC", "Amount", "Health factor", "USDC", "Review", "Sign"] as const;
@@ -140,12 +141,75 @@ export interface SolanaGrantChoice {
   keeperMaySell: boolean;
 }
 export const DEFAULT_GRANT_CHOICE: SolanaGrantChoice = { keeperMaySell: true };
-export function grantParamsFor(plan: SolanaOpenPlan, nowS: number, choice: SolanaGrantChoice = DEFAULT_GRANT_CHOICE): SolanaGrantPlan {
+/**
+ * The position an EXISTING account already holds, read on chain before the open (`readSolanaPosition`: the accrued
+ * debt and the deposited collateral). A grant REPLACES the keeper's budgets (`grant.rs`, init_if_needed), so a
+ * returning account's grant must be sized from this plus the open, never from the open alone (RT-20261124-21; the
+ * same rule as Base's AUDIT-2026-11-22 FS-4: the new sizing wins, an outdated larger line is not re-signed).
+ */
+export interface SolanaExistingPosition {
+  debtUsdcUnits: bigint;
+  collateralZecUnits: bigint;
+  /**
+   * The keeper's grant that is live now, if any (`existingFromPosition`). A re-grant inside the live grant's period
+   * CARRIES its spent counters forward (`grant.rs`), and the keeper may only use per-period − spent, so the new
+   * budgets add what was already spent; without that, a top-up on a day the keeper already acted leaves it almost
+   * nothing for the rest of the day (fresh-eyes review of RT-20261124-21, High).
+   */
+  liveGrant?: { repaySpentUnits: bigint; sellSpentUnits: bigint; sellZecPerPeriod: bigint } | null;
+}
+/**
+ * What an existing account holds, from its on-chain read, at chain time `nowS`. The live grant is the one `grant.rs`
+ * would carry: same epoch as the account, not expired, period not rolled. Its spent counts only while it carries.
+ */
+export function existingFromPosition(
+  p: Pick<SolanaPosition, "exists" | "user" | "grant" | "debtUsdcAccruedUnits" | "collateralZecUnits">,
+  nowS: number
+): SolanaExistingPosition | undefined {
+  if (!p.exists) return undefined;
+  const g = p.grant;
+  const now = BigInt(Math.floor(nowS));
+  const live = !!g && !!p.user && g.version !== 0 && g.epoch === p.user.grantEpoch && g.expiryTs > now;
+  const carries = live && now < g!.periodStartTs + g!.periodSecs;
+  return {
+    debtUsdcUnits: p.debtUsdcAccruedUnits,
+    collateralZecUnits: p.collateralZecUnits,
+    liveGrant: live
+      ? { repaySpentUnits: carries ? g!.repayUsdcSpent : 0n, sellSpentUnits: carries ? g!.sellZecSpent : 0n, sellZecPerPeriod: g!.sellZecPerPeriod }
+      : null,
+  };
+}
+/** A returning account's open would sign a grant, but the position it already holds was not read. */
+export class SolanaGrantUnsizedError extends Error {
+  constructor() {
+    super(GRANT_UNSIZED_WORDS);
+    this.name = "SolanaGrantUnsizedError";
+  }
+}
+const GRANT_UNSIZED_WORDS =
+  "Oilskin could not read your current position, so it cannot size the keeper's permission for the whole loan, and a permission sized for this deposit alone would replace the one protecting what you already hold. Nothing was signed. Try again in a minute.";
+/** The whole position after the open: what the grant's budgets cover. `existing` absent = a first open. */
+function afterOpen(plan: SolanaOpenPlan, existing?: SolanaExistingPosition): { debtUnits: bigint; collateralUnits: bigint; repaySpent: bigint; sellSpent: bigint } {
+  return {
+    debtUnits: (existing?.debtUsdcUnits ?? 0n) + plan.borrowUnits,
+    collateralUnits: (existing?.collateralZecUnits ?? 0n) + plan.collateralUnits,
+    repaySpent: existing?.liveGrant?.repaySpentUnits ?? 0n,
+    sellSpent: existing?.liveGrant?.sellSpentUnits ?? 0n,
+  };
+}
+export function grantParamsFor(
+  plan: SolanaOpenPlan,
+  nowS: number,
+  choice: SolanaGrantChoice = DEFAULT_GRANT_CHOICE,
+  existing?: SolanaExistingPosition
+): SolanaGrantPlan {
+  const after = afterOpen(plan, existing);
   return {
     expiryTs: BigInt(nowS + SOLANA_GRANT.expiryDays * 86_400),
     periodSecs: SOLANA_GRANT.periodSecs,
-    repayUsdcPerPeriod: plan.borrowUnits,
-    sellZecPerPeriod: choice.keeperMaySell ? plan.collateralUnits : 0n,
+    // the whole position after the open, plus what the carried period has already spent (so the REMAINING room is the whole position)
+    repayUsdcPerPeriod: after.debtUnits + after.repaySpent,
+    sellZecPerPeriod: choice.keeperMaySell ? after.collateralUnits + after.sellSpent : 0n,
     maxSellSlippageBps: SOLANA_GRANT.maxSellSlippageBps,
     allowedRungs: SOLANA_GRANT.allowedRungs,
   };
@@ -158,19 +222,41 @@ export interface OpenStep {
   sentence: string;
 }
 /** One wallet prompt per step; each introduced by one plain sentence. Separate transactions: together they exceed Solana's size limit. */
-export function openSteps(plan: SolanaOpenPlan, o: { accountExists: boolean; keeperConfigured: boolean; keeperMaySell?: boolean }): OpenStep[] {
+export function openSteps(
+  plan: SolanaOpenPlan,
+  o: { accountExists: boolean; keeperConfigured: boolean; keeperMaySell?: boolean; existing?: SolanaExistingPosition }
+): OpenStep[] {
   const maySell = o.keeperMaySell ?? DEFAULT_GRANT_CHOICE.keeperMaySell;
   const steps: OpenStep[] = [];
   if (!o.accountExists) steps.push({ id: "init", title: "Create your Oilskin account", sentence: "Creates an account on Solana that only your wallet controls, with its own ZEC and USDC token accounts and a Kamino borrowing position owned by that account. One-time, refundable rent only." });
   steps.push({ id: "deposit", title: `Deposit ${plan.collateralZec} ZEC`, sentence: `Moves ${plan.collateralZec} ZEC from your wallet into your Oilskin account and on into Kamino as collateral.` });
   if (plan.borrowUsdc > 0) steps.push({ id: "borrow", title: `Borrow ${plan.borrowUsdc.toFixed(2)} USDC`, sentence: `Borrows ${plan.borrowUsdc.toFixed(2)} USDC from Kamino into your Oilskin account at a health factor of ${plan.entryHf.toFixed(2)}. The program refuses if the result would be under the entry floor.` });
   if (o.keeperConfigured && plan.borrowUsdc > 0) {
+    // RT-20261124-21: on a returning account the grant replaces the live one, so its budgets are the whole position
+    // after this open, and without the position read there is nothing honest to show (the open refuses too).
+    if (o.accountExists && !o.existing) {
+      steps.push({ id: "grant", title: "Allow the keeper to protect this position", sentence: GRANT_UNSIZED_WORDS });
+      return steps;
+    }
+    const after = afterOpen(plan, o.existing);
+    const repay = fromUnits(after.debtUnits, 6).toFixed(2);
+    const sell = fromUnits(after.collateralUnits, 8);
+    const live = o.existing?.liveGrant ?? null;
+    const used = after.repaySpent > 0n || after.sellSpent > 0n
+      ? ` What the keeper already used today (${fromUnits(after.repaySpent, 6).toFixed(2)} USDC, ${fromUnits(after.sellSpent, 8)} ZEC) stays counted until today's period ends, so the signed daily limit is that much higher and the room left is the whole position.`
+      : "";
+    const replaces = live
+      ? ` This replaces your current keeper permission: its budgets cover your whole loan and collateral after this deposit, not this deposit alone.${used}`
+      : o.accountExists
+        ? " You have no keeper permission in force now; this creates one for your whole loan and collateral after this deposit."
+        : "";
+    const sellTurnsOn = live && live.sellZecPerPeriod === 0n && maySell ? " Your current permission does not let the keeper sell your ZEC; this one does." : "";
     steps.push({
       id: "grant",
       title: "Allow the keeper to protect this position",
       sentence: maySell
-        ? `Lets the Oilskin keeper repay up to ${plan.borrowUsdc.toFixed(2)} USDC and, if liquidation threatens, sell up to ${plan.collateralZec} ZEC per day at no worse than 2 % under Kamino's oracle price, for 30 days. You can revoke it at any time; the program checks every action against these limits.`
-        : `Lets the Oilskin keeper repay up to ${plan.borrowUsdc.toFixed(2)} USDC per day from your account's idle USDC, for 30 days, and nothing else: its sell budget is zero, so it may not sell your ZEC and the program refuses any sale. A fall that idle USDC cannot answer is yours to answer. You can revoke or change it at any time.`,
+        ? `Lets the Oilskin keeper repay up to ${repay} USDC and, if liquidation threatens, sell up to ${sell} ZEC per day at no worse than 2 % under Kamino's oracle price, for 30 days. You can revoke it at any time; the program checks every action against these limits.${replaces}${sellTurnsOn}`
+        : `Lets the Oilskin keeper repay up to ${repay} USDC per day from your account's idle USDC, for 30 days, and nothing else: its sell budget is zero, so it may not sell your ZEC and the program refuses any sale. A fall that idle USDC cannot answer is yours to answer. You can revoke or change it at any time.${replaces}`,
     });
   }
   return steps;
