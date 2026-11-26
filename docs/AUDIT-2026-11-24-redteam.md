@@ -156,6 +156,34 @@ founder's typed approval is needed, because it edits a skill.
   (585a213, 4762740).
 
 
+
+### Fix verification — RT-20261124-27 (2026-11-26, cursor-owning red-team session)
+
+`6ae2a76cb6bc7cb63c2c424c1059abf560f75a38` (`Fixes: RT-20261124-27`, `Money-path: yes`). Verified by the reviewer on its own keyless farm localnet
+(the fixed program built in the reviewer's worktree with `cargo build-sbf`, loaded with `--bpf-program`; a throwaway
+market owner and wallet; no program keypair read):
+
+- **The proof spec passes 6/6 on the fix** (`solana/tests/redteam-farm.spec.ts`). The builder reported cases 3–6
+  failing with `FarmAccountsMissing` on the pre-fix program (`eb8c56d`).
+- **The spec was changed under written permission**, because the fix changes the instructions' account lists and
+  a byte-identical spec cannot build calls for them. The red team allowed call-shape edits only, rules 1–5: add the
+  `zecFarm` / `usdcFarm` groups; derive them inside the test from the reserve's own field and the PDA
+  ["user", farm, obligation] under Farms (`null` when the reserve has no farm); send klend's
+  `init_obligation_farms_for_reserve` in its own transaction before the call when the user state is missing; and, for
+  case 5 only, derive the keeper's repay to the rung's disarm level (at most 1 % margin, capped at the budget) and assert
+  HF at or above disarm afterwards. The diff against `90573e5` contains only those changes and the header line naming
+  them. The older `solana/tests/redteam.spec.ts` gained only empty (`null`) farm groups.
+- **Substitution, the bypass this fix opens:** the builder's `solana/tests/farm.spec.ts` passes 9/9 on a fresh validator.
+  With one farm and then both, every instruction (including `keeper_protect` and `close_position`) refuses by name:
+  None while a farm is on, a missing user state, another obligation's user state, an attacker's account, and a farm
+  passed where none exists. The rule itself (`kamino::check_farm`) is unit-tested, 34/34. Every handler runs
+  `farm_metas` before its first klend CPI, and the reserves are pinned by address.
+- **A liveness bug the permission process caught before it shipped:** the keeper's first protect after both farms
+  switch on was 1,308 bytes against Solana's 1,232. The keeper now sends the inits in their own transaction and
+  tolerates a user state a third party created first.
+- **Queued by the builder, not filed here:** MASTER-PLAN items 29 (the web numbers an init step wrongly) and 30 (farm
+  rewards on a PDA-owned obligation may be unclaimable; facts first).
+
 # Second pass — a hunt (2026-11-24)
 
 No code landed after the first pass, so this pass hunted. Twelve hostile reviewers each took one surface
@@ -388,7 +416,7 @@ PERPS-DESIGN §3 documents. Three attackers independently found RT-20261124-21; 
 | RT-20261124-24 | Low | Open | The Solana grant's expiry is `connection.getBlockTime(slot) + 30 days` (`web/app/solana/new/page.tsx:95-96`, `web/lib/solana/plan.ts:145`), never compared with the host clock, and `grant.rs:45` has no upper bound · a lying Solana RPC · the user is told "for 30 days" and signs a grant that dies in two minutes (or lives for millennia) | local `redteam/RT-20261124-24` @ eab49bf2ea3ff394addd7ab6992050fcaf3c5e6f, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-solana-grant-expiry.test.ts` (from `web/`) (2 fail) | — |
 | RT-20261124-25 | Low | Open | A dropped `PROVIDER()` row classifies the Aave venue as "other" (`web/lib/reads.ts:531`), so its debt is counted twice (`:570`) and the pool-versus-venue cross-check is skipped (`:972-980`). `grantDebtUsd` then sizes every grant line at 2× · a rate-limited RPC · an oversized keeper grant, which costs money only with a stolen keeper key | local `redteam/RT-20261124-25` @ a5380c715ec00a93f05144d632b9196a71a787b1, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-provider-row.test.ts` (from `web/`) (1 fail) | — |
 | RT-20261124-26 | Low | Open | `setPerpRecipient` (`StrategyRouter.sol:655-664`) accepts a contract owner (a Safe, a Coinbase Smart Wallet), and `burnToPerp` (`:676-705`) mints the margin to a HyperEVM account only that contract address could operate, where it has no code. Latent: no screen calls it yet · no attacker · the margin is stranded until someone deploys the same wallet on chain 999, which may not be possible | local `redteam/RT-20261124-26` @ b232641786f23db635d839c08acad3ee5f452b7f, `forge test --match-path test/redteam/RedTeamPerpContractOwner.t.sol` (2 fail; EOA control passes) | — |
-| RT-20261124-27 | High | Open | Every klend V2 call the Solana program makes hard-codes "no farm" in both farm slots (`solana/programs/oilskin/src/kamino.rs:379-380`, `:404-405`, `:426-427`, `:453-454`), and `read_reserve` never reads `farm_collateral` / `farm_debt` · the ZCASH market owner (`A11Ezn…`; the market has `immutable = 0`) runs klend's own `init_farms_for_reserve`, the routine switch for reserve rewards · proven on localnet: the owner's repay, withdraw and full repay + withdraw, and the keeper's repay rung, all refuse with klend's `FarmAccountsMissing`; the obligation cannot be handed to the wallet (klend refuses), so every position is locked and unprotected until a program upgrade | local `redteam/RT-20261124-27` @ 90573e5fca653031a7ad15b91014bdce252b590d, `solana/tests/redteam-farm.spec.ts` (validator variant in its header; 2 passing, 4 failing on 8571f62) | — |
+| RT-20261124-27 | High | Closed (6ae2a76, verified) | Every klend V2 call the Solana program makes hard-codes "no farm" in both farm slots (`solana/programs/oilskin/src/kamino.rs:379-380`, `:404-405`, `:426-427`, `:453-454`), and `read_reserve` never reads `farm_collateral` / `farm_debt` · the ZCASH market owner (`A11Ezn…`; the market has `immutable = 0`) runs klend's own `init_farms_for_reserve`, the routine switch for reserve rewards · proven on localnet: the owner's repay, withdraw and full repay + withdraw, and the keeper's repay rung, all refuse with klend's `FarmAccountsMissing`; the obligation cannot be handed to the wallet (klend refuses), so every position is locked and unprotected until a program upgrade | local `redteam/RT-20261124-27` @ 90573e5fca653031a7ad15b91014bdce252b590d, `solana/tests/redteam-farm.spec.ts` (validator variant in its header; 2 passing, 4 failing on 8571f62) | `6ae2a76cb6bc7cb63c2c424c1059abf560f75a38`: every klend V2 call forwards the reserve's farm accounts, checked against the reserve's own `farm_collateral` / `farm_debt` and the Farms PDA before any CPI; `deposit` creates a missing collateral user state; see the verification note below |
 | RT-20261124-28 | Suspected | Open | The pending-venue warning that RISKS §16 names as the mitigation for a venue swap is shown only on the dashboard. `runOpen` never reads `pendingVenue` (`web/lib/execute.ts:143-262`), and a failed row reads as "nothing pending" (`web/lib/reads.ts:610-613`, `web/lib/hooks.ts:239-244`) · the registry owner, plus a flaky RPC for the fail-open half · users open and grant into an asset whose venue is about to change, with no warning | none (operator power) | — |
 | RT-20261124-29 | Suspected | Open | A pending `proposePreviousVenueRemoval` has no banner (`readPendingVenues` reads only `pendingVenue`, `web/lib/reads.ts:601-623`). Once applied, the web and the keeper stop enumerating the removed venue (`reads.ts:479-509`, `agent/src/services/venues.ts:211-224`), so its debt reads as no debt · the registry owner, or the honest founder pruning a venue believed empty · positions on it become invisible and unprotected; RISKS §16 does not list this power | none (operator power) | — |
 
