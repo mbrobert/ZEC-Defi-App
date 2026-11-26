@@ -61,7 +61,7 @@ counts and deployments are in `docs/STATUS.md`. Nothing is deployed anywhere.
 | 3 | **Earn on it** | Put borrowed USDC into one ZEC liquidity pool: USDC/cbZEC on Aero. Fixed wide range. | The LP code targets Aerodrome, whose rewards ended 2026-10-22. Aero migration is not started (`AERO-MIGRATION-2026-11-22.md`). |
 | 4 | **Loop across chains** | USDC borrowed on Kamino crosses by CCTP to the user's Base account and enters the pool in row 3. | Built on both chains. Nothing has crossed a chain for real. |
 | 5 | **Go long or short** | One ZEC perpetual position on Hyperliquid, owned by the user's account, watched by the keeper. | Account and keeper path built; the wizard, the testnet crossing and the audit pass are not (`PERPS-DESIGN-2026-09-25.md` §12). |
-| 6 | **Get ZEC out** | Withdrawn USDC leaves as native ZEC to the user's own Zcash address. | Built and switched off (`NEXT_PUBLIC_ZEC_EXIT_ENABLED`), waiting on the same facts as row 1 and on counsel. |
+| 6 | **Get ZEC out** | Withdrawn USDC leaves as native ZEC to the user's own Zcash address. | Built and switched off (`NEXT_PUBLIC_ZEC_EXIT_ENABLED`), waiting on the same facts as row 1 and on counsel. Scoped 2026-11-26: built for USDC after a Base unwind through the superseded proxy; the rebuild (Solana ZEC out from the wallet, browser → 1Click) is Next up item 20. |
 
 One constraint shapes all six: Zcash cannot run contracts
 (`ZEC-FORMS-AND-DOORS-2026-09-15.md` §1). Native ZEC is the way in and the way
@@ -89,7 +89,8 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
 3. In-app bridge-in and bridge-out built on item 1 (D16). Bridge-in built 2026-11-23 and switched
    off behind its own facts line (`ZecBridgeIn.tsx`; the browser asks NEAR Intents directly, the
    founder's choice), and mounted on the bring-in page (`7872727`). Bridge-out (Door 1) is built
-   and switched off; what is left is being scoped (Next up item 4).
+   and switched off, but on the old proxy and for USDC after a Base unwind; scoped 2026-11-26, the
+   rebuild for Solana ZEC out from the wallet is Next up item 20.
 4. cbZEC enabled on Base through `GuardedMorphoBlueVenue` (D18), guarded by Chainlink (D20) with the
    approved numbers (D21). Built, tested, and wired into `Deploy.s.sol` (2026-11-23): the default deploy
    includes the cbZEC market, builds the guard over the Aero USDC/cbZEC pool, registers cbZEC there
@@ -162,10 +163,28 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 3. [ ] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
    `chains.ts`) and the prototype mirror, which pins some of it verbatim; do not flip `enabled`.
    touches: `packages/shared`, `prototype`.
-4. [~ 2026-11-26 builder] **Scope bridge-out** (reading only): Door 1 is built and switched off (`ZecExitStep.tsx`,
-   `exit.ts`, `zecExit.ts`, §4 row 6), but its quote path predates bridge-in's browser-to-1Click
-   route. Write into this item what is left to build and its done-when, then queue the build as a
-   money-path item. touches: this file.
+4. [~ 2026-11-26 builder] **Scope bridge-out** (reading only, 2026-11-26). What Door 1 is today, and why it cannot
+   simply be switched on once Step Z1 is read:
+   - **It moves the wrong coin from the wrong place.** It offers only USDC → ZEC and is mounted only
+     after the Base dashboard's unwind (`web/app/dashboard/page.tsx:476-482`). But a Base unwind repays
+     the loan and returns the *collateral* to the `OilskinAccount`, not USDC to the wallet (that page's
+     `ACTION_DONE_BODY.unwind`), and 1Click lists no cbZEC (`ZEC-ROUTES-PARTIAL-2026-11-22.md` §1), so
+     from Base the only route out is buying ZEC with USDC. A ZEC holder's exit without a sale is on
+     Solana: the close moves Solana ZEC and USDC to the owner's own wallet (`runSolanaClose`,
+     `web/lib/solana/execute.ts:171-201`, `transfer_out`), and 1Click quoted 1 Solana ZEC → 0.99968
+     native ZEC (§6.2). Nothing is mounted after the Solana close.
+   - **Its quote path is the superseded proxy.** The web asks the yield service (`web/lib/exit.ts:72`),
+     whose `/v1/exit-quote` is a 501 stub behind the lock (`services/yield/src/server.ts:676-684`). The
+     founder's 2026-11-23 choice for bridge-in is browser → 1Click direct, so Oilskin's server never sees
+     a holder's addresses together; nothing in Door 1 uses `nearIntents.ts`'s builder or readers.
+   - **No send is built.** Nothing reads a deposit address, builds the transfer, or follows the status. On
+     the way out the deposit address is a Solana (or Base) address, not a t1/t3, and no real quote in
+     that direction has been observed, so its fields (memo, whether the address is a wallet whose token
+     account must be created) are unread.
+   - **The sender must be the wallet.** 1Click's terms §4.1(h) (§2 of the facts file) require the
+     originating end user's own wallet; a Base exit would have to `sweep` to the wallet first and send
+     from there, never from the `OilskinAccount`. The Solana close already lands in the wallet.
+   The build is item 20.
 5. [ ] **Solana devnet pre-flight**: read `SOLANA-DEPLOY.md` against `solana/` and `agent/src/solana/`,
    fix stale steps, list the public reads to run after the deploy. touches: `docs/SOLANA-DEPLOY.md`.
 6. [ ] blocked: the founder's real NEAR Intents transfer and signer source — then a
@@ -224,6 +243,31 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    on a returning account the borrow step's "at a health factor of …" and `liquidationRisk`'s drop describe
    only this open, while Kamino and `borrow.rs` (`entry_hf_bps`) use the combined obligation. touches:
    `web/lib/solana/plan.ts`, `web/components/solana/wizard`.
+20. [ ] **Build bridge-out on the browser-to-1Click route** (scoped by item 4). Money path, plan mode;
+   both locks (the facts line and `NEXT_PUBLIC_ZEC_EXIT_ENABLED`) stay shut. Done when:
+   (a) `nearIntents.ts` builds and reads an exit quote from Solana ZEC (`ONECLICK_ASSET.zecSolana`) and
+   Solana USDC (`nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near`, read 2026-11-23) to
+   `zecNative`: recipient a mainnet t1/t3 (`checkZecExitDestination`), `refundTo` the connected wallet
+   (never typed, never the program's account), with `readEntryQuote`'s echo and strictness (RT-5); a real
+   quote's deposit address must be a 32-byte base58 key that is neither a mint nor the holder's own
+   wallet, or it is never shown;
+   (b) Door 1 asks the yield service for readiness only (`/v1/exit-readiness`, as `/v1/entry-readiness`),
+   and `/v1/exit-quote`, `ZecExitQuote` and `fetchExitQuote`'s proxy go, with every reference
+   (`ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.1, `SETUP.md:148-163`, `services/yield/test/server.test.ts`,
+   `web/test/exit.test.ts`, `web/test/redteam-exit.test.ts`) in the same commit (rule 6);
+   (c) the send is one SPL (Solana Program Library, Solana's token standard) transfer from the wallet for exactly the quote's `amountIn`, built only after
+   a worse real quote is acknowledged again and the address is shown in full, then followed through
+   `/v0/status` (a 404 means do not send);
+   (d) it is mounted after the Solana close, and the Base unwind mount goes or says why;
+   (e) tests for each refusal above, and that the closed states send no request; no test or harness ever
+   sends `dry: false`;
+   (f) `ZEC_EXIT_OPEN_QUESTIONS` gains the out-direction questions: the smallest amount out (only the
+   0.00132 ZEC minimum in was measured), a real Solana-origin quote's deposit fields, and how many Solana
+   confirmations the bridge waits for.
+   Founder questions first (§6): whether Door 1 keeps a Base USDC → ZEC purchase route, and whether the
+   exit reuses the entry's 100 bps allowance and 2 h deadline. touches: `packages/shared`,
+   `services/yield`, `web/lib`, `web/components`, `web/app/solana`, `web/app/dashboard`, `web/test`,
+   `docs/ZEC-FORMS-AND-DOORS-2026-09-15.md`, `SETUP.md`.
 
 ### Signatures and friction
 
@@ -260,6 +304,11 @@ set needs a source that names it. Whether to take a partner key is a fee questio
 Also his: the bridge-in's 30-minute minimum deposit window and 1 % allowance (`nearIntents.ts`), and
 whether the page may keep an issued quote in the browser's storage (it holds the holder's Zcash and
 Solana addresses side by side, so today it does not).
+
+**Bridge-out's shape (Next up item 20, scoped 2026-11-26).** Two calls before it is built. Should
+Door 1 keep a route from USDC on Base, which is a purchase of ZEC rather than the holder's own coin
+leaving (1Click lists no cbZEC, and its terms need the send to come from the wallet, so the account
+would sweep first)? And does the exit reuse the entry's 1 % allowance and two-hour request deadline?
 
 **The new freeze date.** Set after stage 1 items 1 and 2 are read, because
 those two facts passes decide the size of the work. Until then there is no
