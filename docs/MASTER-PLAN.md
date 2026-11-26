@@ -185,7 +185,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      originating end user's own wallet; a Base exit would have to `sweep` to the wallet first and send
      from there, never from the `OilskinAccount`. The Solana close already lands in the wallet.
    The build is item 20.
-5. [ ] **Solana devnet pre-flight**: read `SOLANA-DEPLOY.md` against `solana/` and `agent/src/solana/`,
+5. [~ 2026-11-26 builder] **Solana devnet pre-flight**: read `SOLANA-DEPLOY.md` against `solana/` and `agent/src/solana/`,
    fix stale steps, list the public reads to run after the deploy. touches: `docs/SOLANA-DEPLOY.md`.
 6. [ ] blocked: the founder's real NEAR Intents transfer and signer source — then a
    `VERIFIED-ZEC-ROUTES-<date>.md` facts file and Door 1's first lock.
