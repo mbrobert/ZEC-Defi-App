@@ -132,6 +132,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 0. [x] c5e44f5 **RT-20261124-21** (High): the Solana open's grant is sized from the whole position after
    the open plus a live grant's carried spend, re-read at Sign, refused before any prompt when unread or
    moved (FS-4 ported from Base). No program change.
+0. [~ 2026-11-26 builder] **RT-20261126-12** (High): the keeper path refuses a collateral withdraw, and the
+   registry's entry-HF floor gets a lower bound (closes RT-20261126-13 too). Money path. touches:
+   `contracts/src/router`, `contracts/src/registry`, `contracts/test`, `docs/RISKS.md`.
 1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
