@@ -245,7 +245,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
    touches: `packages/shared`, `web/lib`, `web/test`.
-9. [~ 2026-11-26 builder] **Keeper unwind can lock on a large leg in a thin pool** (fresh-eyes review of `4bd05dd`,
+9. [x] 33c1281 **Keeper unwind can lock on a large leg in a thin pool** (fresh-eyes review of `4bd05dd`,
    Medium): the router now caps a keeper's slippage at 200 bps and the agent quotes at exactly spot,
    so a leg that is a big share of a thin pool (the D19 USDC/cbZEC pool is the likely case) reverts
    `InsufficientOutput` and the whole protective unwind fails. Options: keep a leg that cannot meet its
