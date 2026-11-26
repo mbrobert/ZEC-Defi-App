@@ -219,7 +219,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    who holds each Aero power (one 3-of-7 Safe, no timelock), the token a claim pays (Aero's AERO
    `0x3f5b…a4Ee`), when a claim reverts, the swap-fee hook, the cbZEC gauge's pace, and 36.56 days of the
    USDC/cbZEC pool's price with time in range at ±2 % to ±50 % (`docs/research/aero-usdc-cbzec-pool-hourly-2026-11-26.json`).
-7b. [ ] **Stage 2: the Aero USDC/cbZEC venue** (D19, D23–D25, D36): an interface written from the ABI, a
+7b. [~ 2026-11-26 builder: planning] **Stage 2: the Aero USDC/cbZEC venue** (D19, D23–D25, D36): an interface written from the ABI, a
    user-chosen range with preset widths (forecast APY and time in range each, the widths chosen from Addendum
    26 §6), no re-ranging, and the three Aerodrome pools removed in the same commit. What the facts pass adds:
    the close **withdraws first and never depends on the claim** (a claim can revert on the root's mint
