@@ -942,7 +942,23 @@ a keeper only (`_requireKeeperQuoteBound`): a pool with no USDC leg cannot be
 closed at all (`PoolWithoutUsdc`, before anything closes); the quote is at most `KEEPER_QUOTE_MAX_SKEW_BPS` = 100 under the pool's live price in
 the seller's disfavour (`KeeperQuoteOffSpot`; the keeper waits and re-quotes); and
 `maxSlippageBps` ≤ `KEEPER_MAX_SLIPPAGE_BPS` = 200 (`KeeperSlippageAboveCap`).
-The two numbers are design constants (2026-11-24). Residual: an engine pool on
+The two numbers are design constants (2026-11-24). **A leg too large for a thin
+pool (Next up 9, founder's choice 2026-11-26):** `unwind` closes whole
+positions, so a leg that moves a thin pool's price by more than the 2 % cap on
+its own used to revert the protective unwind on every retry. On the keeper path
+only, a leg whose swap fails is now kept in the account, unsold
+(`KeeperLegKept`, with the swap's revert selector), and the unwind repays with
+the USDC it has; the owner is told once. Only a PRICE refusal keeps a leg —
+the adapters' `InsufficientOutput`, the direct adapter's `PartialFill`, or the
+router's own `"Too little received"` (`VERIFIED-BASE-FACTS` Addendum 28); every
+other failure (the account's own grant and budget refusals, a paused token, a
+wrong route) re-raises unchanged. Every price check above runs before the swap
+and still refuses by name, so the keeper can never sell below them, and since
+this change the keeper's quote is bounded on BOTH sides of the live price, so it
+cannot quote high on purpose to make a deep pool's swap fail. The owner's own
+Close is never caught. What remains: a keeper key can leave a leg unsold only
+where the pool really cannot absorb it inside the cap — the leg stays in the
+user's account — never sell it worse. Residual: an engine pool on
 another factory later could let the spacing name a twin pool; the price bound
 still holds the sale to about 97 % of that pool's live price. With same-block
 ordering a keeper key can also walk the live price by up to the TWAP guard's ~5 %

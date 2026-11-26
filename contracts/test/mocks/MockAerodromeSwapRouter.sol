@@ -25,6 +25,14 @@ contract MockAerodromeSwapRouter is IAerodromeSwapRouter {
     ///      about what it delivered (wave 3, W3-LOW-6). The verified SwapRouter does not; a floor
     ///      checked on a return value would not know.
     uint256 public shortPayBps;
+    /// @dev When set, a fill under `amountOutMinimum` reverts exactly as the verified Slipstream SwapRouter
+    ///      does on Base — `Error("Too little received")` (VERIFIED-BASE-FACTS Addendum 28, read 2026-11-26) —
+    ///      instead of this mock's own `TooLittleReceived()`.
+    bool public realRevert;
+
+    function setRealRevert(bool on) external {
+        realRevert = on;
+    }
 
     function setRate(address tokenIn, address tokenOut, uint256 num, uint256 den) external {
         rates[tokenIn][tokenOut] = Rate(num, den);
@@ -47,7 +55,10 @@ contract MockAerodromeSwapRouter is IAerodromeSwapRouter {
     {
         if (block.timestamp > p.deadline) revert Expired();
         amountOut = quote(p.tokenIn, p.tokenOut, p.amountIn);
-        if (amountOut < p.amountOutMinimum) revert TooLittleReceived();
+        if (amountOut < p.amountOutMinimum) {
+            if (realRevert) revert("Too little received");
+            revert TooLittleReceived();
+        }
         IERC20(p.tokenIn).safeTransferFrom(msg.sender, address(this), p.amountIn);
         IERC20(p.tokenOut).safeTransfer(p.recipient, amountOut - (amountOut * shortPayBps) / 10_000);
     }

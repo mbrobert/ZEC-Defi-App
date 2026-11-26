@@ -9873,6 +9873,15 @@
             false
           ]
         },
+        "KeeperLegKept(address,address,uint256,bytes4)": {
+          "topic0": "0xe00503cbe8b2e629cf18ba925cec0d36068cc02c327e6b13d50efbedec28e0c9",
+          "indexed": [
+            true,
+            true,
+            false,
+            false
+          ]
+        },
         "LeveragedLpOpened(address,address,uint256,uint256,bytes32,uint256,uint256)": {
           "topic0": "0x6c145e8b27174ce6f96d2431e77de7a899e44cb9cad929d273bbf0be62d64bb9",
           "indexed": [
@@ -11107,6 +11116,37 @@
               "type": "bool",
               "indexed": false,
               "internalType": "bool"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "KeeperLegKept",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "token",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            },
+            {
+              "name": "reason",
+              "type": "bytes4",
+              "indexed": false,
+              "internalType": "bytes4"
             }
           ],
           "anonymous": false

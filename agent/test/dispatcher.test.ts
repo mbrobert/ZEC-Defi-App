@@ -6,7 +6,7 @@ import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { HF_LADDER, ladderFor, rungById } from "@zyo/shared";
 import { GRANT_SELECTORS, strategyRouterAbi } from "../src/abi/oilskin.js";
-import { KeeperDispatcher, summarizeUnwinds, judgeUntouched, dustKeptNote } from "../src/dispatch/keeperDispatcher.js";
+import { KeeperDispatcher, summarizeUnwinds, judgeUntouched, dustKeptNote, legsKeptNote, repaidNothingError } from "../src/dispatch/keeperDispatcher.js";
 import { CLOSE_FRACTION, bandFor, closeCount, isqrt, planAction, selectIds, type PoolInfo } from "../src/dispatch/policy.js";
 import { NO_SWAP, quoteForPool, minOutFor } from "../src/dispatch/quote.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
@@ -890,6 +890,43 @@ describe("keeper dispatcher — two LP venues (the direct Slipstream venue), and
     const other = summarizeUnwinds([unwound, { ...mk(WETH_ADDR, 5n), topics: encTopics({ abi: routerAbiForLogs, eventName: "DustLegKept", args: { account: ("0x" + "b0".repeat(20)) as Address, token: WETH_ADDR } }) as Hex[] }], account);
     assert.equal(other.dustKept.size, 0, "another account's kept leg is not ours");
     assert.equal(dustKeptNote(other), null);
+  });
+
+  it("summarizeUnwinds reads KeeperLegKept into legsKept and legsKeptNote tells the owner the leg is in the account, unsold (Next up 9)", () => {
+    const account = ACCOUNT_A;
+    const WETH_ADDR = ("0x" + "42".repeat(20)) as Address;
+    const mk = (acct: Address, amount: bigint) => ({
+      address: ROUTER,
+      topics: encTopics({ abi: routerAbiForLogs, eventName: "KeeperLegKept", args: { account: acct, token: WETH_ADDR } }) as Hex[],
+      data: encParams([{ type: "uint256" }, { type: "bytes4" }], [amount, "0x8ef93a8b"]),
+    });
+    const unwound = {
+      address: ROUTER,
+      topics: encTopics({ abi: routerAbiForLogs, eventName: "LeveragedLpUnwound", args: { account, collateralAsset: CBBTC } }) as Hex[],
+      data: encParams(
+        [{ type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }, { type: "uint256" }],
+        [1n, 0n, 20_000_000_000n, 20_000_000_000n, 0n, 2n ** 255n]
+      ),
+    };
+    const s = summarizeUnwinds([unwound, mk(account, 5n * 10n ** 18n)], account, ROUTER);
+    assert.deepEqual([...s.legsKept.entries()], [[WETH_ADDR.toLowerCase(), 5n * 10n ** 18n]]);
+    assert.equal(s.dustKept.size, 0, "a kept leg is not dust");
+    const note = legsKeptNote(s);
+    assert.ok(note && note.includes(`5000000000000000000 base units of ${WETH_ADDR.toLowerCase()}`), String(note));
+    assert.match(String(note), /in your account, unsold/);
+    assert.match(String(note), /repaid with the rest/);
+    assert.equal(legsKeptNote(summarizeUnwinds([unwound, mk(("0x" + "b0".repeat(20)) as Address, 1n)], account, ROUTER)), null, "another account's leg is not ours");
+    const spoof = { ...mk(account, 1n), address: ("0x" + "66".repeat(20)) as Address };
+    assert.equal(summarizeUnwinds([unwound, spoof], account, ROUTER).legsKept.size, 0, "only the router's own event counts");
+  });
+
+  it("a receipt that kept the only leg and repaid nothing names the kept leg in its FAILED message (Next up 9 review)", () => {
+    const WETH_ADDR = ("0x" + "42".repeat(20)) as Address;
+    const kept = repaidNothingError("0xabc", { closed: 1n, failed: 0n, usdcFromLp: 0n, legsKept: new Map([[WETH_ADDR.toLowerCase(), 7n]]), dustKept: new Map() });
+    assert.match(kept, /could not sell 7 base units/);
+    assert.match(kept, /the owner must act/);
+    const plain = repaidNothingError("0xabc", { closed: 1n, failed: 0n, usdcFromLp: 0n, legsKept: new Map(), dustKept: new Map() });
+    assert.match(plain, /no venue the registry names/);
   });
 
   it("reads BOTH venues' positionsOf, plans one unwind per pool, and the router closes the engine id and the direct id in one dispatch", async () => {

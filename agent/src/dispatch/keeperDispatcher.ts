@@ -190,6 +190,36 @@ export interface UnwindSummary {
    * a CONFIRMED result names it so the owner knows a few wei of the other token stayed put.
    */
   dustKept: Map<string, bigint>;
+  /**
+   * `KeeperLegKept` per token (Next up 9): a leg the keeper's swap could not sell — a thin pool that
+   * cannot absorb it inside the 2 % keeper cap — kept in the account, unsold, while the unwind repaid
+   * with the rest. Not dust: it can be most of a position, so the owner is told.
+   */
+  legsKept: Map<string, bigint>;
+}
+
+/** The owner's note for legs the keeper could not sell (Next up 9), or null. */
+export function legsKeptNote(s: Pick<UnwindSummary, "legsKept">): string | null {
+  if (s.legsKept.size === 0) return null;
+  const parts = [...s.legsKept.entries()].map(([token, amount]) => `${amount} base units of ${token}`);
+  return `the keeper could not sell ${parts.join("; ")} without moving the pool's price more than its 2 % limit, so it is in your account, unsold; the loan was repaid with the rest`;
+}
+
+/**
+ * The FAILED message for a receipt that repaid nothing. A leg the keeper could not sell (Next up 9) is the
+ * likely reason when the closed position paid out no USDC, so it is named first, never hidden behind the
+ * generic sentence.
+ */
+export function repaidNothingError(txHash: string, moved: Pick<UnwindSummary, "closed" | "failed" | "usdcFromLp" | "legsKept" | "dustKept">): string {
+  const base = `transaction ${txHash} succeeded but repaid nothing (closed ${moved.closed}, failed ${moved.failed}, usdcFromLp ${moved.usdcFromLp}) — `;
+  const kept = legsKeptNote(moved);
+  if (kept) return base + `${kept}, and there was no USDC to repay with; the owner must act`;
+  return base + "a repay rung that moves no debt is not protection; no venue the registry names for this asset owed anything the account could pay";
+}
+
+/** Every note about legs left in the account (dust and unsellable), joined, or null. */
+function keptNotes(s: Pick<UnwindSummary, "dustKept" | "legsKept">): string | null {
+  return [legsKeptNote(s), dustKeptNote(s)].filter((n): n is string => !!n).join(" · ") || null;
 }
 
 /** The one-line note a confirmed receipt carries about legs it kept rather than swapped, or null. */
@@ -213,7 +243,7 @@ export function summarizeUnwinds(
   // Only the router's own events count (red team 2026-11-21): parseEventLogs matches on topics, not on the
   // emitter, so any contract in the call tree could log a `LeveragedLpUnwound` that "repaid" for this account.
   const logs = router ? allLogs.filter((l) => l.address.toLowerCase() === router.toLowerCase()) : allLogs;
-  const out: UnwindSummary = { events: 0, closed: 0n, failed: 0n, usdcFromLp: 0n, repaid: 0n, withdrawn: 0n, byVenue: new Map(), withdrawnByVenue: new Map(), dustKept: new Map() };
+  const out: UnwindSummary = { events: 0, closed: 0n, failed: 0n, usdcFromLp: 0n, repaid: 0n, withdrawn: 0n, byVenue: new Map(), withdrawnByVenue: new Map(), dustKept: new Map(), legsKept: new Map() };
   type Unwound = { account?: string; closedCount?: bigint; failedCount?: bigint; usdcFromLp?: bigint; repaid?: bigint; withdrawn?: bigint };
   let parsed: { args: Unwound }[];
   try {
@@ -269,6 +299,18 @@ export function summarizeUnwinds(
     if (!a.account || a.account.toLowerCase() !== account.toLowerCase() || !a.token) continue;
     const k = a.token.toLowerCase();
     out.dustKept.set(k, (out.dustKept.get(k) ?? 0n) + (a.amount ?? 0n));
+  }
+  let legs: { args: Dust }[] = [];
+  try {
+    legs = parseEventLogs({ abi: strategyRouterAbi, logs: logs as never, eventName: "KeeperLegKept" }) as unknown as { args: Dust }[];
+  } catch {
+    legs = [];
+  }
+  for (const log of legs) {
+    const a = log.args;
+    if (!a.account || a.account.toLowerCase() !== account.toLowerCase() || !a.token) continue;
+    const k = a.token.toLowerCase();
+    out.legsKept.set(k, (out.legsKept.get(k) ?? 0n) + (a.amount ?? 0n));
   }
   return out;
 }
@@ -912,14 +954,7 @@ export class KeeperDispatcher implements Dispatcher {
           error: `transaction ${record.txHash} succeeded but its receipt carries no LeveragedLpUnwound for this account — cannot confirm that anything moved`,
         };
       }
-      if (moved.repaid === 0n) {
-        return {
-          status: "FAILED",
-          error:
-            `transaction ${record.txHash} succeeded but repaid nothing (closed ${moved.closed}, failed ${moved.failed}, usdcFromLp ${moved.usdcFromLp}) — ` +
-            "a repay rung that moves no debt is not protection; no venue the registry names for this asset owed anything the account could pay",
-        };
-      }
+      if (moved.repaid === 0n) return { status: "FAILED", error: repaidNothingError(record.txHash ?? "?", moved) };
       // The total says something was repaid; the router's `VenueRepaid` events say WHERE. Every
       // venue the account still owes USDC on must be among them, or the repay landed on another
       // book than the one that fired the rung — dust collateral or a small healthy debt on the
@@ -948,9 +983,9 @@ export class KeeperDispatcher implements Dispatcher {
             error: `transaction ${record.txHash} succeeded and repaid ${moved.repaid} (${reached}) but left USDC debt untouched on ${left}: ${verdict.why}`,
           };
         }
-        return { status: "CONFIRMED", txHash: record.txHash, note: [verdict.note, dustKeptNote(moved)].filter((n): n is string => !!n).join(" · ") || undefined };
+        return { status: "CONFIRMED", txHash: record.txHash, note: [verdict.note, keptNotes(moved)].filter((n): n is string => !!n).join(" · ") || undefined };
       }
-      const kept = dustKeptNote(moved);
+      const kept = keptNotes(moved);
       return kept ? { status: "CONFIRMED", txHash: record.txHash, note: kept } : { status: "CONFIRMED", txHash: record.txHash };
     }
 

@@ -1738,3 +1738,21 @@ different values on this one day.
 1,536,644 AERO; `fee()` 10,500 pips = 1.05 %); no AERO/USDC pool at 10, 50 or 2,000; one AERO/WETH pool, at
 spacing 200 `0xc85D…C9B3`. The venue does not sell AERO (the owner's claim sweeps it to the wallet); this is
 recorded for the forecast's AERO price and any later sale route.
+
+## Addendum 28 — 2026-11-26: how the Slipstream SwapRouter refuses a fill under the minimum
+
+Read for Next up 9 (the keeper keeps a leg a thin pool cannot absorb): the router must tell a PRICE refusal
+from every other swap failure, so the verified SwapRouter's own minimum check was read, not assumed.
+Read-only `eth_call` from `0x1111…1111` with a state override (WETH9 balance slot 3 and allowance slot 4 for
+that sender, nothing sent), `https://mainnet.base.org`, Base block **62,681,992** (2026-11-26 20:59 UTC).
+
+| Call on SwapRouter `0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5` | Answer |
+|---|---|
+| `exactInputSingle(WETH → USDC, tickSpacing 100, amountIn 1e18, amountOutMinimum 1e15)` | reverts `Error(string)` **"Too little received"**: data `0x08c379a0` · `…20` · `…13` · `546f6f206c6974746c652072656365697665640…` |
+| the same with `amountOutMinimum` 0 (control, same block) | fills: **1,701.730724 USDC** for 1 WETH |
+
+So the router's refusal is a plain `require` string, not a custom error. `StrategyRouter._isSlippageRefusal`
+matches those revert bytes exactly (with the adapters' own `InsufficientOutput` and the direct adapter's
+`PartialFill`); `KeeperThinPoolLeg.t.sol` pins the bytes, and the test mock reproduces them
+(`MockAerodromeSwapRouter.setRealRevert`).
+

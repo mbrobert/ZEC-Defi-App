@@ -60,8 +60,8 @@ contract StrategyRouter is Peripheral {
     ///         budget could authorise a fee of the whole burn less one unit and the user would receive
     ///         almost nothing on the other chain (audit 2026-09-13, S-2).
     uint256 public constant MAX_CCTP_FEE_BPS = 100;
-    /// @notice On the KEEPER path, how far below the LP pool's live price (in the seller's disfavour) the
-    ///         quote for a leg may sit, in basis points of price (RT-20261124-6). The live price is the
+    /// @notice On the KEEPER path, how far from the LP pool's live price the quote for a leg may sit, in
+    ///         basis points of price (RT-20261124-6; both sides since Next up 9, 2026-11-26). The live price is the
     ///         one the venue's TWAP guard approved in the same call. A design constant (2026-11-24), not a
     ///         chain fact: it refuses only when the price rose after the keeper quoted, and the keeper's
     ///         next dispatch re-quotes. The owner's own calls are not bound by it.
@@ -258,6 +258,12 @@ contract StrategyRouter is Peripheral {
     ///         goes on (NI-HIGH-1, 2026-09-12: the deep invariant run found a 6,192-wei WETH fee
     ///         reverting the whole Close — and the keeper's protection with it — as `ZeroQuote`).
     event DustLegKept(address indexed account, address indexed token, uint256 amount);
+    /// @notice KEEPER PATH ONLY (Next up 9, founder's choice 2026-11-26): the leg's swap failed — in
+    ///         practice a leg too large for a thin pool to absorb inside KEEPER_MAX_SLIPPAGE_BPS — so the leg
+    ///         stays in the account, unsold, and the protective unwind repays with the USDC it has instead
+    ///         of reverting on every retry. `reason` is the swap's own revert selector. Every price check
+    ///         runs before the swap and still refuses by name; the owner's own Close is never caught.
+    event KeeperLegKept(address indexed account, address indexed token, uint256 amount, bytes4 reason);
     /// @notice The account's health factor right after an open (leveraged or borrow-only) — the
     ///         entry HF the user chose on the slider, as the venue measured it. The keeper derives
     ///         the account's ladder from it (`packages/shared` `ladderFor`), not from a global
@@ -873,27 +879,48 @@ contract StrategyRouter is Peripheral {
             emit DustLegKept(msg.sender, token, amount);
             return 0;
         }
-        return abi.decode(
-            _nested(
-                address(adapter),
-                abi.encodeCall(
-                    ISwapAdapter.swap,
-                    (
-                        token,
-                        USDC,
-                        amount,
-                        swap.quotedIn,
-                        swap.quotedOut,
-                        swap.maxSlippageBps,
-                        deadline,
-                        swap.routeData
-                    )
-                )
-            ),
-            (uint256)
+        bytes memory data = abi.encodeCall(
+            ISwapAdapter.swap,
+            (token, USDC, amount, swap.quotedIn, swap.quotedOut, swap.maxSlippageBps, deadline, swap.routeData)
         );
+        if (!keeper) return abi.decode(_nested(address(adapter), data), (uint256));
+        // Keeper path (Next up 9): a swap that fails — a leg a thin pool cannot absorb inside the keeper's
+        // slippage cap reverts on every retry — keeps the leg in the account instead of reverting the
+        // protective unwind. The account charges the grant and sets its call-depth markers inside the
+        // reverted frame, so a caught revert leaves no charge, marker, approval or balance behind.
+        try _account().execNestedPeripheral(address(adapter), 0, data) returns (bytes memory r) {
+            return abi.decode(r, (uint256));
+        } catch (bytes memory err) {
+            // Only the market refusing the PRICE keeps the leg. Every other failure — the account's own
+            // refusals (a grant or budget that does not cover the swap, GrantShape G1b/G1c), a paused token,
+            // a wrong route, an expired deadline — re-raises unchanged and reverts the unwind as before.
+            if (!_isSlippageRefusal(err)) {
+                assembly ("memory-safe") {
+                    revert(add(err, 32), mload(err))
+                }
+            }
+            emit KeeperLegKept(msg.sender, token, amount, bytes4(err));
+            return 0;
+        }
     }
 
+    /// @dev The swap failed because the pool could not pay the floor: the adapters' `InsufficientOutput`,
+    ///      the direct adapter's `PartialFill` (the pool ran out of liquidity inside the price limit), or the
+    ///      verified Slipstream SwapRouter's own minimum check, `Error("Too little received")`, matched
+    ///      byte for byte (read on Base 2026-11-26, VERIFIED-BASE-FACTS Addendum 28).
+    function _isSlippageRefusal(bytes memory err) internal pure returns (bool) {
+        if (err.length < 4) return false;
+        bytes4 s = bytes4(err);
+        if (s == INSUFFICIENT_OUTPUT || s == PARTIAL_FILL) return true;
+        return keccak256(err) == TOO_LITTLE_RECEIVED_HASH;
+    }
+
+    /// @dev `InsufficientOutput(uint256,uint256)` — the same signature in both swap adapters.
+    bytes4 private constant INSUFFICIENT_OUTPUT = bytes4(keccak256("InsufficientOutput(uint256,uint256)"));
+    /// @dev `SlipstreamPoolSwapAdapter.PartialFill(uint256,uint256)`.
+    bytes4 private constant PARTIAL_FILL = bytes4(keccak256("PartialFill(uint256,uint256)"));
+    /// @dev keccak256 of the whole revert data `Error("Too little received")`.
+    bytes32 private constant TOO_LITTLE_RECEIVED_HASH = keccak256(abi.encodeWithSignature("Error(string)", "Too little received"));
     uint256 private constant Q192 = 2 ** 192;
     uint256 private constant Q96 = 2 ** 96;
     uint256 private constant BPS = 10_000;
@@ -961,15 +988,15 @@ contract StrategyRouter is Peripheral {
         if (spotX96 == 0) revert KeeperQuoteOffSpot(0, 0, KEEPER_QUOTE_MAX_SKEW_BPS);
         // Pool price = token1 per token0. Selling token0 for USDC (token1), the seller is hurt by a LOW
         // quoted price; selling token1 for USDC (token0), by a HIGH one.
-        if (tokenIsToken0) {
-            uint256 implied = Math.mulDiv(q.quotedOut, Q96, q.quotedIn);
-            uint256 floor = Math.mulDiv(spotX96, BPS - KEEPER_QUOTE_MAX_SKEW_BPS, BPS, Math.Rounding.Ceil);
-            if (implied < floor) revert KeeperQuoteOffSpot(implied, spotX96, KEEPER_QUOTE_MAX_SKEW_BPS);
-        } else {
-            uint256 implied = Math.mulDiv(q.quotedIn, Q96, q.quotedOut, Math.Rounding.Ceil);
-            uint256 ceiling = Math.mulDiv(spotX96, BPS + KEEPER_QUOTE_MAX_SKEW_BPS, BPS);
-            if (implied > ceiling) revert KeeperQuoteOffSpot(implied, spotX96, KEEPER_QUOTE_MAX_SKEW_BPS);
-        }
+        // Both sides (Next up 9 review): a quote far ABOVE spot cannot hurt the seller's price, but its floor
+        // cannot be met, and since a failed keeper swap keeps the leg, an overpriced quote would let a keeper
+        // close a deep pool's position and leave its leg unsold on purpose.
+        uint256 floor = Math.mulDiv(spotX96, BPS - KEEPER_QUOTE_MAX_SKEW_BPS, BPS, Math.Rounding.Ceil);
+        uint256 ceiling = Math.mulDiv(spotX96, BPS + KEEPER_QUOTE_MAX_SKEW_BPS, BPS);
+        uint256 implied = tokenIsToken0
+            ? Math.mulDiv(q.quotedOut, Q96, q.quotedIn)
+            : Math.mulDiv(q.quotedIn, Q96, q.quotedOut, Math.Rounding.Ceil);
+        if (implied < floor || implied > ceiling) revert KeeperQuoteOffSpot(implied, spotX96, KEEPER_QUOTE_MAX_SKEW_BPS);
         if (q.maxSlippageBps > KEEPER_MAX_SLIPPAGE_BPS) {
             revert KeeperSlippageAboveCap(q.maxSlippageBps, KEEPER_MAX_SLIPPAGE_BPS);
         }
