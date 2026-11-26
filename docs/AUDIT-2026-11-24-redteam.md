@@ -353,7 +353,7 @@ PERPS-DESIGN §3 documents. Three attackers independently found RT-20261124-21; 
 | RT-20261124-24 | Low | Open | The Solana grant's expiry is `connection.getBlockTime(slot) + 30 days` (`web/app/solana/new/page.tsx:95-96`, `web/lib/solana/plan.ts:145`), never compared with the host clock, and `grant.rs:45` has no upper bound · a lying Solana RPC · the user is told "for 30 days" and signs a grant that dies in two minutes (or lives for millennia) | local `redteam/RT-20261124-24` @ eab49bf2ea3ff394addd7ab6992050fcaf3c5e6f, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-solana-grant-expiry.test.ts` (from `web/`) (2 fail) | — |
 | RT-20261124-25 | Low | Open | A dropped `PROVIDER()` row classifies the Aave venue as "other" (`web/lib/reads.ts:531`), so its debt is counted twice (`:570`) and the pool-versus-venue cross-check is skipped (`:972-980`). `grantDebtUsd` then sizes every grant line at 2× · a rate-limited RPC · an oversized keeper grant, which costs money only with a stolen keeper key | local `redteam/RT-20261124-25` @ a5380c715ec00a93f05144d632b9196a71a787b1, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-provider-row.test.ts` (from `web/`) (1 fail) | — |
 | RT-20261124-26 | Low | Open | `setPerpRecipient` (`StrategyRouter.sol:655-664`) accepts a contract owner (a Safe, a Coinbase Smart Wallet), and `burnToPerp` (`:676-705`) mints the margin to a HyperEVM account only that contract address could operate, where it has no code. Latent: no screen calls it yet · no attacker · the margin is stranded until someone deploys the same wallet on chain 999, which may not be possible | local `redteam/RT-20261124-26` @ b232641786f23db635d839c08acad3ee5f452b7f, `forge test --match-path test/redteam/RedTeamPerpContractOwner.t.sol` (2 fail; EOA control passes) | — |
-| RT-20261124-27 | Suspected | Open | Every klend V2 call the Solana program makes hard-codes "no farm" in both farm slots (`solana/programs/oilskin/src/kamino.rs:379-380`, `:404-405`, `:426-427`, `:453-454`), and `read_reserve` never reads `farm_collateral` / `farm_debt` · the Kamino market owner turns on a farm for the ZCASH or USDC reserve · the program's withdraw, close, repay and the keeper's sale all refuse, and the obligation cannot be handed to the wallet (klend refuses), so funds are locked until a program upgrade | none (needs a localnet with a farm-enabled reserve; a spec is sketched below) | — |
+| RT-20261124-27 | High | Open | Every klend V2 call the Solana program makes hard-codes "no farm" in both farm slots (`solana/programs/oilskin/src/kamino.rs:379-380`, `:404-405`, `:426-427`, `:453-454`), and `read_reserve` never reads `farm_collateral` / `farm_debt` · the ZCASH market owner (`A11Ezn…`; the market has `immutable = 0`) runs klend's own `init_farms_for_reserve`, the routine switch for reserve rewards · proven on localnet: the owner's repay, withdraw and full repay + withdraw, and the keeper's repay rung, all refuse with klend's `FarmAccountsMissing`; the obligation cannot be handed to the wallet (klend refuses), so every position is locked and unprotected until a program upgrade | local `redteam/RT-20261124-27` @ 90573e5fca653031a7ad15b91014bdce252b590d, `solana/tests/redteam-farm.spec.ts` (validator variant in its header; 2 passing, 4 failing on 8571f62) | — |
 | RT-20261124-28 | Suspected | Open | The pending-venue warning that RISKS §16 names as the mitigation for a venue swap is shown only on the dashboard. `runOpen` never reads `pendingVenue` (`web/lib/execute.ts:143-262`), and a failed row reads as "nothing pending" (`web/lib/reads.ts:610-613`, `web/lib/hooks.ts:239-244`) · the registry owner, plus a flaky RPC for the fail-open half · users open and grant into an asset whose venue is about to change, with no warning | none (operator power) | — |
 | RT-20261124-29 | Suspected | Open | A pending `proposePreviousVenueRemoval` has no banner (`readPendingVenues` reads only `pendingVenue`, `web/lib/reads.ts:601-623`). Once applied, the web and the keeper stop enumerating the removed venue (`reads.ts:479-509`, `agent/src/services/venues.ts:211-224`), so its debt reads as no debt · the registry owner, or the honest founder pruning a venue believed empty · positions on it become invisible and unprotected; RISKS §16 does not list this power | none (operator power) | — |
 
@@ -386,14 +386,52 @@ derisk close the real id alone, so the loss needs a jump to the emergency rung, 
 short branch; and which gas cap binds on Base (EIP-7825, the RPC's `eth_call` cap, the block) is not pinned
 in this repo.
 
-## RT-20261124-27 — a Kamino farm locks the program's exits (Suspected)
+## RT-20261124-27 — a Kamino farm locks the program's exits (High, proven 2026-11-26)
 
-**What would prove it:** a localnet spec on the `redteam.spec.ts` harness, run by the founder (the red team
-may not read `target/deploy`'s keypair). Start the validator with a copy of the ZEC reserve whose
-`farm_collateral` points at a cloned Kamino farm (offset from klend-sdk's Reserve layout, recorded in
-VERIFIED-SOLANA-FACTS), then call `withdraw(u64::MAX)` and `close_position` as the owner and `keeper_protect`
-at a crossed rung, asserting the ZEC reaches the account. **Fix:** read both farm fields in `read_reserve`,
-add the farm accounts to `KaminoCtx` when a reserve has a farm, and check and forward them.
+**Attacker:** the ZCASH market's owner key `A11EznxnJM3JrjUvAq16wqoVyPRNz522mdQm6mSmzMeR`, acting maliciously, compromised
+or simply doing its routine job: `init_farms_for_reserve` is how Kamino turns on rewards for a reserve. The market
+is not immutable (`immutable = 0`, read 2026-11-26 at slot 474,261,321), so that one key can do it at any time, with
+no timelock visible on chain. Neither reserve has a farm today (`farmCollateral` and `farmDebt` both default,
+slot 474,261,096; klend-sdk Reserve layout offsets 64 and 96), so nothing is locked yet. The program is not deployed.
+
+**Steps (as proven):** open a position through the program (10 ZEC deposited, 2,000 USDC borrowed, a keeper
+granted). A control repay and withdraw go through. The market owner then sends the transaction klend-sdk's
+`initFarmsForReserve` command builds: create an 8,336-byte farm state owned by Kamino Farms, then
+`init_farms_for_reserve` with mode Collateral on the ZEC reserve and mode Debt on the USDC reserve. After that:
+`repay(100 USDC)`, `withdraw(1 ZEC)`, `keeper_protect` at a crossed repay rung, and `repay(u64::MAX)` all fail
+with klend's `FarmAccountsMissing` ("Farm accounts to refresh are missing"). The cause is the program's own
+`none()` in both farm slots of every V2 call. Both farms were switched on together. Expected but not run separately: either farm alone is enough, with a
+collateral farm on ZEC blocking deposit and withdraw, and a debt farm on USDC blocking borrow and repay.
+
+**What the attacker walks away with:** every Oilskin position on Solana is frozen. The owner cannot repay or take
+collateral back, and klend refuses to hand a program-owned obligation to the wallet, so the program is the only
+door. The keeper's ladder cannot repay or sell, so a ZEC drawdown runs straight to liquidation by third parties.
+Their own transactions pass the farm accounts, so they are not blocked; this half is reasoned from klend's
+interface, not run here. Positions stay locked until a program upgrade ships through the Squads authority.
+
+**How it was run (red team, its own worktree, nothing signed for real):** the program and the Scope mock were
+built from source with `cargo build-sbf` into the worktree's own `target/`, and the program was loaded at its
+declared id with `--bpf-program`, so no program keypair was read. `scripts/localnet.sh` was run with four changes:
+a throwaway wallet as `--mint`; the ZCASH market loaded with `--account` from a mainnet copy whose
+`lending_market_owner` (offset 24, cached copy at 56) is a throwaway key in the fixtures directory; Kamino
+Farms' global config `6UodrBjL2ZreDy7QdR4YV1oxqMBjVYSEyrFpctqqwGwL` cloned (klend-sdk `FARMS_GLOBAL_CONFIG_MAINNET`,
+owned by the Farms program); and RPC port 9300. Then
+`OILSKIN_FIXTURES=<dir> npx ts-mocha -p ./tsconfig.json -t 1000000 --exit tests/redteam-farm.spec.ts`. On the stock
+localnet the spec skips itself, because the market owner is Kamino's.
+
+**Smallest fix I would accept:** read `farm_collateral` and `farm_debt` in `read_reserve`. When the reserve an
+operation touches has a farm, require the reserve's farm state and the obligation's farm user state
+(PDA `["user", farm_state, obligation]` under Kamino Farms, klend-sdk 12.0.0 `obligationFarmStatePda`) in `KaminoCtx`, check them against the reserve's
+field and that derivation, and forward them to klend. Create the obligation's farm user state when it is
+missing (klend's `init_obligation_farms_for_reserve`). This applies to every path that calls klend's V2 deposit, borrow, repay or withdraw: deposit, borrow, repay,
+withdraw, close and keeper_protect (`deposit_for_burn` only refreshes, which needs no farm accounts). Record the two farm
+fields in VERIFIED-SOLANA-FACTS and have the keeper alert when either one changes.
+
+**Telling a fix from a bypass:** the original spec must pass with no other change than the extra accounts
+in its calls. The farm accounts must be checked, not just forwarded: with a farm set, passing another
+reserve's farm state, or a user state derived for another obligation, must be refused by name. Repeat the
+spec with only the debt farm and with only the collateral farm, and run `close_position` too. A "fix" that only
+catches `FarmAccountsMissing` and reports it is not a fix.
 
 ## Clean surfaces, so the next pass does not repeat them
 
