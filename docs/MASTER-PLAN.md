@@ -203,7 +203,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    fix stale steps, list the public reads to run after the deploy. touches: `docs/SOLANA-DEPLOY.md`.
 6. [ ] blocked: the founder's real NEAR Intents transfer and signer source — then a
    `VERIFIED-ZEC-ROUTES-<date>.md` facts file and Door 1's first lock.
-7. [ ] **Stage 2, unblocked 2026-11-26 (D23–D25):** the Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4
+7. [~ 2026-11-26 builder: facts pass] **Stage 2, unblocked 2026-11-26 (D23–D25):** the Aero facts pass (`AERO-MIGRATION-2026-11-22.md` §4
    step 1, plus the USDC/cbZEC pool's price history for D24's presets), then the venue with an interface
    written from the ABI, a user-chosen range with preset widths (forecast APY and time in range each), no
    re-ranging, and the three Aerodrome pools removed in the same commit. Money path, plan mode.
