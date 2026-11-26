@@ -135,7 +135,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 0. [~ 2026-11-26 builder] **RT-20261126-12** (High): the keeper path refuses a collateral withdraw, and the
    registry's entry-HF floor gets a lower bound (closes RT-20261126-13 too). Money path. touches:
    `contracts/src/router`, `contracts/src/registry`, `contracts/test`, `docs/RISKS.md`.
-1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+1. [~ 2026-11-26 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
    `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds, `chains.ts`),
