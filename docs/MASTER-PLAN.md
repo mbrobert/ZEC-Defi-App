@@ -207,7 +207,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    step 1, plus the USDC/cbZEC pool's price history for D24's presets), then the venue with an interface
    written from the ABI, a user-chosen range with preset widths (forecast APY and time in range each), no
    re-ranging, and the three Aerodrome pools removed in the same commit. Money path, plan mode.
-8. [~ 2026-11-26 builder] **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
+8. [x] e2b2931 **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
    touches: `packages/shared`, `web/lib`, `web/test`.
@@ -323,6 +323,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 26. [ ] blocked: the founder's answers on the keeper and perps questions asked 2026-11-26 (§6) — then redraft
    `BETA-SCOPE-2026-09-13.md` against §4 of this file for the founder to sign (answer 19, 2026-11-26).
    touches: `docs/BETA-SCOPE-2026-09-13.md`.
+27. [ ] **The web still quotes an unwind for the four Uniswap v3 entries** (Low, fresh-eyes review of
+   `e2b2931`, pre-existing): `curatedPoolByAddress` returns them (pinned 10 / 60), the router's route check
+   passes for a Uniswap LP pool, and the Slipstream swap adapter then resolves a *different* pool from
+   (tokens, spacing); the minimum output and price band cap the loss at the slippage. No product path opens a
+   Uniswap position (`offerablePools` is Aerodrome only). Refuse a non-Slipstream entry in `quoteUnwindSwap`
+   (or quote only `dex === "AERODROME"`). Money path. touches: `web/lib/quote.ts`, `web/test`.
 
 ### Signatures and friction
 
