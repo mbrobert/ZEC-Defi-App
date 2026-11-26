@@ -155,9 +155,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    moved (FS-4 ported from Base). No program change.
 0. [x] 7a702e5 **RT-20261126-12** (High): the keeper path refuses any collateral withdraw
    (`KeeperCannotWithdraw`). The floor's lower bound was taken back out: see item 21.
-0. [~ 2026-11-26 builder] **RT-20261124-27** (High): a Kamino farm on the ZEC or USDC reserve locks the Solana
-   program's exits; read the farm fields and forward the farm accounts. Money path. touches:
-   `solana/programs/oilskin`, `solana/tests`, `web/lib/solana`, `agent/src/solana`, `docs/VERIFIED-SOLANA-FACTS.md`.
+0. [x] 6ae2a76 **RT-20261124-27** (High): the program checks and forwards both reserves' farm accounts on every
+   klend V2 call; deposit creates the collateral farm's user state itself (a reopen has no obligation for a client
+   init); web and keeper send klend's init first in its own transaction. The keeper pays the rent for up to two
+   user states per obligation it protects (not recovered). Awaiting the red team's verify.
 0. [ ] **RT-20261124-19** (High, proven 2026-11-26): on Solana the ZEC a keeper buys is left in the owner's
    account under an SPL delegation and collected in a second transaction, so the owner's `transfer_out` takes
    it first. Red team's smallest fix: `keeper_protect` transfers `sold_zec` to a keeper-owned ZEC token account
@@ -363,6 +364,15 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (tokens, spacing); the minimum output and price band cap the loss at the slippage. No product path opens a
    Uniswap position (`offerablePools` is Aerodrome only). Refuse a non-Slipstream entry in `quoteUnwindSwap`
    (or quote only `dex === "AERODROME"`). Money path. touches: `web/lib/quote.ts`, `web/test`.
+29. [ ] **The Solana open and close report a farm init under the next step's number** (Low, review of `6ae2a76`):
+   `createFarmStatesFirst` calls `sendStep` with the borrow's or close's index, so the step can show "done" with the
+   init's signature, or "declined" when the init lost a race the re-read then forgave. Give the init its own
+   status line. touches: `web/lib/solana/execute.ts`, the Solana wizard's step list.
+30. [ ] **Kamino farm rewards on a program-owned obligation may be unclaimable** (Low, not verified; review of
+   `6ae2a76`): if Kamino Farms makes the obligation's owner (the Account PDA) the reward owner and requires it to sign
+   `harvest_reward`, Oilskin has no instruction that does. Lost yield, not principal; no farm is on today. Read the
+   Farms harvest rules into VERIFIED-SOLANA-FACTS first (rule 3), then decide. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
+   maybe `solana/programs/oilskin`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
