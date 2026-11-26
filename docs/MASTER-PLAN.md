@@ -53,8 +53,13 @@ possible, or bring closer to a real ZEC holder?**
 | D28 | **Perps: one position per account, cross margin** (founder, 2026-11-26; §10 item 2 of `PERPS-DESIGN-2026-09-25.md`). | As built. |
 | D29 | **The cross-chain reserve stays at 1× the repay rung's need, plus a keeper top-up threshold** (founder, 2026-11-26; `MODEL-RESERVE-2026-09-19.md` §7). | Revisited after the devnet run measures the bridge time. Next up item 25. |
 | D30 | **Perps leverage goes up to the venue's own maximum, and Oilskin takes a small fee on it** (founder's direction, 2026-11-26). | Hyperliquid's ZEC maximum read 2026-11-26 from its `meta` endpoint: 10× up to 20,000,000 USD of position, 5× above. This replaces `PERPS-DESIGN-2026-09-25.md` §0 ("not leverage") and §10 item 1's 2× floor, and it reverses "no fees yet" (2026-09-12) for perps. Not settled yet: how a fee is charged from a contract-owned account (Hyperliquid's builder fee is a facts pass), the counsel's read on charging it, and how the keeper's ladder behaves near 10×. The design is redrafted before any perps code changes. |
+| D31 | **The keeper may close a whole perp short at the emergency rung** (founder, 2026-11-26; `PERPS-DESIGN-2026-09-25.md` §10 item 3). | Default on; Advanced may set the reduce budget to zero. The twin of the 2026-09-12 rule that the Solana keeper may sell collateral. |
+| D32 | **One keeper process holds the Base, Solana and HyperEVM keys, each under its own grant budget; a perp order's budget is charged when the order is sent, filled or not** (founder, 2026-11-26; §10 item 6, `AUDIT-2026-09-26.md`). | The grant copy says an unfilled order still spends budget. |
+| D33 | **A perp's margin USDC comes first from the user's Base account by CCTP, and a user may instead fund it from a ZEC loan** (founder, 2026-11-26), replacing §10 item 5's "Kamino-funded in v1.1". | Both are launch scope; the Base-account route is built first. The loan route is a new design section in the perps redraft (D30), since HyperEVM is CCTP domain 19, Standard transfer only. |
+| D34 | **The ZEC exit reuses the entry's 1 % allowance and two-hour request deadline** (founder, 2026-11-26). | Next up item 20 has no founder question left. |
+| D35 | **The Solana half of the loop is first run on mainnet-beta ↔ Base with a few dollars, after the audit; devnet is used now only for the deploy and Squads rehearsal** (the founder chose "faster to ship and safer", 2026-11-26; §6's second and third ways together). | No devnet build of the program: no second address set and no build switch that could ever reach mainnet, and the first crossing exercises the audited program with Kamino included. Until then the loop is proven by the localnet and Foundry suites only. Next up item 23 is not built. |
 
-Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D30
+Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D35
 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
 refusals and the launch limits (D8) are untouched.
 
@@ -119,10 +124,9 @@ venue for the USDC/cbZEC pool (D19). The three dead Aerodrome
 pools come off the menu in the same commit.
 
 **Stage 3 — Loop (row 4).**
-The devnet ↔ Sepolia run (`CROSSCHAIN-RUNBOOK-2026-09-13.md`; the two
-sequencing facts are in the founder-blockers note). This build cannot run its Solana half on devnet
-(`SOLANA-DEPLOY.md` §0b); see §6. Destination pool becomes
-the ZEC pool from stage 2.
+The first real crossing is a few dollars on mainnet-beta ↔ Base after the audit (D35), following
+`CROSSCHAIN-RUNBOOK-2026-09-13.md`; this build cannot run its Solana half on devnet (`SOLANA-DEPLOY.md`
+§0b), and no devnet variant is built. Destination pool becomes the ZEC pool from stage 2.
 
 **Stage 4 — Long/short (row 5).**
 Finish the perps steps left in `PERPS-DESIGN-2026-09-25.md` §12.
@@ -295,15 +299,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (f) `ZEC_EXIT_OPEN_QUESTIONS` gains the out-direction questions: the smallest amount out (only the
    0.00132 ZEC minimum in was measured), a real Solana-origin quote's deposit fields, and how many Solana
    confirmations the bridge waits for, and the same three for a Base-origin quote (Base confirmations).
-   Founder question first (§6): whether the exit reuses the entry's 100 bps allowance and 2 h deadline. touches: `packages/shared`,
+   The exit reuses the entry's 100 bps allowance and 2 h deadline (D34). touches: `packages/shared`,
    `services/yield`, `web/lib`, `web/components`, `web/app/solana`, `web/app/dashboard`, `web/test`,
    `docs/ZEC-FORMS-AND-DOORS-2026-09-15.md`, `SETUP.md`.
-23. [ ] blocked: the founder's §6 answer on where the Solana half of the loop is first run. If a devnet
-   build: read Circle's devnet USDC mint and the CCTP accounts keyed to it into `VERIFIED-SOLANA-FACTS.md`,
-   generate a second address set behind a build switch that cannot reach a mainnet deploy, let `init_account`
-   open without Kamino there, and add `devnet` to `NEXT_PUBLIC_SOLANA_CLUSTER`. Money path, plan mode.
-   touches: `packages/shared/src/solana.ts`, `solana/scripts`, `solana/programs`, `web/lib/solana`,
-   `docs/VERIFIED-SOLANA-FACTS.md`, `docs/SOLANA-DEPLOY.md`.
+23. [x] not built (D35, 2026-11-26): no devnet variant of the Solana program; the loop's first crossing is
+   a few dollars on mainnet-beta after the audit, and devnet is used for the deploy and Squads rehearsal only.
 
 21. [ ] **RT-20261126-13: a lower bound on the registry's entry-HF floor** (1.10 = `MIN_LADDER_ENTRY_HF`).
    Built and taken back out of `7a702e5`: with the bound, the red team's RT-12 test
@@ -327,9 +327,14 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 25. [ ] **The keeper's reserve top-up threshold** (D29): the Solana-side reserve is topped up when it falls
    below 1× the repay rung's need. Read `MODEL-RESERVE-2026-09-19.md` §5 item 4 for the threshold before
    choosing one. Money path, plan mode. touches: `agent/src`, `agent/test`.
-26. [ ] blocked: the founder's answers on the keeper and perps questions asked 2026-11-26 (§6) — then redraft
+26. [ ] blocked: the founder's answer on the keeper and the borrowed USDC (§6, asked 2026-11-26) — then redraft
    `BETA-SCOPE-2026-09-13.md` against §4 of this file for the founder to sign (answer 19, 2026-11-26).
    touches: `docs/BETA-SCOPE-2026-09-13.md`.
+27. [ ] **D35 sweep** (rule 6): the code comments and docs that still name a "devnet ↔ Sepolia run" as the
+   loop's gate — `agent/src/solana/{attestation,circleFees,config}.ts`, `web/lib/solana/env.ts:24`,
+   `docs/ROADMAP.md` §1 item 4 and §3, `docs/CROSSCHAIN-RUNBOOK-2026-09-13.md` — say the first mainnet
+   crossing after the audit instead. Dated records (`BUILD-PLAN`, `PERPS-FEASIBILITY`, `MODEL-RESERVE`, the
+   changelog) stay as written. touches: those files.
 27. [ ] **The web still quotes an unwind for the four Uniswap v3 entries** (Low, fresh-eyes review of
    `e2b2931`, pre-existing): `curatedPoolByAddress` returns them (pinned 10 / 60), the router's route check
    passes for a Uniswap LP pool, and the Slipstream swap adapter then resolves a *different* pool from
@@ -347,14 +352,10 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
-**Asked 2026-11-26, waiting on the founder.** The founder asked what the keeper is before answering the
-questions that depend on it: may the keeper put borrowed USDC into the pool by itself (proposed: no for
-v1); may it close a whole perp short at the emergency rung (the founder leaned yes); where its HyperEVM key lives
-(proposed: one keeper process holding the three keys, each with its own budget); and whether its budget is
-charged when an order is sent rather than filled (proposed: keep). Also open: where a perp position's
-margin USDC comes from (proposed for beta: the user's Base account by CCTP; the Kamino loan later), how the
-fee in D30 is charged, whether the exit reuses the entry's 100 bps allowance and 2 h deadline (item 20),
-and where the Solana half of the loop is first run (item 23).
+**Asked 2026-11-26, waiting on the founder.** May the keeper put a user's borrowed USDC into the
+pool by itself (proposed: no for v1, the user signs that move)? The founder asked first where that USDC
+comes from. Also open: how the fee in D30 is charged (a facts pass on Hyperliquid's builder fee from a
+contract-owned account, and the counsel's read).
 
 **The cbZEC guard's numbers (D18, D20) — approved by the founder 2026-11-23 (D21).** Each is
 fixed when the guard is deployed; changing one means a new guard and the registry's timelock. The
@@ -377,17 +378,16 @@ not just an entry, would run on the stricter price.
 minimum into Solana. What is left needs the founder. A small real transfer, sent from his own Zcash
 wallet, would measure the delay and the deposit-address fields; a deliberately short deposit would
 show a refund. What happens to a deposit nobody fills, or one sent late, is also unread. The signer
-set needs a source that names it. Whether to take a partner key is a fee question, not a blocker.
-Also his: the bridge-in's 30-minute minimum deposit window and 1 % allowance (`nearIntents.ts`), and
-whether the page may keep an issued quote in the browser's storage (it holds the holder's Zcash and
-Solana addresses side by side, so today it does not).
+set needs a source that names it. No partner key for now (D27). Answered 2026-11-26 (D27): the bridge-in keeps its 30-minute minimum
+deposit window and 1 % allowance (`nearIntents.ts`) until the real transfer is read, and an issued quote
+is not kept in the browser's storage (it holds the holder's Zcash and Solana addresses side by side).
 
 **Bridge-out's shape (Next up item 20, scoped 2026-11-26).** Answered 2026-11-26: Door 1 keeps the
 route from USDC on Base as well as Solana ZEC out (on Base it is a purchase of ZEC; 1Click lists no
-cbZEC, and its terms need the send to come from the wallet, so the account sweeps first). Still open:
-does the exit reuse the entry's 1 % allowance and two-hour request deadline?
+cbZEC, and its terms need the send to come from the wallet, so the account sweeps first). The exit
+reuses the entry's 1 % allowance and two-hour request deadline (D34).
 
-**Where the Solana half of the loop is first run for real (found 2026-11-26, devnet pre-flight).** The
+**Where the Solana half of the loop is first run for real (found 2026-11-26, devnet pre-flight; answered the same day, D35: the second and third ways together).** The
 program names mainnet-beta's Kamino market, mints and Circle accounts, and devnet has none of the Kamino or
 mainnet-USDC ones (`VERIFIED-SOLANA-FACTS.md` Addendum 8), so the devnet ↔ Sepolia run cannot happen on this
 build. Three ways, with what each costs:

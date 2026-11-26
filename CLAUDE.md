@@ -57,7 +57,8 @@ together:
   the Solana delivery, the resumable stage machine, the runbook) are built too
   (2026-09-13). What is left is the founder's: a process holding a Base key beside
   the Solana one, the address lookup table both cross-chain transactions need, and
-  a run end to end on devnet ↔ Sepolia. Nothing has crossed a chain for real yet.
+  the first crossing — a few dollars on mainnet-beta ↔ Base after the audit, with no
+  devnet variant built (MASTER-PLAN D35). Nothing has crossed a chain for real yet.
 - **Long/short** (launch scope, D15): one ZEC perpetual position on Hyperliquid,
   owned by the user's account and watched by the keeper. The account and the
   keeper path are built (`agent/src/perps/`); the wizard, the testnet crossing

@@ -49,9 +49,10 @@ address; `anchor idl init` and `anchor idl fetch` work; and the lookup-table com
 table then holds mainnet addresses that devnet lacks. Add `--url devnet` (or the devnet RPC) to every command
 below, and record the run in `DEPLOYMENTS.md` as a rehearsal, as the Base Sepolia one is.
 
-The cross-chain loop's devnet ↔ Sepolia run (master plan stage 3) cannot run on this build. It needs a devnet
-address set — Circle's devnet USDC and the CCTP accounts keyed to it, read and recorded first — and an Account
-that can exist without the ZCASH market. Which way to go is the founder's decision (master plan §6).
+The cross-chain loop cannot run on devnet with this build (it names mainnet-beta's Kamino market, mints and
+Circle accounts). The founder decided 2026-11-26 (master plan D35): no devnet variant is built; devnet is for
+this deploy and the Squads rehearsal, and the loop's first crossing is a few dollars on mainnet-beta ↔ Base
+after the audit.
 
 ## 1. Before anything is deployed
 
@@ -180,7 +181,7 @@ Squads multisig (threshold m of n)" — and must still say that this multisig ca
   web as `NEXT_PUBLIC_OILSKIN_SOLANA_KEEPER`.
 - Web: `NEXT_PUBLIC_SOLANA_CLUSTER=mainnet-beta` (the only deployed value it accepts; `localnet` is the
   harness), `NEXT_PUBLIC_OILSKIN_SOLANA_PROGRAM=<program id>`, `NEXT_PUBLIC_SOLANA_RPC_URL=<rpc>`, and
-  `NEXT_PUBLIC_CROSS_CHAIN_LOOP` left unset until the devnet ↔ Sepolia run has passed; the web's encoders are pinned to `solana/idl/oilskin.json` — after any IDL
+  `NEXT_PUBLIC_CROSS_CHAIN_LOOP` left unset until the first mainnet crossing (D35) has passed; the web's encoders are pinned to `solana/idl/oilskin.json` — after any IDL
   change run `node solana/scripts/sync-idl.mjs` then `node web/scripts/sync-solana-idl.mjs`, and both seams
   (`npm test -w @zyo/agent`, `npm test -w @zyo/web`) must be green before the deploy.
 
