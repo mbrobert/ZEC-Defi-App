@@ -96,6 +96,12 @@ test.describe("Oilskin demo mode", () => {
     await page.goto("/onboard");
     const picker = page.getByTestId("zec-origin");
     await expect(picker.locator("[data-origin]")).toHaveCount(4);
+    // The wallet check (master plan item 28): a demo build reads no wallet and says so; nothing is preselected,
+    // and no answer is marked found or empty.
+    await expect(page.getByTestId("zec-detect-solana")).toHaveAttribute("data-state", "not-readable");
+    await expect(page.getByTestId("zec-detect-base")).toHaveAttribute("data-state", "not-readable");
+    await expect(page.getByTestId("zec-suggested")).toHaveCount(0);
+    await expect(picker.locator('[data-status="found"], [data-status="empty"]')).toHaveCount(0);
     // Nothing is chosen yet, so no route and no jurisdiction form is shown.
     await expect(page.getByTestId("zec-routes")).toHaveCount(0);
 

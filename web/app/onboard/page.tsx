@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ZEC_ORIGINS, originReachesLendingVenue, zecRoutesFrom, type ZecOrigin } from "@zyo/shared";
+import { useEffect, useState } from "react";
+import { originReachesLendingVenue, zecRoutesFrom, type ZecOrigin } from "@zyo/shared";
 import { COUNTRY_OPTIONS, EXCLUDED_REGIONS, US_STATES, cbZecEligibility } from "@/lib/onboarding";
 import CbzecAddressCard from "@/components/CbzecAddressCard";
 import WalletAddressCard from "@/components/WalletAddressCard";
@@ -11,6 +11,9 @@ import { BlurFade } from "@/components/magicui/BlurFade";
 import { BorderBeam } from "@/components/magicui/BorderBeam";
 import ZecRouteCard from "@/components/ZecRouteCard";
 import ZecBridgeIn from "@/components/ZecBridgeIn";
+import ZecWalletCheck from "@/components/ZecWalletCheck";
+import { useZecDetection } from "@/lib/useZecDetection";
+import { originViews, suggestedOrigin } from "@/lib/zecDetect";
 
 /**
  * Door 2 (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md` §4): one question, then only that answer's steps.
@@ -28,6 +31,14 @@ export default function OnboardPage() {
   const [country, setCountry] = useState("");
   const [usState, setUsState] = useState("");
   const [origin, setOrigin] = useState<ZecOrigin | null>(null);
+  // Set once the holder picks an answer themselves; from then on the wallet check never overrides it.
+  const [picked, setPicked] = useState(false);
+  const detection = useZecDetection();
+  const views = originViews(detection);
+  const suggestion = suggestedOrigin(detection);
+  useEffect(() => {
+    if (!picked && suggestion !== null) setOrigin(suggestion);
+  }, [picked, suggestion]);
   const elig = country ? cbZecEligibility(country, country === "US" ? usState || undefined : undefined) : null;
 
   return (
@@ -38,16 +49,41 @@ export default function OnboardPage() {
         </header>
       </BlurFade>
 
+      <ZecWalletCheck detection={detection} />
+
       <section data-testid="zec-origin">
+        {!picked && suggestion !== null && origin === suggestion && (
+          <p className="mb-2 text-[13px] text-oil-ink2" data-testid="zec-suggested">
+            Picked from what your wallet holds. Choose another answer if your ZEC is somewhere else.
+          </p>
+        )}
         <div className="grid gap-2 sm:grid-cols-2">
-          {ZEC_ORIGINS.map((o) => {
+          {views.map((v) => {
+            const o = v.origin;
             const on = origin === o;
             return (
-              <button key={o} type="button" className={`opt text-left ${on ? "sel" : ""}`} aria-pressed={on} data-origin={o} onClick={() => setOrigin(on ? null : o)}>
+              <button
+                key={o}
+                type="button"
+                className={`opt text-left ${on ? "sel" : ""}`}
+                aria-pressed={on}
+                data-origin={o}
+                data-status={v.status}
+                onClick={() => {
+                  setPicked(true);
+                  setOrigin(on ? null : o);
+                }}
+              >
                 {on && <BorderBeam size={70} duration={7} />}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold">{ORIGIN_LABELS[o]}</span>
                   {originReachesLendingVenue(o) ? <Chip kind="good">Can end in a loan</Chip> : <Chip kind="mute">No loan from here</Chip>}
+                  {v.status === "found" && (
+                    <Chip kind="good">
+                      In your wallet: {v.amount} {o === "base" ? "cbZEC" : "ZEC"}
+                    </Chip>
+                  )}
+                  {v.status === "empty" && <Chip kind="mute">None in the connected wallet</Chip>}
                 </div>
               </button>
             );
