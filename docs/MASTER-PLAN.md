@@ -166,6 +166,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Exploit test: `redteam/RT-20261124-19` @ `426b9d54`, `solana/tests/redteam-collect.spec.ts`. **Take it after
    RT-20261124-27**: same files, and that item is claimed. Money path, plan mode. touches:
    `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `solana/idl`.
+0. [~ 2026-11-27 builder] **RT-20261126-32** (High) with **RT-20261127-10** (Low, the same crash on the perps
+   keeper): a SENT burn with no bridge must not write a Base hash into a Solana record, and one record's
+   `recordResult` failure must not stop a keeper's tick. Money path. touches: `agent/src/solana`,
+   `agent/src/perps`, `agent/test`.
 1. [ ] blocked: founder questions (a)–(e) below. **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
