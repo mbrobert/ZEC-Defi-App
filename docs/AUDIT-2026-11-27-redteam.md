@@ -34,3 +34,150 @@ No finding survived. What was tried, and why each died:
 Known and accepted, not re-filed: Morpho liquidates on the market's own oracle, which prices ZEC rather than
 cbZEC and has no staleness check (Addendum 20, D18), and the deploy's guard inputs are env-overridable
 (RT-20261124-4, Suspected).
+
+# Seventh hunt (2026-11-27) — the cursor owner
+
+Range `9d05fac..69423a2`. Read: 7b302e7 and 141244c (the direct venue on Aero's gauge, the deploy's pool guard),
+3120924 (the RT-20261124-19 fix), 6fa248c (engine pools on the SwapRouter's factory) and the docs commits. Then
+a hunt on the keepers and the Solana program, aimed at the classes that paid last time: Kamino settings the
+keeper treats differently from klend, errors that escape one record, account-wide records, third-party
+fields read and ignored, the cross-chain burn, discovery and account authenticity, the keeper's sale
+economics, and the owner's exits on Solana. Eight attackers, three refuters per candidate (code path, threat
+model, reproducibility), one proof per survivor, each re-run here from its recorded sha. Abbreviations: HF =
+health factor; LP = liquidity provision; CCTP = Circle's Cross-Chain Transfer Protocol; PDA = program-derived
+address; RPC = remote procedure call (the node a keeper reads through); TWAP = time-weighted average price.
+
+## Fixes verified
+
+- **RT-20261124-19 (High) — Closed (3120924, verified).** `keeper_protect` now takes `keeper_zec`
+  (`token::mint = ZEC`, `token::authority = keeper`) and PDA-transfers exactly the ZEC Kamino released into
+  it inside the same instruction; no `approve` is made. The original spec from `426b9d5`, imported with
+  call-shape edits only (empty farm groups, `keeperZec` named; the diff was read line by line), passes on a
+  keyless localnet built from `594d785`: the keeper ends with exactly the ZEC it paid for, the owner's
+  `transfer_out` takes none. My other two Solana specs, edited the same way, pass too: `redteam.spec.ts`
+  28/28 and `redteam-farm.spec.ts` 6/6. A bypass hunt on the fix (three attackers: value, liveness, program
+  accounting) found nothing that reopens it; two Lows it found are filed or noted below (RT-20261127-14; the
+  audit request still describes the delegation, see the notes).
+- **RT-20261126-4 (Low) — Closed (3120924, verified).** The collect step and the delegation are gone, so no
+  sale is left to collect on any later tick. Its test (`bb10439`) asserts the removed step and is retired.
+- **RT-20261124-30** stays as it is: the builder proposes re-Accepting it under Next up 10 (the gate passes by
+  refusal, with the 88.7 % residual stated). The red team will decide when item 10 lands.
+
+## Findings
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261127-2 | High | Open | Kamino's market owner moves a ZCASH reserve to another Scope price account, and every program exit locks. `kamino_ctx.rs:53` pins `scope_prices` to `SCOPE_ORACLE_PRICES`; `kamino.rs:516` builds every `refresh_reserve` with none/none/none and that account; `refresh_all` (`kamino.rs:650`) refreshes BOTH reserves before every klend call (deposit, borrow, repay, withdraw, close, `keeper_protect`, `deposit_for_burn`) · the market owner key (market `immutable = 0`), maliciously or as routine oracle maintenance · one `update_reserve_config(UpdateScopePriceFeed)` on either reserve · every Solana position's ZEC is frozen and keeper protection is off until a program upgrade, while klend (and liquidators, who build from the reserve's live config) keep working | local `redteam/RT-20261127-2` @ a064ccdd622f9d22d0fe2bdfd1ecba15c62c8a8e, `solana/tests/redteam-oracle-config.spec.ts` (keyless localnet plus two read-only mainnet clones, see the section): 2 passing, 3 failing `InvalidScopePriceAccount` | — |
+| RT-20261127-4 | Medium | Open | The cross-chain burn closes the LP that backs a Base loan on the same account. One owner has one `OilskinAccount`; `closeLpAndBurn` (`StrategyRouter.sol:637`) and `setSolanaRecipient` (`:584`) have no debt or LP-only condition, and `dispatchBurn` (`keeperDispatcher.ts:777`) → `planBurn` (`policy.ts:312-370`) names every LP id the account holds · no attacker: two honest keepers on one price fall (a lying Solana RPC, RT-20261126-6, makes it on demand) · a Solana rung burns the Base leveraged position's LP to Solana; the Base keeper then has no LP and no idle USDC, so `planAction` returns nothing · the Base loan is unprotected and liquidated; its penalty, plus Circle's fee | local `redteam/RT-20261127-4` @ 88289ffe4d373a45d06e6371bab05cda6d100ea4, `forge test --match-path test/redteam/RedTeamBurnSharedAccount.t.sol` (1 fail: debt 30,000 USDC unchanged after the burn) | — |
+| RT-20261127-5 | Medium | Open | The cross-chain reserve can never answer the repay rung it exists for. `reserve_units_for` (`health.rs:143`) sizes it to lift HF from exactly the rung; the rung fires only strictly below it (`keeper_protect.rs:77-85`), so the need always exceeds the reserve. `planProtect` plans repay-only only when idle ≥ need (`policy.ts:92`), else a sale that, with the default keeper capital of 0, is refused "keeper capital short" (`:129`, transient) and abandoned; repay is never bridged (`pair.ts`); on chain a partial repay is `ProtectionIneffective` (`keeper_protect.rs:297`) · no attacker · protection is off from the repay rung to the de-risk rung for every loop position, the reserve unused | local `redteam/RT-20261127-5` @ 375b32f0d3ff4c8634d890c5d96b0821831302a9, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-solana-reserve-short.test.ts` (from `agent/`; 3 pass, 1 fail) | — |
+| RT-20261127-6 | Medium | Open | On the Solana and perps keepers a dispatch that stalls on its deadline is never counted, escalated or quarantined. `solana/monitor.ts:308` (resume) and `:439` (fire), `perps/monitor.ts:297` and `:458` return on `DeadlineError` before `recordResult`; the Solana dispatcher's own read deadlines raise the same class · a slow or withholding RPC, or an ordinary provider slowdown · every rung, the emergency one included, retries for ever with attempts 0 and the owner is told only that the rung fired · protection off without a word (the Base keeper's C-HIGH-3 quarantine was never ported) | local `redteam/RT-20261127-6` @ b011a03339aa5ee461d88aad9b626e8e5cfd4001, `… --test test/redteam-keeper-dispatch-deadline-silent.test.ts` (from `agent/`; 2 pass, 2 fail) | — |
+| RT-20261127-7 | Medium | Open | Empty accounts use up the independent-price API's quota, and the perps keeper marks every real position UNKNOWN. `PerpsReader.snapshot` fetches the independent mark once per account per tick (`perps/reader.ts:260-266`), before an empty account returns NO_POSITION, so P3 (`perps/valuation.ts:108-110`) fails closed once the venue's API answers 429 · an outsider creating accounts through the public factory (gas only); the Solana reader has the same per-account call (`solana/reader.ts` `zecUsd()`), not proven here · with 20 empty accounts and a 5-call quota the victim's repay rung never ran in 3 ticks, and 14 escalations went out · protection off for every real short | local `redteam/RT-20261127-7` @ 6ff3d49d373ae704262797dda8c5ff558f0fe085, `… --test test/redteam-independent-price-amplification.test.ts` (2 pass, 1 fail) | — |
+| RT-20261127-8 | Medium | Open | One oversized discovery window stops the shared factory-log scan for good. `AccountDiscovery.scan` (`services/discovery.ts:42`) asks for a fixed `chunkBlocks` window with no bisection or skip; an error leaves before `onWindow`, so `setCursor` (`healthMonitor.ts:613`) never moves, and the failure is only logged (`:357`) · an outsider creating enough accounts in one window to exceed the provider's `eth_getLogs` cap (modelled at 10 results; no provider's real cap is recorded) · every account created afterwards is never registered, valued or protected, while the web shows its grant as active and no escalation fires · liquidation of positions the keeper was granted to protect. The perps monitor scans the same way (not proven here) | local `redteam/RT-20261127-8` @ 64b43aa157fbfe10c8fd08e98407707d4cfc06a7, `… --test test/redteam-discovery-wedge.test.ts` (1 pass, 1 fail) | — |
+| RT-20261127-1 | Low | Open | An unreadable Aero penalty reaches the Close review as "none". The venue reverts `PenaltyUnreadable` so a penalty is never reported as none; `readDirectPositions` maps that failed row to null (`web/lib/reads.ts:809-825`), which `buildUnwindPlan` (`plan.ts:587`) renders exactly like a position outside the window · a flaky RPC or Aero's factory read failing · the user closes inside the window without the forfeit sentence · up to all the AERO earned in the window (70 blocks today) | local `redteam/RT-20261127-1` @ b5a8a8722a66cab0e9937d294f533b26a7436233, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-direct-penalty-unknown.test.ts` (from `web/`; 1 fail) | — |
+| RT-20261127-9 | Low | Open | The Solana monitor keeps account views only in memory: after a restart, one failed `getProgramAccounts` marks every registered account UNKNOWN without reading it (`solana/monitor.ts:110`, `:325`, `:350`) · an RPC outage or refusal at start · no rung for any account until a scan succeeds | local `redteam/RT-20261127-9` @ 0d53676f184c59a6cab867606f1f1f7835a615e6, `… --test test/redteam-solana-views-restart.test.ts` (3 pass, 1 fail) | — |
+| RT-20261127-10 | Low | Open | RT-20261126-32's crash on the perps keeper: `resumePending` calls `recordResult` outside its per-record try (`perps/monitor.ts:303`), so a SENT result whose hash the store refuses throws out of `tick()` and every restart crashes on the same record · a wallet or RPC answering a malformed hash · every short unwatched | local `redteam/RT-20261127-10` @ 1d3a547d41953144049b0665af8d2498d8dd5085, `… --test test/redteam-perps-bad-send-hash-crash.test.ts` (1 pass, 1 fail) | — |
+| RT-20261127-11 | Low | Open | The direct venue's staking record (7b302e7) disowns an id that left the gauge another way. `_ownedBy` answers from `GAUGE.stakedContains` whenever the record holds the id and never falls back to the NPM owner; the only removals (`SlipstreamLpVenue.sol:277`, `:312`) sit behind the same check · the owner's own raw exec, or Aero's emergencyWithdraw once enabled · `positionsOf` lists the NFT the account holds, `ownedPool` says not owned: close refuses it, the router's unwind closes nothing, and the keeper skips it silently (`keeperDispatcher.ts:1161`) · recoverable by a raw re-stake | local `redteam/RT-20261127-11` @ 050eabd82bd78b5d6244e502dea61ae4ed597744, `forge test --match-path test/redteam/RedTeamDirectVenueStaleRecord.t.sol` (1 pass, 1 fail) | — |
+| RT-20261127-12 | Low | Open | An estimate-sized open on the direct venue mines with the stake skipped. `_stake` (`SlipstreamLpVenue.sol:682-716`) wraps the gauge deposit in try/catch with no gas floor; Aero's settle requires `gasleft()` above the 200,000 tape cap (VERIFIED-BASE-FACTS Addendum 26 §3), a revert the venue catches, so a limit a little above the successful path's use still succeeds — unstaked · the user's own wallet estimate · the position earns no AERO for its life (no re-stake entry). Depends on Aero's deposit settling, which the fork has not confirmed; a keeper close is not exposed (its work after the gauge call is far above 200,000) | local `redteam/RT-20261127-12` @ f91a8b33db323b97d0fe032c0af30e3af31b33b9, `forge test --match-path test/redteam/RedTeamAeroGasStarvedStake.t.sol` (1 fail at `used·64/63 + 1.5 %`) | — |
+| RT-20261127-13 | Low | Open | 6fa248c (a deploy-guard refusal and a keeper start check on the swap route) carries no `Money-path: yes` line, so it did not get the money-path review the trailer triggers · process | `git show 6fa248c` | — |
+| RT-20261127-3 | Suspected | Open | Kamino's ZEC deposit-withdrawal cap (3,000 ZEC per 86,400 s, VERIFIED-SOLANA-FACTS) blocks every keeper sale (`kamino.rs` withdraw V2) and the owner's `close_position` (u64::MAX in one withdraw) once filled; the keeper never reads the cap (`layouts.ts` decodes nothing at 5,416) and treats klend's `WithdrawalCapReached` as a transient FAILED, then abandons · a holder that parked ≥ 3,000 ZEC in an earlier interval, or the market owner · whether klend's liquidation is exempt from the cap decides it | what would prove it: on the keyless localnet, the market owner caps the ZEC reserve at its current total, the keeper's sale fails `WithdrawalCapReached`, and a stranger's `liquidate_obligation_and_redeem_reserve_collateral` (klend-sdk codegen, as RT-20261126-21's control) succeeds in the same state. If the liquidation also fails, it dies | — |
+| RT-20261127-14 | Suspected | Open | `ctokens_for` (`keeper_protect.rs:147-154`) prices cTokens at available + borrowed, without klend's accumulated protocol and referrer fees (klend-sdk `reserve.js` `getTotalSupply`), so once those fees are non-zero a sale ships fewer ZEC than the keeper paid for, and the grant is charged the full `sell_zec` · latent: the ZEC reserve cannot be borrowed today (borrow limit 0), so its fees stay zero | what would prove it: a localnet reserve patched with non-zero `accumulated_protocol_fees_sf`, a keeper sale with `saleDiscountBps` 0: the ZEC received is below `sell_zec` | — |
+| RT-20261127-15 | Suspected | Open | A keeper key can sell up to the whole debt's worth of ZEC at the grant's slippage allowance at the first acting rung: `keeper_protect` checks neither that a sale is needed nor that idle USDC is used first (surfaces SOL-2 gap) · a compromised keeper key, timed to a stale-but-valid Scope price · bounded by the allowance per sale | what would prove it: on the ladder harness, HF just under the repay rung with idle USDC covering the need, `protect(repay, debt, Y, X)` with X = the whole debt succeeds | — |
+| RT-20261127-16 | Suspected | Open | The Hyperliquid margin table id is decoded and never checked (`packages/shared/src/perps.ts` `marginTableId`; `perps/valuation.ts` P1 compares only `szDecimals`, `maxLeverage`, `onlyIsolated`; the venue's `_live` likewise), and the maintenance rate is derived from `maxLeverage` as tier 0 · Hyperliquid re-tiering ZEC · the keeper and the venue overstate the distance to liquidation | what would prove it: `FakeHyperEvm` answering `perpAssetInfo` with another `marginTableId` and the same leverage: `evaluatePerps` should be UNKNOWN, and is OK | — |
+
+## RT-20261127-2 — a Kamino price-feed move locks every exit (High)
+
+**Attacker.** The ZCASH market owner key (A11Ezn…, market `immutable = 0`, read for RT-20261124-27). No user key,
+no Oilskin key. The honest case matters most: moving a reserve to another Scope `OraclePrices` account, or
+adding a Pyth or Switchboard feed, is routine oracle maintenance, and it would freeze every Oilskin position
+without anyone meaning harm. `UpdateScopePriceFeed` (klend-sdk 12.0.0 `UpdateConfigMode` discriminator 19)
+is not on the SDK's global-admin-only list, so the market owner signs it alone.
+
+**Steps (as proven).** Open a position (10 ZEC, 2,000 USDC borrowed, a keeper grant). Control: repay and
+withdraw pass. The market owner sends one `update_reserve_config(UpdateScopePriceFeed, 3NJY…)` on the USDC
+reserve (3NJY… is the Hubble feed VERIFIED-SOLANA-FACTS names, owned by Scope). klend's own `refresh_reserve`
+then succeeds with the reserve's configured feed and refuses the old one. Every program instruction refreshes
+both reserves with the pinned account first, so the owner's repay, the owner's withdraw and the keeper's
+repay rung all fail `InvalidScopePriceAccount`. A change to the USDC reserve alone locks a debt-free position
+too (its withdraw still refreshes USDC).
+
+**What the attacker walks away with.** Every Solana position's collateral frozen until a Squads-approved
+upgrade ships, and keeper protection off for all of them, so liquidators take the bonus on any fall. Not
+included in the proof: a liquidation under the moved feed (RT-20261126-21's control would add it); klend's
+refresh succeeding from the reserve's live config is the part liquidators depend on.
+
+**Harness.** The keyless recipe (`MARKET_OWNER_FIXTURE=1`) plus two read-only mainnet clones in a copy of
+`localnet.sh`'s account list: klend's global config (PDA `["global_config"]` = `BEe6HXZf6cByeb8iCxukjB8k74kJN3cVbBAGi49Hfi6W`,
+which `update_reserve_config` reads) and `3NJYftD5sjVfxSnUdZ1wVML8f3aC6mp1CXCL6L7TnU8C`. The spec reads
+`OILSKIN_FIXTURES` and the throwaway fixture keys as `redteam-farm.spec.ts` does.
+
+**Smallest fix I would accept.** Take each reserve's Scope account from the reserve's own config
+(`scope_price_feed`, already decoded at `kamino.rs:250/281`), check it is owned by Scope, and pass it, plus
+the reserve's Pyth and Switchboard slots, to `refresh_reserve`. `keeper_protect`'s sale-price check should
+read the same account. A fix that only adds a second hard-coded feed is a bypass: re-run with a third account.
+
+## RT-20261127-4 — the cross-chain burn closes the LP backing a Base loan (Medium)
+
+**Preconditions.** One EVM owner whose `OilskinAccount` holds a Base leveraged position (`openLeveragedLp`,
+protected by the unwind grant) and is also the cross-chain loop's Base account (`setSolanaRecipient` and the
+`closeLpAndBurn` grant). The factory gives one account per owner, and nothing in the web, the agent or the
+contracts keeps the two books apart. **Steps.** A Solana rung asks for a crossing; `planBurn` names every LP
+id the account holds, the leveraged one included, and burns all the USDC. The Base debt is unchanged (30,000
+USDC in the proof), and the Base keeper's only remedy, the LP, is gone. The mirror case: the Base keeper's
+unwind uses up the loop's LP first, and the Solana rung falls back to a sale or to nothing. **Fix I would
+accept.** The router refuses `closeLpAndBurn` while the account owes on any venue, or the burn closes only
+ids minted by `openLpOnly` (the item-10 design names that restriction; this test should pass under it), and
+the agent's `dispatchBurn` refuses on a Base debt.
+
+## RT-20261127-5 — the reserve never answers the repay rung (Medium)
+
+The arithmetic is exact: at HF h below the repay rung r with disarm d, the repay that reaches d is
+D·(1 − h/d), more than the reserve D·(1 − r/d) whenever h < r, which is every time the rung fires (4.1164 %
+against 4.1096 % of debt at h = 1.3999). Interest since the burn and the keeper's 50 bps margin widen it.
+BACKLOG O-7 accepts an overshoot because "the rung repaid what it had" and "a cross-chain top-up is requested
+for the difference"; today neither happens. **Fix.** Size the reserve against the rung with a margin, or let
+`keeper_protect` accept a repay that spends all the idle USDC, and plan it; route the rest across. The agent
+test covers the plan; the on-chain `ProtectionIneffective` half needs the program change too.
+
+## RT-20261127-6 — a stalled dispatch is never counted (Medium)
+
+On both keepers, a `DeadlineError` from the dispatch, the monitor's own deadline or the dispatcher's inner
+reads, short-circuits before `recordResult`: attempts stay 0, nothing escalates, the record stays PENDING
+and every later tick repeats it. **Fix.** Port the Base keeper's stall counter and quarantine (count each
+stall, escalate critically after N, name the stalled key), and tell the dispatcher's own read deadline from
+the monitor's.
+
+## RT-20261127-7 — empty accounts exhaust the independent price (Medium)
+
+**Fix.** Fetch the independent mark once per tick and share it (it is the same ZEC mark for every account),
+or skip it for an account with no position. A fix that only caches per account is a bypass under a quota
+smaller than the number of real positions.
+
+## RT-20261127-8 — one discovery window stops discovery (Medium)
+
+**Fix.** On a `getLogs` error, bisect the window down to a single block, and escalate (critically) a window
+that still fails; never leave the cursor where it cannot advance silently. Apply the same to the perps scan.
+
+## Notes (not filed as rows)
+
+- **RT-20261126-21, a second trigger.** A ZEC price below the reserve's $400 heuristic floor clears the
+  heuristic bit for as long as it lasts, so the keeper's sale stays refused `PriceNotChecked` while klend's
+  liquidation (as RT-21's control showed for the TWAP bit) may proceed. Worth one extra case in RT-21's fix.
+- **RT-20261126-24, one more env-named value.** The CCTP destination domains (`CCTP_DOMAIN_SOLANA`,
+  `CCTP_DOMAIN_HYPEREVM`) are env-overridable and the Base guard checks only that a route exists; a swap of 5
+  and 19 would burn every Base-to-Solana rescue towards HyperEVM. Same class as RT-24; pin them as constants.
+- **Rule 6 miss in 3120924.** `docs/RFP-SOLANA-2026-09-13.md:50-52` still tells the external auditor that
+  collateral leaves only "under an SPL delegation". Not a money finding; the builder should update it.
+- **6fa248c's premise holds for the direct venue too:** it swaps through `SlipstreamPoolSwapAdapter` bound
+  to its own pool (`Deploy.s.sol:604-617`, `StrategyRouter.SWAP_DIRECT`), so no lookalike-pool swap exists.
+- **Clean this pass:** the 7b-1 reward accounting and `claimDeferred`, the deploy's Aero address binding
+  (every new constant is recorded), the pool-guard token order, the keeper close under Aero's gas rule, the
+  Solana farm reopen paths after 6ae2a76, the burn instruction's recipient and domain pinning, and the
+  keeper ZEC account checks after 3120924.
+
+## Commits read since the last cursor
+
+`b82255a` (red-team record) · `0a36631` (queue: every cited sha resolves) · `7b302e7`, `141244c` (Aero gauge,
+pool guard: RT-20261127-1, -11, -12) · `55d4177` (docs) · `f5cb0dd` (second session's record, audit file
+only) · `3120924` (RT-20261124-19 fix, verified) · `594d785` (docs) · `6fa248c` (RT-20261127-13) · `69423a2` (docs).
+
+Red team reviewed through: `69423a29a19fb0c339fee5d0604511a9230b0342`
