@@ -959,9 +959,19 @@ export class HealthMonitor {
       l.warn("bookkeeping skipped: tick was abandoned by the watchdog", { key: record.key, result: result.status });
       return;
     }
-    // A refusal that only time clears is retried but is not an attempt (types.ts, `waiting`).
-    const waiting = result.status === "REFUSED" && result.waiting === true && !result.permanent;
-    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting ? record.attempts : record.attempts + 1 };
+    // A refusal that only time clears is retried but is not an attempt (types.ts, `waiting`) — unless it carries a
+    // cap (`waitCapS`, Next up 12) and this wait has outlasted it: then it is counted, and escalated below.
+    const waitRefusal = result.status === "REFUSED" && result.waiting === true && !result.permanent;
+    const waitCapS = waitRefusal ? result.waitCapS : undefined;
+    const nowIso = this.now().toISOString();
+    // When this run of CAPPED waiting began. Only consecutive capped refusals extend it: any other result — a
+    // counted failure, a success, or an uncapped wait such as the venue's SpotFarFromTwap — ends it, so time held
+    // by the venue's 300 s guard never counts against the router's 120 s cap (fresh-eyes review of item 12).
+    const waitingSince = waitCapS !== undefined ? (record.waitingSince ?? nowIso) : undefined;
+    const waitedThisRunS = waitingSince ? Math.floor((Date.parse(nowIso) - Date.parse(waitingSince)) / 1000) : 0;
+    const overCap = waitCapS !== undefined && waitedThisRunS >= waitCapS;
+    const waiting = waitRefusal && !overCap;
+    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting ? record.attempts : record.attempts + 1, waitingSince };
     switch (result.status) {
       case "NOTIFIED":
         patch.status = "NOTIFIED";
@@ -1033,10 +1043,19 @@ export class HealthMonitor {
     if (result.status === "REFUSED" && result.permanent) {
       await this.escalate(record.account, [`dispatch ${record.key} refused permanently: ${result.reason}`], record.attempts + 1, "grant-misconfigured");
     }
-    if (waiting) {
+    if (overCap && result.status === "REFUSED") {
+      // A capped wait that outlasted its cap (Next up 12): counted above, so the attempt cap now governs it (the
+      // last-resort rung is never abandoned), and a person is told on every refusal past the cap, by its reason.
+      await this.escalate(
+        record.account,
+        [`dispatch ${record.key} has been refused for ${waitedThisRunS} s, longer than this wait can explain (${waitCapS} s) — counted as attempt ${record.attempts + 1}: ${result.reason}`],
+        record.attempts + 1
+      );
+    }
+    if (waiting && waitCapS === undefined) {
       // Not counted, so not capped — which is why it must not be silent. A move that holds clears the venue's
       // guard within its window; a wait that outlasts twice that is a market still running, and a person is told
-      // on every tick it goes on (the owner can close without the guard).
+      // on every tick it goes on (the owner can close without the guard). A capped wait is governed by its cap.
       const waitedS = Math.floor((this.now().getTime() - Date.parse(record.createdAt)) / 1000);
       if (waitedS >= 2 * KEEPER_TWAP_WINDOW_S) {
         await this.escalate(record.account, [`dispatch ${record.key} has waited ${waitedS} s on the venue's price guard: ${result.reason}`], record.attempts);

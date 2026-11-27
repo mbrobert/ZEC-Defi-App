@@ -70,7 +70,10 @@ describe("the router's keeper swap binding, by name (RT-20261124-6)", () => {
     if (held.status !== "REFUSED") return;
     assert.equal(held.waiting, true);
     assert.notEqual(held.permanent, true);
-    assert.match(held.reason, /more than 100 bps under the LP pool's live price \(KeeperQuoteOffSpot\) — waiting to re-quote/);
+    // The router refuses both sides of spot, so the copy says "off", not "under" (Next up 12).
+    assert.match(held.reason, /more than 100 bps off the LP pool's live price \(KeeperQuoteOffSpot\) — waiting to re-quote/);
+    // …and its wait is capped: the agent's next dispatch re-reads spot, so a refusal that outlasts this is a fault.
+    assert.equal((held as { waitCapS?: number }).waitCapS, 120);
     assert.equal(r.landed(), 0);
     r.oil.routerGuard = null;
     const sent = await r.dispatcher.dispatch({ record: record(), valuation: await r.valuation() });

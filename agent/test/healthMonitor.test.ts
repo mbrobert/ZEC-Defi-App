@@ -505,6 +505,129 @@ describe("health monitor — idempotency across crash-restart", () => {
     await r.store.close();
   });
 
+  // Next up 12: the router's KeeperQuoteOffSpot is a wait the agent's own re-quote clears at the next dispatch, not
+  // one time clears — so it carries a cap (`waitCapS`, 120 s). Past it the refusal is counted and escalated.
+  const offSpot = (): DispatchResult =>
+    ({
+      status: "REFUSED",
+      waiting: true,
+      waitCapS: 120,
+      reason: "the router is holding the keeper's swap: the quote is more than 100 bps off the LP pool's live price (KeeperQuoteOffSpot)",
+    }) as DispatchResult;
+
+  it("a capped wait (KeeperQuoteOffSpot) spends no attempt under its cap; past it each refusal is counted and escalated, and the rung is ABANDONED at the attempt cap", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.default = offSpot;
+    await r.tick();
+    const key = keyOf(r, 0);
+    r.chain.nowS += 60n;
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.attempts, 0, "under the cap a wait is not an attempt");
+    assert.equal(r.escalations.length, 0, "under the cap nobody is paged");
+    // 121 s since this wait began: the cap is passed — counted, and a person is told at once, by name
+    r.chain.nowS += 61n;
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.status, "REFUSED");
+    assert.equal(r.store.getDispatch(key)?.attempts, 1, "past the cap the refusal is an attempt");
+    assert.ok(
+      r.escalations.some((e) => /longer than this wait can explain/.test(e.reasons[0]!) && /KeeperQuoteOffSpot/.test(e.reasons[0]!)),
+      JSON.stringify(r.escalations)
+    );
+    await r.tick();
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.attempts, 3);
+    await r.tick(); // CONFIG.maxDispatchAttempts is 3: the ordinary cap applies
+    assert.equal(r.store.getDispatch(key)?.status, "ABANDONED");
+    assert.ok(r.escalations.some((e) => e.reasons[0]!.includes("abandoned")), JSON.stringify(r.escalations));
+    await r.store.close();
+  });
+
+  it("the last-resort rung under a capped wait is counted past the cap but never ABANDONED, and escalates every time", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0));
+    r.dispatcher.default = offSpot;
+    await r.tick();
+    const key = keyOf(r, 0);
+    assert.equal(r.store.getDispatch(key)?.action, "emergency-unwind");
+    r.chain.nowS += 121n;
+    for (let i = 0; i < 6; i++) await r.tick();
+    const rec = r.store.getDispatch(key)!;
+    assert.equal(rec.status, "REFUSED", "the protection of last resort is never abandoned");
+    assert.ok(rec.attempts >= 3, `attempts ${rec.attempts}`);
+    assert.ok(r.escalations.filter((e) => /KeeperQuoteOffSpot/.test(e.reasons[0]!)).length >= 6, JSON.stringify(r.escalations));
+    await r.store.close();
+  });
+
+  it("a capped wait is measured from when THIS wait began: a counted failure in between starts it again", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.default = offSpot;
+    await r.tick();
+    const key = keyOf(r, 0);
+    r.chain.nowS += 100n;
+    r.dispatcher.script.push(() => ({ status: "FAILED", error: "rpc down" }));
+    await r.tick(); // counted: attempts 1, and the wait is over
+    assert.equal(r.store.getDispatch(key)?.attempts, 1);
+    r.chain.nowS += 30n; // 130 s since the FIRST wait, 30 s since this one began
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.attempts, 1, "a new wait under the cap is not counted");
+    assert.equal(r.escalations.length, 0, JSON.stringify(r.escalations));
+    await r.store.close();
+  });
+
+  it("time held by the venue's uncapped SpotFarFromTwap never counts against the off-spot cap, and a success clears the clock (review of item 12)", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    const twap = (): DispatchResult => ({ status: "REFUSED", waiting: true, reason: "the venue is holding the keeper's LP close (SpotFarFromTwap)" });
+    r.dispatcher.default = twap;
+    await r.tick();
+    const key = keyOf(r, 0);
+    for (let i = 0; i < 10; i++) {
+      r.chain.nowS += 30n;
+      await r.tick();
+    }
+    // 300 s on the venue's guard, then the guard lets go and the price moves between read and simulation once
+    r.dispatcher.script.push(offSpot);
+    r.chain.nowS += 30n;
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.attempts, 0, "the first off-spot refusal starts its own clock");
+    assert.ok(r.store.getDispatch(key)?.waitingSince, "a capped wait is being measured");
+    // back on the venue's guard: the capped clock ends; another off-spot later starts again from zero
+    r.chain.nowS += 30n;
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.waitingSince, undefined, "an uncapped wait ends the capped run");
+    r.dispatcher.script.push(offSpot);
+    r.chain.nowS += 200n;
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.attempts, 0);
+    assert.ok(!r.escalations.some((e) => /KeeperQuoteOffSpot/.test(e.reasons[0]!)), JSON.stringify(r.escalations));
+    // a success after a capped wait leaves no clock behind
+    r.dispatcher.default = () => ({ status: "CONFIRMED", txHash: ("0x" + "11".repeat(32)) as `0x${string}` });
+    await r.tick();
+    assert.equal(r.store.getDispatch(key)?.status, "CONFIRMED");
+    assert.equal(r.store.getDispatch(key)?.waitingSince, undefined);
+    await r.store.close();
+  });
+
+  it("an uncapped wait (the venue's SpotFarFromTwap) is unchanged: no attempt is spent past 120 s", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.default = () => ({ status: "REFUSED", waiting: true, reason: "the venue is holding the keeper's LP close (SpotFarFromTwap)" });
+    await r.tick();
+    r.chain.nowS += 200n;
+    await r.tick();
+    await r.tick();
+    assert.equal(r.store.getDispatch(keyOf(r, 0))?.attempts, 0);
+    assert.equal(r.escalations.length, 0);
+    await r.store.close();
+  });
+
   it("FAILED dispatch is retried with the same key while the episode is open, then ABANDONED and escalated", async () => {
     const r = await rig();
     r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);

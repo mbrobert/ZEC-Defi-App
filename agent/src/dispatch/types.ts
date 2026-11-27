@@ -33,6 +33,14 @@ export interface DispatchIntent {
  */
 export const KEEPER_TWAP_WINDOW_S = 300;
 
+/**
+ * The longest a rung waits on the router's `KeeperQuoteOffSpot` before the refusal is counted (Next up 12; the
+ * founder confirmed 120 s on 2026-11-27 — four of the default 30 s polls). Unlike the venue's TWAP guard, this
+ * refusal is not cleared by time: every dispatch re-reads the pool's spot and re-quotes, so an honest one (the
+ * price moved between the read and the simulation) clears at the next tick, and one that outlasts this is a fault.
+ */
+export const KEEPER_QUOTE_WAIT_CAP_S = 120;
+
 export type DispatchResult =
   | { status: "NOTIFIED" }
   /**
@@ -57,8 +65,12 @@ export type DispatchResult =
    * keeper's LP close until the pool's average price catches up with the live one. It is retried every tick
    * like any refusal, but it is not an attempt — the attempt cap exists to stop retrying what will not work,
    * and this will. The monitor escalates it instead once it has waited longer than the guard can explain.
+   *
+   * `waitCapS` marks a wait that is honest only for so long (Next up 12): past that many seconds of consecutive
+   * waiting (`DispatchRecord.waitingSince`) the monitor counts the refusal as an attempt and escalates it, so the
+   * ordinary attempt cap applies — and the last-resort rung, as always, is never abandoned. Absent = uncapped.
    */
-  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean }
+  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean; waitCapS?: number }
   | { status: "SUPERSEDED"; reason: string }
   | { status: "FAILED"; error: string };
 

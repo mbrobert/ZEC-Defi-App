@@ -39,7 +39,31 @@ export interface SwapQuote {
  */
 export const KEEPER_MAX_SLIPPAGE_BPS = 200;
 
+/**
+ * `StrategyRouter.KEEPER_QUOTE_MAX_SKEW_BPS` (100, RT-20261124-6): how far, either side, a keeper quote's implied
+ * price may sit from the LP pool's live price before the router refuses it `KeeperQuoteOffSpot`. Pinned to the
+ * Solidity source by test (agent/test/keeper-quote-cheap-token.test.ts).
+ */
+export const KEEPER_QUOTE_MAX_SKEW_BPS = 100;
+
+/**
+ * The least `quotedOut` a keeper quote is built to (Next up 12): one USDC, 1e6 base units. Floor rounding costs at
+ * most one base unit of it, so the quote's implied price is within 1e-6 of the pool's — far inside the router's
+ * 1 % skew. The old target was "non-zero", and a quote of a handful of base units rounds off spot by tens of percent.
+ */
+export const QUOTE_MIN_OUT = 1_000_000n;
+
+/**
+ * The largest reference size a quote may use. The adapter's floor is
+ * `amountIn × quotedOut × (BPS − slippage) / (quotedIn × BPS)` in plain checked arithmetic
+ * (`SlipstreamPoolSwapAdapter.minOutFor`), so `quotedIn × 1e4` must stay far inside 2^256.
+ */
+export const QUOTE_MAX_IN = 1n << 200n;
+
+const Q96 = 1n << 96n;
 const Q192 = 1n << 192n;
+const BPS = 10_000n;
+const UINT256_LIMIT = 1n << 256n;
 
 export class QuoteError extends Error {
   constructor(msg: string) {
@@ -75,9 +99,34 @@ export interface QuoteInput {
 }
 
 /**
- * A quote for one whole unit of the pool's non-USDC token (scaled up until the
- * quoted output is non-zero, so a token worth less than one base unit of USDC
- * still gets a representable rate — `quotedOut == 0` reverts `ZeroQuote()`).
+ * Would the router take this keeper quote on price? Its band check's arithmetic must fit (`_requireQuoteInBand`
+ * computes the quote's implied sqrt price with `mulDiv`, which panics past uint256), and its keeper-path skew
+ * test must pass, exactly as `StrategyRouter._requireKeeperQuoteBound` computes it (same rounding directions):
+ * is the quote's implied price within KEEPER_QUOTE_MAX_SKEW_BPS of spot, either side? (The band itself is the
+ * keeper's own, built from the same sqrt price, so an honest quote sits inside it.)
+ * `nonUsdcIsToken0` is the router's `tokenIsToken0` (the token sold is the pool's token0).
+ */
+export function routerAcceptsQuote(sqrtPriceX96: bigint, nonUsdcIsToken0: boolean, q: Pick<SwapQuote, "quotedIn" | "quotedOut">): boolean {
+  if (q.quotedIn <= 0n || q.quotedOut <= 0n) return false;
+  // The router's band check runs first (`_requireQuoteInBand`): `Math.mulDiv(num, 2^192, den)` with the quote's
+  // ratio in the pool's token order, which panics when the result does not fit uint256 — a ratio of 2^64 or more.
+  // Such a pool cannot be priced by any quote (fresh-eyes review of item 12): refuse it here, never send it.
+  const [num, den] = nonUsdcIsToken0 ? [q.quotedOut, q.quotedIn] : [q.quotedIn, q.quotedOut];
+  if ((num * Q192) / den >= UINT256_LIMIT) return false;
+  const spotX96 = (sqrtPriceX96 * sqrtPriceX96) / Q96;
+  if (spotX96 === 0n) return false;
+  const skew = BigInt(KEEPER_QUOTE_MAX_SKEW_BPS);
+  const floor = (spotX96 * (BPS - skew) + BPS - 1n) / BPS;
+  const ceiling = (spotX96 * (BPS + skew)) / BPS;
+  const implied = nonUsdcIsToken0 ? (q.quotedOut * Q96) / q.quotedIn : (q.quotedIn * Q96 + q.quotedOut - 1n) / q.quotedOut;
+  return implied >= floor && implied <= ceiling;
+}
+
+/**
+ * A quote for one whole unit of the pool's non-USDC token, scaled up (×10, never the price) until the quoted
+ * output is at least QUOTE_MIN_OUT, so a cheap token's rate is not lost to rounding (Next up 12). A quote the
+ * router's own skew test would refuse is never returned: it throws, the dispatcher leaves the pool unquoted, and
+ * the planner refuses it by name — a counted refusal, never a send the chain will bounce.
  */
 export function quoteForPool(input: QuoteInput): { quote: SwapQuote; nonUsdcToken: Address } {
   const usdc = input.usdc.toLowerCase();
@@ -96,13 +145,18 @@ export function quoteForPool(input: QuoteInput): { quote: SwapQuote; nonUsdcToke
 
   let quotedIn = 10n ** BigInt(input.nonUsdcDecimals);
   let quotedOut = amountOutAtPrice(quotedIn, input.sqrtPriceX96, nonUsdcIsToken0);
-  // A cheap token quoted in a 6-decimal output can round to zero: scale the
-  // reference size up (never the price) until the rate is representable.
-  for (let i = 0; i < 24 && quotedOut === 0n; i++) {
+  // A cheap token quoted in a 6-decimal output rounds badly (or to zero): scale the reference size up (never the
+  // price) until the output carries the rate to 1e-6. Bounded by size, so the loop ends for any price.
+  while (quotedOut < QUOTE_MIN_OUT && quotedIn * 10n <= QUOTE_MAX_IN) {
     quotedIn *= 10n;
     quotedOut = amountOutAtPrice(quotedIn, input.sqrtPriceX96, nonUsdcIsToken0);
   }
-  if (quotedOut === 0n) throw new QuoteError("pool price quotes 0 USDC out for any representable input — refusing to swap");
+  if (quotedOut < QUOTE_MIN_OUT) {
+    throw new QuoteError(`pool price quotes ${quotedOut} USDC base units out for the largest reference size — refusing to swap`);
+  }
+  if (!routerAcceptsQuote(input.sqrtPriceX96, nonUsdcIsToken0, { quotedIn, quotedOut })) {
+    throw new QuoteError(`the router would refuse this quote as off its own spot (in ${quotedIn}, out ${quotedOut}) — refusing to send it`);
+  }
 
   return {
     nonUsdcToken,
