@@ -92,6 +92,15 @@ export const DEMO_ID_MAP: Record<string, string> = {
 const DEMO_ID_LOOKUP = new Map(Object.entries(DEMO_ID_MAP));
 const CURATED_IDS = new Set(CURATED_POOLS.map((p) => p.id));
 
+/** How /v1/pools names each pool's venue. Aero (aero.xyz) is a separate deployment from Aerodrome (D25). */
+const VENUE_NAME: Record<CuratedPool["dex"], string> = {
+  AERODROME: "Aerodrome",
+  AERO: "Aero",
+  UNISWAP_V3: "Uniswap",
+  PANCAKESWAP_V3: "PancakeSwap",
+  SUSHISWAP_V3: "SushiSwap",
+};
+
 /** Most pool ids one /v1/band request may mix. */
 const MAX_MIX_IDS = 16;
 
@@ -419,14 +428,15 @@ export class YieldServer {
       return {
         id: p.id,
         name: `${p.token0}/${p.token1}`,
-        venue: `${p.dex === "AERODROME" ? "Aerodrome" : "Uniswap"} ${(p.feeTierBps / 100).toFixed(2)}%`,
+        venue: `${VENUE_NAME[p.dex]} ${(p.feeTierBps / 100).toFixed(2)}%`,
         riskTag: p.riskTag,
         protocol: p.protocol,
         pairClass: p.pairClass,
         ...(p.note ? { note: p.note } : {}),
+        ...(p.offMenu ? { offMenu: true as const } : {}),
         live: this.liveForServe(p.id),
         emissions: this.emissionsForServe(p.id),
-        gate: p.dex === "AERODROME" ? this.gateFor(p) : [],
+        gate: p.dex === "AERODROME" && !p.offMenu ? this.gateFor(p) : [],
         bands,
         ...(bands ? {} : { bandsUnavailableReason: "backfill_pending" }),
       };
@@ -437,9 +447,10 @@ export class YieldServer {
     // headline flag read `false` with every gauge hours dead while the
     // per-pool `emissions.stale` said otherwise (wave-1 lens D MED-5) — a
     // consumer trusting the headline rendered stale emissions as live.
+    // A pool kept off every menu (7b-2, D37) is listed but never offered, so its sources cannot stale the headline.
     const stale =
-      CURATED_POOLS.filter((p) => p.poolAddress).some((p) => this.isStale(this.live.get(p.id) ?? { value: null, at: 0 })) ||
-      CURATED_POOLS.filter((p) => p.dex === "AERODROME" && p.poolAddress).some((p) =>
+      CURATED_POOLS.filter((p) => p.poolAddress && !p.offMenu).some((p) => this.isStale(this.live.get(p.id) ?? { value: null, at: 0 })) ||
+      CURATED_POOLS.filter((p) => p.dex === "AERODROME" && p.poolAddress && !p.offMenu).some((p) =>
         this.isStale(this.emissions.get(p.id) ?? { value: null, at: 0 })
       ) ||
       this.isStale(this.rates);

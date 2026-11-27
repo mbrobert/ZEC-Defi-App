@@ -209,6 +209,48 @@ export const AERODROME = {
 } as const satisfies { voter: Address; pools: Record<string, SlipstreamPoolInfo> };
 
 // ---------------------------------------------------------------------------
+// Aero (aero.xyz) — the launch LP venue (D19, D25), a separate deployment from Aerodrome
+// ---------------------------------------------------------------------------
+
+/**
+ * Aero's contracts on Base, as `Deploy.s.sol` pins them (VERIFIED-BASE-FACTS Addenda 26, 27 and 29;
+ * `test/base.test.ts` checks each against the deploy script). Aero is not Aerodrome: its gauges pay
+ * **Aero's AERO** (`rewardToken`), not the `BASE_TOKENS.AERO` Aerodrome's engine pools are priced in, which
+ * stays until those pools leave the menu in 7b-3 (D37). Every power over a staked position (the
+ * early-unstake window, a referral share, emission caps, a pause, the swap-fee hook) sits with one 3-of-7
+ * Safe and no timelock (Addendum 26 §2).
+ */
+export const AERO_DEX = {
+  clFactory: "0x9CB220581b91b0C83223012FE69688b92aD07a76",
+  npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b",
+  gaugeFactory: "0xf437f62053ACB121665b8fDBfeA8F214FB8E589d",
+  leafVoter: "0x382409fad8503FbCdbB27A4211551fa03e884078",
+  /** The root Voter's `TOKEN()`, read through the LeafVoter's chain (Addendum 27 §4). 18 decimals. */
+  rewardToken: { symbol: "AERO", name: "Aero", address: "0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee", decimals: 18 },
+  pools: {
+    /**
+     * USDC/cbZEC, spacing 200 (Addendum 29, block 62,992,677). `feePips` is that block's `fee()`, the hook's
+     * `customFee` (Addendum 26 §4): the hook Safe A sets can move it to 10 % with no notice, so read it live.
+     */
+    USDC_cbZEC: {
+      address: "0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C",
+      token0: "USDC",
+      token1: "cbZEC",
+      feePips: 1384,
+      tickSpacing: 200,
+      gauge: "0xCBa7452690663D6789C0115fe889C9da85Bf8c56",
+    },
+  },
+} as const satisfies {
+  clFactory: Address;
+  npm: Address;
+  gaugeFactory: Address;
+  leafVoter: Address;
+  rewardToken: { symbol: string; name: string; address: Address; decimals: number };
+  pools: Record<string, SlipstreamPoolInfo>;
+};
+
+// ---------------------------------------------------------------------------
 // Other infrastructure (code presence verified)
 // ---------------------------------------------------------------------------
 
@@ -303,6 +345,15 @@ export function allVerifiedAddresses(): Readonly<Record<string, Address>> {
   for (const [k, v] of Object.entries(AERODROME.pools)) {
     out[`aerodrome.pool.${k}`] = v.address;
     out[`aerodrome.gauge.${k}`] = v.gauge;
+  }
+  out["aero.clFactory"] = AERO_DEX.clFactory;
+  out["aero.npm"] = AERO_DEX.npm;
+  out["aero.gaugeFactory"] = AERO_DEX.gaugeFactory;
+  out["aero.leafVoter"] = AERO_DEX.leafVoter;
+  out["aero.rewardToken"] = AERO_DEX.rewardToken.address;
+  for (const [k, v] of Object.entries(AERO_DEX.pools)) {
+    out[`aero.pool.${k}`] = v.address;
+    out[`aero.gauge.${k}`] = v.gauge;
   }
   out["morpho.blue"] = MORPHO_BLUE.address;
   out["compound.usdcComet"] = COMPOUND_V3.usdcComet;

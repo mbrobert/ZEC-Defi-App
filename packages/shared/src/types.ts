@@ -101,7 +101,7 @@ export interface CuratedPool {
   id: string;
   protocol: LpProtocol;
   /** Underlying DEX the LP engine manages (Snuggle supports several on Base). */
-  dex: "AERODROME" | "UNISWAP_V3" | "PANCAKESWAP_V3" | "SUSHISWAP_V3";
+  dex: "AERODROME" | "AERO" | "UNISWAP_V3" | "PANCAKESWAP_V3" | "SUSHISWAP_V3";
   token0: string;
   token1: string;
   /**
@@ -128,4 +128,9 @@ export interface CuratedPool {
   tickSpacing: number;
   /** Extra caveat the UI must show verbatim. */
   note?: string;
+  /**
+   * True keeps the pool off every menu (`lpMenu`, `offerablePools`): it is priced and forecast, never offered.
+   * The Aero USDC/cbZEC pool carries it until MASTER-PLAN 7b-3 switches it on (D37).
+   */
+  offMenu?: boolean;
 }

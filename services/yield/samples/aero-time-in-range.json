@@ -1,0 +1,91 @@
+{
+  "pool": "0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C",
+  "series": "docs/research/aero-usdc-cbzec-pool-hourly-2026-11-26.json",
+  "window": {
+    "fromBlock": 52886771,
+    "toBlock": 62658000,
+    "from": "2026-10-21T06:08:09.000Z",
+    "to": "2026-11-26T19:39:35.000Z",
+    "days": 36.56,
+    "samples": 874
+  },
+  "method": "the range SlipstreamLpVenue._centredTicks opens around each sample's tick (bounds snapped outward to the pool's 200-tick spacing), in range while lower <= tick < upper; mean = share of the horizon inside, each sample held until the next; neverLeft = share of starts inside at every hourly sample (an upper bound). A reading of one month, not a forecast (D4).",
+  "methodCheck": {
+    "addendum26Row": "±10 % symmetric",
+    "agrees": true
+  },
+  "presets": [
+    {
+      "preset": "NARROW",
+      "rangeWidthBps": 976,
+      "oneDay": {
+        "starts": 850,
+        "meanPct": 85.3,
+        "medianPct": 95.8,
+        "worstPct": 8.3,
+        "neverLeftPct": 47.5
+      },
+      "sevenDays": {
+        "starts": 706,
+        "meanPct": 53.4,
+        "medianPct": 58.3,
+        "worstPct": 1.2,
+        "neverLeftPct": 0
+      }
+    },
+    {
+      "preset": "MEDIUM",
+      "rangeWidthBps": 1906,
+      "oneDay": {
+        "starts": 850,
+        "meanPct": 96.6,
+        "medianPct": 100,
+        "worstPct": 12.5,
+        "neverLeftPct": 85.4
+      },
+      "sevenDays": {
+        "starts": 706,
+        "meanPct": 72.5,
+        "medianPct": 86.9,
+        "worstPct": 1.8,
+        "neverLeftPct": 11.5
+      }
+    },
+    {
+      "preset": "WIDE",
+      "rangeWidthBps": 3647,
+      "oneDay": {
+        "starts": 850,
+        "meanPct": 100,
+        "medianPct": 100,
+        "worstPct": 95.8,
+        "neverLeftPct": 98.8
+      },
+      "sevenDays": {
+        "starts": 706,
+        "meanPct": 86.4,
+        "medianPct": 100,
+        "worstPct": 22.6,
+        "neverLeftPct": 55.1
+      }
+    },
+    {
+      "preset": "WIDEST",
+      "rangeWidthBps": 5000,
+      "oneDay": {
+        "starts": 850,
+        "meanPct": 100,
+        "medianPct": 100,
+        "worstPct": 100,
+        "neverLeftPct": 100
+      },
+      "sevenDays": {
+        "starts": 706,
+        "meanPct": 93.8,
+        "medianPct": 100,
+        "worstPct": 51.8,
+        "neverLeftPct": 64.4
+      }
+    }
+  ]
+}

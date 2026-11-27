@@ -616,6 +616,8 @@ export interface PoolPayload {
   pairClass: string;
   /** Extra caveat the UI must show verbatim (from the curated registry). */
   note?: string;
+  /** Present (true) only for a pool kept off every menu (`CuratedPool.offMenu`): listed, never gated or offered. */
+  offMenu?: true;
   live: PoolLiveSample | null;
   /** Gauge emissions (AERODROME pools only); null when unavailable/failed. */
   emissions: (EmissionsSample & { stale: boolean }) | null;

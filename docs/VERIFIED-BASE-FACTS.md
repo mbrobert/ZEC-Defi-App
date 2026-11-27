@@ -1756,3 +1756,39 @@ matches those revert bytes exactly (with the adapters' own `InsufficientOutput` 
 `PartialFill`); `KeeperThinPoolLeg.t.sol` pins the bytes, and the test mock reproduces them
 (`MockAerodromeSwapRouter.setRealRevert`).
 
+
+## Addendum 29 — 2026-11-27: the Aero USDC/cbZEC pool as the shared registry pins it, and each range preset's time in range
+
+Read for MASTER-PLAN 7b-2 (D24, D37): the pool entry `aero-xyz-usdc-cbzec` in `packages/shared/src/pools.ts` and
+the `AERO_DEX` block in `base.ts`. `cast call` against `https://mainnet.base.org` at **block 62,992,677**
+(timestamp 1795788911, 2026-11-27 14:15:11 UTC). Read-only.
+
+| id | pool | tickSpacing | token0 | token1 | factory |
+|---|---|---|---|---|---|
+| aero-xyz-usdc-cbzec | `0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C` | 200 | USDC `0x8335…2913` | cbZEC `0xB200…b2EC` | Aero CLFactory `0x9CB2…7a76` |
+
+Same block: `fee()` = **1,384 pips** (0.1384 %, the hook's `customFee`, Addendum 26 §4; dynamic, so the yield
+service reads it live), `gauge()` = `0xCBa7452690663D6789C0115fe889C9da85Bf8c56`, `nft()` =
+`0x4857DB576eE0e45F10525eC59527BfD10beeC60b`, the values `Deploy.s.sol` pins (`packages/shared/test/base.test.ts`
+checks the shared constants against that file).
+
+### Time in range at the four presets
+
+The presets are total tick spans of 976, 1,906 and 3,647 (`bpsFromHalfWidth` of 5, 10 and 20 %) and 5,000 (the
+venue's cap, kept by the founder on 2026-11-26, D37). Measured by `services/yield/scripts/aero-time-in-range.mjs`
+over Addendum 26 §6's series (874 hourly `slot0()` reads, blocks 52,886,771 → 62,658,000, 36.56 days) with the
+range `SlipstreamLpVenue._centredTicks` would open around each start's tick: lower = floor(tick₀ − ⌊span/2⌋, 200),
+upper = ceil(tick₀ + span − ⌊span/2⌋, 200), in range while lower ≤ tick < upper. The script first re-measures the
+symmetric ±10 % row of Addendum 26 §6 and stops unless it matches it exactly (it does: 850 / 706 starts, 95.2 / 79.6
+and 69.6 / 80.5 / 1.2 / 3.0). Output: `services/yield/samples/aero-time-in-range.json`.
+
+| Preset (span) | 1 day: mean | 1 day: never left | 7 days: mean | 7 days: median | 7 days: worst | 7 days: never left |
+|---|---|---|---|---|---|---|
+| Narrow ±5.0 % (976) | 85.3 % | 47.5 % | 53.4 % | 58.3 % | 1.2 % | 0.0 % |
+| Medium ±10.0 % (1,906) | 96.6 % | 85.4 % | 72.5 % | 86.9 % | 1.8 % | 11.5 % |
+| Wide ±20.0 % (3,647) | 100.0 % | 98.8 % | 86.4 % | 100.0 % | 22.6 % | 55.1 % |
+| Widest ±28.4 % (5,000) | 100.0 % | 100.0 % | 93.8 % | 100.0 % | 51.8 % | 64.4 % |
+
+Higher than Addendum 26 §6's symmetric rows at the same nominal width because the venue snaps both bounds
+outward, by up to 200 ticks (about 2 %) a side. "Never left" is an upper bound (hourly samples miss moves inside an
+hour). One month in which ZEC fell by almost half: a reading of that month, not a forecast (D4).

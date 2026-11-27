@@ -277,13 +277,24 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      fork/AeroFork, audit-regressions/DirectVenuePenalty), `docs/VERIFIED-BASE-FACTS.md`; and, shared with item
      9, the generated ABI files (`contracts/abi/oilskin-abi.json`, `web/lib/abi/oilskin.generated.ts`,
      `web/scripts/sync-abi.mjs`, `agent/src/abi/oilskin.ts`): whichever lands second regenerates them.
-   - 7b-2. [~ 2026-11-27 builder] shared pool entry on Aero (off the menu), the eight Aerodrome engine pools and the old cbZEC entry
-     removed, Aero's AERO, presets inside the cap; the yield service's Aero emissions source, σ and calibration
-     at the new widths, time in range per preset; prototype parity. touches: `packages/shared`,
+   - 7b-2. [~ 2026-11-27 builder] shared pool entry on Aero (off the menu), Aero's AERO, presets inside the cap; the yield
+     service's Aero emissions source, σ and calibration at the new widths, time in range per preset; prototype
+     parity. **Founder, 2026-11-27: the eight Aerodrome engine pools and the old cbZEC entry leave in 7b-3**, in the
+     commit that switches the Aero pool on, so the LP menu goes from eight pools to one in one step and is never
+     empty (removing them here would have emptied it and pulled web, agent and prototype rewrites into 7b-2).
+     First slice landed: the `aero-xyz-usdc-cbzec` entry (`offMenu`), `AERO_DEX`, `AERO_RANGE_PRESETS`, each
+     preset's time in range (`VERIFIED-BASE-FACTS.md` Addendum 29, `services/yield/samples/aero-time-in-range.json`).
+     Left: the Aero emissions source (the gauge's pace from two `projectedCumulativeRewardShare` reads, capped by
+     `emissionCap`; AERO priced from Aero's AERO/USDC pool), σ and calibration at the four widths, and serving the
+     forecast and time in range for the pool while it stays off the menu. touches: `packages/shared`,
      `services/yield`, `prototype`.
    - 7b-3. [ ] web presets with forecast and time in range, the penalty window and claim-may-fail on the review,
      a "collect deferred rewards" action, copy; `RISKS.md` discloses Aero's powers (Addendum 26 §2); the pool
-     is switched on only after item 9. touches: `web`, `docs/RISKS.md`.
+     is switched on (drop `offMenu`) only after item 9, and in the same commit the eight Aerodrome engine pools,
+     the old `aero-cbzec-usdc` entry and the `AERODROME` constant leave, `BASE_TOKENS.AERO` becomes Aero's AERO
+     (`AERO_DEX.rewardToken`), and the web tests, e2e flow, demo snapshots, the agent's swap-factory check
+     (`agent/src/services/swapFactory.ts`) and both prototypes' pool lists move with them (rule 6). touches:
+     `web`, `docs/RISKS.md`, `packages/shared`, `agent/src/services`, `prototype`, `services/yield/samples`.
 8. [x] e2b2931 **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).

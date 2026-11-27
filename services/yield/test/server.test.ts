@@ -629,3 +629,33 @@ test("SY-7 (AUDIT-2026-11-22): /v1/band offers up to what the product offers for
     assert.equal((await get(port, "/v1/band?ltv=0.9&mix=aweth&collateral=WETH")).status, 400, "and above 1 ÷ the floor before any read");
   });
 });
+
+// MASTER-PLAN 7b-2 (D37): Aero's USDC/cbZEC pool is in the registry, kept off every menu. /v1/pools lists it under its
+// own venue name with `offMenu: true` and no gate verdicts, and a missing sample for it alone does not mark the whole
+// payload stale: it is not offered, so it cannot make an offered pool's figures look old.
+test("7b-2: /v1/pools lists the Aero pool as Aero, off the menu, ungated; its own dead sample does not stale the payload", async () => {
+  await withServer(async (dir, track) => {
+    const c = clock();
+    const geckoNoAero = {
+      liveSample: async (poolId: string, poolAddress: string, feeTierBps: number) => {
+        if (poolId === "aero-xyz-usdc-cbzec") throw new Error("pool not indexed");
+        return (geckoStub as unknown as { liveSample: (a: string, b: string, f: number) => Promise<unknown> }).liveSample(poolId, poolAddress, feeTierBps);
+      },
+    } as unknown as GeckoSource;
+    const server = new YieldServer(cfg(dir), { gecko: geckoNoAero, aave: aaveStub(c), gauges: gaugesStub(c), volatility: volatilityFixture(), mcCalibration: mcCalibrationDocFixture(), now: c.now });
+    const http = await server.start();
+    track(server, http);
+    const port = (http.address() as { port: number }).port;
+
+    const p = (await get(port, "/v1/pools")).body as PoolsResponse;
+    const aero = p.pools.find((x) => x.id === "aero-xyz-usdc-cbzec")!;
+    assert.ok(aero, "listed");
+    assert.equal(aero.venue, "Aero 0.14%");
+    assert.equal(aero.offMenu, true);
+    assert.deepEqual(aero.gate, [], "never offered, so never gated");
+    assert.equal(aero.live, null, "no sample was taken");
+    assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.venue, "Aerodrome 0.04%");
+    assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.offMenu, undefined);
+    assert.equal(p.stale, false, "an off-menu pool's missing sample does not stale the payload");
+  });
+});

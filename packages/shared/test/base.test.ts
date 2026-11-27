@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import * as shared from "../dist/index.js";
 import {
   CHAIN_ID,
@@ -12,6 +13,7 @@ import {
   CHAINLINK_ZEC_USD,
   PYTH,
   AERODROME,
+  AERO_DEX,
   MORPHO_BLUE,
   COMPOUND_V3,
   PERMIT2,
@@ -104,7 +106,8 @@ test("Chainlink feeds, Pyth, Aerodrome, Morpho, Compound, Permit2, CoW", () => {
 test("every address constant is EIP-55 checksummed and unique", () => {
   const all = allVerifiedAddresses();
   // 24 until 2026-09-13; the Chainlink ZEC/USD feed on Base is the 25th (Addendum 16).
-  assert.equal(Object.keys(all).length, 26); // 25 + cow.vaultRelayer (2026-11-22)
+  // 25 + cow.vaultRelayer (2026-11-22) = 26; + Aero's factory, NPM, gauge factory, LeafVoter, reward token, pool and gauge (7b-2) = 33.
+  assert.equal(Object.keys(all).length, 33);
   const seen = new Set<string>();
   for (const [key, addr] of Object.entries(all)) {
     assert.equal(isChecksumAddress(addr), true, `${key} = ${addr} is not checksummed`);
@@ -162,4 +165,28 @@ test("the removed NEAR / Rhea / 1-Click leg's names stay gone; D16's in-app entr
   const dump = JSON.stringify(Object.fromEntries(names.filter((n) => n !== "ONECLICK_ASSET" && typeof (shared as any)[n] !== "function").map((n) => [n, (shared as any)[n]])), (_k, v) => (typeof v === "bigint" ? v.toString() : v));
   // case-sensitive on purpose: "near-zero IL" in a pool description is fine, "NEAR" / "Rhea" are not
   assert.equal(/\bNEAR\b|\bRhea\b|1-Click|chaindefuser|nep141|omft\.near|\bzs1[a-z0-9]|"t[13][a-zA-Z0-9]{33}"/.test(dump), false, "value mentions the NEAR leg");
+});
+
+// MASTER-PLAN 7b-2: the web, the yield service and the deploy script must name the same Aero contracts. Each
+// AERO_DEX address is the constant `Deploy.s.sol` pins (and its deploy guard checks on chain), read from the file.
+test("AERO_DEX names the Aero contracts Deploy.s.sol pins, and Aero's AERO is not Aerodrome's", () => {
+  const sol = readFileSync(new URL("../../../contracts/script/Deploy.s.sol", import.meta.url), "utf8");
+  const pinned = (name: string): string => {
+    const m = sol.match(new RegExp(`address internal constant ${name} = (0x[0-9a-fA-F]{40});`));
+    assert.ok(m, `Deploy.s.sol has no ${name}`);
+    return m[1];
+  };
+  assert.equal(AERO_DEX.clFactory, pinned("AERO_CL_FACTORY"));
+  assert.equal(AERO_DEX.npm, pinned("AERO_NPM"));
+  assert.equal(AERO_DEX.gaugeFactory, pinned("AERO_GAUGE_FACTORY"));
+  assert.equal(AERO_DEX.leafVoter, pinned("AERO_LEAF_VOTER"));
+  assert.equal(AERO_DEX.rewardToken.address, pinned("AERO"));
+  assert.equal(AERO_DEX.pools.USDC_cbZEC.address, pinned("AERO_USDC_CBZEC_POOL"));
+  assert.equal(AERO_DEX.pools.USDC_cbZEC.gauge, pinned("AERO_USDC_CBZEC_GAUGE"));
+  assert.equal(BASE_TOKENS.AERO.address, pinned("AERODROME_AERO"), "BASE_TOKENS.AERO is still Aerodrome's until 7b-3");
+  assert.notEqual(AERO_DEX.rewardToken.address.toLowerCase(), BASE_TOKENS.AERO.address.toLowerCase());
+  assert.equal(AERO_DEX.rewardToken.decimals, 18);
+  assert.equal(AERO_DEX.pools.USDC_cbZEC.token0, "USDC");
+  assert.equal(AERO_DEX.pools.USDC_cbZEC.token1, "cbZEC");
+  assert.equal(AERO_DEX.pools.USDC_cbZEC.tickSpacing, 200);
 });

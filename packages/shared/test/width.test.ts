@@ -16,6 +16,8 @@ import {
   rebalanceDelayHoursToSeconds,
   lpParamsToChain,
   validateLpParams,
+  AERO_RANGE_PRESETS,
+  aeroRangePresetDef,
 } from "../dist/index.js";
 
 test("bounds are total tick span [150, 5000] and delay [0, 168 h]", () => {
@@ -173,4 +175,28 @@ test("validateLpParams: bounds, NaN/Infinity, non-integers, non-booleans", () =>
   // multiple problems are all reported
   assert.equal(validateLpParams({ rangeWidthBps: NaN, rebalanceDelayHours: NaN, autoCompoundEnabled: 1 as any }).length, 3);
   assert.equal(validateLpParams(undefined as any).length, 3);
+});
+
+// MASTER-PLAN 7b-2 (D24, D37): the Aero pool's four boxes are ±5 %, ±10 %, ±20 % and the venue's 5,000-tick cap.
+test("Aero presets: ±5 / ±10 / ±20 % and the cap, each a total span inside the bounds", () => {
+  assert.deepEqual(
+    AERO_RANGE_PRESETS.map((p) => [p.preset, p.rangeWidthBps]),
+    [
+      ["NARROW", 976],
+      ["MEDIUM", 1906],
+      ["WIDE", 3647],
+      ["WIDEST", 5000],
+    ],
+  );
+  assert.ok(Object.isFrozen(AERO_RANGE_PRESETS));
+  assert.deepEqual(
+    AERO_RANGE_PRESETS.map((p) => formatHalfWidthPct(p.rangeWidthBps)),
+    ["±5.0%", "±10.0%", "±20.0%", "±28.4%"],
+  );
+  assert.equal(aeroRangePresetDef("WIDEST").rangeWidthBps, RANGE_WIDTH_BOUNDS.max, "the founder kept the cap (D37)");
+  assert.throws(() => aeroRangePresetDef("CUSTOM" as any));
+  for (const p of AERO_RANGE_PRESETS) {
+    assert.deepEqual(validateLpParams({ rangeWidthBps: p.rangeWidthBps, rebalanceDelayHours: 0, autoCompoundEnabled: false }), [], p.preset);
+    assert.doesNotMatch(p.description, /[0-9]/, `${p.preset}: prose only, numbers are derived`);
+  }
 });

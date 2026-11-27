@@ -1,5 +1,5 @@
 import type { CuratedPool } from "./types.js";
-import { AERODROME } from "./base.js";
+import { AERODROME, AERO_DEX } from "./base.js";
 
 /**
  * Curated pool registry (v4 — every entry VERIFIED against the live engine).
@@ -250,6 +250,31 @@ export const CURATED_POOLS: CuratedPool[] = [
     note:
       "Aerodrome switched this pool's gauge off on 2026-10-22; until then its emissions were re-voted every Thursday (first vote: the epoch of 2026-09-10). The gate reads the gauge live and refuses this pool in any epoch without emissions, and the venue stakes only into a live gauge, so a position here is held unstaked and earns the pool's swap fees only. Aero's own USDC/cbZEC pool is the planned launch pool (decision D19) and is not built. The range is static: if the price leaves it the position earns nothing until closed and re-opened. cbZEC is a Coinbase B20 token the issuer can pause or block.",
   },
+  {
+    /**
+     * DIRECT on Aero (aero.xyz), the launch LP pool (D19, D25): held through `SlipstreamLpVenue`, which binds to
+     * this pool, Aero's position manager and this gauge (MASTER-PLAN 7b-1). **Off every menu** (`offMenu`) until
+     * 7b-3 switches it on and the eight Aerodrome engine pools and the old entry above leave in the same commit
+     * (D37). Its LP pool id is the pool address, left-padded (`directPoolId`).
+     */
+    id: "aero-xyz-usdc-cbzec",
+    protocol: "DIRECT",
+    dex: "AERO",
+    token0: AERO_DEX.pools.USDC_cbZEC.token0,
+    token1: AERO_DEX.pools.USDC_cbZEC.token1,
+    feeTierBps: AERO_DEX.pools.USDC_cbZEC.feePips / 100, // 1384 pips = 13.84 bps at block 62,992,677; dynamic — read fee() live
+    entryAsset: "USDC",
+    riskTag: "VOLATILE",
+    pairClass: "UNCORRELATED",
+    description:
+      "cbZEC against USDC on Aero, held directly (no engine, no engine fee): a two-sided range you choose, centred on the price at the open, staked in the pool's gauge to earn Aero's AERO while the price stays inside it.",
+    poolAddress: AERO_DEX.pools.USDC_cbZEC.address,
+    gauge: AERO_DEX.pools.USDC_cbZEC.gauge,
+    tickSpacing: AERO_DEX.pools.USDC_cbZEC.tickSpacing,
+    offMenu: true,
+    note:
+      "A staked position earns Aero's AERO, not swap fees (those go to Aero's voters), and only while the price is inside its range. The range never moves after the open: out of range it earns nothing until you close it and open a new one. Closing within Aero's early-exit window forfeits that position's unclaimed AERO, never the deposit. One Aero multisig, with no timelock, can change that window, take a share of the AERO, change or stop the emissions and set the pool's swap fee up to 10 %. cbZEC is a Coinbase B20 token the issuer can pause or block.",
+  },
 ];
 
 /**
@@ -291,23 +316,29 @@ export function enginePools(): CuratedPool[] {
   return CURATED_POOLS.filter((p) => p.protocol !== "DIRECT" && !!p.enginePoolId);
 }
 
-/** Pools we hold directly on Aerodrome (no engine). */
+/** Pools we hold directly (no engine), on Aerodrome or Aero — whether or not they are on a menu. */
 export function directPools(): CuratedPool[] {
   return CURATED_POOLS.filter((p) => p.protocol === "DIRECT");
 }
 
 /** The engine menu: Aerodrome pools reachable through the Snuggle engine (the eight the prototypes model). */
 export function offerablePools(): CuratedPool[] {
-  return CURATED_POOLS.filter((p) => p.dex === "AERODROME" && p.protocol !== "DIRECT" && !!p.enginePoolId);
+  return CURATED_POOLS.filter((p) => p.dex === "AERODROME" && p.protocol !== "DIRECT" && !!p.enginePoolId && !p.offMenu);
 }
 
 /**
  * Every pool the product can open an LP position in: the engine menu plus the DIRECT pools held
- * through `SlipstreamLpVenue` (2026-09-11). Whether any of them is OFFERED on a given day is the
- * yield forecast, read live — this is the list the service prices (and its gate is asked about).
+ * through `SlipstreamLpVenue` (2026-09-11), less any pool marked `offMenu`. Whether any of them is
+ * OFFERED on a given day is the yield forecast, read live — this is the list the service prices
+ * (and its gate is asked about).
  */
 export function lpMenu(): CuratedPool[] {
-  return [...offerablePools(), ...directPools().filter((p) => !!p.poolAddress)];
+  return [...offerablePools(), ...directPools().filter((p) => !!p.poolAddress && !p.offMenu)];
+}
+
+/** Pools priced and forecast but kept off every menu (`offMenu`): the Aero USDC/cbZEC pool until 7b-3. */
+export function offMenuPools(): CuratedPool[] {
+  return CURATED_POOLS.filter((p) => p.offMenu === true);
 }
 
 /**

@@ -75,6 +75,59 @@ export function presetWidthBps(preset: NamedRangePreset, pairClass: PairClass = 
   return rangePresetDef(preset).rangeWidthBps[pairClass];
 }
 
+/**
+ * The Aero USDC/cbZEC pool's range presets (D24, D37; MASTER-PLAN 7b-2). The user picks one of these boxes
+ * (or a manual width in Advanced) and the range never moves after the open (D25: no re-ranging, so no
+ * rebalance delay). Each width is a TOTAL tick span: ±5 %, ±10 % and ±20 % through `bpsFromHalfWidth`, and
+ * the venue's 5,000-tick cap (±28.4 %), which the founder kept on 2026-11-26. The venue snaps both bounds
+ * outward to the pool's 200-tick spacing, so the range opened is up to 200 ticks (about 2 %) wider on each
+ * side than the box says. The share of time each width stayed in range over the pool's history is read
+ * from the chain, not stated here (`services/yield/samples/aero-time-in-range.json`, D24).
+ */
+export type AeroRangePreset = "NARROW" | "MEDIUM" | "WIDE" | "WIDEST";
+
+export interface AeroRangePresetDef {
+  preset: AeroRangePreset;
+  label: string;
+  /** Prose only — no numbers. The ±% is derived at render time (formatHalfWidthPct). */
+  description: string;
+  /** Total span in ticks, inside RANGE_WIDTH_BOUNDS. */
+  rangeWidthBps: number;
+}
+
+export const AERO_RANGE_PRESETS: readonly AeroRangePresetDef[] = Object.freeze([
+  {
+    preset: "NARROW",
+    label: "Narrow",
+    description: "Earns the most while the price stays close, and leaves the range soonest when it moves.",
+    rangeWidthBps: bpsFromHalfWidth(5),
+  },
+  {
+    preset: "MEDIUM",
+    label: "Medium",
+    description: "A middle band: less per day in range than Narrow, in range for longer.",
+    rangeWidthBps: bpsFromHalfWidth(10),
+  },
+  {
+    preset: "WIDE",
+    label: "Wide",
+    description: "Stays in range through larger moves and earns less per day while it does.",
+    rangeWidthBps: bpsFromHalfWidth(20),
+  },
+  {
+    preset: "WIDEST",
+    label: "Widest",
+    description: "The widest range the venue allows: in range the longest, earning the least per day.",
+    rangeWidthBps: RANGE_WIDTH_BOUNDS.max,
+  },
+]);
+
+export function aeroRangePresetDef(preset: AeroRangePreset): AeroRangePresetDef {
+  const def = AERO_RANGE_PRESETS.find((p) => p.preset === preset);
+  if (!def) throw new Error(`Unknown Aero preset: ${preset}`);
+  return def;
+}
+
 /** Parameters the LP engine (Snuggle/MaxFi) accepts at deposit time. */
 export interface LpParams {
   /** TOTAL tick span (300 ticks → ±1.51 %; see halfWidthFromBps). */

@@ -11,18 +11,20 @@ import {
   directPools,
   offerablePools,
   lpMenu,
+  offMenuPools,
   lpPoolId,
   directPoolId,
   poolByLpPoolId,
   curatedPoolByAddress,
   AERODROME,
+  AERO_DEX,
   REWARD_CLAIM_POLICY,
   shouldClaim,
   isHexAddress,
 } from "../dist/index.js";
 
 test("curated pools keep their verified ids/addresses and gain a pairClass", () => {
-  assert.equal(CURATED_POOLS.length, 13);
+  assert.equal(CURATED_POOLS.length, 14);
   const ids = CURATED_POOLS.map((p) => p.id);
   assert.equal(new Set(ids).size, ids.length, "ids unique");
   for (const p of CURATED_POOLS) {
@@ -51,7 +53,7 @@ test("cbZEC/USDC is a DIRECT pool with its gauge: in the LP menu through the dir
   assert.match(p.note ?? "", /re-voted every Thursday/i, "the vote is per epoch, never baked in");
   assert.match(p.note ?? "", /static/i, "no rebalancer on the direct venue");
   assert.equal(offerablePools().some((x) => x.id === "aero-cbzec-usdc"), false, "not an engine pool");
-  assert.deepEqual(directPools().map((x) => x.id), ["aero-cbzec-usdc"]);
+  assert.deepEqual(directPools().map((x) => x.id), ["aero-cbzec-usdc", "aero-xyz-usdc-cbzec"]);
   assert.equal(lpMenu().some((x) => x.id === "aero-cbzec-usdc"), true, "openable through the direct venue");
   assert.equal(lpMenu().length, 9);
   assert.equal(lpPoolId(p), directPoolId(AERODROME.pools.cbZEC_USDC.address));
@@ -64,6 +66,36 @@ test("cbZEC/USDC is a DIRECT pool with its gauge: in the LP menu through the dir
   assert.equal(enginePools().every((x) => !!x.enginePoolId), true);
 });
 
+// MASTER-PLAN 7b-2 (D19, D25, D37): Aero's USDC/cbZEC pool is in the registry, priced and forecast, and on no menu
+// until 7b-3 switches it on and the eight Aerodrome engine pools and the old cbZEC entry leave in the same commit.
+test("the Aero USDC/cbZEC pool is a DIRECT entry on Aero's pool and gauge, kept off every menu", () => {
+  const p = poolById("aero-xyz-usdc-cbzec");
+  assert.ok(p);
+  assert.equal(p.protocol, "DIRECT");
+  assert.equal(p.dex, "AERO");
+  assert.equal(p.token0, "USDC");
+  assert.equal(p.token1, "cbZEC");
+  assert.equal(p.poolAddress, "0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C");
+  assert.equal(p.gauge, "0xCBa7452690663D6789C0115fe889C9da85Bf8c56");
+  assert.equal(p.poolAddress, AERO_DEX.pools.USDC_cbZEC.address);
+  assert.equal(p.gauge, AERO_DEX.pools.USDC_cbZEC.gauge);
+  assert.equal(p.tickSpacing, 200);
+  assert.equal(p.feeTierBps, 13.84);
+  assert.equal(p.enginePoolId, undefined);
+  assert.equal(p.offMenu, true);
+  assert.equal(lpMenu().some((x) => x.id === p.id), false, "not on the LP menu");
+  assert.equal(offerablePools().some((x) => x.id === p.id), false, "not on the engine menu");
+  assert.deepEqual(offMenuPools().map((x) => x.id), ["aero-xyz-usdc-cbzec"]);
+  assert.equal(lpPoolId(p), "0x000000000000000000000000e7030be388b8e247abe0c9fa876673e83fbcbd3c");
+  assert.equal(poolByLpPoolId(lpPoolId(p)!)?.id, p.id);
+  assert.equal(curatedPoolByAddress("0xe7030be388b8e247abe0c9fa876673e83fbcbd3c")?.id, p.id);
+  assert.match(p.note ?? "", /not swap fees/i, "a staked position's fees go to voters (Addendum 26 §3)");
+  assert.match(p.note ?? "", /never moves/i, "no re-ranging (D25)");
+  assert.match(p.note ?? "", /no timelock/i, "Aero's powers are disclosed (Addendum 26 §2)");
+  assert.match(p.note ?? "", /never the deposit/i, "the early-exit window forfeits only the reward");
+  assert.doesNotMatch(`${p.description} ${p.note}`, /Aerodrome/, "Aero is not Aerodrome");
+});
+
 test("offerable menu = Aerodrome pools reachable through the engine", () => {
   const menu = offerablePools();
   assert.equal(menu.length, 8);
@@ -74,7 +106,7 @@ test("lookups by entry asset / containing asset", () => {
   assert.ok(poolsForEntryAsset("USDC").length >= 5);
   const weth = poolsContainingAsset("WETH").map((p) => p.id);
   for (const id of ["aero-usdc-weth-5", "aero-weth-cbbtc", "cbeth-weth", "aero-aero-weth"]) assert.ok(weth.includes(id), id);
-  assert.equal(poolsContainingAsset("cbZEC").map((p) => p.id).join(), "aero-cbzec-usdc");
+  assert.equal(poolsContainingAsset("cbZEC").map((p) => p.id).join(), "aero-cbzec-usdc,aero-xyz-usdc-cbzec");
   assert.equal(poolById("nope"), undefined);
 });
 
@@ -90,21 +122,26 @@ test("reward-claim policy and decision", () => {
 
 // Next up 8 (RT-20261124-22, web half): the web builds a swap route from the curated pool's tick spacing,
 // never from the read RPC's answer, so every spacing is a dated on-chain read tied to the facts file.
-test("every curated pool pins its tick spacing, and each pin is the one VERIFIED-BASE-FACTS Addendum 25 recorded", () => {
+test("every curated pool pins its tick spacing, and each pin is the one VERIFIED-BASE-FACTS recorded (Addendum 25; Aero's pool, Addendum 29)", () => {
   const facts = readFileSync(new URL("../../../docs/VERIFIED-BASE-FACTS.md", import.meta.url), "utf8");
   const start = facts.indexOf("## Addendum 25");
   assert.ok(start >= 0, "Addendum 25 is in the facts file");
   const add = facts.slice(start);
   for (const p of CURATED_POOLS) {
     assert.ok(Number.isInteger(p.tickSpacing) && p.tickSpacing > 0, `${p.id} tickSpacing`);
-    const row = add.split("\n").find((l) => l.toLowerCase().includes(String(p.poolAddress).toLowerCase()));
-    assert.ok(row, `${p.id}: no Addendum 25 row for ${p.poolAddress}`);
+    // The pin's row names the pool by id in its first cell and carries its address (another addendum's table may
+    // mention the same address first, e.g. Addendum 27's gauge table for the Aero pool).
+    const row = add
+      .split("\n")
+      .find((l) => l.split("|")[1]?.trim() === p.id && l.toLowerCase().includes(String(p.poolAddress).toLowerCase()));
+    assert.ok(row, `${p.id}: no facts row (Addendum 25 or later) for ${p.poolAddress}`);
     const cells = row.split("|").map((c) => c.trim().replace(/`/g, ""));
     // | id | pool | tickSpacing | token0 | token1 | factory | → cells[3] is the spacing column
     assert.equal(cells[1], p.id, `${p.id}: the facts row names another pool: ${row}`);
     assert.equal(cells[3], String(p.tickSpacing), `${p.id}: pinned ${p.tickSpacing}, the facts row says ${row}`);
   }
   assert.equal(poolById("aero-cbzec-usdc")?.tickSpacing, AERODROME.pools.cbZEC_USDC.tickSpacing);
+  assert.equal(poolById("aero-xyz-usdc-cbzec")?.tickSpacing, AERO_DEX.pools.USDC_cbZEC.tickSpacing);
 });
 
 test("curatedPoolByAddress finds a curated pool in any letter case and nothing else", () => {
