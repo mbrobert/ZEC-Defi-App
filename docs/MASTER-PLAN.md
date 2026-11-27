@@ -1041,7 +1041,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    could not be read and that closing in the window may forfeit AERO. Land with or after item 35 (same reader); 7b-3's
    review carries the same wording. Not a money path (review wording; no signed value changes). touches: `web/lib`,
    `web/app/dashboard`, `web/test`.
-75. [ ] **Give 6fa248c the money-path review it skipped** (RT-20261127-13, Low, red team 2026-11-27; proof: none
+75. [~ 2026-11-27 builder] **Give 6fa248c the money-path review it skipped** (RT-20261127-13, Low, red team 2026-11-27; proof: none
    recorded; the row cites `git show 6fa248c`): item 11's commit added a deploy-guard refusal
    (`requireEngineRouteFactories`, `contracts/script/Deploy.s.sol:663`, called at `:435`) and a keeper start check on
    the swap route (`agent/src/services/swapFactory.ts`, called at `agent/src/keeper.ts:205-207`). It carries no
