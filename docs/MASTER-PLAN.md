@@ -286,7 +286,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `InsufficientOutput` and the whole protective unwind fails. Options: keep a leg that cannot meet its
    floor in the account (as `DustLegKept` does) and repay with the rest; or let the router compute the
    keeper floor from `slot0`. Money path, plan mode. touches: `contracts/src/router`, `agent/src/dispatch`.
-10. [ ] **A health gate on Base keeper unwinds**: `StrategyRouter.unwind` has no health check on the
+10. [~ 2026-11-26 builder] **A health gate on Base keeper unwinds**: `StrategyRouter.unwind` has no health check on the
    keeper path, so a keeper key can close a HEALTHY account's LP (RISKS §10; the residual RT-20261124-6
    leaves is ~8 % of a leg in one block, and ~5 % more per 300 s window a keeper holds the pool off its
    price, RT-20261124-30: 88.7 % of fair after one). Gate the keeper path on the account's recorded
