@@ -711,12 +711,35 @@ test("a re-grant at open carries forward a live line this open does not size (an
   const WETH = BASE_TOKENS.WETH.address;
   const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { [BASE_TOKENS.USDC.address]: 1n, [WETH]: 12_345n } } });
   const input = { ...openInput, accountDeployed: true };
-  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS);
+  // Next up 13: a carried line is checked against what this app would set for it; a WETH cap well above 12,345.
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS, { [WETH.toLowerCase()]: 10n ** 24n });
   const g = writes.find((w) => w.functionName === "grant")!;
   assert.ok(g, "the grant is asked (the USDC line was short)");
   const perm = (g.args as unknown[])[1] as { tokenLimits: { token: string; amountPerPeriod: bigint }[] };
   const weth = perm.tokenLimits.find((l) => l.token.toLowerCase() === WETH.toLowerCase());
   assert.equal(weth?.amountPerPeriod, 12_345n, "the WETH line survives the re-grant");
+});
+
+test("Next up 13: a carried line the read RPC inflated is signed only at what this app would set for it", async () => {
+  const WETH = BASE_TOKENS.WETH.address;
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { [BASE_TOKENS.USDC.address]: 1n, [WETH]: 10n ** 30n } } });
+  const input = { ...openInput, accountDeployed: true };
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS, { [WETH.toLowerCase()]: 10n ** 24n });
+  const g = writes.find((w) => w.functionName === "grant")!;
+  assert.ok(g, "the grant is asked");
+  const perm = (g.args as unknown[])[1] as { tokenLimits: { token: string; amountPerPeriod: bigint }[] };
+  assert.equal(perm.tokenLimits.find((l) => l.token.toLowerCase() === WETH.toLowerCase())?.amountPerPeriod, 10n ** 24n, "never the RPC's 1e30");
+});
+
+test("Next up 13: a carried line this app cannot price refuses the open's grant before any prompt", async () => {
+  const WETH = BASE_TOKENS.WETH.address;
+  const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { [BASE_TOKENS.USDC.address]: 1n, [WETH]: 5n } } });
+  const { events, emit } = collect();
+  const input = { ...openInput, accountDeployed: true };
+  assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, {}), null);
+  assert.equal(writes.length, 0, "nothing was sent");
+  assert.equal(signed.length, 0, "nothing was signed");
+  assert.ok(events.some((e) => e.type === "blocked" && /WETH budget this app cannot check/.test(e.reason)));
 });
 
 test("a grant that cannot be sized is refused BEFORE any prompt — never after the position is open", async () => {

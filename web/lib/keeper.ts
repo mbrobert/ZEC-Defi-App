@@ -280,11 +280,30 @@ export function mergeGrantLines(
   needed: readonly { token: Address; amountPerPeriod: bigint }[],
   live: readonly KeeperTokenBudget[],
   carryUnlisted = true,
+  /**
+   * Next up 13: the most this app would set per token (`grantLineCaps`, lower-cased address keys). The live lines
+   * are the read RPC's answers, so a carried one is checked against this before the owner re-signs it.
+   */
+  caps: Readonly<Record<string, bigint>> = {},
 ): { token: Address; amountPerPeriod: bigint }[] | Error {
   const out = needed.map((l) => ({ ...l }));
+  const known = new Map(Object.entries(BASE_TOKENS).map(([sym, t]) => [t.address.toLowerCase(), sym] as const));
   for (const t of carryUnlisted ? live : []) {
     if (out.some((l) => l.token.toLowerCase() === t.token.toLowerCase())) continue;
-    if (t.amountPerPeriod > 0n) out.push({ token: t.token, amountPerPeriod: t.amountPerPeriod });
+    if (!(t.amountPerPeriod > 0n)) continue;
+    const key = t.token.toLowerCase();
+    const sym = known.get(key);
+    // A token this app does not know: no position it opens or sizes can need that budget (an unknown pool token's
+    // grant is refused outright, `GrantTokenUnknown`), so it is not carried — whatever the read RPC says it holds.
+    if (!sym) continue;
+    const cap = caps[key];
+    if (cap === undefined) {
+      return new Error(`your current permission holds a ${sym} budget this app cannot check against a price, so it will not re-sign it`);
+    }
+    // Carried at most at the cap: the cap is the line this app would size for that token from the whole debt, so
+    // a line the read RPC inflated is not re-signed above it, and an honest line sized before a price move or a
+    // smaller debt is trimmed to today's figure rather than refusing the re-grant (and letting protection lapse).
+    out.push({ token: t.token, amountPerPeriod: t.amountPerPeriod > cap ? cap : t.amountPerPeriod });
   }
   if (out.length > MAX_GRANT_TOKEN_LINES) {
     return new Error(`the keeper would need ${out.length} token budgets for this account's positions, and a grant holds at most ${MAX_GRANT_TOKEN_LINES}`);

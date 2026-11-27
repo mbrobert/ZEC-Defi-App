@@ -147,6 +147,8 @@ export async function runOpen(
   emit: Emit,
   /** The sized budget lines, or the Error that stopped them being sized (the grant step is then blocked with that reason). */
   grantLimits?: { token: Address; amountPerPeriod: bigint }[] | Error,
+  /** Next up 13: `grantLineCaps` for the same debt — a carried live line is checked against it (absent = none carried). */
+  grantCaps?: Readonly<Record<string, bigint>>,
 ): Promise<{ account: Address } | null> {
   const d = input.deployment;
   if (!d || d.demo || !input.predictedAccount) {
@@ -203,7 +205,7 @@ export async function runOpen(
     if (grantCoversOpen(live, { router: d.router, selector: UNWIND_SELECTOR, keeper: d.keeper }, grantLimits, now)) {
       grantDecision = { skip: true };
     } else {
-      const merged = mergeGrantLines(grantLimits, live && live.active && live.expiry > now ? live.tokens : [], input.grantSizingComplete !== true);
+      const merged = mergeGrantLines(grantLimits, live && live.active && live.expiry > now ? live.tokens : [], input.grantSizingComplete !== true, grantCaps);
       if (merged instanceof Error) {
         emit({ type: "blocked", step: firstStep, reason: `The keeper permission cannot be built, so nothing was signed: ${merged.message}.` });
         return null;
@@ -475,17 +477,27 @@ export interface GrantTokenPricing {
  * a protocol moves inside that tree (an Aave withdraw, an engine withdrawal)
  * is not bounded by them — the UI says so where it asks for the grant.
  */
+/** 100k AERO per day covers any realistic fee transfer — the fixed AERO line. */
+const AERO_GRANT_LINE = 10n ** 23n;
+const atLeastOne = (x: bigint) => (x > 0n ? x : 1n);
+/** The repay line: the whole debt plus accrued-interest headroom, in USDC base units. */
+function usdcGrantLine(debtUsdc: number): bigint {
+  return atLeastOne(BigInt(Math.ceil(Math.max(debtUsdc, 0) * 2 * 10 ** BASE_TOKENS.USDC.decimals)));
+}
+/** A priced token's line: 2 × the whole debt at its own price, in its own decimals. */
+function pricedGrantLine(debtUsdc: number, priceUsd: number, decimals: number): bigint {
+  return atLeastOne(BigInt(Math.ceil(((Math.max(debtUsdc, 0) * 2) / priceUsd) * 10 ** decimals)));
+}
+
 export function grantTokenLimits(debtUsdc: number, collateral: GrantTokenPricing, poolTokens: readonly GrantTokenPricing[]): { token: Address; amountPerPeriod: bigint }[] {
-  const debt = Math.max(debtUsdc, 0);
-  const atLeastOne = (x: bigint) => (x > 0n ? x : 1n);
   const line = (t: GrantTokenPricing): bigint => {
     if (!Number.isFinite(t.priceUsd) || !(t.priceUsd > 0)) {
       throw new Error(`no USD price for ${t.symbol}, so its keeper budget cannot be sized`);
     }
-    return atLeastOne(BigInt(Math.ceil(((debt * 2) / t.priceUsd) * 10 ** t.decimals)));
+    return pricedGrantLine(debtUsdc, t.priceUsd, t.decimals);
   };
-  const usdc = atLeastOne(BigInt(Math.ceil(debt * 2 * 10 ** BASE_TOKENS.USDC.decimals))); // repay: whole debt + accrued interest headroom
-  const aero = 10n ** 23n; // 100k AERO per day covers any realistic fee transfer
+  const usdc = usdcGrantLine(debtUsdc);
+  const aero = AERO_GRANT_LINE;
   const lines = [
     { token: BASE_TOKENS.USDC.address as Address, amountPerPeriod: usdc },
     { token: collateral.address, amountPerPeriod: line(collateral) }, // swap of the non-USDC leg when it IS the collateral
@@ -499,6 +511,26 @@ export function grantTokenLimits(debtUsdc: number, collateral: GrantTokenPricing
 }
 
 /**
+ * The most this app would ever set for each token's keeper line (Next up 13): `grantTokenLimits`'s own rule —
+ * 2 × the whole debt at the token's price, in its decimals; USDC 2 × the debt; AERO the fixed line — for every
+ * `BASE_TOKENS` token with a price in `pricesUsd` (USDC and AERO need none). A re-grant carries a live line only
+ * up to this, so a line the read RPC inflated is refused rather than re-signed. Keys are lower-cased addresses; a
+ * token with no price has no key, and a carried line for it is refused.
+ */
+export function grantLineCaps(debtUsdc: number, pricesUsd: Readonly<Partial<Record<string, number>>>): Record<string, bigint> {
+  const out: Record<string, bigint> = {
+    [BASE_TOKENS.USDC.address.toLowerCase()]: usdcGrantLine(debtUsdc),
+    [BASE_TOKENS.AERO.address.toLowerCase()]: AERO_GRANT_LINE,
+  };
+  for (const [sym, t] of Object.entries(BASE_TOKENS)) {
+    if (sym === "USDC" || sym === "AERO") continue;
+    const p = pricesUsd[sym];
+    if (typeof p === "number" && Number.isFinite(p) && p > 0) out[t.address.toLowerCase()] = pricedGrantLine(debtUsdc, p, t.decimals);
+  }
+  return out;
+}
+
+/**
  * Pricing for a pool's tokens from the market read: USDC is $1 by definition,
  * cbBTC / WETH come from their Aave reserve price, AERO carries no price (its
  * line is fixed and never sized), and any symbol this app does not know is
@@ -509,7 +541,8 @@ export function grantTokenLimits(debtUsdc: number, collateral: GrantTokenPricing
  * A pool token this app does not know (not in BASE_TOKENS: LINK, USDT, cbETH): a permanent fact about the pool,
  * not a failed read. Its keeper line can never be sized, so retrying does not help. An open into such a pool
  * goes ahead and its grant is refused by name after it (the plan says so first); a HELD position in such a pool
- * is skipped when sizing, and any live line for it is carried forward.
+ * is skipped when sizing, and a live line for it is NOT carried (`mergeGrantLines`, Next up 13): this app never
+ * sets one, so only a grant signed elsewhere could hold it.
  */
 export class GrantTokenUnknown extends Error {}
 

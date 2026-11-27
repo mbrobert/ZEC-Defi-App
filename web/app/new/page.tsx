@@ -15,7 +15,7 @@ import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { fromAtomic } from "@/lib/math";
 import { buildOpenPlan, deadlineFromNow, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
-import { GrantTokenUnknown, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
+import { GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
@@ -169,11 +169,11 @@ function Wizard() {
 
   // The keeper grant asked for at open is sized from the debt the account will carry AFTER the open, and covers
   // every pool the account already holds, not only this open's (a held collateral is only withdrawn, which the
-  // account never charges to a budget; any line the live grant holds is carried forward by runOpen): account.grant REPLACES the lines,
+  // account never charges to a budget; any line the live grant holds is carried forward by runOpen, at most at what this app would set for it): account.grant REPLACES the lines,
   // so a grant sized for this position alone shrank the keeper's budget under the rest (AUDIT-2026-11-22 FS-4).
   // The debt comes from the one nullable read the dashboard's grant uses too (grantDebtUsd): a debt that cannot
   // be read refuses to size, by name, before anything is signed.
-  const sizeOpenGrant = async (borrowUsdc: number): Promise<ReturnType<typeof grantTokenLimits> | Error> => {
+  const sizeOpenGrant = async (borrowUsdc: number): Promise<{ limits: ReturnType<typeof grantTokenLimits>; caps: ReturnType<typeof grantLineCaps> } | Error> => {
     const debt = s.mode === "demo" ? { usd: 0 } : grantDebtUsd(account ?? null, market.reserves.USDC?.priceUsd ?? 1);
     if ("refused" in debt) return new Error(`${debt.refused}, so the keeper's daily budgets cannot be sized for the debt this account will carry`);
     if (s.mode === "live" && account?.deployed && account.lpUnreadable) return new Error("your existing positions could not be read, so the keeper's budgets cannot be sized to cover them");
@@ -182,18 +182,22 @@ function Wizard() {
       const lpPool = state.strategy?.kind === "lp" ? state.strategy.entry.pool : null;
       const heldPools = s.mode === "live" && account?.deployed ? account.lpPositions.flatMap((p) => (p.pool ? [p.pool] : [])) : [];
       const pools = [...heldPools, ...(lpPool ? [lpPool] : [])];
-      // A HELD pool's token this app cannot know is skipped (any live line for it is carried forward); the NEW
+      // A HELD pool's token this app cannot know is skipped (a live line for it is not carried: Next up 13); the NEW
       // pool's tokens are all priced, so an unknown one there refuses by name (GrantTokenUnknown).
       const heldSymbols = heldPools.flatMap((p) => [p.token0, p.token1]).filter((sym) => sym in BASE_TOKENS);
       const symbols = [...new Set([...heldSymbols, ...(lpPool ? [lpPool.token0, lpPool.token1] : [])])];
       // A pool token Aave does not list (cbZEC) is sized at the pool's own USDC price (W3-MED-1).
       const withAddress = pools.filter((p) => p.poolAddress);
       const implied = withAddress.length && publicClient ? await poolImpliedUsdPrices(publicClient as never, withAddress.map((p) => ({ poolAddress: p.poolAddress as Address, token0: p.token0, token1: p.token1 }))) : {};
-      return grantTokenLimits(
+      const limits = grantTokenLimits(
         debt.usd + borrowUsdc,
         { address: BASE_TOKENS[state.collateral].address, symbol: state.collateral, decimals: BASE_TOKENS[state.collateral].decimals, priceUsd: r?.priceUsd ?? NaN },
         grantPoolTokenPricing(symbols, market, implied),
       );
+      // Next up 13: the most this app would set per token, from the same debt and prices — a live line the open's
+      // grant carries forward (another position's leg) is checked against it before the owner re-signs it.
+      const caps = grantLineCaps(debt.usd + borrowUsdc, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH });
+      return { limits, caps };
     } catch (e) {
       return e as Error;
     }
@@ -224,8 +228,9 @@ function Wizard() {
     if (!account) return;
     const keeper = deployment.keeper;
     let current = true;
-    sizeOpenGrant(borrowForGrant).then((limits) => {
+    sizeOpenGrant(borrowForGrant).then((sized) => {
       if (!current) return;
+      const limits = sized instanceof Error ? sized : sized.limits;
       if (limits instanceof GrantTokenUnknown) {
         setGrantWontProtect(limits.message);
         setGrantSizingError(null);
@@ -313,7 +318,7 @@ function Wizard() {
   const run = async (emit: Emit) => {
     if (!planInput || !publicClient) return null;
     if (!marketOk) throw new Error(BASE_STALE_MARKET_WORDS);
-    const limits = await sizeOpenGrant(planInput.borrowUsdc);
+    const sized = await sizeOpenGrant(planInput.borrowUsdc);
     return runOpen(
       {
         wallet: {
@@ -334,7 +339,8 @@ function Wizard() {
       planInput,
       calls,
       emit,
-      limits,
+      sized instanceof Error ? sized : sized.limits,
+      sized instanceof Error ? undefined : sized.caps,
     );
   };
 

@@ -598,7 +598,14 @@ wedged account is bounded, quarantined and its rung re-armed rather than
 starving the fleet; every rung and escalation reaches a notifier
 (`notify/notifier.ts`). The user can always act from their own account
 (`FLOWS.md` §8). `invariant_keeperNeverExceedsGrant` checks the budgets under
-random sequences.
+random sequences. A re-grant (the dashboard's, or the one asked at an open)
+carries forward a live budget line it does not size only for a token this app
+knows, and at most at what it would set for that token from the whole debt
+(Next up 13, 2026-11-27): the live lines are the read RPC's answers, so a lying
+RPC can no longer have the owner re-sign an inflated or foreign budget. A line
+it cannot price refuses the re-grant by name. Residual: the prices and the debt
+the caps (and every sized line) are computed from are still read over that same
+RPC.
 
 **Does not.**
 - **A grant without `allowCallback: true` looks live and can do nothing** — the

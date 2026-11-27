@@ -6,6 +6,12 @@ import { BASE_TOKENS, HF_LADDER } from "@zyo/shared";
 import { DEMO_KEEPER_GRANT } from "../lib/demo";
 import { GRANT_EXPIRY_WARN_DAYS, MAX_GRANT_TOKEN_LINES, RUNGS_SERVED_BY_UNWIND, describeGrant, grantCoversOpen, grantDebtUsd, grantMatchesPlan, mergeGrantLines, rungPlain, type KeeperGrantRead } from "../lib/keeper";
 import { DEMO_DEPLOYMENT, KEEPER_GRANT_EXPIRY_DAYS, UNWIND_SELECTOR } from "../lib/plan";
+import { grantLineCaps } from "../lib/execute";
+
+/** Caps that never bind, for the tests below that are about which lines are carried, not how large. */
+const OPEN_CAPS: Readonly<Record<string, bigint>> = Object.fromEntries(
+  Object.values(BASE_TOKENS).map((t) => [t.address.toLowerCase(), 10n ** 40n]),
+);
 
 const NOW = 1_800_000_000;
 const LIVE = { ...DEMO_DEPLOYMENT, demo: false, keeper: "0x9999999999999999999999999999999999999999" as const };
@@ -264,7 +270,7 @@ test("mergeGrantLines: the new sizing wins for every token it lists; every live 
   const merged = mergeGrantLines([{ token: U, amountPerPeriod: 100n }, { token: C, amountPerPeriod: 7n }], [
     { token: U, symbol: "USDC", amountPerPeriod: 300n, spent: 0n },
     { token: W, symbol: "WETH", amountPerPeriod: 9n, spent: 0n },
-  ]);
+  ], true, OPEN_CAPS);
   assert.ok(!(merged instanceof Error));
   const by = Object.fromEntries((merged as { token: string; amountPerPeriod: bigint }[]).map((l) => [l.token, l.amountPerPeriod]));
   // An outdated larger USDC line is NOT re-signed with a fresh expiry; the WETH line of another position survives.
@@ -288,6 +294,56 @@ test("mergeGrantLines: once every position was sized, a live line no position ne
   const live = [{ token: W, symbol: "WETH", amountPerPeriod: 9n, spent: 0n }];
   const complete = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], live, false) as { token: string }[];
   assert.deepEqual(complete.map((l) => l.token), [U]);
-  const partial = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], live, true) as { token: string }[];
+  const partial = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], live, true, OPEN_CAPS) as { token: string }[];
   assert.deepEqual(partial.map((l) => l.token), [U, W]);
+});
+
+
+// ---- Next up 13: a carried line is the read RPC's answer, so it is checked before the owner re-signs it ----
+
+test("mergeGrantLines: a live line for a token this app does not know is not carried into the new grant", () => {
+  const U = BASE_TOKENS.USDC.address;
+  const stranger = "0x00000000000000000000000000000000000000aa" as `0x${string}`;
+  const merged = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], [{ token: stranger, symbol: "?", amountPerPeriod: 10n ** 30n, spent: 0n }], true, OPEN_CAPS);
+  assert.ok(!(merged instanceof Error));
+  assert.deepEqual((merged as { token: string }[]).map((l) => l.token), [U]);
+});
+
+test("mergeGrantLines: a carried line larger than this app would ever size for its token is carried only at that size", () => {
+  const U = BASE_TOKENS.USDC.address, W = BASE_TOKENS.WETH.address;
+  const caps = { ...OPEN_CAPS, [W.toLowerCase()]: 1_000n };
+  const over = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], [{ token: W, symbol: "WETH", amountPerPeriod: 10n ** 30n, spent: 0n }], true, caps);
+  assert.ok(!(over instanceof Error));
+  assert.equal((over as { token: string; amountPerPeriod: bigint }[]).find((l) => l.token === W)?.amountPerPeriod, 1_000n, "an inflated line is not re-signed above the cap");
+  const under = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], [{ token: W, symbol: "WETH", amountPerPeriod: 999n, spent: 0n }], true, caps);
+  assert.equal((under as { token: string; amountPerPeriod: bigint }[]).find((l) => l.token === W)?.amountPerPeriod, 999n, "a line under the cap is carried unchanged");
+});
+
+test("mergeGrantLines: a line this app sized yesterday survives a re-grant after an honest price rise or a smaller debt (review M-1)", () => {
+  const U = BASE_TOKENS.USDC.address, W = BASE_TOKENS.WETH.address;
+  const sizedThen = grantLineCaps(10_000, { WETH: 2_500 })[W.toLowerCase()]; // 8 WETH
+  for (const now of [grantLineCaps(10_000, { WETH: 2_600 }), grantLineCaps(9_000, { WETH: 2_500 })]) {
+    const r = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], [{ token: W, symbol: "WETH", amountPerPeriod: sizedThen, spent: 0n }], true, now);
+    assert.ok(!(r instanceof Error), "the re-grant is not refused");
+    assert.equal((r as { token: string; amountPerPeriod: bigint }[]).find((l) => l.token === W)?.amountPerPeriod, now[W.toLowerCase()], "trimmed to today's figure");
+  }
+});
+
+test("mergeGrantLines: a carried line with no cap to check it against refuses the re-grant", () => {
+  const U = BASE_TOKENS.USDC.address, C = BASE_TOKENS.cbBTC.address;
+  const caps: Record<string, bigint> = { ...OPEN_CAPS };
+  delete caps[C.toLowerCase()];
+  const r = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], [{ token: C, symbol: "cbBTC", amountPerPeriod: 1n, spent: 0n }], true, caps);
+  assert.ok(r instanceof Error);
+  assert.match((r as Error).message, /cannot check/);
+});
+
+test("grantLineCaps: each token's cap is the line grantTokenLimits would size for it from the whole debt", () => {
+  const caps = grantLineCaps(10_000, { WETH: 2_500, cbBTC: 80_000 });
+  // USDC: 2 × debt in 6 dp; WETH: 2 × 10,000 / 2,500 = 8 WETH; cbBTC: 0.25 cbBTC; AERO: the fixed fee line.
+  assert.equal(caps[BASE_TOKENS.USDC.address.toLowerCase()], 20_000_000_000n);
+  assert.equal(caps[BASE_TOKENS.WETH.address.toLowerCase()], 8n * 10n ** 18n);
+  assert.equal(caps[BASE_TOKENS.cbBTC.address.toLowerCase()], 25_000_000n);
+  assert.equal(caps[BASE_TOKENS.AERO.address.toLowerCase()], 10n ** 23n);
+  assert.equal(caps[BASE_TOKENS.cbZEC.address.toLowerCase()], undefined, "no price, no cap: a carried cbZEC line would refuse");
 });

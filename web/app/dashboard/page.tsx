@@ -14,7 +14,7 @@ import { fromDemo, mergePositions, type PositionView } from "@/lib/positions";
 import { buildClaimPlan, buildGrantPlan, buildRevokeAllPlan, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { QuoteRefused, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
-import { decideUnwindWithdraw, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
+import { decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
 import { fmtAgo, fmtAmount, fmtHf, fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import StatTile from "@/components/StatTile";
 import HealthBand from "@/components/HealthBand";
@@ -307,9 +307,10 @@ export default function DashboardPage() {
       // collateral could never be closed by the keeper (audit wave 2, G-HIGH-1). Size every token
       // the account's live positions can pay out, each in its own units.
       let limits: ReturnType<typeof grantTokenLimits>;
+      let implied: Awaited<ReturnType<typeof poolImpliedUsdPrices>> = {};
       try {
         // A pool token Aave does not list (cbZEC) is sized at its pool's own USDC price (W3-MED-1).
-        const implied = await poolImpliedUsdPrices(
+        implied = await poolImpliedUsdPrices(
           c.read,
           view.positions.flatMap((p) => (p.pool?.poolAddress ? [{ poolAddress: p.pool.poolAddress as Address, token0: p.pool.token0, token1: p.pool.token1 }] : [])),
         );
@@ -333,7 +334,9 @@ export default function DashboardPage() {
       const nowS = Math.floor(Date.now() / 1000);
       // A live line no listed position needs is dropped only when every position's pool is known (and so sized).
       const sizedAll = view.positions.every((p) => !!p.pool);
-      const merged = mergeGrantLines(limits, live && live.active && live.expiry > nowS ? live.tokens : [], !sizedAll);
+      // Next up 13: a carried live line is the read RPC's answer — checked against what this app would ever set.
+      const caps = grantLineCaps(debt.usd, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH });
+      const merged = mergeGrantLines(limits, live && live.active && live.expiry > nowS ? live.tokens : [], !sizedAll, caps);
       if (merged instanceof Error) {
         emit({ type: "blocked", step: 1, reason: `The keeper permission was not built, and nothing was signed: ${merged.message}.` });
         return null;
