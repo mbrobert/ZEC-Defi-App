@@ -60,6 +60,7 @@ contract KeeperThinPoolLegTest is RedTeamBase {
         engine.setPendingFee(id, address(weth), WETH_FEE);
         vm.prank(alice);
         acct.grant(keeper, _perm(address(router), StrategyRouter.unwind.selector, _limits2(address(usdc), 60_000e6, address(weth), 10e18), 0));
+        _stressForKeeper(); // Next up 10: the keeper's LP close is reachable only under the repay rung's disarm
     }
 
     /// The keeper's honest unwind: quote at spot, the router's 200 bps cap, the LP pool's spacing, repay all.

@@ -102,7 +102,9 @@ export class MockOilskin {
   /** When set, a keeper unwind that closes positions reverts with the venue's KeeperTwapGuard error (RC-2). */
   twapGuard: { kind: "far"; pool: Address; spotTick: number; twapTick: number } | { kind: "unavailable"; pool: Address } | null = null;
   /** The router's keeper-path swap binding (RT-20261124-6): when set, a keeper unwind that closes ids reverts with it. */
-  routerGuard: { name: "KeeperQuoteOffSpot" | "RouteNotLpPool" | "PoolWithoutUsdc" | "KeeperSlippageAboveCap"; args: readonly unknown[] } | null = null;
+  routerGuard: { name: "KeeperQuoteOffSpot" | "RouteNotLpPool" | "PoolWithoutUsdc" | "KeeperSlippageAboveCap" | "KeeperAccountHealthy"; args: readonly unknown[] } | null = null;
+  /** Next up 10: when set, the router refuses a keeper burn because the account owes on Base (KeeperBurnWithBaseDebt). */
+  burnBaseDebt: { venue: Address; owed: bigint } | null = null;
   poolPrices = new Map<Hex, bigint>();
   /** poolId → (token0, token1, pool). Defaults to (USDC, OTHER_TOKEN, POOL_ADDR). */
   poolTokens = new Map<Hex, { token0: Address; token1: Address; pool: Address }>();
@@ -716,6 +718,7 @@ export class MockOilskin {
     if (p.deadline < this.chain.nowS) throw revertWith(encodeErrorResult({ abi: strategyRouterAbi, errorName: "Expired", args: [p.deadline] }));
     const recipient = this.solanaRecipients.get(acct);
     if (!recipient || /^0x0{64}$/.test(recipient)) throw revertWith(encodeErrorResult({ abi: strategyRouterAbi, errorName: "NoSolanaRecipient", args: [account] }));
+    if (this.burnBaseDebt) throw revertWith(encodeErrorResult({ abi: strategyRouterAbi, errorName: "KeeperBurnWithBaseDebt", args: [account, this.burnBaseDebt.venue, this.burnBaseDebt.owed] }));
     let usdcFromLp = 0n;
     let closed = 0;
     let failed = 0;

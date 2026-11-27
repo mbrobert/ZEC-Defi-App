@@ -92,6 +92,8 @@ contract GrantShapeRegressionTest is Fixture {
         vm.prank(alice);
         acct.grant(keeper, _perm(address(router), StrategyRouter.unwind.selector, _webShapedGrant(wethLine), 0));
 
+        _stressForKeeper(); // Next up 10: a keeper closes LP only under the repay rung's disarm
+
         vm.prank(keeper);
         bytes[] memory res = acct.execAsKeeper(calls);
         (uint256 usdcFromLp, uint256 repaid,,) = abi.decode(res[0], (uint256, uint256, uint256, uint256));
@@ -113,6 +115,7 @@ contract GrantShapeRegressionTest is Fixture {
 
         bytes memory data = abi.encodeCall(StrategyRouter.unwind, (_keeperUnwind(id)));
         Call[] memory calls = _one(_callP(address(router), data));
+        _stressForKeeper(); // Next up 10: a keeper closes LP only under the repay rung's disarm
         vm.prank(keeper);
         vm.expectPartialRevert(OilskinAccount.TokenBudgetExceeded.selector);
         acct.execAsKeeper(calls);
@@ -131,6 +134,7 @@ contract GrantShapeRegressionTest is Fixture {
 
         bytes memory data = abi.encodeCall(StrategyRouter.unwind, (_keeperUnwind(id)));
         Call[] memory calls = _one(_callP(address(router), data));
+        _stressForKeeper(); // Next up 10: a keeper closes LP only under the repay rung's disarm
         vm.prank(keeper);
         vm.expectRevert(abi.encodeWithSelector(OilskinAccount.TokenNotBudgeted.selector, address(weth)));
         acct.execAsKeeper(calls);

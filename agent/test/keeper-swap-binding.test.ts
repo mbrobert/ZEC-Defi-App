@@ -78,6 +78,36 @@ describe("the router's keeper swap binding, by name (RT-20261124-6)", () => {
     assert.equal(r.landed(), 1);
   });
 
+  it("KeeperAccountHealthy (Next up 10): WAITING — the chain reads the account over the repay rung's disarm; nothing sent, no attempt spent", async () => {
+    const r = await rig();
+    r.oil.routerGuard = { name: "KeeperAccountHealthy", args: [ACCOUNT_A, 1_800_000_000_000_000_000n, 1_730_000_000_000_000_000n] };
+    const held = await r.dispatcher.dispatch({ record: record(), valuation: await r.valuation() });
+    assert.equal(held.status, "REFUSED", JSON.stringify(held));
+    if (held.status !== "REFUSED") return;
+    assert.equal(held.waiting, true);
+    assert.notEqual(held.permanent, true);
+    assert.match(held.reason, /lending HF 1\.8 is at or over 1\.73, the repay rung's disarm on chain \(KeeperAccountHealthy\) — waiting/);
+    assert.notEqual(held.escalateNow, true, "with no oracle disagreement the wait is silent, as any guard wait");
+    assert.equal(r.landed(), 0);
+    r.oil.routerGuard = null;
+    const sent = await r.dispatcher.dispatch({ record: record(), valuation: await r.valuation() });
+    assert.equal(sent.status, "SENT", JSON.stringify(sent));
+  });
+
+  it("KeeperAccountHealthy while the venue's oracle is the optimist (Next up 10): still waiting, but a person hears at once", async () => {
+    const r = await rig();
+    r.oil.routerGuard = { name: "KeeperAccountHealthy", args: [ACCOUNT_A, 1_190_000_000_000_000_000n, 1_180_000_000_000_000_000n] };
+    const v = await r.valuation();
+    const valuation = { ...v, oracleDisagreement: { venueHfWad: 1_190_000_000_000_000_000n, impliedFloorWad: 1_150_000_000_000_000_000n, impliedCeilingWad: 1_160_000_000_000_000_000n, direction: "venue-optimistic" as const, reasons: [] } };
+    const held = await r.dispatcher.dispatch({ record: record(), valuation });
+    assert.equal(held.status, "REFUSED", JSON.stringify(held));
+    if (held.status !== "REFUSED") return;
+    assert.equal(held.waiting, true);
+    assert.equal(held.escalateNow, true);
+    assert.match(held.reason, /venue's oracle reads this collateral higher than the keeper's price feed \(venue HF 1\.19, the feed implies at least 1\.15\)/);
+    assert.equal(r.landed(), 0);
+  });
+
   for (const [name, args, pattern] of [
     ["RouteNotLpPool", [CL_POOL, 2000, 100], /RouteNotLpPool: spacing 2000, the pool's is 100\).*the owner can still close/],
     ["PoolWithoutUsdc", [POOL], /has no USDC leg \(PoolWithoutUsdc\).*the owner can still close/],

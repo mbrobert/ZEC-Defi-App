@@ -279,6 +279,22 @@ abstract contract Fixture is Test {
         registry.acceptVenue(asset);
     }
 
+    /// @dev MASTER-PLAN Next up 10: a keeper closes LP only while the account's lending HF is under the repay rung's
+    ///      disarm (`StrategyRouter.keeperGateThresholdWad`). A test that exercises a keeper's LP close on the fixture's
+    ///      healthy open first moves the cbBTC price down — on Aave and on the Morpho market — until each venue the
+    ///      account owes on reads 0.01 under that threshold. HF is linear in the collateral price.
+    function _stressForKeeper() internal {
+        uint256 target = router.keeperGateThresholdWad(address(acct)) - 0.01e18;
+        uint256 hf = aaveVenue.healthFactor(address(acct));
+        if (hf != type(uint256).max && hf >= target) {
+            aave.setPrice(address(cbbtc), (aave.getAssetPrice(address(cbbtc)) * target) / hf);
+        }
+        hf = morphoVenue.healthFactor(address(acct));
+        if (hf != 0 && hf != type(uint256).max && hf >= target) {
+            morphoOracleCbbtc.setPrice((morphoOracleCbbtc.price() * target) / hf);
+        }
+    }
+
     /// @dev A PLAIN call: the target gets no rights over the account. Tokens, pools, Permit2.
     function _call(address target, bytes memory data) internal pure returns (Call memory) {
         return Call({target: target, value: 0, data: data, callback: false});

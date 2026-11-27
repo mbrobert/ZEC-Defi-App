@@ -187,6 +187,20 @@ describe("dispatchBurn → confirmBurn against the mock account", () => {
     assert.match(c.note ?? "", /burned 4150000000 USDC to Solana/);
   });
 
+  it("Next up 10 / RT-20261127-4: a keeper burn on an account that owes on Base is refused permanently, by name, with the debt and the venue", async () => {
+    const r = await rig();
+    r.oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }]);
+    r.oil.solanaRecipients.set(ACCOUNT_A.toLowerCase(), RECIPIENT);
+    r.grantBurn();
+    r.oil.burnBaseDebt = { venue: LP_VENUE, owed: 30_000_000_000n };
+    const res = await r.dispatcher.dispatchBurn(r.intent("burn-emergency", 1_000_000n));
+    assert.equal(res.status, "REFUSED", JSON.stringify(res));
+    if (res.status !== "REFUSED") return;
+    assert.equal(res.permanent, true);
+    assert.match(res.reason, /owes on Base \(30000 USDC on venue .*KeeperBurnWithBaseDebt\).*repay or close the Base loan/);
+    assert.equal(r.oil.executed.filter((e) => e.mutate).length, 0, "nothing burned");
+  });
+
   it("refuses by name, permanently, when the router records another recipient than the Solana Account expects, or none; when the burn selector is not granted; when the grant lacks allowCallback", async () => {
     const r = await rig();
     r.oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }]);

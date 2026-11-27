@@ -255,6 +255,7 @@ export const strategyRouterAbi = [
    * D7, step A4); an account without a record runs the registry floor's ladder, and says so.
    */
   { type: "function", name: "entryHfWad", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "healthFactorWad", type: "uint256" }] },
+  { type: "function", name: "keeperGateThresholdWad", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "", type: "uint256" }] },
   {
     type: "event",
     name: "EntryHfRecorded",
@@ -367,6 +368,8 @@ export const strategyRouterAbi = [
   // with no USDC leg cannot be closed by a keeper at all.
   { type: "error", name: "PoolWithoutUsdc", inputs: [{ name: "poolId", type: "bytes32" }] },
   { type: "error", name: "RouteNotLpPool", inputs: [{ name: "pool", type: "address" }, { name: "given", type: "int24" }, { name: "expected", type: "int24" }] },
+  { type: "error", name: "KeeperAccountHealthy", inputs: [{ name: "account", type: "address" }, { name: "healthFactorWad", type: "uint256" }, { name: "thresholdWad", type: "uint256" }] },
+  { type: "error", name: "KeeperBurnWithBaseDebt", inputs: [{ name: "account", type: "address" }, { name: "venue", type: "address" }, { name: "owed", type: "uint256" }] },
   { type: "error", name: "KeeperQuoteOffSpot", inputs: [{ name: "impliedPriceX96", type: "uint256" }, { name: "spotPriceX96", type: "uint256" }, { name: "maxSkewBps", type: "uint256" }] },
   { type: "error", name: "KeeperSlippageAboveCap", inputs: [{ name: "given", type: "uint16" }, { name: "cap", type: "uint16" }] },
 ] as const;

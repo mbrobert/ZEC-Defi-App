@@ -58,6 +58,7 @@ contract Handler is Test {
     MockERC20 immutable cbzec;
     bytes32 immutable poolIdDirect;
     address immutable alice;
+    uint256 immutable startCbbtcPrice;
     address immutable keeper;
     address immutable registryOwner;
     address immutable treasury;
@@ -157,6 +158,7 @@ contract Handler is Test {
         router = router_;
         swapAdapter = swapAdapter_;
         aave = aave_;
+        startCbbtcPrice = aave_.getAssetPrice(address(tokens[2]));
         morpho = MockMorpho(address(morphoVenue_.MORPHO()));
         engine = engine_;
         pool = pool_;
@@ -321,6 +323,16 @@ contract Handler is Test {
         uint256[] memory ids = _ids();
         if (ids.length == 0) return;
         _exec(address(lpVenue), abi.encodeCall(ILpVenue.close, (ids[seed % ids.length], _band())));
+    }
+
+    /// The market falls (MASTER-PLAN Next up 10): the cbBTC price on Aave drops by up to half, never below 20 % of
+    /// where it started, so the keeper's LP close is reachable past the router's health gate.
+    function marketDrop(uint256 bps) external {
+        g_calls++;
+        bps = bound(bps, 5_000, 10_000);
+        uint256 next = (aave.getAssetPrice(address(cbbtc)) * bps) / 10_000;
+        if (next < (startCbbtcPrice * 2) / 10) next = (startCbbtcPrice * 2) / 10;
+        aave.setPrice(address(cbbtc), next);
     }
 
     /// Keeper runs the repay rung through the router within its grant.

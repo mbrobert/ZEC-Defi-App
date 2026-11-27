@@ -80,6 +80,7 @@ contract KeeperSwapRouteBindingTest is RedTeamBase {
     }
 
     function _keeper(StrategyRouter.UnwindParams memory u) internal returns (bool ok, bytes4 sel) {
+        _stressForKeeper(); // Next up 10: the keeper's LP close is reachable only under the repay rung's disarm
         return _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (u)))));
     }
 

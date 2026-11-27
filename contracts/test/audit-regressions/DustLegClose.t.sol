@@ -142,6 +142,7 @@ contract DustLegCloseRegressionTest is Fixture {
 
         Call[] memory calls = new Call[](1);
         calls[0] = _callP(address(router), abi.encodeCall(StrategyRouter.unwind, (_unwind(_idsOf(id), type(uint256).max, 0))));
+        _stressForKeeper(); // Next up 10: a keeper closes LP only under the repay rung's disarm
         vm.prank(keeper);
         acct.execAsKeeper(calls);
 

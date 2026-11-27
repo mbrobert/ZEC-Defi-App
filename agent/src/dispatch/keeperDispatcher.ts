@@ -2,6 +2,7 @@ import {
   BaseError,
   ContractFunctionRevertedError,
   decodeFunctionResult,
+  formatUnits,
   parseEventLogs,
   type Account,
   type Chain,
@@ -144,6 +145,21 @@ function twapGuardRefusal(rv: { name: string; args: readonly unknown[] } | null)
   // attempt. A route the router will not take, or a pool with no USDC leg, never changes by retrying.
   if (rv.name === "KeeperQuoteOffSpot") {
     return { status: "REFUSED", waiting: true, reason: `the router is holding the keeper's swap: the quote is more than ${String(rv.args[2])} bps under the LP pool's live price (KeeperQuoteOffSpot) — waiting to re-quote at the next dispatch` };
+  }
+  // Next up 10: the router's health gate. The chain reads the account's lending HF at or over the repay rung's disarm
+  // of the recorded ladder: the world moved back, or the chain and the keeper read the HF a little differently. Wait
+  // and look again next tick; a refusal is never an attempt.
+  if (rv.name === "KeeperAccountHealthy") {
+    const [, hf, threshold] = rv.args as [string, bigint, bigint];
+    return { status: "REFUSED", waiting: true, reason: `the router holds the keeper's LP close: the account's lending HF ${formatUnits(hf, 18)} is at or over ${formatUnits(threshold, 18)}, the repay rung's disarm on chain (KeeperAccountHealthy) — waiting` };
+  }
+  // Next up 10 / RT-20261127-4: a keeper burns nothing while the account owes on Base — the LP and idle USDC there
+  // are that loan's remedy, and the Base keeper protects it. Only the owner can change this (repay, or close), so a
+  // person must hear it; the Solana side's other routes (reserve, sale) are not affected.
+  if (rv.name === "KeeperBurnWithBaseDebt") {
+    const [, venue, owed] = rv.args as [string, string, bigint];
+    const what = owed === 2n ** 256n - 1n ? "a debt the keeper cannot read" : `${formatUnits(owed, 6)} USDC`;
+    return { status: "REFUSED", permanent: true, reason: `the router refuses a keeper's cross-chain burn while this account owes on Base (${what} on venue ${venue}; KeeperBurnWithBaseDebt): the Base loan's LP and USDC stay for its own protection — repay or close the Base loan to let the burn rung act` };
   }
   if (rv.name === "RouteNotLpPool") {
     return { status: "REFUSED", permanent: true, reason: `the router refuses the keeper's swap route for pool ${String(rv.args[0])} (RouteNotLpPool: spacing ${String(rv.args[1])}, the pool's is ${String(rv.args[2])}): a keeper sells a leg only in the LP pool itself — the owner can still close` };
@@ -701,6 +717,12 @@ export class KeeperDispatcher implements Dispatcher {
         return { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}(${rv.args.join(",")}) — mis-issued grant` };
       }
       const held = twapGuardRefusal(rv);
+      if (held?.status === "REFUSED" && rv?.name === "KeeperAccountHealthy" && valuation.oracleDisagreement?.direction === "venue-optimistic") {
+        // Next up 10, the founder's rule of 2026-11-27: the chain's gate reads the venue's own HF, and the venue's oracle
+        // values this collateral higher than the keeper's feed. The keeper judges the rung fired; the chain will not let
+        // it act until the venue's oracle agrees. A person hears this at once, not after a wait.
+        return { ...held, escalateNow: true, reason: `${held.reason}. The venue's oracle reads this collateral higher than the keeper's price feed (venue HF ${formatUnits(valuation.oracleDisagreement.venueHfWad, 18)}, the feed implies at least ${formatUnits(valuation.oracleDisagreement.impliedFloorWad, 18)}): the keeper's protection is held until the venue's own price moves — the owner can repay or close now` };
+      }
       if (held) return held;
       return { status: "FAILED", error: `simulation failed: ${rv ? `${rv.name}(${rv.args.join(",")})` : errMsg(e)}` };
     }
@@ -1309,6 +1331,11 @@ export class KeeperDispatcher implements Dispatcher {
       } catch (e) {
         failed += 1;
         p.valueUsdc = null;
+        if (revertName(e)?.name === "KeeperAccountHealthy") {
+          // Next up 10: the health gate refuses every id alike; the send will be held the same way, so stop probing.
+          log.info("value probes stopped: the router's health gate holds the keeper's LP close (KeeperAccountHealthy)", { id: p.id.toString() });
+          break;
+        }
         log.debug("value probe failed — id sorts last", { id: p.id.toString(), error: errMsg(e) });
       }
     }

@@ -729,6 +729,7 @@ contract SlipstreamLpVenueTest is Fixture {
         acct.grant(keeper, _perm(address(router), StrategyRouter.unwind.selector, limits, 0));
         StrategyRouter.UnwindParams memory u = _unwindD(_ids(id), type(uint256).max, 0);
         Call[] memory calls = _one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (u))));
+        _stressForKeeper(); // Next up 10: a keeper closes LP only under the repay rung's disarm
         vm.prank(keeper);
         vm.expectRevert(abi.encodeWithSelector(OilskinAccount.TokenNotBudgeted.selector, address(cbzec)));
         acct.execAsKeeper(calls);

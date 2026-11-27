@@ -145,6 +145,7 @@ contract RouterDonationRegressionTest is Fixture {
         Call[] memory calls = new Call[](1);
         StrategyRouter.UnwindParams memory u = _unwind(_idsOf(id), type(uint256).max, 0);
         calls[0] = _callP(address(router), abi.encodeCall(StrategyRouter.unwind, (u)));
+        _stressForKeeper(); // Next up 10: a keeper closes LP only under the repay rung's disarm
         vm.prank(keeper);
         acct.execAsKeeper(calls);
         assertEq(aaveVenue.debt(address(acct), address(usdc)), 0, "the protective unwind ran");

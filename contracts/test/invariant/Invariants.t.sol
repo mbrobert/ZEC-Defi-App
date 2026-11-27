@@ -44,7 +44,7 @@ contract InvariantsTest is Fixture {
         handler.grantKeeper();
 
         targetContract(address(handler));
-        bytes4[] memory sel = new bytes4[](35);
+        bytes4[] memory sel = new bytes4[](36);
         sel[0] = Handler.supplyAndBorrow.selector;
         sel[1] = Handler.openLp.selector;
         sel[2] = Handler.accrueYield.selector;
@@ -84,6 +84,7 @@ contract InvariantsTest is Fixture {
         sel[32] = Handler.poolMisbehaves.selector; // (f) a partial fill and a pool paying short
         sel[33] = Handler.pauseEngine.selector; // (g) the engine stops; the raw exit must not
         sel[34] = Handler.closeManyDirectRefused.selector; // (h) unstaked, then the NPM refuses
+        sel[35] = Handler.marketDrop.selector; // Next up 10: a fall that takes the keeper past the health gate
         targetSelector(FuzzSelector({addr: address(handler), selectors: sel}));
     }
 
@@ -217,6 +218,15 @@ contract InvariantsTest is Fixture {
         handler.g_calls();
     }
 
+    /// Next up 10: the market falls in 10 % steps until the account's Aave HF is under the router's health gate (the
+    /// handler's opens leave no entry record, so the gate is the fixed floor ladder's 1.18 disarm).
+    function _dropUnderGate() internal {
+        for (uint256 i = 0; i < 12 && aaveVenue.healthFactor(address(acct)) >= router.keeperGateThresholdWad(address(acct)); i++) {
+            handler.marketDrop(9_000);
+        }
+        assertLt(aaveVenue.healthFactor(address(acct)), router.keeperGateThresholdWad(address(acct)), "set-up: under the gate");
+    }
+
     /// The handler's paths are live (so the invariants above are not vacuous): a keeper unwind
     /// succeeds inside its grant, the raw-exit probe runs against real positions, and an attack
     /// is refused.
@@ -229,6 +239,7 @@ contract InvariantsTest is Fixture {
         handler.keeperAttack(0, 1);
         handler.keeperAttack(2, 1);
         assertFalse(handler.g_keeperUngrantedSucceeded());
+        _dropUnderGate(); // Next up 10: under the repay rung's disarm
         handler.keeperUnwind(5_000e6);
         assertEq(handler.g_keeperUnwinds(), 1, "keeper unwind must succeed within its grant");
         assertEq(lpVenue.positionsOf(address(acct)).length, 0);
@@ -239,6 +250,7 @@ contract InvariantsTest is Fixture {
         assertEq(usdc.balanceOf(address(router)), 1);
         handler.supplyAndBorrow(1e8, 4000);
         handler.openLp(type(uint256).max);
+        _dropUnderGate(); // Next up 10: under the repay rung's disarm
         handler.keeperUnwind(5_000e6);
         assertEq(handler.g_keeperUnwinds(), 2, "keeper unwind still works with a donated router");
         handler.glitchEnumeration(true);
@@ -262,6 +274,7 @@ contract InvariantsTest is Fixture {
         assertFalse(handler.g_routerExitProbeFailed(), "the router exit must follow the position after a venue switch");
         assertGt(aaveVenue.debt(address(acct), address(usdc)), 0, "probe state restored");
         handler.regrant();
+        _dropUnderGate(); // Next up 10: under the repay rung's disarm
         handler.keeperUnwind(5_000e6);
         assertEq(handler.g_keeperUnwinds(), 3, "keeper unwind still repays the Aave debt with the registry pointing at Morpho");
 
@@ -303,6 +316,7 @@ contract InvariantsTest is Fixture {
         assertEq(directVenue.positionsOf(address(acct)).length, 1);
         handler.accrueDirectReward(0, 50e18);
         uint256 aeroFeeBefore = aero.balanceOf(treasury);
+        _dropUnderGate(); // Next up 10: under the repay rung's disarm
         handler.keeperUnwindDirect(5_000e6);
         assertEq(handler.g_keeperDirectUnwinds(), 1, "the keeper's direct unwind succeeds within its grant");
         assertEq(directVenue.positionsOf(address(acct)).length, 0, "closed through the router");

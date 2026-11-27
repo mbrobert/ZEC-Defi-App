@@ -120,6 +120,9 @@ contract RedTeamRouterLpTest is RedTeamBase {
         _grantUnwind();
         StrategyRouter.UnwindParams memory u = _unwindD(_ids(id));
         u.swap.quotedOut = u.swap.quotedOut / 2; // claims cbZEC is worth half: floor halved
+        // Next up 10: a keeper closes LP only for an account that owes, under its repay rung's disarm
+        _openBorrowOnly(1);
+        _stressForKeeper();
         (bool ok, bytes4 s) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (u)))));
         assertFalse(ok);
         assertEq(s, StrategyRouter.QuoteOutsideBand.selector);
@@ -156,6 +159,9 @@ contract RedTeamRouterLpTest is RedTeamBase {
         poolCbzecUsdc.setSqrtPrice(TickMath.getSqrtRatioAtTick(moved));
         poolCbzecUsdc.setTick(moved);
         StrategyRouter.UnwindParams memory u = _unwindD(_ids(id));
+        // Next up 10: a keeper closes LP only for an account that owes, under its repay rung's disarm
+        _openBorrowOnly(1);
+        _stressForKeeper();
         (bool ok,) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (u)))));
         assertTrue(ok, "a keeper close 400 ticks from the average must still work");
     }

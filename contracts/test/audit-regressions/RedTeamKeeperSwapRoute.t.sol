@@ -171,11 +171,20 @@ contract RedTeamKeeperSwapRouteTest is RedTeamBase {
     }
 
     /// Control: the honest keeper's unwind (LP pool's own spacing, a centred band, a fair quote)
-    /// must keep working after any fix.
+    /// must keep working after any fix — on a position that NEEDS protecting. Re-issued 2026-11-27 for Next up
+    /// item 10's health gate, which refuses a keeper unwind while the venue HF is at or over the repay rung's
+    /// disarm (1.73 for this entry): cbBTC's price is scaled so the account's own HF reads 1.5 first, below the
+    /// disarm and above liquidation. The rest of the control is unchanged.
     function test_control_honestKeeperUnwindStillWorks() public {
         uint256 id = _openLp();
         engine.setPendingFee(id, address(weth), FEE_WETH);
         _grantProtection();
+        uint256 hf = aaveVenue.healthFactor(address(acct));
+        (,,,,,, uint256 priceE8,,) = aave.reserves(address(cbbtc));
+        aave.setPrice(address(cbbtc), (priceE8 * 15e17) / hf);
+        uint256 hfNow = aaveVenue.healthFactor(address(acct));
+        assertLt(hfNow, 173e16, "harness: the position needs protecting (below the repay rung's disarm)");
+        assertGt(hfNow, 1e18, "harness: and is not yet liquidatable");
         (bool ok,) = _keeperTry(
             keeper,
             acct,

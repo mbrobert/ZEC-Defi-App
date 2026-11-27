@@ -147,6 +147,8 @@ export class HealthMonitor {
   private headFailures = 0;
   /** Dispatch keys this tick already acted on — never re-armed in the same pass. */
   private handledThisTick = new Set<string>();
+  /** Dispatch keys whose hold by the router's health gate (a venue-optimistic oracle, Next up 10) a person was told of. */
+  private heldByGateTold = new Set<string>();
   /** Accounts already told about a live venue/feed price disagreement; cleared on a tick that reads none. */
   private readonly disagreementTold = new Set<string>();
   /** Accounts holding the guarded asset this tick, with the venues they hold it on (D22). */
@@ -1038,8 +1040,14 @@ export class HealthMonitor {
       // guard within its window; a wait that outlasts twice that is a market still running, and a person is told
       // on every tick it goes on (the owner can close without the guard).
       const waitedS = Math.floor((this.now().getTime() - Date.parse(record.createdAt)) / 1000);
-      if (waitedS >= 2 * KEEPER_TWAP_WINDOW_S) {
-        await this.escalate(record.account, [`dispatch ${record.key} has waited ${waitedS} s on the venue's price guard: ${result.reason}`], record.attempts);
+      if (result.status === "REFUSED" && result.escalateNow) {
+        // once per dispatch record: the hold is told at once, not on every tick it lasts
+        if (!this.heldByGateTold.has(record.key)) {
+          this.heldByGateTold.add(record.key);
+          await this.escalate(record.account, [`dispatch ${record.key} is held by the router's health gate: ${result.reason}`], record.attempts);
+        }
+      } else if (waitedS >= 2 * KEEPER_TWAP_WINDOW_S) {
+        await this.escalate(record.account, [`dispatch ${record.key} has waited ${waitedS} s on a guard that holds the keeper's LP close: ${result.reason}`], record.attempts);
       }
     }
     try {

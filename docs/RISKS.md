@@ -572,19 +572,47 @@ pool it owned (RT-20261124-6, Critical). On the keeper path the router now sells
 leg only in the LP pool itself (its own tokens and tick spacing), at a quote no
 more than 1 % under that pool's live, TWAP-guarded price, with at most 2 % of
 slippage (`StrategyRouter._requireRouteIsLpPool` for every caller,
-`_requireKeeperQuoteBound` for a keeper; §13). What that leaves: the
-Base keeper path has no health gate, so a keeper key can still close a HEALTHY
-account's LP; with cheap same-block ordering it can walk the LP pool's spot down
-by up to the guard's ~5.1 % before each close, so a leg can sell at roughly
-0.95 × 0.99 × 0.98 ≈ **92 % of fair** within one block — about 8 %, not "about
-5 % at its own cost" as this paragraph said before 2026-11-24. That is not a
-floor: every bound above measures against the LP pool itself, so a keeper willing
-to HOLD the pool off its price for minutes, at its own cost (capital left exposed
-to arbitrage for the whole window), drags the 300 s average with it and gains
-about another 5 % per window held: one held window was proved to sell at **88.7 %
-of fair** (RT-20261124-30, `contracts/test/redteam/RedTeamKeeperTwapDrag.t.sol` on
-the red team's branch). Only a price reference outside the pool bounds that, which
-is Next up item 10's health gate or an outside price. Also the wait of up to five
+`_requireKeeperQuoteBound` for a keeper; §13). Since 2026-11-27 the keeper path also has a
+**health gate** (MASTER-PLAN Next up 10, the founder's decisions of that day): a
+keeper `unwind` that names LP positions is refused (`KeeperAccountHealthy`) unless
+the account's lending HF on the asset's venues is below the **repay rung's disarm**
+of the ladder its recorded entry HF derives (`StrategyRouter.keeperGateThresholdWad`),
+which is the keeper's own rule. With no record, or one under 1.10, the fixed 1.25
+floor ladder applies (disarm 1.18), never the registry's live floor. A venue whose
+HF view reverts, reads 0 (a Morpho market whose oracle reverts) or owes only dust
+(at most 100 units) is not read as unhealthy. A keeper `closeLpAndBurn` is refused
+while the account owes more than dust on any registry venue, or its debt there cannot be
+read (`KeeperBurnWithBaseDebt`, RT-20261127-4), so it is no way round the gate; on an
+account that holds both a Base loan and the cross-chain loop, the Solana side's burn rung
+waits until the Base loan is repaid, and the Base keeper protects that loan.
+The venue's HF is priced by the lending protocol's oracle, not by the LP pool, so
+nothing a keeper does to the pool opens the gate. What that leaves, stated plainly:
+- **The gate opens well before liquidation.** For an entry of 2.00 or more the
+  disarm is HF 1.73, a fall of about 16 % in the collateral price; for the floor
+  ladder it is 1.18. Below it, a stolen keeper key may close the account's **whole**
+  LP, not just what the rung needs, and sell each leg against the LP pool's own
+  price: with cheap same-block ordering it can walk spot down by up to the TWAP
+  guard's ~5.1 % before each close, so a leg sells at roughly 0.95 × 0.99 × 0.98 ≈
+  **92 % of fair** in one block, and a keeper willing to HOLD the pool off its price
+  for minutes, at its own cost, gains about another 5 % per window held (one window
+  was proved at **88.7 % of fair**, RT-20261124-30,
+  `contracts/test/audit-regressions/RedTeamKeeperTwapDrag.t.sol`, which the gate
+  passes only by refusing its healthy account). A cap on what one keeper close may
+  raise is queued, not built.
+- **The chain reads only the venue's HF.** The keeper acts on the worse of the
+  venue's HF and its own feed's; when the venue's oracle is the optimist, the chain
+  refuses a rung the keeper judges fired until the venue's own oracle agrees, and a
+  deviation-triggered oracle update can jump from there to a liquidation in one step.
+  The keeper tells the owner at once when that happens (the founder's rule of
+  2026-11-27), so the owner can repay or close; the venue liquidates on that same oracle.
+- **The record can be stale.** An owner who borrows more directly on a venue,
+  without an action that re-records (D9), keeps the old ladder; a stolen key can
+  close that account's LP at the old ladder's disarm. One record per account is
+  measured on one venue (RT-20261126-19, Next up 36).
+- **A dust market inside a Morpho venue that also owes for real** reads that venue's
+  worst market, so a dust market with a sliver of collateral can open the gate for
+  the whole venue. The owner's own partial repays leave such a market; no outsider
+  can create one on the account. Also the wait of up to five
 minutes that a genuinely fast market imposes on a keeper's LP close — a repay
 from idle USDC is unaffected, and the owner's own calls are never checked. Both numbers are design choices; the founder confirmed them on 2026-11-22. Its whole surface is **one root
 `StrategyRouter.unwind` per pool**, which is exactly the one `Permission` the
@@ -994,7 +1022,10 @@ the keeper reads the same at every start and says so loudly on a mismatch. With 
 ordering a keeper key can also walk the live price by up to the TWAP guard's ~5 %
 first (§10): about 92 % of fair within one block, and about 5 % lower for each
 300 s window a keeper holds the pool off its price at its own cost (88.7 % after
-one, RT-20261124-30): the bounds all measure against the LP pool itself. Regressions:
+one, RT-20261124-30): the bounds all measure against the LP pool itself. Since
+2026-11-27 a keeper may close LP only on an account below its repay rung's disarm
+(§10's health gate), so this applies to accounts the ladder says need it — and
+then to the whole LP, until the queued cap is built. Regressions:
 `contracts/test/audit-regressions/RedTeamKeeperSwapRoute.t.sol` (the red team's
 exploit, unchanged) and `KeeperSwapRouteBinding.t.sol`.
 

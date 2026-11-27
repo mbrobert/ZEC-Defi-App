@@ -480,6 +480,7 @@ contract StrategyRouterTest is Fixture {
         );
         StrategyRouter.UnwindParams memory u = _unwind(_ids(id), 15_000e6, 0);
         Call[] memory calls = _one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (u))));
+        _stressForKeeper(); // Next up 10: a keeper closes LP only under the repay rung's disarm
         vm.prank(keeper);
         acct.execAsKeeper(calls);
         assertEq(aaveVenue.debt(address(acct), address(usdc)), BORROW - 15_000e6);

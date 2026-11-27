@@ -480,6 +480,19 @@ describe("health monitor — idempotency across crash-restart", () => {
     await r2.store.close();
   });
 
+  it("Next up 10: a hold by the router's health gate while the venue's oracle is the optimist is told at once, once per record, and still spends no attempt", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.default = () => ({ status: "REFUSED", waiting: true, escalateNow: true, reason: "the router holds the keeper's LP close (KeeperAccountHealthy). The venue's oracle reads this collateral higher than the keeper's price feed" });
+    for (let i = 0; i < 4; i++) await r.tick();
+    const key = keyOf(r, 0);
+    assert.equal(r.store.getDispatch(key)?.attempts, 0, "a hold is not an attempt");
+    const told = r.escalations.filter((e) => /is held by the router's health gate/.test(e.reasons[0]!));
+    assert.equal(told.length, 1, `told at once, and once: ${JSON.stringify(r.escalations)}`);
+    await r.store.close();
+  });
+
   it("a WAITING refusal (the venue's price guard) is retried every tick and never spends an attempt — it is not abandoned, and it escalates once it outlasts twice the guard's window", async () => {
     const r = await rig();
     r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
@@ -496,7 +509,7 @@ describe("health monitor — idempotency across crash-restart", () => {
     r.chain.nowS += 601n;
     await r.tick();
     assert.equal(r.store.getDispatch(key)?.status, "REFUSED");
-    assert.ok(r.escalations.some((e) => /has waited \d+ s on the venue's price guard/.test(e.reasons[0]!)), JSON.stringify(r.escalations));
+    assert.ok(r.escalations.some((e) => /has waited \d+ s on a guard that holds the keeper's LP close/.test(e.reasons[0]!)), JSON.stringify(r.escalations));
     // the guard lets go: the same record is dispatched and confirmed, its first counted attempt
     r.dispatcher.default = () => ({ status: "CONFIRMED", txHash: ("0x" + "11".repeat(32)) as `0x${string}` });
     await r.tick();

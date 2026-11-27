@@ -9,6 +9,7 @@ import {Call, IOilskinAccount} from "../interfaces/IOilskinAccount.sol";
 import {ITokenMessengerV2, ITokenMinterV2} from "../interfaces/ICctpV2.sol";
 import {ICollateralVenue} from "../interfaces/ICollateralVenue.sol";
 import {LoanDust} from "../libraries/LoanDust.sol";
+import {PerpHealthLib} from "../libraries/PerpHealthLib.sol";
 import {ILpVenue, LpOpenParams, PriceBand} from "../interfaces/ILpVenue.sol";
 import {ISwapAdapter} from "../interfaces/ISwapAdapter.sol";
 import {IAerodromeCLPool} from "../interfaces/IAerodromeCLPool.sol";
@@ -329,6 +330,15 @@ contract StrategyRouter is Peripheral {
     ///         sends 0); the bound it used to have, the registry's entry-HF floor, is a lever the registry owner can
     ///         move at once, so keeper key + owner could pull every protected account to HF ~1.0 (RT-20261126-12).
     error KeeperCannotWithdraw(address account);
+    /// @notice A keeper's `unwind` named LP positions while the account's lending HF on the asset's exit venues is
+    ///         at or over the repay rung's disarm of the ladder its record derives (`keeperGateThresholdWad`). A keeper
+    ///         closes LP only on an account that needs it (MASTER-PLAN Next up 10, founder's decisions 2026-11-27).
+    error KeeperAccountHealthy(address account, uint256 healthFactorWad, uint256 thresholdWad);
+    /// @notice A keeper's `closeLpAndBurn` on an account that owes more than dust on a Base venue (or whose debt there
+    ///         cannot be read, `owed` = max). The burn would send the LP or idle USDC that backs the Base loan to Solana
+    ///         and leave that loan without its keeper's remedy; the Base keeper protects it instead (Next up 10, the
+    ///         founder's rule of 2026-11-27; RT-20261127-4). The owner's own burn is unchanged.
+    error KeeperBurnWithBaseDebt(address account, address venue, uint256 owed);
 
     constructor(
         CollateralRegistry registry,
@@ -475,6 +485,13 @@ contract StrategyRouter is Peripheral {
         // that is off is decided on the first one holding the account's position — as before.
         address[] memory venues = _exitVenues(p.collateralAsset);
         ICollateralVenue venue = _exitVenueFor(venues, p.collateralAsset, account);
+        // Next up 10: a keeper closes LP only below the repay rung's disarm. A repay-only keeper call (no ids) pays
+        // the account's own debt from its own USDC and is not gated; the owner is never gated.
+        if (keeper && p.positionIds.length != 0) {
+            uint256 hfNow = _gateHealthFactor(venues, account);
+            uint256 threshold = keeperGateThresholdWad(account);
+            if (hfNow >= threshold) revert KeeperAccountHealthy(account, hfNow, threshold);
+        }
 
         uint256 beforeCollateral = _balance(p.collateralAsset);
         uint256 beforeUsdc = _balance(USDC);
@@ -544,8 +561,23 @@ contract StrategyRouter is Peripheral {
 
     /// @notice The entry health factor recorded at the account's last open (WAD; 0 = never opened
     ///         through this router, or opened before this record existed — the keeper then runs the
-    ///         registry floor's ladder and says so). Read by the keeper and the dashboard.
+    ///         fixed floor ladder and says so, as `keeperGateThresholdWad` does). Read by the keeper and the dashboard.
     mapping(address account => uint256 healthFactorWad) public entryHfWad;
+
+    /// @notice The fixed floor ladder's entry, in bps: the founder's pinned 1.25 (2026-09-12), whose ladder is
+    ///         1.23 / 1.16 / 1.09 / 1.05 (shared `HF_LADDER`). Used when the record is 0 or under
+    ///         `MIN_LADDER_ENTRY_HF_BPS`, never the registry's live floor, which its owner can move at once.
+    uint256 public constant FLOOR_LADDER_ENTRY_HF_BPS = 12_500;
+
+    /// @notice The HF (WAD) at or over which the keeper may not close this account's LP: the repay rung's DISARM of
+    ///         the ladder the record derives — the keeper's own rule (`healthMonitor.ts` `resolveLadder`): the record
+    ///         truncated to 4 decimals, the floor ladder when it is 0 or under 1.10. The disarm, not the trigger, so a
+    ///         retry or resume the keeper sends while HF recovers toward it still lands (decision of 2026-11-27).
+    function keeperGateThresholdWad(address account) public view returns (uint256) {
+        uint256 bps = entryHfWad[account] / 1e14;
+        if (bps < PerpHealthLib.MIN_LADDER_ENTRY_HF_BPS) bps = FLOOR_LADDER_ENTRY_HF_BPS;
+        return uint256(PerpHealthLib.ladderFor(bps).disarm[PerpHealthLib.RUNG_REPAY]) * 1e14;
+    }
 
     /// @notice The account's USDC TOKEN ACCOUNT on Solana as CCTP's `mintRecipient` (bytes32), written by
     ///         the owner through the account (`setSolanaRecipient`); `closeLpAndBurn` burns only to it.
@@ -647,6 +679,9 @@ contract StrategyRouter is Peripheral {
         uint256 beforeUsdc = _balance(USDC);
         uint256 closed;
         uint256 failedCount;
+        // Next up 10: a keeper burns nothing — no LP, no idle USDC — while the account owes on Base. A leveraged Base
+        // position is closed through `unwind` and its health gate; the owner's own burn is unchanged.
+        if (_onKeeperPath(account)) _requireNoBaseDebt(account);
         if (p.positionIds.length != 0) {
             (usdcFromLp, closed, failedCount) = _closeAndSettle(p.positionIds, p.band, p.swap, p.deadline);
         }
@@ -1270,6 +1305,47 @@ contract StrategyRouter is Peripheral {
             try ICollateralVenue(venues[i]).healthFactor(account) returns (uint256 hf) {
                 if (hf < worst) worst = hf;
             } catch {}
+        }
+    }
+
+    /// @dev The health gate's HF (Next up 10): the lowest over `venues`, skipping a venue that cannot be read — its view
+    ///      reverts, or it reads 0 (a Morpho market whose oracle reverts, `MorphoBlueVenue._marketHealth`) — or that owes
+    ///      only dust (`LoanDust`), whose rounded-up debt can read any HF. Max when nothing is left: the gate refuses. The
+    ///      keeper refuses on the same readings (`venueValuation.ts`), so only a stolen key gained from reading them as low.
+    function _gateHealthFactor(address[] memory venues, address account) internal view returns (uint256 worst) {
+        worst = type(uint256).max;
+        for (uint256 i = 0; i < venues.length; i++) {
+            try ICollateralVenue(venues[i]).healthFactor(account) returns (uint256 hf) {
+                if (hf == 0 || LoanDust.isDust(_debtOf(venues[i], account))) continue;
+                if (hf < worst) worst = hf;
+            } catch {}
+        }
+    }
+
+    /// @dev Next up 10: refuse when the account owes more than dust (`LoanDust`) on any venue any registered asset names
+    ///      now or ever did (`config` — which, unlike `activeConfig`, never reverts for an asset still waiting out its
+    ///      registration delay — and `previousVenues`, the venues `unwind` repays across). A debt view that reverts is
+    ///      refused too (`owed` = max) unless the account holds nothing of that asset there: a keeper burn is never
+    ///      allowed on a debt it cannot see, and a broken venue the account never used does not switch it off.
+    function _requireNoBaseDebt(address account) internal view {
+        address[] memory assets_ = REGISTRY.assets();
+        for (uint256 a = 0; a < assets_.length; a++) {
+            address current = REGISTRY.config(assets_[a]).venue;
+            address[] memory previous = REGISTRY.previousVenues(assets_[a]);
+            for (uint256 i = 0; i <= previous.length; i++) {
+                address v = i == 0 ? current : previous[i - 1];
+                if (v == address(0)) continue;
+                uint256 owed;
+                try ICollateralVenue(v).debt(account, USDC) returns (uint256 d) {
+                    owed = d;
+                } catch {
+                    owed = type(uint256).max;
+                    try ICollateralVenue(v).collateral(account, assets_[a]) returns (uint256 held) {
+                        if (held == 0) continue;
+                    } catch {}
+                }
+                if (!LoanDust.isDust(owed)) revert KeeperBurnWithBaseDebt(account, v, owed);
+            }
         }
     }
 

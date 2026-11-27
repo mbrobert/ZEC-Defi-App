@@ -58,7 +58,11 @@ export type DispatchResult =
    * like any refusal, but it is not an attempt — the attempt cap exists to stop retrying what will not work,
    * and this will. The monitor escalates it instead once it has waited longer than the guard can explain.
    */
-  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean }
+  /**
+   * `escalateNow` (Next up 10): a waiting refusal a person must hear at once — the router's health gate holds a rung
+   * the keeper judges fired because the venue's oracle is the optimist; time alone may not clear it before liquidation.
+   */
+  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean; escalateNow?: boolean }
   | { status: "SUPERSEDED"; reason: string }
   | { status: "FAILED"; error: string };
 
