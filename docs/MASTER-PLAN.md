@@ -1059,14 +1059,17 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    says so and is listed last, not hidden; native ZEC and exchanges cannot be read and stay a question. Only the
    pinned addresses count, so a look-alike token never suggests a route. Not a money path (reads only).
    touches: `web/lib`, `web/app/onboard`, `web/components`, `web/test`, `web/e2e`.
-66. [ ] **An oracle read the wallet's RPC cannot answer** (fresh-eyes review of Next up 14, H-1): the band's oracle
+66. [ ] blocked: the 7b work settling `SlipstreamLpVenue` (over EIP-170 now). **An oracle read the wallet's RPC cannot answer** (fresh-eyes review of Next up 14, H-1): the band's oracle
    bound (`requireBandCentreNearOracle`) and the unwind quote's cross-check read the Aave oracle over the SAME read
    RPC that reports the pool price, so a lying RPC can lie about both, or make the oracle read fail and the check
    skip. Options: an on-chain check of `slot0` against the oracle in the venue or router for pairs whose legs are
    both Aave reserves; or a second, independent read RPC pinned in config for the oracle. Then an unreadable oracle
    can refuse an open (two red-team controls, `redteam-claim-lpvenue` and `redteam-signing`, pin today's skip and
-   would move with it). Founder's call on which. Money path, plan mode. touches: `web/lib`, `web/test`, maybe
-   `contracts/src/venues` or `contracts/src/router`.
+   would move with it). Money path, plan mode. touches: `contracts/src/venues` (SlipstreamLpVenue), `contracts/test`,
+   `web/lib`, `web/test`.
+   **Founder 2026-11-27:** on chain, and the Aero USDC/cbZEC launch pool first: `SlipstreamLpVenue`'s band check
+   bounds the pool's live price against the cbZEC guard's `ChainlinkOracleAdapter` (Chainlink ZEC/USD), already in
+   the deploy. The engine pools (Aave-priced) are not covered; stage 2 takes them off the menu.
 
 ### Signatures and friction
 
