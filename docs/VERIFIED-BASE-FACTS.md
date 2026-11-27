@@ -1848,3 +1848,98 @@ cells above did not move. A 30-day return, not annualised:
 | Medium ±10.0 % (1,906) | 36.7 % | -12.6 % | -28.2 % | -0.5 % |
 | Wide ±20.0 % (3,647) | 61.2 % | -11.1 % | -26.5 % | -0.3 % |
 | Widest ±28.4 % (5,000) | 76.0 % | -9.7 % | -25.1 % | -0.2 % |
+
+## Addendum 30 — 2026-11-27: the cbZEC wizard's reads, block 63,099,130
+
+Read for MASTER-PLAN Next up 1 (the Base cbZEC wizard), before its code depends on them (rule 3). Read-only
+`cast call` / `cast code` against `https://mainnet.base.org`, all at **block 63,099,130** (timestamp 1795810201,
+2026-11-27 20:10:01 UTC); the market's `market()` and `idToMarketParams`, the oracle's `price()`, the pool's
+`slot0()`, cbZEC's `multiplier()` and the feed's `latestRoundData()` were re-read at the same block on
+`https://base-rpc.publicnode.com` and returned identical words (Addendum 24 §3 records one provider answering a
+zero price). This also records the 2026-11-24 re-read the item quotes (block 61,874,329: params unchanged,
+736.58 USDC per cbZEC, 542,910 USDC free, `multiplier()` 1e18), which until now was only in `MASTER-PLAN.md`.
+
+### 1 · Every address has code
+
+| Contract | Address | `cast code` |
+|---|---|---|
+| Morpho Blue | `0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb` | 15,623 B |
+| Market oracle (`MorphoChainlinkOracleV2`, Addendum 20) | `0xa3CB2d7204F47a468B82C6fAb1CA9675e9F7A272` | 2,598 B |
+| Market IRM (interest rate model) | `0x46415998764C29aB2a25CbeA6254146D50D22687` | 2,323 B |
+| USDC | `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` | 1,852 B |
+| cbZEC | `0xB2000000000000000000008501b13360000cb2EC` | 1 B, `0xef` (B20 native contract) |
+| ZEC/USD proxy the oracle reads (`BASE_FEED_1`) | `0xC4a161651546983083AeDDDEc5878A2eAf604890` | 9,571 B |
+| ZEC/USD proxy the code pins (`CHAINLINK_ZEC_USD`) | `0x69e5BC4988a9AF30Ec827C5609c0D41028446ec0` | 9,571 B |
+| Their aggregator | `0xb00e68fb3754EE8CC7B5F61348a2f09d53fB2e0e` | 23,186 B |
+| Aero USDC/cbZEC pool | `0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C` | 45 B (EIP-1167 stub, Addendum 26 §1) |
+
+### 2 · The market: params, id, totals
+
+`idToMarketParams(0xe458a501c1103ca3b256f2bcb45d223263fb34b6349d82675494ce3a94ce1327)` = (loanToken USDC,
+collateralToken cbZEC, oracle `0xa3CB…A272`, irm `0x4641…2687`, lltv **625,000,000,000,000,000** = 62.5 %),
+unchanged since Addendum 18. `keccak256(abi.encode(loanToken, collateralToken, oracle, irm, lltv))` =
+`0xe458a501c1103ca3b256f2bcb45d223263fb34b6349d82675494ce3a94ce1327`, the id.
+
+| `market(id)` field | Raw | Read as |
+|---|---|---|
+| totalSupplyAssets | 3,606,824,640,991 | 3,606,824.64 USDC |
+| totalSupplyShares | 3,564,351,999,964,586,930 | — |
+| totalBorrowAssets | 3,087,063,867,389 | 3,087,063.87 USDC |
+| totalBorrowShares | 3,046,659,289,337,916,574 | — |
+| lastUpdate | 1795810061 | 20:07:41 UTC, 140 s before the block |
+| fee | 0 | — |
+| **Free to borrow** (supply − borrow) | 519,760,773,602 | **519,760.77 USDC**; utilisation 85.59 % |
+
+**Differs from 2026-11-24:** free liquidity is 23,149 USDC lower (542,910 then).
+
+### 3 · The price the market liquidates against
+
+Oracle `price()` = **7,457,389,400,000,000,000,000,000,000,000,000,000** (7.4573894e36, USDC base units per cbZEC
+base unit × 1e36) = **745.73894 USDC per cbZEC**; `BASE_FEED_1` `0xC4a1…4890`, `SCALE_FACTOR` 1e16, both
+unchanged (Addendum 20). It is the feed's answer exactly, rescaled; it prices ZEC, not cbZEC (Addendum 20).
+**Differs from 2026-11-24:** 736.58 then, +1.24 %.
+
+At this price the market lends at most 745.73894 × 0.625 = 466.09 USDC per cbZEC (health factor 1.0); at the
+1.25 floor, 372.87 USDC per cbZEC, before the venue's rounding and answer (b)'s margin.
+
+### 4 · The Chainlink ZEC/USD feed
+
+| Read | `0xC4a1…4890` (the oracle's) | `0x69e5…6ec0` (the code's) |
+|---|---|---|
+| `latestRoundData()` roundId | 36,893,488,147,419,111,701 (phase 2, round 8,469) | 18,446,744,073,709,560,085 (phase 1, round 8,469) |
+| answer | 745,738,940,000,000,000,000 = **745.73894 USD** | same |
+| startedAt / updatedAt | 1795805632 / **1795805645** (18:54:05 UTC) | same |
+| Age at the block | **4,556 s** | same |
+| `decimals()` / `description()` | 18 / "ZEC / USD" | 18 / "ZEC / USD" |
+| `aggregator()` | `0xb00e…2e0e` | `0xb00e…2e0e` |
+| `owner()` / `proposedAggregator()` | `0xf0Db7318A51a21C413CaDd4AbDC1E8a500fE5B1b` / zero | same / zero |
+
+Aggregator `typeAndVersion()` "DualAggregator 1.0.0", `latestRound()` 8,469. Heartbeat and deviation were not
+re-read (no getter exposes them): the deviation threshold is **0.5 %** (measured, Addendum 17; Chainlink's
+directory, Addendum 21) and the directory's heartbeat is **86,400 s** (Addendum 21), never observed in the feed's
+history (Addendum 17). The 0.5 % is the "one feed-deviation step" of the founder's answer (b).
+
+### 5 · cbZEC itself (B20)
+
+`decimals()` 8; `symbol()` "cbZEC"; `name()` "Coinbase Wrapped ZEC"; **`multiplier()` 1,000,000,000,000,000,000
+= 1e18, unchanged** (answer (d)'s check passes at this block); `totalSupply()` 1,759,675,567,005 = 17,596.76
+cbZEC. The web's B20 probe shape (`web/lib/b20.ts`), an `eth_call` of `transfer(self, 0)` from Morpho Blue as the
+subject, returned `true`; Morpho Blue holds 1,219,917,744,167 = 12,199.18 cbZEC (69.3 % of supply). This says
+nothing about any other address.
+
+### 6 · The Aero USDC/cbZEC pool, for answer (e)
+
+`token0()` USDC, `token1()` cbZEC, `tickSpacing()` 200, `factory()` `0x9CB2…7a76` (as Addendum 29); `fee()`
+1,384 pips; `liquidity()` 8,591,858,756,339 (12,027,787,216,450 at block 62,994,550, Addendum 29: 28.6 % lower).
+
+| Read | Value | USDC per cbZEC | Against the oracle |
+|---|---|---|---|
+| `slot0()` sqrtPriceX96 | 29,056,778,057,697,723,053,598,418,620 (tick −20,063; observation index 169, cardinality 900 / next 900) | **743.47** | −30.4 bps |
+| `observe([1800, 0])` | tickCumulatives −76,274,139,613 → −76,310,283,045; mean −20,079.68, rounded toward −∞ **−20,080** | **744.77** | −13.0 bps |
+
+Both inside Addendum 24 §3's month (spot against feed at most 38 bps; 30-minute mean at most 118 bps). Under
+answer (e) the grant's cbZEC price line at this block is the pool's: 743.47 by spot or 744.77 by the 30-minute
+mean — which pool reading (e) means is the item's to pin, not this addendum's.
+
+**Not established:** the IRM's borrow rate at this block (not read); the supplying vault's cap for this market
+(Addendum 20); the B20 probe for any address other than Morpho Blue.
