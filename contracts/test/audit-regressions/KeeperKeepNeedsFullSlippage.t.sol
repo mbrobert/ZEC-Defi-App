@@ -12,11 +12,11 @@ import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
 ///         bound: a quote at spot (or up to KEEPER_QUOTE_MAX_SKEW_BPS above it) with 0 bps sets a floor no
 ///         pool with a fee can pay, and a keeper key could close a DEEP pool's position and keep its leg on
 ///         purpose. Now a leg is kept only when the keeper asked for the router's full KEEPER_MAX_SLIPPAGE_BPS
-///         (200) on a quote no better for the seller than the pool's live price, so the floor is at most 98 % of
-///         what spot pays: a keeper key can strand only a leg the honest keeper, quoting at spot, could not sell
-///         either. (The full 200 alone was not enough: a quote at the +100 bps edge puts the floor at 1.01 × 0.98
-///         ≈ 0.99 of spot and strands any leg costing between ~1 % and 2 % — the fresh-eyes review's catch.) Any
-///         other price refusal re-raises and the unwind reverts, which leaves the account as an idle keeper would.
+///         (200). Any other price refusal re-raises and the unwind reverts, which leaves the account as an idle
+///         keeper would. Residual (RISKS §13): a quote at the +100 bps skew edge puts the floor at 1.01 × 0.98 ≈
+///         0.99 of spot, so a keeper key can still keep a leg whose sale costs between ~1 % and 2 %. Holding the
+///         quote at or below spot as well was tried (a86f948) and reverted: in the falling market that fires a rung
+///         the honest keeper's quote is above spot when it lands, and a thin pool's protective unwind reverted.
 contract KeeperKeepNeedsFullSlippageTest is RedTeamBase {
     uint256 constant Q96 = 2 ** 96;
     uint256 constant WETH_FEE = 5e18;
@@ -135,17 +135,33 @@ contract KeeperKeepNeedsFullSlippageTest is RedTeamBase {
         assertLt(aaveVenue.debt(address(acct), address(usdc)), debtBefore, "and the debt is repaid with the rest");
     }
 
-    /// The review's window: a quote at the +KEEPER_QUOTE_MAX_SKEW_BPS edge at the full 200 bps, on a pool whose fill
-    /// is 150 bps under spot — a leg the honest keeper sells (its floor is 98 % of spot). The quote above spot
-    /// makes the refusal un-keepable: the unwind reverts instead of closing the position and keeping its leg.
-    function test_keeper_quoteAboveSpot_fullSlippage_notKept() public {
+    /// RESIDUAL, pinned on purpose (RISKS §13): a quote at the +KEEPER_QUOTE_MAX_SKEW_BPS edge at the full 200 bps,
+    /// on a pool whose fill is 150 bps under spot, keeps a leg the honest keeper would sell. The leg stays in the
+    /// user's account. Change this test only together with a founder decision on a tighter rule.
+    function test_residual_quoteAtSkewEdge_fullSlippage_150bpsLeg_isKept() public {
         uint256 id = _wethPosition();
         _thinPool(150);
         uint256 wethBefore = weth.balanceOf(address(acct));
         uint256 skew = router.KEEPER_QUOTE_MAX_SKEW_BPS();
         (bool ok,) = _keeper(_u(id, (_spot() * (10_000 + skew)) / 10_000, router.KEEPER_MAX_SLIPPAGE_BPS()));
-        assertFalse(ok, "a quote above spot never keeps a leg");
-        assertEq(weth.balanceOf(address(acct)), wethBefore, "nothing was closed");
+        assertTrue(ok, "the unwind lands");
+        assertGt(weth.balanceOf(address(acct)), wethBefore, "the residual: the leg is kept, in the account");
+    }
+
+    /// The protective case itself: the price FELL between the honest keeper's quote and its unwind landing (the
+    /// market that fires a rung), and the pool is thin. Its quote now sits above spot, inside the ±1 % quote
+    /// bound; the leg must still be kept and the debt repaid, or Next up 9's lock is back when it matters.
+    function test_keeper_honestQuote_priceFellSinceQuote_thinPool_stillKeeps() public {
+        uint256 id = _wethPosition();
+        uint256 quote = _spot(); // read before the move
+        poolWethUsdc.setSqrtPrice(uint160((uint256(poolWethUsdc.sqrtPriceX96()) * 9_985) / 10_000)); // price -0.3 %
+        _thinPool(300);
+        uint256 wethBefore = weth.balanceOf(address(acct));
+        uint256 debtBefore = aaveVenue.debt(address(acct), address(usdc));
+        (bool ok, bytes4 sel) = _keeper(_u(id, quote, router.KEEPER_MAX_SLIPPAGE_BPS()));
+        assertTrue(ok, string(abi.encodePacked("the protective unwind lands: ", sel)));
+        assertGt(weth.balanceOf(address(acct)), wethBefore, "the thin pool's leg is kept in the account");
+        assertLt(aaveVenue.debt(address(acct), address(usdc)), debtBefore, "and the debt is repaid with the rest");
     }
 
     /// …and the honest keeper, at spot with the full 200 bps, sells that same 150 bps leg.

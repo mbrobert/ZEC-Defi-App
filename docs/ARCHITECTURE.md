@@ -505,7 +505,7 @@ own proofs of concept, re-run with the expectations flipped.
    `decimals()` and `tickSpacing()` read (`dispatch/quote.ts`), bounded by
    `SWAP_MAX_SLIPPAGE_BPS`, which is exactly the router's keeper cap of 200 (the adapter's
    own cap is 500): the router keeps a leg a thin pool cannot absorb only at that full
-   cap and on a quote at or below the live price (RT-20261126-40). On the keeper path the router also requires the swap to run in the
+   cap (RT-20261126-40). On the keeper path the router also requires the swap to run in the
    LP pool itself and the quote to sit within 1 % of its live price
    (RT-20261124-6). `swapMinOut: 1` is not
    expressible any more. Collateral is **never** withdrawn (`withdrawAmount:
