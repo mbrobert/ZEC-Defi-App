@@ -82,3 +82,29 @@ test("pinsFor: the demo pair is pinned to the demo record only while no deployme
   assert.equal(pinsFor(DEMO_DEPLOYMENT.factory, DEMO_DEPLOYMENT.router, configured), null, "a build with a real deployment never accepts the demo pair");
   assert.equal(pinsFor(FACTORY, ROUTER, unconfigured), null, "an unconfigured build has no env record");
 });
+
+// ---------------------------------------------------------------- the cbZEC lane's pins (Base cbZEC wizard, P2)
+import { parseCbzecPins } from "../lib/env";
+
+const VENUE = "0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a";
+const GUARD = "0x9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b";
+
+test("parseCbzecPins: both addresses → pinned (checksummed); both exactly none → none", () => {
+  const p = parseCbzecPins({ venue: VENUE, guard: GUARD.toUpperCase().replace("0X", "0x") });
+  assert.equal(p.status, "pinned");
+  if (p.status === "pinned") {
+    assert.equal(p.venue, getAddress(VENUE));
+    assert.equal(p.guard, getAddress(GUARD));
+  }
+  assert.deepEqual(parseCbzecPins({ venue: "none", guard: " NONE " }), { status: "none" });
+});
+
+test("parseCbzecPins: unset, one-sided, malformed → not pinned, with a reason; the lane stays shut, the deployment is untouched", () => {
+  assert.equal(parseCbzecPins({}).status, "unset");
+  assert.equal(parseCbzecPins({ venue: "", guard: "" }).status, "unset");
+  for (const raw of [{ venue: VENUE, guard: "" }, { venue: "", guard: GUARD }, { venue: VENUE, guard: "none" }, { venue: "none", guard: GUARD }, { venue: "0x1234", guard: GUARD }, { venue: VENUE, guard: "nothing" }]) {
+    const p = parseCbzecPins(raw);
+    assert.equal(p.status, "malformed", JSON.stringify(raw));
+    if (p.status === "malformed") assert.ok(p.why.length > 10);
+  }
+});

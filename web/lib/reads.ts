@@ -457,7 +457,8 @@ export async function readDeployment(
   if (typeof aaveVenue !== "string" || isZeroAddress(aaveVenue)) throw new Error("registry has no venue for cbBTC");
   if (typeof engine !== "string" || isZeroAddress(engine)) throw new Error("LP venue has no engine");
   if (typeof floorWad !== "bigint" || floorWad <= 0n) throw new Error("registry entry floor unreadable — the slider has no minimum without it");
-  const unsupportedVenues = await readUnsupportedVenues(client, registry as Address);
+  const support = await readVenueSupport(client, registry as Address);
+  const unsupportedVenues = support.unsupported;
   return {
     factory,
     router,
@@ -470,6 +471,7 @@ export async function readDeployment(
     engine: engine as Address,
     keeper,
     unsupportedVenues,
+    registryEnabled: support.enabled,
     entryHfFloor: hfFloorFromWad(floorWad), // a FLOOR rounds up, so the slider never offers past the chain (SY-3)
     demo: false,
   };
@@ -485,6 +487,14 @@ export async function readDeployment(
  * unreadable answer counts as unsupported: fail closed. Being an AaveV3Venue is NOT required any more.
  */
 export async function readUnsupportedVenues(client: ReadClient, registry: Address): Promise<CollateralSymbol[]> {
+  return (await readVenueSupport(client, registry)).unsupported;
+}
+
+/**
+ * The registry's per-asset switch as read (`isEnabled`), with the unsupported list from the same rows. An
+ * unreadable row reads as off (fail closed): the cbZEC lane opens on this switch, never on the shared flag.
+ */
+export async function readVenueSupport(client: ReadClient, registry: Address): Promise<{ unsupported: CollateralSymbol[]; enabled: Partial<Record<CollateralSymbol, boolean>> }> {
   const enabledRows = await safeMulticall(
     client,
     COLLATERAL_SYMBOLS.map((s) => ({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "isEnabled", args: [BASE_TOKENS[s].address] })),
@@ -519,7 +529,9 @@ export async function readUnsupportedVenues(client: ReadClient, registry: Addres
     const ok = venueEnabled.get(v.toLowerCase()) === true && typeof lt === "bigint" && lt > 0n;
     if (!ok) out.push(s);
   });
-  return out;
+  const enabled: Partial<Record<CollateralSymbol, boolean>> = {};
+  COLLATERAL_SYMBOLS.forEach((s, i) => (enabled[s] = enabledRows[i] === true));
+  return { unsupported: out, enabled };
 }
 
 /**

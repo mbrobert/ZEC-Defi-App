@@ -47,8 +47,11 @@ const WANT = {
   // The cbZEC entry guard (MASTER-PLAN D18, D20, D21): the web asks `checkEntry` before a user signs a
   // cbZEC deposit or borrow. The venue's own errors decode from its ABI; the guard's (stale price, peg,
   // sequencer) are declared on the Chainlink adapter, so its errors come too (lib/entryGuard.ts merges them).
-  GuardedMorphoBlueVenue: { functions: ["checkEntry", "entryGuardOf", "MAX_ORACLE_GAP_BPS"], events: [], errors: true },
-  ChainlinkOracleAdapter: { functions: ["maxAge", "maxDeviationBps", "twapWindow", "gracePeriod"], events: [], errors: true },
+  // The Base cbZEC lane (wizard, 2026-11-27) also reads the venue's pinned wiring (MORPHO, REGISTRY, LOAN_TOKEN, the
+  // market behind cbZEC) and sizes against its own oracle price and health factor; and checks the guard's FEED and POOL.
+  GuardedMorphoBlueVenue: { functions: ["checkEntry", "entryGuardOf", "MAX_ORACLE_GAP_BPS", "MORPHO", "REGISTRY", "LOAN_TOKEN", "marketIdOf", "marketParamsOf", "oraclePrice", "borrowRateRay", "healthFactor", "liquidationThresholdBps", "maxLtvBps", "debt", "collateral", "enabled"], events: [], errors: true },
+  ChainlinkOracleAdapter: { functions: ["maxAge", "maxDeviationBps", "twapWindow", "gracePeriod", "FEED", "POOL", "BASE_TOKEN", "QUOTE_TOKEN"], events: [], errors: true },
+  IMorphoBlue: { functions: ["market", "position", "idToMarketParams"], events: [], errors: false },
 };
 
 const out = [];

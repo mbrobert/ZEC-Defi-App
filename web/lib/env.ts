@@ -97,6 +97,14 @@ export const ENV = {
   oilskinSwapAdapter: process.env.NEXT_PUBLIC_OILSKIN_SWAP_ADAPTER ?? "",
   /** The direct Slipstream venue: an address, or exactly `none` for a deployment without one (Base Sepolia). */
   oilskinLpVenueDirect: process.env.NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT ?? "",
+  /**
+   * The Base cbZEC lane's own pins (founder, 2026-11-27): the GuardedMorphoBlueVenue the registry points cbZEC at,
+   * and its Chainlink entry guard. Each an address, or both exactly `none` for a deployment without the lane. Unlike
+   * the pins above they never switch the deployment off: a missing or mismatched one closes the cbZEC lane only,
+   * because the registry's `venueOf(cbZEC)` can legitimately move behind its timelock.
+   */
+  oilskinCbzecVenue: process.env.NEXT_PUBLIC_OILSKIN_CBZEC_VENUE ?? "",
+  oilskinCbzecGuard: process.env.NEXT_PUBLIC_OILSKIN_CBZEC_GUARD ?? "",
   /** Oilskin keeper address (optional): enables the revocable protection grant step. */
   oilskinKeeper: process.env.NEXT_PUBLIC_OILSKIN_KEEPER ?? "",
   /**
@@ -164,6 +172,29 @@ export function deploymentPins(): DeploymentPins | null {
     swapAdapter: ENV.oilskinSwapAdapter,
     lpVenueDirect: ENV.oilskinLpVenueDirect,
   });
+}
+
+/** The cbZEC lane's pins as parsed: both addresses, both `none`, unset, or anything else (named). */
+export type CbzecPins =
+  | { status: "pinned"; venue: `0x${string}`; guard: `0x${string}` }
+  | { status: "none" }
+  | { status: "unset" }
+  | { status: "malformed"; why: string };
+
+/** Pure parser for the two cbZEC lane pins. Never throws; anything but a clean pair keeps the lane shut. */
+export function parseCbzecPins(raw: { venue?: string; guard?: string }): CbzecPins {
+  const v = (raw.venue ?? "").trim();
+  const g = (raw.guard ?? "").trim();
+  if (v === "" && g === "") return { status: "unset" };
+  const isNone = (x: string) => x.toLowerCase() === "none";
+  if (isNone(v) && isNone(g)) return { status: "none" };
+  if (ADDRESS_RE.test(v) && ADDRESS_RE.test(g)) return { status: "pinned", venue: getAddress(v.toLowerCase()), guard: getAddress(g.toLowerCase()) };
+  return { status: "malformed", why: `NEXT_PUBLIC_OILSKIN_CBZEC_VENUE and _CBZEC_GUARD must both be addresses, or both exactly "none" (got "${v || "unset"}" and "${g || "unset"}")` };
+}
+
+/** This build's cbZEC lane pins. */
+export function cbzecPins(): CbzecPins {
+  return parseCbzecPins({ venue: ENV.oilskinCbzecVenue, guard: ENV.oilskinCbzecGuard });
 }
 
 /** Writes need the factory, the router AND the deployment pins (RT-20261124-8); any one missing → writes off. */

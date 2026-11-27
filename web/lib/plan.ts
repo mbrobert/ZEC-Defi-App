@@ -76,6 +76,8 @@ export interface Deployment {
    * enabled asset resolves to a venue that answers — the Aave venue, the Morpho venue, or another.
    */
   unsupportedVenues: CollateralSymbol[];
+  /** The registry's `isEnabled` per asset, as read (unreadable = false). The cbZEC lane opens on this, never on the shared flag. */
+  registryEnabled: Partial<Record<CollateralSymbol, boolean>>;
   /**
    * The registry's entry health-factor floor (`CollateralRegistry.entryHfFloorWad`), the slider's
    * minimum and the venue's refusal line (BUILD-PLAN-2026-09-12 D7). Read from chain; the shared
@@ -852,6 +854,7 @@ export const DEMO_DEPLOYMENT: Deployment = {
   engine: "0x8888888888888888888888888888888888888888",
   keeper: "0x9999999999999999999999999999999999999999",
   unsupportedVenues: [],
+  registryEnabled: {},
   entryHfFloor: ENTRY_HF_FLOOR,
   demo: true,
 };

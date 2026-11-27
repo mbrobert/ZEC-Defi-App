@@ -337,6 +337,15 @@ const FACTORY_PAIR = "0x3333333333333333333333333333333333333333" as const;
 const ATK = "0xa77ac4e5a77ac4e5a77ac4e5a77ac4e5a77ac4e5" as const;
 const DIRECT_PIN = "0x1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d" as const;
 
+test("readDeployment exposes what the registry says is enabled, per asset (the cbZEC lane opens on the registry's switch)", async () => {
+  const d = await readDeployment(chainClient(deploymentAnswer()), FACTORY_PAIR, ROUTER, KEEPER, PINS);
+  assert.deepEqual(d.registryEnabled, { cbBTC: true, WETH: true, cbZEC: true });
+  const off = chainClient((c) => (c.functionName === "isEnabled" && String(c.args?.[0] ?? "").toLowerCase() === BASE_TOKENS.cbZEC.address.toLowerCase() ? false : deploymentAnswer()(c)));
+  assert.equal((await readDeployment(off, FACTORY_PAIR, ROUTER, KEEPER, PINS)).registryEnabled.cbZEC, false);
+  const unreadable = chainClient((c) => (c.functionName === "isEnabled" && String(c.args?.[0] ?? "").toLowerCase() === BASE_TOKENS.cbZEC.address.toLowerCase() ? new Error("rpc") : deploymentAnswer()(c)));
+  assert.equal((await readDeployment(unreadable, FACTORY_PAIR, ROUTER, KEEPER, PINS)).registryEnabled.cbZEC, false, "unreadable reads as off: fail closed");
+});
+
 test("RT-20261124-8: readDeployment refuses a REGISTRY, LP_VENUE or SWAP answer that is not the pinned one", async () => {
   await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ REGISTRY: ATK })), FACTORY_PAIR, ROUTER, KEEPER, PINS), /REGISTRY .* not the pinned/);
   await assert.rejects(() => readDeployment(chainClient(deploymentAnswer({ LP_VENUE: ATK })), FACTORY_PAIR, ROUTER, KEEPER, PINS), /LP_VENUE .* not the pinned/);

@@ -48,6 +48,9 @@ const CONTRACTS = [
   "ISwapAdapter",
   "ISnuggleVault",
   "IAerodromeCLPool",
+  // The cbZEC lane reads the Morpho market itself (its totals, the account's position, the params behind an id)
+  // to size a borrow with the venue's own arithmetic (Base cbZEC wizard, 2026-11-27).
+  "IMorphoBlue",
   "IPermit2",
   "IPyth",
 ];
