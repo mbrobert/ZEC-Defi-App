@@ -897,7 +897,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    regenerate the ABI (application binary interface) files and run the agent's ABI seam. After item 10 (same function; never in parallel). Money path, plan mode.
    touches: `contracts/src/router` (`_requireKeeperQuoteBound`), `contracts/test/audit-regressions`, maybe
    `agent/src/config.ts`.
-65. [~ 2026-11-27 red team 97d403] **The live Solana dashboard prices a real loan from the September snapshot**
+65. [x] 1ac7122 **The live Solana dashboard prices a real loan from the September snapshot**
    (RT-20261127-50, Low, red team 2026-11-27; proof: local `redteam/RT-20261127-50` @ `391ba2a9`,
    `web/test/redteam-solana-snapshot-hf.test.ts`): outside demo mode a failed or pending yield-service read is
    "unavailable", never the snapshot, and the position card shows no health factor (HF) from a view that is not
