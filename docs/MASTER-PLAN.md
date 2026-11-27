@@ -334,7 +334,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    USDC engine pool is on the SwapRouter's factory (read 2026-11-24); add a deploy-script check and a
    keeper start check that `pool.factory() == SwapRouter.factory()` for every served USDC pool.
    touches: `contracts/script`, `agent/src`.
-12. [ ] **Keeper quote for a very cheap token** (Low, review of `4bd05dd`): `agent/src/dispatch/quote.ts`
+12. [~ 2026-11-27 builder] **Keeper quote for a very cheap token** (Low, review of `4bd05dd`): `agent/src/dispatch/quote.ts`
    stops scaling at the first non-zero `quotedOut`, so rounding can exceed the router's 1 % keeper skew
    and the rung waits forever on `KeeperQuoteOffSpot`; scale until `quotedOut` ≥ 1e6, and cap how long a
    rung may wait on that refusal. touches: `agent/src/dispatch`.
