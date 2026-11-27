@@ -331,7 +331,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `mergeGrantLines` (`web/lib/keeper.ts:279-293`) carries forward `grantTokens` / `tokenBudgetOf`
    answers, any address and any amount, into the grant the owner signs. Keep only `BASE_TOKENS` lines and
    refuse a carried amount above what the fresh sizing would give. Money path. touches: `web/lib`, `web/test`.
-14. [~ 2026-11-27 builder] **Signed numbers still taken from the read RPC** (RT-20261124-8 sweep; item 8 covers the tick
+14. [x] 7cd979a **Signed numbers still taken from the read RPC** (RT-20261124-8 sweep; item 8 covers the tick
    spacing only): the open/unwind/claim price band (`poolSqrtPriceX96`, `web/lib/execute.ts:133-137`)
    and the unwind quote's `token0` / `token1` / `decimals` (`web/lib/quote.ts:84-111`) are RPC answers.
    Take the tokens and decimals from `CURATED_POOLS` / `BASE_TOKENS`, and bound the band's centre
