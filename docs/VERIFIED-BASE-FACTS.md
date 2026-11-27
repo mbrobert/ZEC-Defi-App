@@ -1837,3 +1837,14 @@ position ends the year far behind simply holding the two tokens it was opened wi
 emissions earned in range do not make that up at any preset (the yield service serves both forms per preset in
 `/v1/pools`). This is a one-year horizon at one volatile month's σ. Whether the product forecasts that horizon or a
 shorter one is a question for the founder (MASTER-PLAN §6). A reading, not a forecast (D4).
+
+**The same over 30 days** (the founder chose both horizons on 2026-11-27, D38). `lpsim_core.simulate` gained a
+horizon argument that defaults to the year, and `lp-sim.py`'s outputs were re-run and are again identical; the year
+cells above did not move. A 30-day return, not annualised:
+
+| Preset (span) | Share of the 30 days in range | LP value against holding at day 30: mean | p10 | p90 |
+|---|---|---|---|---|
+| Narrow ±5.0 % (976) | 19.7 % | -13.9 % | -29.7 % | -1.1 % |
+| Medium ±10.0 % (1,906) | 36.7 % | -12.6 % | -28.2 % | -0.5 % |
+| Wide ±20.0 % (3,647) | 61.2 % | -11.1 % | -26.5 % | -0.3 % |
+| Widest ±28.4 % (5,000) | 76.0 % | -9.7 % | -25.1 % | -0.2 % |

@@ -131,6 +131,8 @@ export interface AeroMcCell {
   mcDragP10Pct: number;
   mcDragP90Pct: number;
   timeInRange: number;
+  /** D38: the 30-day horizon; its factor is the fraction of a YEAR's in-range emissions earned in the 30 days. */
+  thirtyDays?: { horizonDays: number; inRangeEmissionsFactor: number; mcDragPct: number; mcDragP10Pct: number; mcDragP90Pct: number; timeInRange: number };
 }
 
 /**
@@ -147,7 +149,13 @@ export function loadAeroMcCalibration(path: string): { sigma: number; cells: Aer
       widths === AERO_RANGE_PRESETS.map((p) => p.rangeWidthBps).join() &&
       Number.isFinite(doc.sigma?.value) &&
       doc.sigma.value > 0 &&
-      doc.cells.every((c) => [c.inRangeEmissionsFactor, c.mcDragPct, c.mcDragP10Pct, c.mcDragP90Pct, c.timeInRange].every(Number.isFinite));
+      doc.cells.every((c) => [c.inRangeEmissionsFactor, c.mcDragPct, c.mcDragP10Pct, c.mcDragP90Pct, c.timeInRange].every(Number.isFinite)) &&
+      doc.cells.every(
+        (c) =>
+          c.thirtyDays === undefined ||
+          (c.thirtyDays.horizonDays === 30 &&
+            [c.thirtyDays.inRangeEmissionsFactor, c.thirtyDays.mcDragPct, c.thirtyDays.mcDragP10Pct, c.thirtyDays.mcDragP90Pct, c.thirtyDays.timeInRange].every(Number.isFinite))
+      );
     if (!ok) {
       console.error(`${path}: not a calibration of the Aero USDC/cbZEC pool at the shared preset widths; no Aero forecast is served`);
       return null;
@@ -171,6 +179,16 @@ export function aeroPresetForecast(cell: AeroMcCell, grossAprPct: number | null,
     mcDragPct: round2(cell.mcDragPct),
     mcDragP10Pct: round2(cell.mcDragP10Pct),
     mcDragP90Pct: round2(cell.mcDragP90Pct),
+    thirtyDays: cell.thirtyDays
+      ? {
+          horizonDays: 30,
+          mcLpNetPct: net === null ? null : round2(net * cell.thirtyDays.inRangeEmissionsFactor + cell.thirtyDays.mcDragPct),
+          timeInRange: cell.thirtyDays.timeInRange,
+          mcDragPct: round2(cell.thirtyDays.mcDragPct),
+          mcDragP10Pct: round2(cell.thirtyDays.mcDragP10Pct),
+          mcDragP90Pct: round2(cell.thirtyDays.mcDragP90Pct),
+        }
+      : null,
   };
 }
 

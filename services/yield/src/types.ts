@@ -684,6 +684,18 @@ export interface AeroPresetForecast {
   mcDragPct: number;
   mcDragP10Pct: number;
   mcDragP90Pct: number;
+  /**
+   * The same over 30 days (D38, the founder's second horizon), as a 30-day return — NOT annualised. MC form only:
+   * the closed form is a year's algebra. Null when the calibration file carries no 30-day block.
+   */
+  thirtyDays: {
+    horizonDays: 30;
+    mcLpNetPct: number | null;
+    timeInRange: number;
+    mcDragPct: number;
+    mcDragP10Pct: number;
+    mcDragP90Pct: number;
+  } | null;
 }
 
 export interface AeroPoolPayload {

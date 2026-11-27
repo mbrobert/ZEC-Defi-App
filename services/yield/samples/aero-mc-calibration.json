@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T14:32:16+00:00",
+  "generatedAt": "2026-11-27T19:40:21+00:00",
   "pool": "0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C",
   "poolId": "aero-xyz-usdc-cbzec",
   "sigma": {
@@ -14,7 +14,7 @@
     "days": 36.56,
     "samples": 874
   },
-  "method": "lpsim_core.simulate: zero-drift GBM at \u03c3, hourly, one year, the range kept as opened (no re-centring, D25). mcLpNet = netEmissionsPct \u00d7 inRangeEmissionsFactor + mcDragPct (affine in the emissions rate; checked against a direct run at 50 %). mcDragPct is the mean of LP value \u00f7 holding the deposit's two tokens \u2212 1 at year end; p10/p90 its spread. A reading of one month's volatility, not a forecast (D4).",
+  "method": "lpsim_core.simulate: zero-drift GBM at \u03c3, hourly, over one year and (in each cell's `thirtyDays`) over 30 days (D38), the range kept as opened (no re-centring, D25). Over 30 days the numbers are a 30-day return, not annualised. mcLpNet = netEmissionsPct \u00d7 inRangeEmissionsFactor + mcDragPct (affine in the emissions rate; checked against a direct run at 50 %). mcDragPct is the mean of LP value \u00f7 holding the deposit's two tokens \u2212 1 at year end; p10/p90 its spread. A reading of one month's volatility, not a forecast (D4).",
   "performanceBps": 1000,
   "paths": 6000,
   "seed": 7,
@@ -31,7 +31,16 @@
       "mcDragP10Pct": -85.57386874342129,
       "mcDragP90Pct": -9.223513809856481,
       "timeInRange": 0.0569681697108067,
-      "seed": 305883862
+      "seed": 305883862,
+      "thirtyDays": {
+        "horizonDays": 30,
+        "inRangeEmissionsFactor": 0.01622515220700155,
+        "mcDragPct": -13.892456207973694,
+        "mcDragP10Pct": -29.682672597363187,
+        "mcDragP90Pct": -1.092855986666614,
+        "timeInRange": 0.1974060185185185,
+        "seed": 299281839
+      }
     },
     {
       "poolId": "aero-xyz-usdc-cbzec",
@@ -44,7 +53,16 @@
       "mcDragP10Pct": -84.76840942357565,
       "mcDragP90Pct": -7.27659898072825,
       "timeInRange": 0.11008795662100457,
-      "seed": 1257560049
+      "seed": 1257560049,
+      "thirtyDays": {
+        "horizonDays": 30,
+        "inRangeEmissionsFactor": 0.030126046423135402,
+        "mcDragPct": -12.557291529712916,
+        "mcDragP10Pct": -28.224432730051547,
+        "mcDragP90Pct": -0.4727296196966699,
+        "timeInRange": 0.3665335648148148,
+        "seed": 4044044648
+      }
     },
     {
       "poolId": "aero-xyz-usdc-cbzec",
@@ -57,7 +75,16 @@
       "mcDragP10Pct": -85.09055602072424,
       "mcDragP90Pct": -4.695463318155271,
       "timeInRange": 0.21588369482496197,
-      "seed": 4076549646
+      "seed": 4076549646,
+      "thirtyDays": {
+        "horizonDays": 30,
+        "inRangeEmissionsFactor": 0.05027988964992373,
+        "mcDragPct": -11.05329169801332,
+        "mcDragP10Pct": -26.48116284415694,
+        "mcDragP90Pct": -0.3072944312195087,
+        "timeInRange": 0.6117386574074074,
+        "seed": 1358750117
+      }
     },
     {
       "poolId": "aero-xyz-usdc-cbzec",
@@ -70,7 +97,16 @@
       "mcDragP10Pct": -84.604181457514,
       "mcDragP90Pct": -3.5582387046074846,
       "timeInRange": 0.29614257990867576,
-      "seed": 377946775
+      "seed": 377946775,
+      "thirtyDays": {
+        "horizonDays": 30,
+        "inRangeEmissionsFactor": 0.06249334094368328,
+        "mcDragPct": -9.718668622695446,
+        "mcDragP10Pct": -25.12489543514702,
+        "mcDragP90Pct": -0.20124806661766126,
+        "timeInRange": 0.7603356481481482,
+        "seed": 1518126865
+      }
     }
   ]
 }

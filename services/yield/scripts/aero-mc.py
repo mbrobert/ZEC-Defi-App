@@ -16,7 +16,8 @@ into σ as if it were noise, or into a drift the forecast would then extrapolate
 beside it as a check on the hourly estimate's microstructure noise; the hourly one is what is used.
 
 Calibration. `lpsim_core.simulate` (the engine simulator's own core, unchanged) at σ, for each preset's half
-width, with a rebalance delay longer than the year so no path ever re-centres: an Aero position keeps the range
+width, over one year and over 30 days (D38: the preset boxes show both), with a rebalance delay longer than the
+horizon so no path ever re-centres: an Aero position keeps the range
 it was opened with (D25). Two coefficients per width make the LP outcome exact at any emissions rate:
     mcLpNet = netEmissionsPct × inRangeEmissionsFactor + mcDragPct
 (the same affine identity lp-sim.py documents; checked here against a direct run at a stated rate). With no
@@ -34,6 +35,8 @@ OUT = os.path.join(ROOT, "services/yield/samples/aero-mc-calibration.json")
 YEAR = 31_536_000
 LN_TICK = math.log(1.0001)
 POOL_ID = "aero-xyz-usdc-cbzec"
+# The founder's two horizons for the Aero preset boxes (D38, 2026-11-27): one year, and 30 days.
+THIRTY_DAYS_H = 30 * 24
 # A direct run at this in-range emissions rate must equal rate × factor to float precision (the affine check).
 CHECK_APR_PCT = 50.0
 AFFINE_TOLERANCE_PCT = 0.01
@@ -70,8 +73,19 @@ for ts, tick in samples[1:]:
 sigma_daily = sigma_from(daily)
 
 
-def cell_seed(preset):
-    return (args.seed * 1_000_003 + zlib.crc32(f"{POOL_ID}|{preset}".encode())) % (2**32)
+def cell_seed(key):
+    return (args.seed * 1_000_003 + zlib.crc32(f"{POOL_ID}|{key}".encode())) % (2**32)
+
+
+def static_run(w, seed, hours):
+    """One horizon, the range never re-centred (D25), with the affine identity checked."""
+    probe = simulate(sigma_hourly, w, H + 1, CHECK_APR_PCT, 0, seed, args.paths, hours=hours)
+    if probe["rebalancesPerYear"] != 0:
+        sys.exit("a path re-centred; the static-range run is wrong")
+    gap = abs(probe["emissionsGrossPct"] - CHECK_APR_PCT * probe["inRangeEmissionsFactor"])
+    if gap > AFFINE_TOLERANCE_PCT:
+        sys.exit(f"emissions at {CHECK_APR_PCT} % differ from rate × factor by {gap:.4f} pt over {hours} h")
+    return probe
 
 
 cells = []
@@ -79,13 +93,9 @@ for p in tir["presets"]:
     bps = p["rangeWidthBps"]
     w = half_width(bps)
     seed = cell_seed(p["preset"])
-    never = H + 1  # longer than the horizon: no path re-centres (D25)
-    probe = simulate(sigma_hourly, w, never, CHECK_APR_PCT, 0, seed, args.paths)
-    if probe["rebalancesPerYear"] != 0:
-        sys.exit(f"{p['preset']}: a path re-centred; the static-range run is wrong")
-    gap = abs(probe["emissionsGrossPct"] - CHECK_APR_PCT * probe["inRangeEmissionsFactor"])
-    if gap > AFFINE_TOLERANCE_PCT:
-        sys.exit(f"{p['preset']}: emissions at {CHECK_APR_PCT} % differ from rate × factor by {gap:.4f} pt")
+    probe = static_run(w, seed, H)
+    seed30 = cell_seed(f"{p['preset']}|30d")
+    short = static_run(w, seed30, THIRTY_DAYS_H)
     cells.append({
         "poolId": POOL_ID,
         "preset": p["preset"],
@@ -98,6 +108,17 @@ for p in tir["presets"]:
         "mcDragP90Pct": probe["dragPct"]["p90"],
         "timeInRange": probe["timeInRange"],
         "seed": seed,
+        # Over 30 days, NOT annualised: the factor is the fraction of a year's in-range emissions earned in the 30
+        # days (so net% × factor + drag is the 30-day return), the drag is the LP against holding at day 30.
+        "thirtyDays": {
+            "horizonDays": 30,
+            "inRangeEmissionsFactor": short["inRangeEmissionsFactor"],
+            "mcDragPct": short["dragPct"]["mean"],
+            "mcDragP10Pct": short["dragPct"]["p10"],
+            "mcDragP90Pct": short["dragPct"]["p90"],
+            "timeInRange": short["timeInRange"],
+            "seed": seed30,
+        },
     })
 
 w = series["samples"]
@@ -117,14 +138,14 @@ out = {
         "days": round((w[-1][1] - w[0][1]) / 86_400, 2),
         "samples": len(w),
     },
-    "method": "lpsim_core.simulate: zero-drift GBM at σ, hourly, one year, the range kept as opened (no re-centring, D25). mcLpNet = netEmissionsPct × inRangeEmissionsFactor + mcDragPct (affine in the emissions rate; checked against a direct run at 50 %). mcDragPct is the mean of LP value ÷ holding the deposit's two tokens − 1 at year end; p10/p90 its spread. A reading of one month's volatility, not a forecast (D4).",
+    "method": "lpsim_core.simulate: zero-drift GBM at σ, hourly, over one year and (in each cell's `thirtyDays`) over 30 days (D38), the range kept as opened (no re-centring, D25). Over 30 days the numbers are a 30-day return, not annualised. mcLpNet = netEmissionsPct × inRangeEmissionsFactor + mcDragPct (affine in the emissions rate; checked against a direct run at 50 %). mcDragPct is the mean of LP value ÷ holding the deposit's two tokens − 1 at year end; p10/p90 its spread. A reading of one month's volatility, not a forecast (D4).",
     "performanceBps": fees["performanceBps"],
     "paths": args.paths,
     "seed": args.seed,
     "horizonDays": 365,
     "cells": cells,
 }
-print(json.dumps({"sigma": out["sigma"]["value"], "dailyCheck": sigma_daily, "cells": [{k: c[k] for k in ("preset", "rangeWidthBps", "inRangeEmissionsFactor", "mcDragPct", "timeInRange")} for c in cells]}, indent=1))
+print(json.dumps({"sigma": out["sigma"]["value"], "dailyCheck": sigma_daily, "cells": [{k: c[k] for k in ("preset", "rangeWidthBps", "inRangeEmissionsFactor", "mcDragPct", "timeInRange", "thirtyDays")} for c in cells]}, indent=1))
 if args.write:
     with open(OUT, "w") as f:
         f.write(json.dumps(out, indent=2) + "\n")

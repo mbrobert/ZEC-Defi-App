@@ -60,6 +60,7 @@ possible, or bring closer to a real ZEC holder?**
 | D35 | **The Solana half of the loop is first run on mainnet-beta ↔ Base with a few dollars, after the audit; devnet is used now only for the deploy and Squads rehearsal** (the founder chose "faster to ship and safer", 2026-11-26; §6's second and third ways together). | No devnet build of the program: no second address set and no build switch that could ever reach mainnet, and the first crossing exercises the audited program with Kamino included. Until then the loop is proven by the localnet and Foundry suites only. Next up item 23 is not built. |
 | D36 | **The user signs every move of borrowed USDC into the pool; the keeper never deploys it** (founder, 2026-11-26). | A grant names tokens and actions, not a pool or a range, so an automatic deploy would let the keeper choose where a user's money goes. The keeper protects; it does not invest. Settles `SOLANA-ARCHITECTURE.md` §14's open question on an automatic `openLpOnly`. |
 | D37 | **The Aero venue keeps the 5,000-tick width cap (presets up to about ±28 %), all eight Aerodrome engine pools and the old direct cbZEC entry leave the menu, and 7b lands in three stages with the new pool off the menu until they and Next up item 9 are done** (founder, 2026-11-26, answering the 7b plan). | The plan is `SlipstreamLpVenue` changed in place to Aero's gauge shape (no second venue, no router change). Widths are chosen from `VERIFIED-BASE-FACTS.md` Addendum 26 §6. |
+| D38 | **The Aero preset boxes show the forecast over both one year and 30 days** (founder, 2026-11-27, answering §6). | One year is what a holder who never touches the range faces; 30 days is nearer how long a range lasted in the pool's history. The 30-day figure is a 30-day return, not annualised. `services/yield` serves both per preset (`scripts/aero-mc.py`, `VERIFIED-BASE-FACTS.md` Addendum 29); 7b-3 shows both, each with its horizon named. |
 
 Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D36
 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
@@ -300,7 +301,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      is a founder question (§6, 2026-11-27). Moved to 7b-3, where the wizard needs them: the pool's `/v1/forecast`
      cells (borrow cost, collateral, entry HF) and prototype parity for the Aero pool. touches: `packages/shared`,
      `services/yield`, `prototype`.
-   - 7b-3. [ ] web presets with forecast and time in range, the penalty window and claim-may-fail on the review,
+   - 7b-3. [ ] web presets with the forecast over one year and over 30 days (D38) and the time in range, the penalty window and claim-may-fail on the review,
      a "collect deferred rewards" action, copy; `RISKS.md` discloses Aero's powers (Addendum 26 §2); the pool
      is switched on (drop `offMenu`) only after item 9, and in the same commit the eight Aerodrome engine pools,
      the old `aero-cbzec-usdc` entry and the `AERODROME` constant leave, `BASE_TOKENS.AERO` becomes Aero's AERO
@@ -308,7 +309,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      (`agent/src/services/swapFactory.ts`) and both prototypes' pool lists move with them (rule 6). touches:
      `web`, `docs/RISKS.md`, `packages/shared`, `agent/src/services`, `prototype`, `services/yield/samples`. Also from
      7b-2: the Aero pool's `/v1/forecast` cells (borrow cost, collateral, entry HF) and its prototype parity, at the
-     horizon the founder picks (§6, 2026-11-27): `services/yield/src`.
+     two horizons of D38 (one year and 30 days, each named beside its number): `services/yield/src`.
 8. [x] e2b2931 **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
@@ -1081,7 +1082,7 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
-**Asked 2026-11-27 (7b-2): over what horizon should the Aero preset boxes forecast?** The yield service now prices
+**Answered 2026-11-27 (D38: both horizons, one year and 30 days). Asked 2026-11-27 (7b-2): over what horizon should the Aero preset boxes forecast?** The yield service now prices
 each Aero preset over one year with the range never re-centred (D25), at the pool's own σ of 1.29 from the
 36.56-day history (`VERIFIED-BASE-FACTS.md` Addendum 29). On those terms every preset is in range only 6–30 % of
 the simulated year, and the position ends 45–48 % behind holding the two tokens on average. At the

@@ -17,7 +17,15 @@ const cal = JSON.parse(readFileSync(CAL_PATH, "utf8")) as {
   poolId: string;
   sigma: { value: number; dailyCheck: number; samples: number; days: number };
   performanceBps: number;
-  cells: { preset: string; rangeWidthBps: number; sigma: number; inRangeEmissionsFactor: number; mcDragPct: number; timeInRange: number }[];
+  cells: {
+    preset: string;
+    rangeWidthBps: number;
+    sigma: number;
+    inRangeEmissionsFactor: number;
+    mcDragPct: number;
+    timeInRange: number;
+    thirtyDays: { horizonDays: number; inRangeEmissionsFactor: number; mcDragPct: number; timeInRange: number };
+  }[];
 };
 
 test("the committed calibration is for the Aero pool, at exactly the shared presets' widths, at one σ", () => {
@@ -30,6 +38,14 @@ test("the committed calibration is for the Aero pool, at exactly the shared pres
   for (let i = 1; i < cal.cells.length; i++) assert.ok(cal.cells[i]!.timeInRange > cal.cells[i - 1]!.timeInRange);
   for (const c of cal.cells) assert.ok(Math.abs(c.inRangeEmissionsFactor - c.timeInRange) < 1e-9, c.preset);
   assert.equal(cal.performanceBps, 1000);
+  // D38: a 30-day horizon beside the year. Its factor is the fraction of a YEAR's in-range emissions earned in
+  // 30 days, so it is at most 30/365 of the year's; a static range is in range longer over a short horizon.
+  for (const c of cal.cells) {
+    assert.equal(c.thirtyDays.horizonDays, 30, c.preset);
+    assert.ok(Math.abs(c.thirtyDays.inRangeEmissionsFactor - (c.thirtyDays.timeInRange * 30 * 24) / 8760) < 1e-9, c.preset);
+    assert.ok(c.thirtyDays.timeInRange > c.timeInRange, c.preset);
+    assert.ok(c.thirtyDays.mcDragPct > c.mcDragPct, `${c.preset}: less drift away from the range in 30 days than in a year`);
+  }
 });
 
 test("σ in the file is the zero-mean time-weighted estimate over the committed hourly series (recomputed here)", () => {
@@ -65,10 +81,17 @@ test("the served forecast per preset: net = gross × the direct venue's keep; bo
   assert.equal(f.closedFormLpNetPct, Math.round(lpNetPct(net, doc.sigma, priceHalfWidth(medium.rangeWidthBps)) * 100) / 100);
   assert.equal(f.sigma, doc.sigma);
   assert.equal(f.timeInRangeOverYear, medium.timeInRange);
+  // The 30-day block (D38): a 30-day return, not annualised; no closed form (the model's closed form is a year's).
+  const t = medium.thirtyDays!;
+  assert.equal(f.thirtyDays!.horizonDays, 30);
+  assert.equal(f.thirtyDays!.mcLpNetPct, Math.round((net * t.inRangeEmissionsFactor + t.mcDragPct) * 100) / 100);
+  assert.equal(f.thirtyDays!.timeInRange, t.timeInRange);
+  assert.equal(f.thirtyDays!.mcDragPct, Math.round(t.mcDragPct * 100) / 100);
   // Without a gross APR there is no LP net, but the drag and σ still describe the width.
   const g = aeroPresetForecast(medium, null, doc)!;
   assert.equal(g.netEmissionsPct, null);
   assert.equal(g.mcLpNetPct, null);
   assert.equal(g.closedFormLpNetPct, null);
   assert.equal(g.mcDragPct, Math.round(medium.mcDragPct * 100) / 100);
+  assert.equal(g.thirtyDays!.mcLpNetPct, null);
 });

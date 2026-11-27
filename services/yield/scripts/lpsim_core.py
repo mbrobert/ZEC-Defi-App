@@ -1,7 +1,8 @@
 """The concentrated-LP Monte Carlo both simulators run (MASTER-PLAN 7b-2 moved it here unchanged from lp-sim.py).
 
-lp-sim.py prices the engine's re-centring positions with it; aero-mc.py prices Aero's static ranges (D25: no
-re-ranging) by passing a rebalance delay longer than the horizon, so no path ever re-centres.
+lp-sim.py prices the engine's re-centring positions with it over one year; aero-mc.py prices Aero's static ranges
+(D25: no re-ranging) by passing a rebalance delay longer than the horizon, so no path ever re-centres, over one
+year and over 30 days (D38).
 """
 import math
 
@@ -19,10 +20,14 @@ def f_width(w):  # value per unit liquidity per sqrt(P) for a centered ±w range
     return 2 - math.sqrt(1 - w) - 1 / math.sqrt(1 + w)
 
 
-def simulate(sigma, w, delay_h, apr_in_range_pct, fee_bps, seed, paths, slippage=SLIPPAGE):
+def simulate(sigma, w, delay_h, apr_in_range_pct, fee_bps, seed, paths, slippage=SLIPPAGE, hours=H):
+    """`hours` is the horizon in hourly steps (default one year, as lp-sim.py has always run). The emissions
+    accumulators stay per YEAR (r/H an hour), so over a shorter horizon `inRangeEmissionsFactor` is the fraction
+    of a year's in-range emissions actually earned and `emissionsGrossPct` the return over that horizon, not an
+    annualised one; `timeInRange` is the share of the horizon in range."""
     dt = 1 / H
     rng = np.random.default_rng(seed)
-    z = rng.standard_normal((paths, H))
+    z = rng.standard_normal((paths, hours))
     logp = np.cumsum(-0.5 * sigma**2 * dt + sigma * math.sqrt(dt) * z, axis=1)
     P = np.exp(logp)
     V0 = 1.0
@@ -39,7 +44,7 @@ def simulate(sigma, w, delay_h, apr_in_range_pct, fee_bps, seed, paths, slippage
     in_range_value = np.zeros(paths)
     mint_value = np.full(paths, V0)
     cost = (fee_bps / 10_000 + slippage) * 0.5
-    for t in range(H):
+    for t in range(hours):
         p = P[:, t]
         inr = (p >= pa) & (p <= pb)
         in_range_h += inr
@@ -62,7 +67,7 @@ def simulate(sigma, w, delay_h, apr_in_range_pct, fee_bps, seed, paths, slippage
     hodl_val = hold_x * p + hold_y
     drag = lp_val / hodl_val - 1
     return {
-        "timeInRange": float(in_range_h.mean() / H),
+        "timeInRange": float(in_range_h.mean() / hours),
         "rebalancesPerYear": float(rebalances.mean()),
         "inRangeEmissionsFactor": float(in_range_value.mean()),
         "dragPct": {"mean": float(drag.mean() * 100), "p10": float(np.percentile(drag, 10) * 100), "p90": float(np.percentile(drag, 90) * 100)},

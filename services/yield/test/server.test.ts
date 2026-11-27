@@ -718,6 +718,8 @@ test("7b-2: /v1/pools serves the Aero pool's emissions and, per preset, the gros
     assert.equal(medium.forecast!.netEmissionsPct, 47.34, "52.6 % gross less Oilskin's 10 % on rewards");
     assert.ok(medium.forecast!.mcLpNetPct! < 0, "one month's σ, a range never re-centred: the year forecast is negative");
     assert.ok(aero.aero!.presets.every((r) => r.forecast!.sigma === medium.forecast!.sigma));
+    assert.equal(medium.forecast!.thirtyDays!.horizonDays, 30, "D38: both horizons");
+    assert.ok(medium.forecast!.thirtyDays!.mcLpNetPct! > medium.forecast!.mcLpNetPct!, "a 30-day return, not a year's");
 
     // The source dies: the reading ages into stale and its APRs are withheld, never served as current.
     fail.v = true;
