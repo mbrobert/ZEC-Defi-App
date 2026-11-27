@@ -273,10 +273,12 @@ jobs:
             contracts/out
           key: foundry-${{ runner.os }}-${{ hashFiles('contracts/foundry.toml', 'contracts/src/**/*.sol', 'contracts/test/**/*.sol', 'contracts/script/**/*.sol') }}
           restore-keys: foundry-${{ runner.os }}-
-      - name: Fork suite at FORK_BLOCK (fails, and says NOT VERIFIED, without the secret)
+      # Both fork files (founder, 2026-11-27): BaseFork.t.sol at FORK_BLOCK, and AeroFork.t.sol (the Aero venue,
+      # MASTER-PLAN 7b-1) at its own pinned block 62,668,608, the block VERIFIED-BASE-FACTS Addendum 27 read Aero at.
+      - name: Fork suites (BaseFork at FORK_BLOCK, AeroFork at its own block; fail, and say NOT VERIFIED, without the secret)
         run: |
           set -o pipefail
-          forge test --match-path test/fork/BaseFork.t.sol -vv 2>&1 | tee fork.log || true
+          forge test --match-path 'test/fork/*.t.sol' -vv 2>&1 | tee fork.log || true
           # Foundry's closing line: "Ran 1 test suite in …: P tests passed, F failed, S skipped (T total tests)"
           TOTALS=$(sed -n 's/^Ran [0-9]* test suites\{0,1\} in .*: \([0-9]*\) tests\{0,1\} passed, \([0-9]*\) failed, \([0-9]*\) skipped (\([0-9]*\) total tests\{0,1\}).*/\1 \2 \3 \4/p' fork.log | tail -1)
           if [ -z "$TOTALS" ]; then
@@ -293,7 +295,7 @@ jobs:
             exit 1
           fi
           TIP=$(cast block-number --rpc-url "$FORK_URL" || echo "unknown")
-          LINE="fork: ${PASSED} passed / ${FAILED} failed / ${SKIPPED} skipped of ${TOTAL} at block ${FORK_BLOCK} (chain tip at run time: ${TIP})"
+          LINE="fork: ${PASSED} passed / ${FAILED} failed / ${SKIPPED} skipped of ${TOTAL} (BaseFork at block ${FORK_BLOCK}, AeroFork at its pinned block; chain tip at run time: ${TIP})"
           echo "$LINE"
           echo "### $LINE" >> "$GITHUB_STEP_SUMMARY"
           if [ "$FAILED" -ne 0 ]; then echo "::error::$LINE"; exit 1; fi

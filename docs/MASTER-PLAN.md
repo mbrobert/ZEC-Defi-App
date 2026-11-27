@@ -275,8 +275,8 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    - 7b-1. [x] 7b302e7 + 141244c contracts, deploy script and ABI seams, with Addendum 27's facts first (7f6484f).
      Live on Aero's fork 3/3. The fresh-eyes review's F1 (Aero's `depositFor` lets a stranger stake FOR an
      account, which would have padded `positionsOf` past its cap) is fixed in the venue's own staked record;
-     F5 (the pool's token pair) is in the deploy guard. Open: `AeroFork.t.sol` is not in the CI `fork` job
-     (a workflow change, the founder's call).
+     F5 (the pool's token pair) is in the deploy guard. `AeroFork.t.sol` runs in the CI `fork` job since
+     2026-11-27 (the founder's approval).
      touches: `contracts/src/venues/SlipstreamLpVenue.sol`, `contracts/src/interfaces/ISlipstream.sol`,
      `contracts/script/Deploy.s.sol`, `contracts/test` (mocks/MockSlipstream, SlipstreamLpVenue, Deploy,
      fork/AeroFork, audit-regressions/DirectVenuePenalty), `docs/VERIFIED-BASE-FACTS.md`; and, shared with item
