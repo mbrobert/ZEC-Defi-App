@@ -41,7 +41,9 @@ check("keeper_protect account order", JSON.stringify(order) === JSON.stringify([
 const { PublicKey } = await import("@solana/web3.js");
 const k = new PublicKey("11111111111111111111111111111112");
 // RT-20261124-27: no farm on either reserve — Anchor's None (the program's id, read-only) in each FarmPair slot
-const built = L.ixKeeperProtect({ program: k, keeper: k, account: k, grant: k, obligation: k, accountZec: k, accountUsdc: k, keeperUsdc: k, keeperZec: k, farms: { zec: { farm: null }, usdc: { farm: null } } }, 1, 1n, 0n, 0n);
+// RT-20261127-2: today's oracle shape (Pyth and Switchboard unset, one Scope feed both reserves name)
+const todayOracles = [L.NULL_ORACLE, L.NULL_ORACLE, L.NULL_ORACLE, k];
+const built = L.ixKeeperProtect({ program: k, keeper: k, account: k, grant: k, obligation: k, accountZec: k, accountUsdc: k, keeperUsdc: k, keeperZec: k, farms: { zec: { farm: null }, usdc: { farm: null } }, oracles: { zec: todayOracles, usdc: todayOracles } }, 1, 1n, 0n, 0n);
 const idlAccs = flat(ix("keeper_protect").accounts.map((a) => a)).map((n) => n);
 const flagsOf = (accs, p = "") => accs.flatMap((a) => (a.accounts ? flagsOf(a.accounts, p + a.name + ".") : [{ name: p + a.name, writable: !!a.writable, signer: !!a.signer, optional: !!a.optional }]));
 const idlFlags = flagsOf(ix("keeper_protect").accounts);
@@ -61,7 +63,7 @@ idlFlags.forEach((f, i) => {
   const distinct = Object.fromEntries(["program", "keeper", "account", "grant", "obligation", "accountZec", "accountUsdc", "keeperUsdc", "keeperZec", "cf", "df"].map((n) => [n, PublicKey.unique()]));
   const zec = { farm: distinct.cf, userState: F.farmUserStatePda(distinct.cf, distinct.obligation), userExists: true };
   const usdc = { farm: distinct.df, userState: F.farmUserStatePda(distinct.df, distinct.obligation), userExists: true };
-  const b = L.ixKeeperProtect({ ...distinct, farms: { zec, usdc } }, 1, 1n, 0n, 0n);
+  const b = L.ixKeeperProtect({ ...distinct, farms: { zec, usdc }, oracles: { zec: [L.NULL_ORACLE, L.NULL_ORACLE, L.NULL_ORACLE, k], usdc: [L.NULL_ORACLE, L.NULL_ORACLE, L.NULL_ORACLE, k] } }, 1, 1n, 0n, 0n);
   const want = { keeper: distinct.keeper, account: distinct.account, grant: distinct.grant, obligation: distinct.obligation, account_zec: distinct.accountZec, account_usdc: distinct.accountUsdc, keeper_usdc: distinct.keeperUsdc, keeper_zec: distinct.keeperZec, "zec_farm.farm_state": zec.farm, "zec_farm.user_state": zec.userState, "usdc_farm.farm_state": usdc.farm, "usdc_farm.user_state": usdc.userState };
   check("keeper_protect (farms on) key count", b.keys.length === idlFlags.length, `${b.keys.length} vs ${idlFlags.length}`);
   for (const [name, key] of Object.entries(want)) {
@@ -69,6 +71,17 @@ idlFlags.forEach((f, i) => {
     check(`keeper_protect (farms on) ${name} at the IDL's position`, i >= 0 && !!b.keys[i] && b.keys[i].pubkey.equals(key), `idx ${i}`);
     if (name.includes("_farm.")) check(`keeper_protect (farms on) ${name} writable`, i >= 0 && b.keys[i]?.isWritable === true);
   }
+}
+// RT-20261127-2, oracles moved: the ZEC reserve's Scope feed in kamino.scope_prices; the USDC reserve's own feed and
+// a Pyth account it names follow the named accounts as remaining accounts, read-only, once each.
+{
+  const [zf, uf, py] = [PublicKey.unique(), PublicKey.unique(), PublicKey.unique()];
+  const oracles = { zec: [L.NULL_ORACLE, L.NULL_ORACLE, L.NULL_ORACLE, zf], usdc: [py, L.NULL_ORACLE, PublicKey.default, uf] };
+  const b = L.ixKeeperProtect({ program: k, keeper: k, account: k, grant: k, obligation: k, accountZec: k, accountUsdc: k, keeperUsdc: k, keeperZec: k, farms: { zec: { farm: null }, usdc: { farm: null } }, oracles }, 1, 1n, 0n, 0n);
+  const si = idlFlags.findIndex((f) => f.name === "kamino.scope_prices");
+  check("keeper_protect (oracles moved) scope_prices is the ZEC reserve's feed", si >= 0 && b.keys[si].pubkey.equals(zf) && !b.keys[si].isWritable);
+  const rest = b.keys.slice(idlFlags.length);
+  check("keeper_protect (oracles moved) remaining accounts are the other configured oracles", rest.length === 2 && rest[0].pubkey.equals(py) && rest[1].pubkey.equals(uf) && rest.every((r) => !r.isWritable && !r.isSigner), rest.map((r) => r.pubkey.toBase58()).join(","));
 }
 // data layout: 8 + 1 + 8 + 8 + 8
 check("keeper_protect data length", built.data.length === 33, `${built.data.length}`);

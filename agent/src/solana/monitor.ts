@@ -15,7 +15,7 @@
  * (the program admits one collateral).
  */
 import { PublicKey } from "@solana/web3.js";
-import { MIN_LADDER_ENTRY_HF, ladderBpsFor } from "@zyo/shared";
+import { KAMINO_ZCASH_MARKET, MIN_LADDER_ENTRY_HF, ladderBpsFor } from "@zyo/shared";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import type { Logger } from "../log.js";
 import { eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js";
@@ -24,6 +24,7 @@ import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, t
 import type { TickHandle } from "../watchdog.js";
 import type { SolanaDispatcher, SolanaDispatchIntent, SolanaDispatchResult } from "./dispatcher.js";
 import type { PairView } from "./pair.js";
+import { NULL_ORACLE, reserveOracleFields, type ReserveView } from "./layouts.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
 
@@ -123,6 +124,13 @@ export class SolanaMonitor {
   private readonly unrecordedTold = new Set<string>();
   /** The reserves' farm pair last announced (RT-20261124-27): a change to a non-default pair is said once, by name. */
   private farmsAnnounced = `${PublicKey.default.toBase58()}|${PublicKey.default.toBase58()}`;
+  /** RT-20261127-2: the reserves' oracle configuration last announced; starts at shared's dated snapshot. */
+  private oraclesAnnounced = (() => {
+    const r = KAMINO_ZCASH_MARKET.reserves;
+    const n = NULL_ORACLE.toBase58();
+    const one = (chain: readonly number[]) => [n, n, n, KAMINO_ZCASH_MARKET.scopeOraclePrices, chain[0], 65535, 65535, 65535].join(",");
+    return `${one(r.ZEC.scopePriceChain)}|${one(r.USDC.scopePriceChain)}`;
+  })();
 
   constructor(private readonly d: SolanaMonitorDeps) {
     validateLadder(d.ladder);
@@ -193,6 +201,27 @@ export class SolanaMonitor {
           : "Kamino's farms on the ZCASH market are off again.",
       ],
       detail: { zecCollateralFarm: zecCollateral.toBase58(), usdcDebtFarm: usdcDebt.toBase58() },
+    });
+  }
+
+  /**
+   * RT-20261127-2: Kamino's market owner moved a reserve's price feed or chain, or added a Pyth / Switchboard
+   * feed. The keeper and the program follow the reserves' own config, so nothing breaks; this is said once per
+   * change so a person knows the venue changed under the positions.
+   */
+  private async announceOracles(zec: ReserveView, usdc: ReserveView): Promise<void> {
+    const one = (r: ReserveView) => [...reserveOracleFields(r).map((k) => k.toBase58()), ...r.scopePriceChain].join(",");
+    const key = `${one(zec)}|${one(usdc)}`;
+    if (key === this.oraclesAnnounced) return;
+    this.oraclesAnnounced = key;
+    this.d.log.warn("Kamino changed the ZCASH reserves' oracle configuration (RT-20261127-2)", { zec: one(zec), usdc: one(usdc) });
+    await this.emit({
+      kind: "notify",
+      severity: "warn",
+      reasons: [
+        `Kamino changed the price oracles of the ZCASH market's reserves (ZEC: ${one(zec)}; USDC: ${one(usdc)} — Pyth, Switchboard price, Switchboard TWAP, Scope feed, Scope chain). The keeper and the Oilskin program follow each reserve's own configuration (RT-20261127-2).`,
+      ],
+      detail: { zec: one(zec), usdc: one(usdc) },
     });
   }
 
@@ -371,6 +400,7 @@ export class SolanaMonitor {
       try {
         const snap = await this.d.reader.snapshot(view.account, view.view, this.d.simPayer, handle.signal);
         await this.announceFarms(snap.zecReserve.farmCollateral, snap.usdcReserve.farmDebt);
+        await this.announceOracles(snap.zecReserve, snap.usdcReserve);
         valuation = evaluateSolana(snap, this.d.valuationParams);
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;

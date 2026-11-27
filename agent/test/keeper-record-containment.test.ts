@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { keccak256, toHex, type Hex } from "viem";
-import { rungById } from "@zyo/shared";
+import { KAMINO_ZCASH_MARKET, rungById } from "@zyo/shared";
 import { accountCreatedEvent } from "../src/abi/oilskin.js";
 import { Logger, memorySink } from "../src/log.js";
 import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
@@ -29,7 +29,7 @@ import type { PerpsValuationParams } from "../src/perps/valuation.js";
 import { AccountDiscovery } from "../src/services/discovery.js";
 import { type SolanaDispatchIntent, type SolanaDispatchRecord, type SolanaDispatchResult, type SolanaDispatcher } from "../src/solana/dispatcher.js";
 import { SOLANA_LADDER } from "../src/solana/keeper.js";
-import { PK, SF_ONE, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { NULL_ORACLE, PK, SF_ONE, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { SolanaMonitor, type SolanaMonitorConfig, type SolanaTickReport } from "../src/solana/monitor.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot, SolanaValuationParams } from "../src/solana/valuation.js";
@@ -61,7 +61,7 @@ class FakeWorld {
   }
   private reserve(zec: boolean): ReserveView {
     const supply = 1_000_000n * (zec ? ONE_ZEC : 1_000_000n);
-    return { slot: this.slot, stale: false, priceStatus: 63, status: 0, loanToValuePct: 40, liquidationThresholdPct: 65, borrowFactorPct: 100n, liquidityMint: zec ? PK.zecMint : PK.usdcMint, liquidityAvailable: supply, liquidityBorrowedSf: 0n, marketPriceSf: usdSf(zec ? this.zecUsd : 1), mintDecimals: zec ? 8 : 6, collateralTotalSupply: supply, maxAgePriceSeconds: 180n, scopePriceFeed: PK.scopePrices, scopePriceChain0: zec ? 430 : 13, farmCollateral: PublicKey.default, farmDebt: PublicKey.default };
+    return { slot: this.slot, stale: false, priceStatus: 63, status: 0, loanToValuePct: 40, liquidationThresholdPct: 65, borrowFactorPct: 100n, liquidityMint: zec ? PK.zecMint : PK.usdcMint, liquidityAvailable: supply, liquidityBorrowedSf: 0n, marketPriceSf: usdSf(zec ? this.zecUsd : 1), mintDecimals: zec ? 8 : 6, collateralTotalSupply: supply, maxAgePriceSeconds: 180n, scopePriceFeed: new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices), scopePriceChain0: zec ? 430 : 13, scopePriceChain: [zec ? 430 : 13, 65535, 65535, 65535], pythPrice: NULL_ORACLE, switchboardPrice: NULL_ORACLE, switchboardTwap: NULL_ORACLE, farmCollateral: PublicKey.default, farmDebt: PublicKey.default };
   }
   snapshot(id: string): SolanaSnapshot {
     const p = this.positions.get(id)!;

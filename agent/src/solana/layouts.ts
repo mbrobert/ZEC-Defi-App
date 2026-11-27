@@ -56,6 +56,8 @@ export const OILSKIN_ERRORS: readonly { code: number; name: string }[] = [
   { code: 6031, name: "ScopeFeedMismatch" },
   { code: 6032, name: "ScopeChainMismatch" },
   { code: 6033, name: "ScopePriceStale" },
+  { code: 6036, name: "OracleAccountMissing" },
+  { code: 6037, name: "SaleOracleNotScopeOnly" },
 ];
 
 // ---------------------------------------------------------------- addresses (shared)
@@ -67,7 +69,6 @@ export const PK = {
   tokenProgram: new PublicKey(SOLANA_PROGRAMS.splToken),
   associatedToken: new PublicKey(SOLANA_PROGRAMS.associatedToken),
   market: new PublicKey(KAMINO_ZCASH_MARKET.lendingMarket),
-  scopePrices: new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices),
   zecMint: new PublicKey(SOLANA_TOKENS.ZEC.mint),
   usdcMint: new PublicKey(SOLANA_TOKENS.USDC.mint),
   zecReserve: new PublicKey(KAMINO_ZCASH_MARKET.reserves.ZEC.address),
@@ -78,9 +79,8 @@ export const PK = {
   usdcLiquiditySupply: new PublicKey(KAMINO_ZCASH_MARKET.reserves.USDC.liquiditySupplyVault),
   usdcFeeVault: new PublicKey(KAMINO_ZCASH_MARKET.reserves.USDC.liquidityFeeVault),
 } as const;
-export const ZEC_SCOPE_INDEX = KAMINO_ZCASH_MARKET.reserves.ZEC.scopePriceChain[0];
-export const ZEC_TWAP_INDEX = KAMINO_ZCASH_MARKET.reserves.ZEC.scopeTwapChain[0];
-export const USDC_SCOPE_INDEX = KAMINO_ZCASH_MARKET.reserves.USDC.scopePriceChain[0];
+// No Scope OraclePrices account and no price index here (RT-20261127-2): Kamino's market owner can move either, so
+// both come from each reserve's own config (`reserveOracleFields`, `oracles.ts` `scopePriceSource`).
 export const ZEC_DECIMALS = SOLANA_TOKENS.ZEC.decimals;
 export const USDC_DECIMALS = SOLANA_TOKENS.USDC.decimals;
 
@@ -262,6 +262,12 @@ export interface ReserveView {
   maxAgePriceSeconds: bigint;
   scopePriceFeed: PublicKey;
   scopePriceChain0: number;
+  /** All four price-chain slots (65535 = unused) — Addendum 10. */
+  scopePriceChain: number[];
+  /** The reserve's other oracles (`NULL_ORACLE` or the zero key = none) — Addendum 10: 5224, 5160, 5192. */
+  pythPrice: PublicKey;
+  switchboardPrice: PublicKey;
+  switchboardTwap: PublicKey;
   /** The reserve's collateral and debt farms (default key = none; RT-20261124-27, facts Addendum 9: offsets 64, 96). */
   farmCollateral: PublicKey;
   farmDebt: PublicKey;
@@ -286,6 +292,10 @@ export function decodeReserve(b: Buffer): ReserveView {
     maxAgePriceSeconds: u64(b, 5096),
     scopePriceFeed: pk(b, 5112),
     scopePriceChain0: b.readUInt16LE(5144),
+    scopePriceChain: [0, 1, 2, 3].map((i) => b.readUInt16LE(5144 + 2 * i)),
+    pythPrice: pk(b, 5224),
+    switchboardPrice: pk(b, 5160),
+    switchboardTwap: pk(b, 5192),
     farmCollateral: pk(b, 64),
     farmDebt: pk(b, 96),
   };
@@ -322,10 +332,48 @@ const ro = (pubkey: PublicKey, isSigner = false) => ({ pubkey, isSigner, isWrita
 const none = () => ro(PK.klend);
 const u64le = (v: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(v); return b; };
 
-export function ixRefreshReserve(reserve: PublicKey): TransactionInstruction {
+// ---------------------------------------------------------------- oracles (RT-20261127-2)
+
+/** Kamino's "no oracle configured" (klend-sdk 12.0.0 `NULL_PUBKEY`; the zero key means the same) — Addendum 10. */
+export const NULL_ORACLE = new PublicKey("nu11111111111111111111111111111111111111111");
+export const oracleIsNone = (k: PublicKey): boolean => k.equals(NULL_ORACLE) || k.equals(PublicKey.default);
+/** A reserve's oracle fields in `refresh_reserve`'s slot order: Pyth, Switchboard price, Switchboard TWAP, Scope. */
+export type OracleFields = [PublicKey, PublicKey, PublicKey, PublicKey];
+export function reserveOracleFields(r: ReserveView): OracleFields {
+  return [r.pythPrice, r.switchboardPrice, r.switchboardTwap, r.scopePriceFeed];
+}
+/** The same four fields straight from a reserve's bytes (as `farms.ts` reads the farm fields). Throws on a wrong length. */
+export function oracleFieldsAt(data: Uint8Array): OracleFields {
+  if (data.length !== RESERVE_LEN) throw new Error(`not a Reserve (${data.length} bytes)`);
+  const at = (o: number) => new PublicKey(data.subarray(o, o + 32));
+  return [at(5224), at(5160), at(5192), at(5112)];
+}
+/** Both reserves' oracle fields, read fresh (`oracles.ts` `readReserveOracles`). */
+export interface ReserveOracles {
+  zec: OracleFields;
+  usdc: OracleFields;
+}
+/**
+ * The program's oracle accounts for these fields (the program's `kamino::oracle_keys` rule): the ZEC reserve's
+ * Scope feed in `kamino.scope_prices` (else the USDC reserve's, else klend's id as a placeholder), and every other
+ * configured oracle, once each, as a remaining account.
+ */
+export function oracleAccounts(o: ReserveOracles): { scopePrices: PublicKey; remaining: PublicKey[] } {
+  const [zecScope, usdcScope] = [o.zec[3], o.usdc[3]];
+  const scopePrices = !oracleIsNone(zecScope) ? zecScope : !oracleIsNone(usdcScope) ? usdcScope : PK.klend;
+  const remaining: PublicKey[] = [];
+  for (const k of [...o.zec, ...o.usdc]) {
+    if (oracleIsNone(k) || k.equals(scopePrices) || remaining.some((x) => x.equals(k))) continue;
+    remaining.push(k);
+  }
+  return { scopePrices, remaining };
+}
+
+/** `refresh_reserve` with the reserve's own oracle fields (a "none" field is klend's id, read-only). */
+export function ixRefreshReserve(reserve: PublicKey, fields: OracleFields): TransactionInstruction {
   return new TransactionInstruction({
     programId: PK.klend,
-    keys: [w(reserve), ro(PK.market), none(), none(), none(), ro(PK.scopePrices)],
+    keys: [w(reserve), ro(PK.market), ...fields.map((f) => (oracleIsNone(f) ? none() : ro(f)))],
     data: Buffer.from(KLEND_IX.refreshReserve),
   });
 }
@@ -365,6 +413,8 @@ export interface KeeperProtectKeys {
   keeperZec: PublicKey;
   /** Both reserves' farms, read fresh before the dispatch (RT-20261124-27). */
   farms: ObligationFarms;
+  /** Both reserves' oracle fields, read fresh before the dispatch (RT-20261127-2). */
+  oracles: ReserveOracles;
 }
 /**
  * `keeperUsdcIn` is moved keeper → Account INSIDE the instruction and is what the sale floor is checked against;
@@ -372,6 +422,7 @@ export interface KeeperProtectKeys {
  */
 export function ixKeeperProtect(k: KeeperProtectKeys, rungId: number, repayUsdc: bigint, sellZec: bigint, keeperUsdcIn: bigint): TransactionInstruction {
   const data = Buffer.concat([Buffer.from(OILSKIN_IX.keeperProtect), Buffer.from([rungId]), u64le(repayUsdc), u64le(sellZec), u64le(keeperUsdcIn)]);
+  const oracles = oracleAccounts(k.oracles);
   return new TransactionInstruction({
     programId: k.program,
     keys: [
@@ -395,13 +446,15 @@ export function ixKeeperProtect(k: KeeperProtectKeys, rungId: number, repayUsdc:
       w(PK.zecCollateralSupply),
       w(PK.usdcLiquiditySupply),
       w(PK.usdcFeeVault),
-      ro(PK.scopePrices),
+      ro(oracles.scopePrices),
       ro(PK.farms),
       ro(SYSVAR_INSTRUCTIONS_PUBKEY),
       ro(PK.tokenProgram),
       ro(PK.tokenProgram),
       ...farmPairMetas(k.farms.zec, k.program),
       ...farmPairMetas(k.farms.usdc, k.program),
+      // RT-20261127-2: any other oracle a reserve names (a second Scope feed, Pyth, Switchboard) — none today
+      ...oracles.remaining.map((o) => ro(o)),
     ],
     data,
   });

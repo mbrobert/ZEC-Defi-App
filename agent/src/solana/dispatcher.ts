@@ -24,8 +24,9 @@ import { eventNow, type Notifier } from "../notify/notifier.js";
 import { AbortedError, withDeadline } from "../services/deadline.js";
 import type { BridgeInfo, BurnResult } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
-import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda } from "./layouts.js";
+import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone } from "./layouts.js";
 import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js";
+import { readReserveOracles } from "./oracles.js";
 import type { CircleAttestationClient } from "./attestation.js";
 import { CCTP, decodeFeeRecipient, deliveryCostToPayer, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda, type DeliveryTxView } from "./delivery.js";
 import { bridgeDecision, unreadPair, type PairReader, type PairView } from "./pair.js";
@@ -114,13 +115,13 @@ export interface SolanaDispatcher {
 export const ATTESTATION_MISMATCH_LIMIT = 3;
 
 /**
- * Program refusals no retry can clear. The first four only the USER can (a re-grant, a new period). The two
- * Scope ones only a program upgrade can: the ZEC reserve no longer prices with the feed / single-index chain
- * the sale floor was built against (AUDIT-2026-11-22 hardening), so every sale would be refused the same way.
- * `ScopePriceStale` is deliberately NOT here: a price older than the reserve's max age clears at the next
- * Scope crank, so it falls through to a transient FAILED and the next tick tries again.
+ * Program refusals no retry can clear; only the USER can (a re-grant, a new period). The Scope refusals are NOT
+ * here (RT-20261127-2): the program now reads the feed and the index each reserve's own config names, so
+ * `ScopeFeedMismatch` (the reserve names no Scope feed) and `ScopeChainMismatch` (a multi-link chain) follow
+ * Kamino's configuration and clear when it changes back, and `OracleAccountMissing` clears at the next fresh read.
+ * `ScopePriceStale` clears at the next Scope crank. All of them fall through to a transient FAILED.
  */
-const PERMANENT_REFUSALS = new Set(["GrantNotLive", "RungNotAllowed", "RungIsNotifyOnly", "UnknownRung", "ScopeFeedMismatch", "ScopeChainMismatch"]);
+const PERMANENT_REFUSALS = new Set(["GrantNotLive", "RungNotAllowed", "RungIsNotifyOnly", "UnknownRung"]);
 /** The world moved between valuation and send: re-evaluate rather than retry the same plan. */
 const SUPERSEDING = new Set(["RungNotCrossed", "RungUnderstated"]);
 
@@ -251,18 +252,36 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       }
     }
 
+    // RT-20261127-2: the oracle accounts each reserve's own config names, read fresh before planning: the program
+    // refuses OracleAccountMissing by name if one is absent (a stale read costs one transient FAILED, never a lock),
+    // and refuses a keeper SALE while the ZEC reserve has any oracle besides its Scope feed (SaleOracleNotScopeOnly),
+    // so the plan must not offer one then (fresh-eyes review of the keeper commit).
+    let oracles;
+    try {
+      oracles = await withDeadline("readReserveOracles", this.d.confirmTimeoutMs, signal, () => readReserveOracles(this.d.connection, this.d.commitment ?? "confirmed"));
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return { status: "FAILED", error: `the reserves' oracle settings could not be read: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    const saleOraclesOk = oracles.zec.slice(0, 3).every((k) => oracleIsNone(k));
+
     // 4. Size the Solana action.
     const keeperUsdcBalance = await this.d.reader.tokenBalance(this.d.keeper.publicKey, PK.usdcMint, signal);
     const keeperUsdc = keeperUsdcBalance < this.d.keeperMaxSaleUsdc ? keeperUsdcBalance : this.d.keeperMaxSaleUsdc;
     const plan = planProtect({
       valuation,
       rung,
-      grant: { live: rem.live, allowedRungs: grant.allowedRungs, repayLeft: rem.repayLeft, sellLeft: rem.sellLeft, sellAllowed: grant.sellZecPerPeriod > 0n, maxSellSlippageBps: grant.maxSellSlippageBps },
+      grant: { live: rem.live, allowedRungs: grant.allowedRungs, repayLeft: rem.repayLeft, sellLeft: rem.sellLeft, sellAllowed: grant.sellZecPerPeriod > 0n && saleOraclesOk, maxSellSlippageBps: grant.maxSellSlippageBps },
       keeperUsdc,
       saleDiscountBps: this.d.saleDiscountBps,
       marginBps: this.d.planMarginBps,
     });
-    if (plan.kind === "refused") return { status: "REFUSED", permanent: plan.permanent, reason: baseRefusal ? `${baseRefusal}; then on Solana: ${plan.reason}` : plan.reason };
+    if (plan.kind === "refused") {
+      const why = !saleOraclesOk && grant.sellZecPerPeriod > 0n
+        ? `Kamino prices the ZEC reserve with an oracle besides its Scope feed, so the program refuses a keeper sale (SaleOracleNotScopeOnly) and only a repay can be offered: ${plan.reason}`
+        : plan.reason;
+      return { status: "REFUSED", permanent: plan.permanent, reason: baseRefusal ? `${baseRefusal}; then on Solana: ${why}` : why };
+    }
     log.info("plan", { kind: plan.kind, repayUsdc: plan.repayUsdc.toString(), keeperUsdcIn: plan.keeperUsdcIn.toString(), sellZec: plan.sellZec.toString(), expectedHf: plan.expectedHf.toFixed(4), note: plan.note, afterBaseRefusal: baseRefusal ?? null });
 
     // 4. Build, sign, simulate, persist, send, confirm.
@@ -289,6 +308,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       keeperUsdc: ata(this.d.keeper.publicKey, PK.usdcMint),
       keeperZec: ata(this.d.keeper.publicKey, PK.zecMint),
       farms,
+      oracles,
     };
     const farmInit = { payer: this.d.keeper.publicKey, account, obligation };
     // A missing farm user state is created by klend's permissionless init in its OWN transaction, before the protect:

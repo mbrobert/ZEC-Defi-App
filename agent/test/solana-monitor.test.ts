@@ -10,12 +10,12 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { LOAN_DUST_UNITS, rungById } from "@zyo/shared";
+import { KAMINO_ZCASH_MARKET, LOAN_DUST_UNITS, rungById } from "@zyo/shared";
 import { Logger, memorySink } from "../src/log.js";
 import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import { SolanaObserveOnlyDispatcher, type SolanaDispatchIntent, type SolanaDispatchRecord, type SolanaDispatchResult, type SolanaDispatcher } from "../src/solana/dispatcher.js";
 import { SOLANA_LADDER } from "../src/solana/keeper.js";
-import { PK, SF_ONE, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { NULL_ORACLE, PK, SF_ONE, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { SolanaMonitor, type SolanaMonitorConfig } from "../src/solana/monitor.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot, SolanaValuationParams } from "../src/solana/valuation.js";
@@ -104,8 +104,12 @@ class FakeWorld {
       mintDecimals: zec ? 8 : 6,
       collateralTotalSupply: supply, // 1:1 cToken exchange rate
       maxAgePriceSeconds: 180n,
-      scopePriceFeed: PK.scopePrices,
+      scopePriceFeed: new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices),
       scopePriceChain0: zec ? 430 : 13,
+      scopePriceChain: [zec ? 430 : 13, 65535, 65535, 65535],
+      pythPrice: NULL_ORACLE,
+      switchboardPrice: NULL_ORACLE,
+      switchboardTwap: NULL_ORACLE,
       farmCollateral: zec ? this.farmCollateral : PublicKey.default,
       farmDebt: zec ? PublicKey.default : this.farmDebt,
     };

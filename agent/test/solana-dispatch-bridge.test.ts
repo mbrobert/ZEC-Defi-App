@@ -10,11 +10,12 @@ import { describe, it } from "node:test";
 import type { KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
-import { evmAddressToBytes32 } from "@zyo/shared";
+import { KAMINO_ZCASH_MARKET, evmAddressToBytes32 } from "@zyo/shared";
+const SCOPE_FEED = new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices);
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
-import { OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, ata, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { NULL_ORACLE, OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, ata, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { expectedRecipientOf, type PairReader, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot } from "../src/solana/valuation.js";
@@ -41,7 +42,7 @@ function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; al
   const view: UserAccountView = { owner: Keypair.generate().publicKey, bump: 255, version: 1, grantEpoch: 0n, obligation: obligationPda(account), createdSlot: slot, entryHfBps: 0n, baseAccount: evmAddressToBytes32(BASE) };
   const reserve = (zec: boolean): ReserveView => {
     const supply = 1_000_000n * (zec ? ONE_ZEC : ONE_USDC);
-    return { slot, stale: false, priceStatus: 63, status: 0, loanToValuePct: 40, liquidationThresholdPct: 65, borrowFactorPct: 100n, liquidityMint: zec ? PK.zecMint : PK.usdcMint, liquidityAvailable: supply, liquidityBorrowedSf: 0n, marketPriceSf: usdSf(zec ? zecUsd : 1), mintDecimals: zec ? 8 : 6, collateralTotalSupply: supply, maxAgePriceSeconds: 180n, scopePriceFeed: PK.scopePrices, scopePriceChain0: zec ? 430 : 13, farmCollateral: PublicKey.default, farmDebt: PublicKey.default };
+    return { slot, stale: false, priceStatus: 63, status: 0, loanToValuePct: 40, liquidationThresholdPct: 65, borrowFactorPct: 100n, liquidityMint: zec ? PK.zecMint : PK.usdcMint, liquidityAvailable: supply, liquidityBorrowedSf: 0n, marketPriceSf: usdSf(zec ? zecUsd : 1), mintDecimals: zec ? 8 : 6, collateralTotalSupply: supply, maxAgePriceSeconds: 180n, scopePriceFeed: SCOPE_FEED, scopePriceChain0: zec ? 430 : 13, scopePriceChain: [zec ? 430 : 13, 65535, 65535, 65535], pythPrice: NULL_ORACLE, switchboardPrice: NULL_ORACLE, switchboardTwap: NULL_ORACLE, farmCollateral: PublicKey.default, farmDebt: PublicKey.default };
   };
   const collateralUsd = (Number(collateralZec) / 1e8) * zecUsd;
   const debtUsd = Number(debtUsdc) / 1e6;
@@ -188,6 +189,22 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.ok(!r.lines.some((l) => /collect/i.test(l)), "no collect step is logged");
   });
 
+  it("RT-20261127-2 review: while the ZEC reserve names a Pyth (or Switchboard) feed, no sale is planned — the program would refuse it — and the refusal says why", async () => {
+    const w = world();
+    const pythZec = new Uint8Array(RESERVE_LEN);
+    Keypair.generate().publicKey.toBuffer().copy(pythZec, 5224); // a configured Pyth price account (Addendum 10)
+    (w.connection as unknown as { getMultipleAccountsInfo: unknown }).getMultipleAccountsInfo = async (keys: PublicKey[]) =>
+      keys.map((k) => ({ owner: PK.klend, data: k.equals(PK.zecReserve) ? pythZec : new Uint8Array(RESERVE_LEN) }));
+    const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+    assert.equal(out.status, "REFUSED", JSON.stringify(out));
+    if (out.status === "REFUSED") {
+      assert.match(out.reason, /SaleOracleNotScopeOnly/);
+      assert.notEqual(out.permanent, true, "it follows Kamino's config");
+    }
+    assert.equal(w.sent.length, 0, "no sale the program would refuse was sent");
+  });
+
   it("RT-20261124-19: a missing keeper token account is created first, in its own transaction, then the protect goes out", async () => {
     const w = world({ keeperAtasExist: false });
     const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }));
@@ -259,22 +276,24 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal(w.sent.length, 0);
   });
 
-  it("the sale floor's Scope refusals: a feed or chain mismatch is REFUSED permanently, a stale price is a transient FAILED (AUDIT-2026-11-22 hardening)", async () => {
+  it("the sale floor's Scope refusals are transient FAILED: they follow Kamino's config now (RT-20261127-2), and a stale price clears at the next crank (AUDIT-2026-11-22 hardening)", async () => {
     const simulateWith = (w: ReturnType<typeof world>, name: string, code: number) => {
       (w.connection as unknown as { simulateTransaction: unknown }).simulateTransaction = async () => ({
         value: { err: { InstructionError: [1, { Custom: code }] }, logs: [`Program log: AnchorError thrown in programs/oilskin/src/instructions/keeper_protect.rs:1. Error Code: ${name}. Error Number: ${code}. Error Message: x.`] },
       });
     };
-    for (const [name, code] of [["ScopeFeedMismatch", 6031], ["ScopeChainMismatch", 6032]] as const) {
+    // Until RT-20261127-2's fix the program pinned the feed and the index, so these were permanent (only an upgrade
+    // cleared them). It now reads both from the reserve's own config: a reserve with no Scope feed or with a
+    // multi-link chain is Kamino's state, cleared when Kamino changes it, and OracleAccountMissing at the next read.
+    for (const [name, code] of [["ScopeFeedMismatch", 6031], ["ScopeChainMismatch", 6032], ["OracleAccountMissing", 6036]] as const) {
       const w = world();
       simulateWith(w, name, code);
       const r = rig(w, () => ({ status: "REFUSED", reason: "cannot read LP state (fail closed): rpc timeout" }));
       const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
-      assert.equal(out.status, "REFUSED", JSON.stringify(out));
-      if (out.status !== "REFUSED") continue;
-      assert.equal(out.permanent, true, `${name}: no retry clears it`);
-      assert.match(out.reason, new RegExp(name));
-      assert.equal(w.sent.length, 0);
+      assert.equal(out.status, "FAILED", JSON.stringify(out));
+      if (out.status !== "FAILED") continue;
+      assert.match(out.error, new RegExp(name));
+      assert.equal(w.sent.length, 0, `${name}: refused at simulation, nothing sent`);
     }
     const w = world();
     simulateWith(w, "ScopePriceStale", 6033);

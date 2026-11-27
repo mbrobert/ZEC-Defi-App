@@ -5,9 +5,8 @@ import { PublicKey } from "@solana/web3.js";
 import { KAMINO_ZCASH_MARKET } from "@zyo/shared";
 import {
   PK,
+  NULL_ORACLE,
   SF_ONE,
-  USDC_SCOPE_INDEX,
-  ZEC_SCOPE_INDEX,
   ctokensToLiquidity,
   decodeObligation,
   decodeReserve,
@@ -16,10 +15,16 @@ import {
   ixRefreshObligation,
   ixRefreshReserve,
   lendingMarketAuthority,
+  oracleAccounts,
+  oracleFieldsAt,
+  reserveOracleFields,
   obligationPda,
   anchorErrorName,
 } from "../src/solana/layouts.js";
 import { bs58Disc } from "../src/solana/reader.js";
+const ZEC_SCOPE_INDEX = KAMINO_ZCASH_MARKET.reserves.ZEC.scopePriceChain[0];
+const USDC_SCOPE_INDEX = KAMINO_ZCASH_MARKET.reserves.USDC.scopePriceChain[0];
+const SCOPE_FEED = new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices);
 import { evaluateSolana, type SolanaSnapshot } from "../src/solana/valuation.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../test/fixtures/solana/mainnet-2026-09-12.json", import.meta.url) /* compiled into dist/test/, the fixture stays in test/ */, "utf8"));
@@ -82,15 +87,16 @@ test("PDAs: the obligation of an Account is the klend PDA the program derives; t
 });
 
 test("instruction encoders: klend refreshes and keeper_protect carry the program ids and the None placeholders the SDK uses", () => {
-  const r = ixRefreshReserve(PK.zecReserve);
+  const today = [NULL_ORACLE, NULL_ORACLE, NULL_ORACLE, SCOPE_FEED] as [PublicKey, PublicKey, PublicKey, PublicKey];
+  const r = ixRefreshReserve(PK.zecReserve, today);
   assert.equal(r.programId.toBase58(), PK.klend.toBase58());
   assert.equal(r.keys.length, 6);
   assert.equal(r.keys[2].pubkey.toBase58(), PK.klend.toBase58(), "pyth = None → klend program id");
-  assert.equal(r.keys[5].pubkey.toBase58(), PK.scopePrices.toBase58());
+  assert.equal(r.keys[5].pubkey.toBase58(), SCOPE_FEED.toBase58());
   const o = ixRefreshObligation(PK.zecReserve, [PK.zecReserve, PK.usdcReserve]);
   assert.equal(o.keys.length, 4);
   const k = PublicKey.default;
-  const p = ixKeeperProtect({ program: k, keeper: k, account: k, grant: k, obligation: k, accountZec: k, accountUsdc: k, keeperUsdc: k, keeperZec: k, farms: { zec: { farm: null }, usdc: { farm: null } } }, 2, 1_500_000_000n, 100_000_000n, 1_200_000_000n);
+  const p = ixKeeperProtect({ program: k, keeper: k, account: k, grant: k, obligation: k, accountZec: k, accountUsdc: k, keeperUsdc: k, keeperZec: k, farms: { zec: { farm: null }, usdc: { farm: null } }, oracles: { zec: today, usdc: today } }, 2, 1_500_000_000n, 100_000_000n, 1_200_000_000n);
   assert.equal(p.data.length, 33);
   assert.equal(p.data.readBigUInt64LE(25), 1_200_000_000n, "the keeper's own payment is the last argument (S-PA)");
   assert.equal(p.keys[6].isWritable, true, "keeper_usdc is writable: the program debits it");

@@ -13,9 +13,7 @@ import { withDeadline } from "../services/deadline.js";
 import {
   OILSKIN_ACCOUNT,
   PK,
-  USDC_SCOPE_INDEX,
   USER_ACCOUNT_LEN,
-  ZEC_SCOPE_INDEX,
   ata,
   decodeGrant,
   decodeObligation,
@@ -26,9 +24,11 @@ import {
   ixRefreshObligation,
   ixRefreshReserve,
   obligationPda,
+  reserveOracleFields,
   type GrantView,
   type UserAccountView,
 } from "./layouts.js";
+import { scopePriceSource } from "./oracles.js";
 import type { IndependentPrice, SolanaSnapshot } from "./valuation.js";
 
 export interface DiscoveredSolanaAccount {
@@ -126,14 +126,27 @@ export class SolanaReader {
    */
   async snapshot(account: PublicKey, view: UserAccountView, simPayer: PublicKey, signal?: AbortSignal): Promise<SolanaSnapshot> {
     const obligation = obligationPda(account);
-    const [obInfo, scopeInfo, zecAtaInfo, usdcAtaInfo] = await this.dl(
-      "getMultipleAccountsInfo(obligation, scope, atas)",
-      () => this.connection.getMultipleAccountsInfo([obligation, PK.scopePrices, ata(account, PK.zecMint), ata(account, PK.usdcMint)], "confirmed"),
+    const [obInfo, zecRInfo, usdcRInfo, zecAtaInfo, usdcAtaInfo] = await this.dl(
+      "getMultipleAccountsInfo(obligation, reserves, atas)",
+      () => this.connection.getMultipleAccountsInfo([obligation, PK.zecReserve, PK.usdcReserve, ata(account, PK.zecMint), ata(account, PK.usdcMint)], "confirmed"),
       signal
     );
-    if (!scopeInfo || !scopeInfo.owner.equals(PK.scope)) throw new Error("Scope OraclePrices unreadable");
-    const scopeZec = decodeScopeEntry(scopeInfo.data, ZEC_SCOPE_INDEX);
-    const scopeUsdc = decodeScopeEntry(scopeInfo.data, USDC_SCOPE_INDEX);
+    // RT-20261127-2: which oracle accounts the reserves name, from their own config — never a constant.
+    if (!zecRInfo || !zecRInfo.owner.equals(PK.klend)) throw new Error("ZEC reserve unreadable");
+    if (!usdcRInfo || !usdcRInfo.owner.equals(PK.klend)) throw new Error("USDC reserve unreadable");
+    const zecConfig = decodeReserve(zecRInfo.data);
+    const usdcConfig = decodeReserve(usdcRInfo.data);
+    const zecSource = scopePriceSource(zecConfig, "ZEC");
+    const usdcSource = scopePriceSource(usdcConfig, "USDC");
+    const feeds = zecSource.feed.equals(usdcSource.feed) ? [zecSource.feed] : [zecSource.feed, usdcSource.feed];
+    const feedInfos = await this.dl("getMultipleAccountsInfo(scope feeds)", () => this.connection.getMultipleAccountsInfo(feeds, "confirmed"), signal);
+    const feedData = (feed: PublicKey) => {
+      const info = feedInfos[feeds.findIndex((f) => f.equals(feed))];
+      if (!info || !info.owner.equals(PK.scope)) throw new Error(`Scope OraclePrices ${feed.toBase58()} unreadable`);
+      return info.data;
+    };
+    const scopeZec = decodeScopeEntry(feedData(zecSource.feed), zecSource.index);
+    const scopeUsdc = decodeScopeEntry(feedData(usdcSource.feed), usdcSource.index);
     const accountZec = splAmount(zecAtaInfo);
     const accountUsdc = splAmount(usdcAtaInfo);
     const open = !!obInfo && obInfo.owner.equals(PK.klend);
@@ -142,7 +155,7 @@ export class SolanaReader {
 
     // One simulated refresh: reserves, then the obligation with exactly the reserves it references.
     const tx = new Transaction({ feePayer: simPayer, recentBlockhash: PublicKey.default.toBase58() });
-    tx.add(ixRefreshReserve(PK.zecReserve), ixRefreshReserve(PK.usdcReserve));
+    tx.add(ixRefreshReserve(PK.zecReserve, reserveOracleFields(zecConfig)), ixRefreshReserve(PK.usdcReserve, reserveOracleFields(usdcConfig)));
     if (peek) tx.add(ixRefreshObligation(obligation, [...peek.depositReserves, ...peek.borrowReserves]));
     const addresses = [PK.zecReserve.toBase58(), PK.usdcReserve.toBase58(), ...(peek ? [obligation.toBase58()] : [])];
     const sim = await this.dl(
