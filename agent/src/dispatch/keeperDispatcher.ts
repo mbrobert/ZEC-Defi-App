@@ -152,7 +152,7 @@ function twapGuardRefusal(rv: { name: string; args: readonly unknown[] } | null)
     return { status: "REFUSED", permanent: true, reason: `the LP pool ${String(rv.args[0])} has no USDC leg (PoolWithoutUsdc): a keeper cannot close it — the owner can still close` };
   }
   if (rv.name === "KeeperSlippageAboveCap") {
-    return { status: "REFUSED", permanent: true, reason: `the keeper's slippage ${String(rv.args[0])} bps is above the router's keeper cap of ${String(rv.args[1])} bps (KeeperSlippageAboveCap): lower SWAP_MAX_SLIPPAGE_BPS` };
+    return { status: "REFUSED", permanent: true, reason: `the keeper's slippage ${String(rv.args[0])} bps is above the router's keeper cap of ${String(rv.args[1])} bps (KeeperSlippageAboveCap): the router's cap no longer matches the keeper's (both should be 200) — check which router this keeper is pointed at` };
   }
   return null;
 }

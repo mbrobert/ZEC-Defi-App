@@ -220,7 +220,9 @@ export const CONFIG_DEFAULTS = {
   hfToleranceBps: 100,
   bandToleranceBps: 100,
   bandMaxToleranceBps: 500,
-  swapMaxSlippageBps: 100,
+  // The router keeps a leg a thin pool cannot absorb only at its full KEEPER_MAX_SLIPPAGE_BPS (RT-20261126-40): below it
+  // a price refusal reverts the protective unwind (Next up 9's lock), so the keeper always asks for the full 200.
+  swapMaxSlippageBps: 200,
   maxValueProbes: 24,
   grantExpiryWarnS: 7 * 86_400,
   maxResumePerTick: 25,
@@ -375,9 +377,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     feedSelfCheck: oneOf(env, "FEED_SELFCHECK", ["fatal", "warn"] as const, "fatal"),
     // 2,100: under the ±21.95 % on price that both LP venues' MAX_BAND_BPS allows (KB-4); wider can only revert.
     bandMaxToleranceBps: num(env, "BAND_MAX_TOLERANCE_BPS", CONFIG_DEFAULTS.bandMaxToleranceBps, { min: 1, max: 2_100, integer: true }),
-    // The router refuses a keeper swap above KEEPER_MAX_SLIPPAGE_BPS = 200 (RT-20261124-6; the adapter's own cap is
-    // 500); refuse it here, at start, instead of on every dispatch.
-    swapMaxSlippageBps: num(env, "SWAP_MAX_SLIPPAGE_BPS", CONFIG_DEFAULTS.swapMaxSlippageBps, { min: 1, max: 200, integer: true }),
+    // Exactly the router's KEEPER_MAX_SLIPPAGE_BPS = 200: above it the router refuses the swap (RT-20261124-6), below it
+    // a thin pool's leg can no longer be kept and the protective unwind reverts (RT-20261126-40). Refused at start
+    // rather than on every dispatch.
+    swapMaxSlippageBps: num(env, "SWAP_MAX_SLIPPAGE_BPS", CONFIG_DEFAULTS.swapMaxSlippageBps, { min: 200, max: 200, integer: true }),
     maxValueProbes: num(env, "MAX_VALUE_PROBES", CONFIG_DEFAULTS.maxValueProbes, { min: 1, max: 200, integer: true }),
     grantExpiryWarnS: num(env, "GRANT_EXPIRY_WARN_S", CONFIG_DEFAULTS.grantExpiryWarnS, { min: 1, integer: true }),
     maxResumePerTick: num(env, "MAX_RESUME_PER_TICK", CONFIG_DEFAULTS.maxResumePerTick, { min: 1, max: 1_000, integer: true }),

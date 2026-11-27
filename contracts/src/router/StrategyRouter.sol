@@ -67,8 +67,11 @@ contract StrategyRouter is Peripheral {
     ///         next dispatch re-quotes. The owner's own calls are not bound by it.
     uint256 public constant KEEPER_QUOTE_MAX_SKEW_BPS = 100;
     /// @notice On the KEEPER path, the most slippage a leg's swap may allow below its quote (RT-20261124-6;
-    ///         the adapter's own cap of 500 bps still binds everyone). The keeper's default is 100
-    ///         (`agent/src/config.ts`). A design constant (2026-11-24).
+    ///         the adapter's own cap of 500 bps still binds everyone), and the ONLY slippage at which a leg whose
+    ///         swap refuses on price is kept unsold, and only on a quote at or below spot (RT-20261126-40, design
+    ///         A chosen by the founder 2026-11-27): otherwise a keeper key could set a floor a pool that can absorb
+    ///         the leg does not pay, and strand its leg on purpose.
+    ///         The keeper always asks for it (`agent/src/config.ts`). A design constant (2026-11-24).
     uint16 public constant KEEPER_MAX_SLIPPAGE_BPS = 200;
     /// @notice Circle's CCTP V2 TokenMessengerV2 on this chain (`docs/VERIFIED-SOLANA-FACTS.md` Addenda 1
     ///         and 3) and Solana's CCTP domain (5) — the rail `closeLpAndBurn` sends USDC home on
@@ -868,7 +871,7 @@ contract StrategyRouter is Peripheral {
         // is then bound to the LP pool for every caller, and a keeper's price to its live one (RT-20261124-6).
         _requireQuoteInBand(tokenIsToken0, swap, band);
         _requireRouteIsLpPool(pool, token, tokenIsToken0, swap);
-        if (keeper) _requireKeeperQuoteBound(pool, tokenIsToken0, swap);
+        bool keepable = keeper && _requireKeeperQuoteBound(pool, tokenIsToken0, swap);
         // The adapter's own floor for THIS leg, computed by the code that enforces it. A quote with
         // no numbers is still the adapter's `ZeroQuote` (it reverts here, as it did inside `swap`);
         // a real quote whose floor for a tiny leg rounds to zero USDC means the swap could not be
@@ -894,7 +897,11 @@ contract StrategyRouter is Peripheral {
             // Only the market refusing the PRICE keeps the leg. Every other failure — the account's own
             // refusals (a grant or budget that does not cover the swap, GrantShape G1b/G1c), a paused token,
             // a wrong route, an expired deadline — re-raises unchanged and reverts the unwind as before.
-            if (!_isSlippageRefusal(err)) {
+            // And only when `_requireKeeperQuoteBound` called the sale keepable (RT-20261126-40): the full
+            // KEEPER_MAX_SLIPPAGE_BPS on a quote no better for the seller than the live price. Anything else is
+            // the keeper choosing a floor the pool may not pay (0 bps, or a quote above spot), so a price refusal
+            // re-raises and the unwind reverts, as an idle keeper would leave it; the next dispatch re-quotes.
+            if (!_isSlippageRefusal(err) || !keepable) {
                 assembly ("memory-safe") {
                     revert(add(err, 32), mload(err))
                 }
@@ -981,8 +988,16 @@ contract StrategyRouter is Peripheral {
     ///      resulting worst case, ~92 % of fair); (2) the slippage below the quote is at most
     ///      KEEPER_MAX_SLIPPAGE_BPS. Rounding favours the seller (against the caller). The route is
     ///      already the LP pool (`_requireRouteIsLpPool`).
-    function _requireKeeperQuoteBound(address pool, bool tokenIsToken0, SwapQuote calldata q) internal view {
-        if (q.quotedIn == 0 || q.quotedOut == 0) return;
+    /// @return keepable Whether a price refusal of this sale may keep the leg (RT-20261126-40): only at the full
+    ///         KEEPER_MAX_SLIPPAGE_BPS AND with a quote no better for the seller than the live price, so the floor
+    ///         is at most (1 - 2 %) of what the pool's own price would pay. A keeper key can then strand only a leg
+    ///         the honest keeper, quoting at spot, could not sell either.
+    function _requireKeeperQuoteBound(address pool, bool tokenIsToken0, SwapQuote calldata q)
+        internal
+        view
+        returns (bool keepable)
+    {
+        if (q.quotedIn == 0 || q.quotedOut == 0) return false;
         (uint160 sqrtP,,,,,) = IAerodromeCLPool(pool).slot0();
         uint256 spotX96 = Math.mulDiv(sqrtP, sqrtP, Q96);
         if (spotX96 == 0) revert KeeperQuoteOffSpot(0, 0, KEEPER_QUOTE_MAX_SKEW_BPS);
@@ -1000,6 +1015,9 @@ contract StrategyRouter is Peripheral {
         if (q.maxSlippageBps > KEEPER_MAX_SLIPPAGE_BPS) {
             revert KeeperSlippageAboveCap(q.maxSlippageBps, KEEPER_MAX_SLIPPAGE_BPS);
         }
+        // Selling token0, a HIGHER implied price is the better quote for the seller; selling token1, a LOWER one.
+        bool atOrBelowSpot = tokenIsToken0 ? implied <= spotX96 : implied >= spotX96;
+        keepable = q.maxSlippageBps == KEEPER_MAX_SLIPPAGE_BPS && atOrBelowSpot;
     }
 
     /// @dev The LP venue serving `poolId` and the pool's tokens: the engine venue first, then the

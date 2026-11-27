@@ -89,7 +89,7 @@ bound. `PRICE_MAX_AGE_S_<SYMBOL>` overrides one feed deliberately;
 (300) shape the measurement; **`FEED_SELFCHECK` (`fatal` by default) makes a
 staleness policy that would leave every account UNKNOWN a startup failure
 rather than a silent no-op** — set it to `warn` only deliberately. Also:
-`SWAP_MAX_SLIPPAGE_BPS` (100, hard-capped at the adapter's 500),
+`SWAP_MAX_SLIPPAGE_BPS` (200 and only 200: the router's keeper cap, and the only value at which a thin pool's leg is kept rather than reverting the unwind),
 `BAND_MAX_TOLERANCE_BPS` (500), `MAX_VALUE_PROBES` (24), `GRANT_EXPIRY_WARN_S`
 (7 d), `DISPATCH_DEADLINE_MS` (60 s, ≥ `RPC_DEADLINE_MS`), `MAX_RESUME_PER_TICK`
 (25), `MAX_RECORD_STALLS` (3), `MAX_RUNG_REFIRES` (2), `CLOCK_DRIFT_MAX_S`

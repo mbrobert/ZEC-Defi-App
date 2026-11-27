@@ -975,7 +975,15 @@ this change the keeper's quote is bounded on BOTH sides of the live price, so it
 cannot quote high on purpose to make a deep pool's swap fail. The owner's own
 Close is never caught. What remains: a keeper key can leave a leg unsold only
 where the pool really cannot absorb it inside the cap — the leg stays in the
-user's account — never sell it worse. Residual: an engine pool on
+user's account — never sell it worse. Since RT-20261126-40 (2026-11-27) a leg is kept only when
+the keeper asked for the router's full `KEEPER_MAX_SLIPPAGE_BPS` (200 bps = basis
+points) on a quote no better for the seller than the pool's live price; any other
+price refusal reverts the unwind (as an idle keeper would leave it) and the next
+dispatch re-quotes. The floor of a keepable sale is therefore at most 98 % of what
+spot pays, so a keeper key can strand only a leg the honest keeper, quoting at
+spot, could not sell either. The cost of the rule: every honest protective sale
+accepts up to 2 % under its quote (it was 1 % before), and a quote that went stale
+above a falling price reverts once instead of keeping a thin pool's leg. Residual: an engine pool on
 another factory later could let the spacing name a twin pool; the price bound
 still holds the sale to about 97 % of that pool's live price. Since Next up 11
 (2026-11-26) the deploy refuses a SwapRouter or an engine USDC pool whose

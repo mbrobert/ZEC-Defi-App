@@ -105,10 +105,12 @@ describe("the router's keeper swap binding, by name (RT-20261124-6)", () => {
     const cap = /uint16 public constant KEEPER_MAX_SLIPPAGE_BPS = (\d+);/.exec(sol);
     assert.ok(cap, "KEEPER_MAX_SLIPPAGE_BPS not found");
     assert.equal(Number(cap![1]), 200);
-    assert.ok(CFG.swapMaxSlippageBps <= Number(cap![1]), "the keeper's default slippage is inside the router's keeper cap");
+    assert.ok(CFG.swapMaxSlippageBps <= Number(cap![1]), "this test's config slippage is inside the router's keeper cap");
     assert.equal(KEEPER_MAX_SLIPPAGE_BPS, Number(cap![1]), "quote.ts refuses what the router refuses");
     // The config refuses a slippage the router would refuse, at start rather than on every dispatch.
     const src = readFileSync(join(import.meta.dirname, "../../src/config.ts"), "utf8");
-    assert.match(src, new RegExp(`"SWAP_MAX_SLIPPAGE_BPS", CONFIG_DEFAULTS\\.swapMaxSlippageBps, \\{ min: 1, max: ${cap![1]}, integer: true \\}`));
+    // …and a slippage under it too (RT-20261126-40): the router keeps a thin pool's leg only at the full cap.
+    assert.match(src, new RegExp(`"SWAP_MAX_SLIPPAGE_BPS", CONFIG_DEFAULTS\\.swapMaxSlippageBps, \\{ min: ${cap![1]}, max: ${cap![1]}, integer: true \\}`));
+    assert.match(src, new RegExp(`^  swapMaxSlippageBps: ${cap![1]},$`, "m"), "the keeper's default is the router's full keeper cap");
   });
 });
