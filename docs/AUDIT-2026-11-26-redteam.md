@@ -145,4 +145,107 @@ straight at a venue is never issued by the product (MASTER-PLAN Next up 22).
   red-team session's RT-20261124-27 proof (Suspected to High, on the founder's instruction); its branch
   `redteam/RT-20261124-27` @ `90573e5` is local, with one file. The rest are MASTER-PLAN claims and notes.
 
-Red team reviewed through: `ae24c1451f23f9ebf6dccb68e154061eda797959`
+# Fifth hunt (2026-11-26)
+
+Twelve deeper surfaces were attacked against `8571f62` (account budgets, router opens, the ladder, the CCTP
+fee, Solana's upstream prices, perps, wizard state, the deploy script, agent config, the Solana program,
+cross-chain failure, reentrancy), each candidate judged by three refuters (code path, threat model,
+reproducibility); two surfaces (account budgets, reentrancy) produced nothing. The proofs were re-run by the
+reviewer on `5cb404c`. LT = liquidation threshold; TWAP = time-weighted average price; PDA = program-derived
+address; IOC = immediate-or-cancel.
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261126-19 | Medium | Open | One entry health factor per account, written from one venue. `_supplyAndBorrow` (`StrategyRouter.sol:791-794`) records the ENTRY venue's HF, and `_rerecordEntryHf` (`:520-525`) records the worst HF over the unwound asset's venues only, writing 0 when they hold no debt; the keeper derives ONE ladder from that record and runs it on the account's WORST venue (`agent/src/engine/venueValuation.ts`, `healthMonitor.ts` `resolveLadder`). No attacker: the owner's own second open on another venue (production: cbBTC/WETH on Aave, cbZEC on the guarded Morpho venue). Tighter: cbBTC at 1.40, then a cbZEC open at ≈2.58 records 2.58; the keeper's capped 2.00 ladder (repay 1.64, de-risk 1.36) acts on the 1.40 book within a tick. Looser: closing the cbZEC book in full writes 0 while the Aave book still owes, and the keeper falls back to the floor's ladder. Prize: forced de-leveraging (realised loss, swap cost) of a position at the HF its owner chose, or the owner's chosen protection silently loosened. | local `redteam/RT-20261126-19` @ 220b4233331dd6b83e69a734419e5b29d7f6025b, `forge test --match-path test/redteam/RedTeamEntryHfCrossVenue.t.sol` (2 fail: record 2.58e18 > worst book 1.40e18; record 0 while Aave owes) | — |
+| RT-20261126-20 | Medium | Open | A 1-unit USDC donation switches off a paired Solana loan's cross-chain protection. With idle USDC of 1 and no LP, `planBurn` emits an idle-only `closeLpAndBurn` with `maxFee = feeFor(1)` (`agent/src/dispatch/policy.ts:346`, `:376`), the router refuses it (`StrategyRouter.sol:659-661`, `MaxFeeNotBelowAmount` / `MaxFeeTooLarge` under about 200 units), the simulation revert is classed FAILED rather than REFUSED (`keeperDispatcher.ts:806-816`), and the Solana dispatcher falls back to the reserve and the keeper-funded sale only on REFUSED (`agent/src/solana/dispatcher.ts:234`). Attacker: anyone with a Base wallet; cost one transfer. Every de-risk and emergency rung then fails each tick until abandoned (RT-20261126-1), while nothing was sent. Latent: nothing constructs `KeeperBaseBurner` yet (as RT-20261126-6). Prize: the position is left to liquidation. Dust left by an ordinary close does the same with no attacker. | local `redteam/RT-20261126-20` @ f7ce81653daa76c6219b6c1ca57af462bf74e036, `cd agent && node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-cctp-fee-dust.test.ts` (2 controls pass, 2 fail) | — |
+| RT-20261126-21 | Medium | Open | The keeper's plain repay is refused on a TWAP-only price-status failure. `keeper_protect.rs:185-188` requires all six klend price-status bits for every rung, before the `sell_zec > 0` branch, so a repay that prices nothing and spends only the account's own idle USDC is refused `PriceNotChecked`; the off-chain valuation returns UNKNOWN on the same bits (`agent/src/solana/valuation.ts`, S2). Trigger: the market (spot more than the reserve's TWAP divergence under its TWAP, entry 429 built over Chainlink alone, VERIFIED-SOLANA-FACTS) or one stalled TWAP source while spot stays fresh. Proven on localnet: in that state the owner's klend repay goes through and the reserve shows TWAP_CHECKED clear with the price loaded, fresh and usable; the keeper's repay-only rung is refused. Not proven here: that klend's liquidation proceeds in the same state (it needs klend's liquidation account list, which the repo does not hold; if liquidation is also refused, this drops to Low). Prize to liquidators: their bonus on positions whose funded reserve and live grant exist to stop it. `docs/RISKS.md` covers a halted price, not this. | local `redteam/RT-20261126-21` @ fb0a9b5fff74743e71862a08ec82db35f9244976, keyless localnet (`MARKET_OWNER_FIXTURE=1`), `tests/redteam-twap.spec.ts` (1 pass control, 1 fail: `PriceNotChecked`) | — |
+| RT-20261126-22 | Low | Open | The perps venue decodes `onlyIsolated` and `isIsolated` and ignores both (`HyperliquidPerpVenue.sol:588-589` `_live` checks szDecimals and maxLeverage only; `_short` `:604-611` never reads `pos.isIsolated`), while the keeper refuses both by name (`agent/src/perps/valuation.ts` P1, P4) and the design rests on cross margin only. Trigger: Hyperliquid marks ZEC isolated-only. `open` then sends a short and records a cross-margin distance (~50 %) for a position liquidated on a move of about one leverage step, and `health` prices an isolated position as cross. Prize: a position the keeper will not protect, opened by the product's own button. | local `redteam/RT-20261126-22` @ ccc8337824f0bb74aa94a397d8c101fe565791e9, `forge test --match-path test/redteam/RedTeamPerpIsolated.t.sol` (1 control pass, 2 fail) | — |
+| RT-20261126-23 | Low | Open | Nothing ties the HF the user is shown to the HF the open lands at. The web sizes a fixed USDC borrow from the browser RPC's Aave price and LT (`web/lib/reads.ts:295-310`, `web/lib/math.ts:101-102`), `runOpen` re-reads neither, and `OpenParams` / `BorrowOnlyParams` carry no minimum HF (`StrategyRouter.sol:101-125`): the chain checks only the registry floor. A lying RPC 24 % high on cbBTC opens a "Sheltered 1.55" position at 1.25 (liquidation after a 20 % fall, not the 35.5 % shown) and skips the below-Sheltered acknowledgement; with an honest RPC, a 10 % fall between Review and signing lands a 1.55 choice at 1.395. Bounded by the floor, so Low. | local `redteam/RT-20261126-23` @ 1babcb5ec8d88cf976dd46b38ad66549cfb2bd49, `cd web && node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-wizard-landed-hf.test.ts` (1 control pass, 2 fail) | — |
+| RT-20261126-24 | Suspected | Open | The mainnet deploy guard asks the env-named contracts to describe themselves. On chain 8453 `Deploy.s.sol` `configFromEnv` reads the Aave provider, CCTP messenger, engine, Permit2, USDC and Morpho through `envOr`, and `guard()` (`:345-440`) checks code exists and then compares only what those contracts report (`getPool()`, `localMessageTransmitter()`), never the addresses against `BaseAddresses`. A poisoned deploy env (operator class) points the Aave venue at an impostor provider that later `flip`s to a pool that pulls user collateral, or the router at an impostor messenger that pulls burned USDC. To prove: a forge test of `guard()` with an `ImpostorProvider` (getters returning the real constants) expecting a revert. To kill: pin every dependency to `BaseAddresses` on 8453. | — (operator/deploy-env class: written up, not demonstrated) | — |
+| RT-20261126-25 | Suspected | Open | K-6 never reached Base: the Base keeper never checks that `ACCOUNT_FACTORY_ADDRESS` has code (`agent/src/config.ts:284-285` shape only; `keeper.ts:206`, `:213-221`), while the perps keeper does. A wrong address makes discovery return no accounts every tick with a healthy heartbeat; every account goes unwatched to liquidation, and fixing the address later trips K-5's store identity. Operator-config class. To prove: `runKeeper` with a codeless factory expecting a `ConfigError` naming the variable. | — (operator class) | — |
+| RT-20261126-26 | Low | Open | Every obligation klend closes refunds its rent into the Account PDA, and no instruction takes lamports out (`kamino.rs` init_obligation with the owner's wallet as fee payer; `ix_withdraw_v2` lists the PDA writable; no handler debits the `UserAccount` PDA, no `close_account`). Each close-and-reopen strands one obligation's rent, 24,165,120 lamports (≈0.024 SOL), and the wallet pays it again on reopen. Measured on localnet: the PDA grows by exactly that per cycle. Prize: none to an attacker; the user's SOL, unreachable until a program upgrade adds a sweep. | local `redteam/RT-20261126-26` @ 59ccc0a44d4ab32707458e1ca5b8cc9493db18b6, keyless localnet, `tests/redteam-rent-sink.spec.ts` (fails: PDA 26,127,840 after one cycle vs 1,962,720) | — |
+| RT-20261126-27 | Medium | Open | A cross-chain burn that closes LP in two pools sends two CCTP messages in one transaction, and the keeper can never confirm, attest or deliver either. `planBurn` emits one `closeLpAndBurn` per pool, each with `burnAmount = max`, in one `execAsKeeper` (`policy.ts:346-376`); `summarizeBurns` adds the amounts but keeps only the LAST `MessageSent` (`keeperDispatcher.ts:407`), so `confirmBurn` fails "no MessageSent carrying this burn's amount" for ever and the crossing sticks at `burn-sent`. No attacker is needed (an account with LP in both venues), though an outsider can force it by minting a USDC-only position in the second pool with the victim's account as recipient (as RT-20261124-23). Prize: the burned USDC sits in transit with the keeper unable to finish it, the emergency rung latched, and a runbook row that points at a disagreement that does not exist. | local `redteam/RT-20261126-27` @ 52ab38778d4559a0c77ad9698767e825de72010c, `cd agent && node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-crosschain-two-messages.test.ts` (1 control pass, 1 fail) | — |
+| RT-20261126-28 | Medium | Open | A Base burn that was mined and reverted stays "in flight" for ever. `confirmBurn` answers a reverted receipt with a non-permanent FAILED (`keeperDispatcher.ts:913`); `advanceBridge` at `burn-sent` passes it through without clearing the stage (`agent/src/solana/dispatcher.ts:395`), and FAILED is live in the store, so the record is never terminal. Every later rung on the account is REFUSED for 30 minutes as "a Base burn is in flight" (the RT-20261126-1 abandonment path for the last resort), then routed to Solana only for the life of the store: the Base LP is never closed and burned home again, and the dead record takes a resume slot every tick. No attacker needed beyond a revert (a price move or an MEV push). The escalation says the burned USDC is undelivered, which is false: nothing left Base. | local `redteam/RT-20261126-28` @ 9a22326cfb51cf9eb34625f95c0e5f20f68cff15, `cd agent && node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-crosschain-reverted-burn.test.ts` (1 control pass, 1 fail) | — |
+| RT-20261126-29 | Suspected | Open | An attestation once stored is reused for ever. At stage `attested` (`agent/src/solana/dispatcher.ts:432-436`) the keeper re-sends the stored message and signatures every tick; a failed delivery simulation returns plain FAILED (around `:524`, where only a used nonce counts as success) and never asks Circle again, and the runbook does not name Circle's re-attest. Circle's V2 burn body carries an `expirationBlock`; if the destination refuses a message past it, a delivery delayed past that point can never finish through the keeper. To prove: the expiry rule on Solana's TokenMessengerMinterV2, read from Circle's source and recorded in VERIFIED-SOLANA-FACTS; the keeper half is provable with the bridge-stages rig. | — | — |
+| RT-20261126-30 | Low | Open | A cross-chain rung that kept a leg does not say so (33c1281). `closeLpAndBurn` goes through `_closeAndSettle`, so the new keeper-path catch (`StrategyRouter.sol:893-903`) keeps an unsellable leg there too and emits `KeeperLegKept`; but `summarizeBurns` (`keeperDispatcher.ts:407`) never reads that event. A burn that kept the cbZEC leg confirms with a note naming only the USDC burned, and a close that paid no USDC (`BurnedToSolana(0)`) fails with the generic "not a burn", while the unwind path's `repaidNothingError` names the leg. No attacker: a thin pool or a crash. Prize: none taken; the owner is not told that most of the position sits unsold in the Base account and that Solana's repay was smaller than planned (RISKS §10 says the owner is told once). | local `redteam/RT-20261126-30` @ 9b003407427338822b20564dbebbb80f36dc9bef, `cd agent && node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-burn-kept-leg.test.ts` (1 control pass, 2 fail) | — |
+| RT-20261126-31 | Low | Open | The cbZEC feed-age override the code tells operators to set is ignored (2316a68). The comment on `FEED_AGE_FLOORS_S` in `agent/src/keeper.ts` names `PRICE_MAX_AGE_S_CBZEC`; `readPriceMaxAgeOverrides` (`agent/src/config.ts`) keeps the suffix's case and stores it as `CBZEC`, and `buildFeedPolicies` (`agent/src/engine/feeds.ts`) looks up the exact symbol `cbZEC`, so the 90,000 s floor stays in force with no warning beyond the startup row's source `floor` (`PRICE_MAX_AGE_S_cbZEC` works). An operator tightening the bound during a suspected ZEC/USD stall, or widening it through a quiet stretch, believes it applied when it did not. Operator ergonomics, no outside party, so Low. | local `redteam/RT-20261126-31` @ 84718ce02b5251d3e0dedd11ec0ea9bd44178215, `cd agent && node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-cbzec-override-env-name.test.ts` (2 controls pass, 1 fail) | — |
+
+## RT-20261126-19 — one entry record for an account with two books (Medium)
+
+**Attacker:** none; the owner's ordinary second open on a different venue, which production's registry makes
+the normal case once cbZEC is switched on (cbBTC and WETH on Aave, cbZEC on the guarded Morpho venue).
+**Steps:** open cbBTC on Aave at 1.40; open cbZEC on its own Morpho venue at about 2.6. The router records 2.58
+(the entry venue's own HF); the keeper derives the 2.00-capped ladder and judges it against the account's worst
+venue, 1.40, so repay and de-risk fire against a position its owner placed deliberately. Or: open cbBTC at 1.55,
+open cbZEC, close the cbZEC book in full; the re-record over cbZEC's venues sees no debt and writes 0, and the
+keeper runs the floor's ladder on the Aave book that still owes everything. **Smallest fix accepted:** every write
+of `entryHfWad` (both open paths and the owner re-record) takes the worst HF across every venue the account owes
+on (as `_worstHealthFactor` already does for one asset's venues), and the re-record clears the record only when no
+venue at all holds debt. Per-venue records with a per-venue ladder in the keeper would also do. **Fix vs
+bypass:** both tests must pass, and the variant where one asset switches venue (`proposeVenue`/`acceptVenue`, the
+previous venue still owing) must too; a fix only in the keeper is a bypass while the record stays wrong on chain.
+
+## RT-20261126-21 — a lagging TWAP shuts out the keeper's repay (Medium)
+
+**Attacker:** none; a fast fall that opens a gap of more than the reserve's TWAP divergence, or one stalled TWAP
+source (Scope entry 429 is built over Chainlink alone) while Pyth keeps spot fresh. **Steps:** on localnet, set
+only the spot entry to the price for an HF between the repay and de-risk rungs, leaving the TWAP at entry. The
+owner's own `repay` goes through; the reserve's price status then reads loaded, fresh and usable with
+TWAP_CHECKED clear; the keeper's `keeper_protect(repay, idle USDC, sell 0)` is refused `PriceNotChecked`.
+**What is not proven:** that klend's liquidation runs in this state. The reviewer's understanding of klend is that
+liquidation requires only the loaded, age and usage bits, and repay none, but the repo does not hold klend's source
+or the liquidation instruction's account list, so this was not demonstrated; if liquidation also refuses here, the
+keeper's refusal is symmetric and this drops to Low. **Smallest fix accepted:** a rung that sells nothing
+(`sell_zec == 0`) requires only the bits klend's own repay and liquidation need, and the off-chain valuation (S2)
+lets a repay-only verdict through on the same bits; a sale keeps all six. **Fix vs bypass:** the spec must pass,
+and a sale in the same state must still be refused.
+
+## RT-20261126-20, -27 and -28 — the cross-chain rung's three dead ends (Medium)
+
+All three end with a paired Solana loan whose Base half can no longer protect it, and none needs a key.
+**-20:** one unit of donated USDC makes the burn's own fee bound revert in simulation; the revert is classed
+FAILED, and FAILED blocks the Solana fallback that REFUSED would have taken, although nothing was sent. Fix:
+`planBurn` returns NOTHING when the burnable amount cannot carry the fee, and a simulation revert (nothing
+broadcast) is REFUSED, never FAILED. **-27:** a burn across two pools emits two CCTP messages; the summary keeps
+the last, so confirmation fails for ever. Fix: one pool per burn transaction, or track every message as its own
+leg; the test accepts either. **-28:** a mined, reverted burn is FAILED but not terminal, so the bridge stays "in
+flight" for the life of the store. Fix: a reverted burn receipt is permanent and closes the crossing (nothing
+left Base), and the escalation says so. Tell a fix from a bypass by running each original test: a fix that only
+changes the message text, or only the mock, leaves the assertion failing.
+
+## RT-20261126-22, -26, -30, -31 — Lows
+
+**-22:** refuse an open when `onlyIsolated` and a health read when `isIsolated`, by name, as the keeper does.
+**-26:** a program instruction that moves the Account PDA's lamports above its own rent-exempt minimum to the
+owner, or pay obligation rent from, and refund it to, the same place. **-30:** `summarizeBurns` reads
+`KeeperLegKept`, and the CONFIRMED note and the zero-burn FAILED name the kept leg as the unwind path does.
+**-31:** match the override's symbol case-insensitively, or refuse a `PRICE_MAX_AGE_S_*` key that names no wired
+feed, and correct the comment.
+
+## Commits read since the last cursor
+
+- `33c1281` (keeper keeps a leg a thin pool cannot absorb, `Money-path: yes`): the catch rolls back the grant
+  charge, markers and approvals with the frame, catches only the three price-refusal reasons, and never the
+  owner's Close; no theft found. RT-20261126-30 above. A second red-team session files the keeper's slippage of 0
+  forcing the kept-leg path on a deep pool, under its own id range (RT-20261126-40 and up).
+- `2316a68` (the Base keeper values cbZEC, `Money-path: yes`): RT-20261126-31 above; the valuation's
+  pessimistic rule, the guard read and the warning path held.
+- `faa0019` (onboarding detects the wallets' ZEC, no trailer; copy and reads only, no money moves): balances
+  are read only at the pinned cbZEC and Solana ZEC addresses (a node's look-alike mint is skipped), nothing is
+  built or signed, and the wallet addresses go only to the same Base and Solana RPC nodes the app already reads
+  through. A lying node can at worst preselect the wrong static instructions. Nothing to file.
+- `e2b2931` (RT-20261124-22's web half, `Money-path: yes`): every route the web builds goes through the pinned
+  spacing; no other entry point builds a pool key. Nothing to file. RT-22 stays Closed.
+- `6ae2a76`'s off-chain halves (agent and web farm accounts): the program checks every farm account it
+  forwards, so a lying RPC can make a transaction fail but not succeed with a wrong account. Nothing to file
+  beyond MASTER-PLAN items 29 and 30. Open question for item 30, not filed: whether klend's
+  `init_obligation_farms_for_reserve` checks the user state's owner against the obligation (Addendum 9 says "not
+  established"); one localnet case with the owner set to a stranger would settle it. Rewards only, never principal.
+- `60b5fd2` (cbZEC wording): copy only, accurate. `182ddc6` (builder skill grep) and `eb8c56d` (CLAUDE.md, the
+  loop's first crossing is mainnet after the audit, D35): read, nothing to file. The rest are MASTER-PLAN
+  claims, decisions D22–D37 and facts addenda; a second red-team session checked Solana Addendum 9 against the
+  code that uses it (offsets and the init discriminator match) and Base Addenda 26–28.
+- Process note: the `Money-path: yes` lines sit in a paragraph above `Co-Authored-By`, so `git log
+  --format=%(trailers)` does not see them. The red team reads them with grep; nothing else parses them.
+
+Red team reviewed through: `26bb6da573a066c2d9036722d09e6fa953fa2370`
