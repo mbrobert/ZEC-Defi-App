@@ -93,6 +93,12 @@ measured **1,422 bytes** and the delivery **1,264** against the 1,232 limit on l
 header) — so both ride v0 transactions with an
 address lookup table. One table, created once, covering Kamino's context and Circle's accounts.
 
+**If Kamino moves a reserve's price feed** (RT-20261127-2: the program follows each reserve's own oracle config,
+so nothing locks), the new feed is not in the table: extend it with the new key, or `deposit_for_burn` carries it
+as an extra 32-byte account. `keeper_protect` and the owner's instructions are legacy transactions and carry it
+directly (1 byte when it repeats a key already present, 33 when new; keeper_protect has under 100 bytes spare
+with both farms on).
+
 ```bash
 # read-only: the exact 31 addresses and the commands below, filled in (--rpc sets the --url they carry)
 node solana/scripts/lookup-table.mjs --rpc <url>

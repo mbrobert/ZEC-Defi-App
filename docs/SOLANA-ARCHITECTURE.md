@@ -176,7 +176,7 @@ keeper's own USDC token account into the Account's (the keeper's capital, or a k
 selling), repays `repay_usdc` to Kamino, withdraws `sell_zec` of collateral into the Account's ZEC token account,
 and transfers exactly what arrived on into the keeper's own ZEC token account (`keeper_zec`), in the same
 instruction — provided **`keeper_usdc_in`**, the keeper's
-own payment, covers that ZEC at the Scope price (entry 430) less the grant's slippage allowance. Until
+own payment, covers that ZEC at the Scope price (the entry the ZEC reserve's own chain names; 430 today) less the grant's slippage allowance. Until
 2026-11-16 the payment was a separate transfer before the instruction and the floor was held against
 `repay_usdc`, which let a keeper repay with the owner's idle USDC and take collateral for it
 (`AUDIT-2026-11-16.md` S-PA); `repay_usdc − keeper_usdc_in` may still come from idle USDC and earns the keeper
@@ -205,15 +205,22 @@ Checks, in order, each a named error:
    allowed rung is crossed). `warn` is notify-only and refused (`RungIsNotifyOnly`). The ZEC reserve's price
    status must carry all six of klend's checks (`PriceNotChecked`). On a sale (`sell_zec > 0`), before any money
    moves, the Scope price the floor will read must be Kamino's own for this reserve and fresh by the reserve's own
-   rule: the reserve's `scope_price_feed` is the Scope account passed (`ScopeFeedMismatch`), its price chain is
-   exactly `[430, unused, unused, unused]` (`ScopeChainMismatch`), and entry 430's `unix_timestamp` is not in the
-   future and no older than the reserve's `max_age_price_seconds` (`ScopePriceStale`) — added 2026-11-22; before
-   that the floor read entry 430 raw. The keeper treats the two mismatches as permanent (only a program upgrade
-   clears them) and a stale price as transient.
+   rule: the ZEC reserve names a Scope feed and the floor reads that account (`ScopeFeedMismatch` when it names
+   none), Scope is the reserve's ONLY oracle (`SaleOracleNotScopeOnly` when a Pyth or Switchboard feed is also
+   configured, since klend may then price from it), its price chain is a single index `[i, unused, unused, unused]`
+   (`ScopeChainMismatch`), and entry `i`'s `unix_timestamp` is not in the future and no older than the reserve's
+   `max_age_price_seconds` (`ScopePriceStale`). Added 2026-11-22; until RT-20261127-2's fix (2026-11-27) the feed
+   and the index 430 were pinned, so a feed Kamino moved locked every exit. The keeper treats all of these as
+   transient: they follow Kamino's configuration, and it plans no sale while Scope is not the only oracle.
+   **Every refresh** (step 4 and after each action) takes the oracle accounts each reserve's own config names —
+   Scope feed, Pyth, Switchboard price and TWAP; "none" = `nu11…` or the zero key (VERIFIED-SOLANA-FACTS
+   Addendum 10) — found among `kamino.scope_prices` and the instruction's remaining accounts
+   (`OracleAccountMissing` when one is absent). Clients pass the ZEC reserve's feed in `scope_prices` and any other
+   configured oracle as a read-only remaining account, read fresh (agent `oracles.ts`, web `lib/solana/oracles.ts`).
 6. Action: (a) repay `repay_usdc` from the Account USDC ATA (CPI), refresh; (b) if `sell_zec > 0`: withdraw
    `sell_zec` (converted to cTokens at the reserve's exchange rate, rounded down so the release never exceeds
    what the grant was charged, and re-measured as the token
-   account's delta), require `keeper_usdc_in ≥ scope_price(430) × delta × (1 − max_sell_slippage_bps)`
+   account's delta), require `keeper_usdc_in ≥ scope_price(i) × delta × (1 − max_sell_slippage_bps)`
    (`SaleBelowFloor`), then transfer the delta, PDA-signed, into `keeper_zec` (a ZEC token account the keeper
    owns). No SPL approval is ever made.
 7. **Outcome check:** HF after ≥ `LADDER[rung_id].disarm_hf_bps`, **or** the repay budget is now exhausted,
@@ -265,7 +272,7 @@ open under the other codec (`store/keeperStore.ts`, `idCodec` in the file).
 |---|---|---|
 | `layouts.ts` | Hand-written byte layouts and encoders: `UserAccount` / `Grant` decode, klend `Obligation` / `Reserve` at the verified offsets (facts file), Scope entries, PDAs (Account, grant, obligation, market authority, ATAs), `refresh_reserve` / `refresh_obligation` / `keeper_protect` / SPL transfer encoders, anchor error names | `scripts/verify-solana-idl.mjs` (**77** checks against the committed `solana/idl/oilskin.json`, inside `npm test -w @zyo/agent`); `test/solana-layouts.test.ts` on a mainnet fixture (slot 446,506,191) |
 | `reader.ts` | Discovery: `getProgramAccounts` filtered by size and the `UserAccount` discriminator (no cursor — the program's accounts are few and the scan is one call). Valuation input: **one simulated transaction** (`refresh_reserve` ZEC, `refresh_reserve` USDC, `refresh_obligation`) with the refreshed account states returned, so the keeper reads Kamino's own numbers at the current slot and never re-derives interest or prices; the Account's token balances; the grant; the block time. Independent price: Jupiter's quote on mainnet, **declared absent** on localnet | `solana/tests/keeper.spec.ts` |
-| `valuation.ts` | Fail-closed rules on that snapshot — S1 obligation refreshed at the simulation slot and not stale; S2 both reserves active, the ZEC reserve's price status carrying all six klend checks; S3 Scope 430 fresh (≤ min(config, the reserve's own max age)), not future-dated, Scope 13 within 10 % of a dollar; S4 the independent price fresh and within 200 bps of Scope (required when a source is configured); S5 the HF recomputed from Scope and the LT agrees with Kamino's within 100 bps; S6 positive values. Anything else is `UNKNOWN` with the reasons named; `NO_DEBT` at or under `LOAN_DUST_UNITS` | `test/solana-layouts.test.ts`, `test/solana-monitor.test.ts` |
+| `valuation.ts` | Fail-closed rules on that snapshot — S1 obligation refreshed at the simulation slot and not stale; S2 both reserves active, the ZEC reserve's price status carrying all six klend checks; S3 the ZEC reserve's own Scope entry (430 today) fresh (≤ min(config, the reserve's own max age)), not future-dated, the USDC reserve's (13 today) within 10 % of a dollar — each read from the feed and single index the reserve names, a reserve with none or a multi-link chain valued UNKNOWN (RT-20261127-2); S4 the independent price fresh and within 200 bps of Scope (required when a source is configured); S5 the HF recomputed from Scope and the LT agrees with Kamino's within 100 bps; S6 positive values. Anything else is `UNKNOWN` with the reasons named; `NO_DEBT` at or under `LOAN_DUST_UNITS` | `test/solana-layouts.test.ts`, `test/solana-monitor.test.ts` |
 | `pair.ts` (2026-09-13, A5.2) | The pair rule and the bridge decision (pure), `BasePairReader` (one `eth_call` on the Base router), `unreadPair` when no Base RPC is configured | `agent/test/solana-pair.test.ts` |
 | `policy.ts` | The plan for a fired rung. Target `T` = the rung's disarm HF × (1 + `KEEPER_PLAN_MARGIN_BPS`). **Repay-only** when the Account's idle USDC covers `need = D − C·P·LT / T`. Otherwise a **sale**: `Y` ZEC = max of what reaches `T` and what Kamino's LTV cap needs to let the collateral out; the keeper pays `X = Y·P·(1 − d)` USDC in, `d` ≤ the grant's allowance and ≤ `KEEPER_SALE_DISCOUNT_BPS` (0 by default: fair Scope value); every clamp (grant period budgets, `KEEPER_MAX_SALE_USDC`, the keeper's balance) is applied and named. Refusals by name: no live grant, a rung the grant excludes, discount above the allowance, already above the disarm level, keeper capital short | `test/solana-policy.test.ts` |
 | `dispatcher.ts` | Re-values, reads the grant, plans, builds one transaction (compute budget 1.4 M CU, the keeper's USDC transfer when a sale, `keeper_protect(rung, repay, sell)`), signs with the keeper key, **simulates** (a program refusal is classified by anchor error name: `GrantNotLive` / `RungNotAllowed` / `RungIsNotifyOnly` / `UnknownRung` permanent, `RungNotCrossed` / `RungUnderstated` superseding, the rest transient), **persists the signature before broadcast**, sends and confirms; before it, creates the keeper's own USDC and ZEC token accounts in their own transaction when either is missing. A sale needs nothing after: its ZEC is paid into the keeper's own account inside `keeper_protect` (RT-20261124-19). Observe-only dispatcher without a key: warn delivered or `LOGGED_ONLY`, every action `REFUSED` permanently by name | `solana/tests/keeper.spec.ts` |

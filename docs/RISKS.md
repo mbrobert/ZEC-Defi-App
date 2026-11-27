@@ -1410,6 +1410,15 @@ must say the keeper can sell ZEC, and how much; the program's upgrade authority
 goes to a Squads multisig at deploy, and until that handover a single deployer
 key holds it.
 
+**Residual — Kamino's oracle configuration (RT-20261127-2, fixed 2026-11-27).** The program, the keeper and the
+website now read each ZCASH reserve's own oracle accounts, so Kamino's market owner moving a price feed no longer
+locks any exit. What remains, by design and fail-closed: while the ZEC reserve has a Pyth or Switchboard feed
+besides Scope, or a multi-link Scope chain, or no Scope feed, the keeper's ZEC **sale** is refused (its floor
+reads one Scope entry and cannot reproduce another oracle's price); a multi-link chain or a reserve without a
+Scope feed also makes the keeper value accounts UNKNOWN (it alerts, takes no action). Repays from idle USDC and
+every owner exit keep working. A new feed outside the cross-chain lookup table makes `deposit_for_burn` 32 bytes
+larger until the table is extended (SOLANA-DEPLOY §2b).
+
 ## 23 · Perps module: a ZEC short on Hyperliquid (design 2026-09-25; D2 built the same day, nothing deployed)
 
 Nothing of this module is deployed. The venue adapter, its libraries and their

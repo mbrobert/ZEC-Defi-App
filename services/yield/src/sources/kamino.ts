@@ -154,6 +154,11 @@ export interface KaminoReserveView {
   scopePriceFeed: string;
   scopePriceChain0: number;
   scopeTwapChain0: number;
+  /**
+   * RT-20261127-2: how this reserve's Scope feed or price index differs from shared's dated snapshot, or null.
+   * Kamino's market owner can move either; the service follows the reserve and reports the drift, never stops.
+   */
+  oracleDrift: string | null;
   depositWithdrawalCap: WithdrawalCaps;
   debtWithdrawalCap: WithdrawalCaps;
   utilizationLimitBlockBorrowingAbovePct: number;
@@ -201,11 +206,19 @@ export function decodeKaminoReserve(b: Buffer, expect: { address: string; symbol
   }
   if (borrowRateCurve[0][0] !== 0 || borrowRateCurve[borrowRateCurve.length - 1][0] !== 10_000) throw new KaminoDecodeError(`reserve ${expect.symbol}`, "borrow curve does not span 0–100 % utilisation");
   const exp = Number(u64(b, R.tokenInfoHeuristicExp));
-  const scopePriceChain0 = b.readUInt16LE(R.scopePriceChain0);
-  const shared = KAMINO_ZCASH_MARKET.reserves[expect.symbol];
-  if (scopePriceChain0 !== shared.scopePriceChain[0]) throw new KaminoDecodeError(`reserve ${expect.symbol}`, `Scope chain ${scopePriceChain0}, shared says ${shared.scopePriceChain[0]}`);
+  // RT-20261127-2: the feed and index are the RESERVE's (Kamino's market owner can move either); a single-index
+  // chain on a named feed is followed, a drift from shared's snapshot is reported. Refused only when the price
+  // cannot be read the way this service reads it: no Scope feed, or a multi-link chain (a product of prices).
+  const chain = [0, 1, 2, 3].map((i) => b.readUInt16LE(R.scopePriceChain0 + 2 * i));
+  const scopePriceChain0 = chain[0]!;
+  if (scopePriceChain0 === 0xffff || chain.slice(1).some((x) => x !== 0xffff)) throw new KaminoDecodeError(`reserve ${expect.symbol}`, `Scope chain ${chain.join(",")} is not a single index`);
   const scopePriceFeed = pk(b, R.scopePriceFeed);
-  if (scopePriceFeed !== KAMINO_ZCASH_MARKET.scopeOraclePrices) throw new KaminoDecodeError(`reserve ${expect.symbol}`, `Scope feed ${scopePriceFeed} is not the market's OraclePrices`);
+  if (scopePriceFeed === "1".repeat(32) || scopePriceFeed === "nu11111111111111111111111111111111111111111") throw new KaminoDecodeError(`reserve ${expect.symbol}`, "names no Scope price feed");
+  const shared = KAMINO_ZCASH_MARKET.reserves[expect.symbol];
+  const drift = [
+    scopePriceChain0 !== shared.scopePriceChain[0] ? `Scope chain ${scopePriceChain0} (snapshot ${shared.scopePriceChain[0]})` : null,
+    scopePriceFeed !== KAMINO_ZCASH_MARKET.scopeOraclePrices ? `Scope feed ${scopePriceFeed} (snapshot ${KAMINO_ZCASH_MARKET.scopeOraclePrices})` : null,
+  ].filter((x): x is string => x !== null);
   const borrowedSf = u128(b, R.liquidityBorrowedSf);
   return {
     address: expect.address,
@@ -236,6 +249,7 @@ export function decodeKaminoReserve(b: Buffer, expect: { address: string; symbol
     scopePriceFeed,
     scopePriceChain0,
     scopeTwapChain0: b.readUInt16LE(R.scopeTwapChain0),
+    oracleDrift: drift.length > 0 ? drift.join("; ") : null,
     depositWithdrawalCap: caps(b, R.configDepositWithdrawalCap),
     debtWithdrawalCap: caps(b, R.configDebtWithdrawalCap),
     utilizationLimitBlockBorrowingAbovePct: b[R.configUtilizationLimitBlockBorrowingAbovePct],
@@ -318,9 +332,17 @@ export class KaminoSource {
     const market = decodeKaminoMarket(bytes(m, "market", SOLANA_PROGRAMS.klend), KAMINO_ZCASH_MARKET.lendingMarket);
     const zec = decodeKaminoReserve(bytes(z, "reserve ZEC", SOLANA_PROGRAMS.klend), { address: KAMINO_ZCASH_MARKET.reserves.ZEC.address, symbol: "ZEC" });
     const usdc = decodeKaminoReserve(bytes(u, "reserve USDC", SOLANA_PROGRAMS.klend), { address: KAMINO_ZCASH_MARKET.reserves.USDC.address, symbol: "USDC" });
-    const scope = bytes(s, "scope", SOLANA_PROGRAMS.scope);
-    const scopeZec = decodeScopePrice(scope, zec.scopePriceChain0);
-    const scopeUsdc = decodeScopePrice(scope, usdc.scopePriceChain0);
+    // RT-20261127-2: each reserve's price comes from the feed IT names. Today both name the snapshot's feed, which
+    // came back in the same call; a moved feed is fetched with one more call.
+    const feeds = new Map<string, Buffer>([[KAMINO_ZCASH_MARKET.scopeOraclePrices, bytes(s, "scope", SOLANA_PROGRAMS.scope)]]);
+    const moved = [...new Set([zec.scopePriceFeed, usdc.scopePriceFeed])].filter((f) => !feeds.has(f));
+    if (moved.length > 0) {
+      const more = await this.rpc.call<MultipleAccounts>("getMultipleAccounts", [moved, { encoding: "base64", commitment: "confirmed" }]);
+      if (!more || !Array.isArray(more.value) || more.value.length !== moved.length) throw new KaminoDecodeError("rpc", "getMultipleAccounts (moved Scope feeds) returned an unexpected shape");
+      moved.forEach((f, i) => feeds.set(f, bytes(more.value[i] ?? null, `scope ${f}`, SOLANA_PROGRAMS.scope)));
+    }
+    const scopeZec = decodeScopePrice(feeds.get(zec.scopePriceFeed)!, zec.scopePriceChain0);
+    const scopeUsdc = decodeScopePrice(feeds.get(usdc.scopePriceFeed)!, usdc.scopePriceChain0);
     const slot = res.context.slot;
     const chainTime = await this.rpc.call<number | null>("getBlockTime", [slot]);
     if (typeof chainTime !== "number") throw new KaminoDecodeError("rpc", `no block time for slot ${slot}`);

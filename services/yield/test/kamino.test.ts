@@ -107,7 +107,7 @@ test("base58 of a 32-byte key round-trips the known addresses", () => {
   assert.throws(() => pubkeyBase58(Buffer.alloc(31)), KaminoDecodeError);
 });
 
-test("refusals: the wrong size, discriminator, market, mint or Scope chain is never misread", () => {
+test("refusals: the wrong size, discriminator, market, mint or an unreadable Scope chain is never misread", () => {
   assert.throws(() => decodeKaminoReserve(bytes("zecReserve").subarray(0, 100), ZEC), /8624/);
   const bad = Buffer.from(bytes("zecReserve"));
   bad[0] ^= 1;
@@ -116,9 +116,20 @@ test("refusals: the wrong size, discriminator, market, mint or Scope chain is ne
   const otherMarket = Buffer.from(bytes("zecReserve"));
   otherMarket[32] ^= 1;
   assert.throws(() => decodeKaminoReserve(otherMarket, ZEC), /not the ZCASH market/);
-  const wrongChain = Buffer.from(bytes("zecReserve"));
-  wrongChain.writeUInt16LE(431, 5144);
-  assert.throws(() => decodeKaminoReserve(wrongChain, ZEC), /Scope chain 431/);
+  // RT-20261127-2: a moved single index is followed and reported, not refused (Kamino's market owner may move it);
+  // a multi-link chain or no Scope feed is refused by name (this service reads one Scope index).
+  const movedChain = Buffer.from(bytes("zecReserve"));
+  movedChain.writeUInt16LE(431, 5144);
+  const moved = decodeKaminoReserve(movedChain, ZEC);
+  assert.equal(moved.scopePriceChain0, 431);
+  assert.match(moved.oracleDrift ?? "", /Scope chain 431 \(snapshot 430\)/);
+  assert.equal(decodeKaminoReserve(bytes("zecReserve"), ZEC).oracleDrift, null, "today: no drift");
+  const twoLinks = Buffer.from(bytes("zecReserve"));
+  twoLinks.writeUInt16LE(13, 5146);
+  assert.throws(() => decodeKaminoReserve(twoLinks, ZEC), /not a single index/);
+  const noFeed = Buffer.from(bytes("zecReserve"));
+  noFeed.fill(0, 5112, 5144);
+  assert.throws(() => decodeKaminoReserve(noFeed, ZEC), /names no Scope price feed/);
   assert.throws(() => decodeKaminoMarket(marketBytes(), KAMINO_ZCASH_MARKET.reserves.ZEC.address), /not the ZCASH market/);
   assert.throws(() => decodeScopePrice(bytes("scopePrices"), 512), /out of range/);
   assert.throws(() => decodeScopePrice(Buffer.alloc(100), 430), /28712/);
@@ -152,3 +163,43 @@ test("KaminoSource.sample: one getMultipleAccounts + one getBlockTime, owners ch
   const spoofed = new KaminoSource("http://rpc.test", () => 0, { fetchImpl: fetchFor({ scope: SOLANA_PROGRAMS.klend }), retries: 0 });
   await assert.rejects(spoofed.sample(), /scope: owned by/);
 });
+
+test("RT-20261127-2: a reserve moved to another Scope feed is priced from that feed (one more read), never from the snapshot's", async () => {
+  const MOVED = "3NJYftD5sjVfxSnUdZ1wVML8f3aC6mp1CXCL6L7TnU8C"; // the second Scope feed (VERIFIED-SOLANA-FACTS Addendum 10)
+  const zec = Buffer.from(bytes("zecReserve"));
+  Buffer.from(bs58Decode(MOVED)).copy(zec, 5112);
+  const movedFeed = Buffer.from(bytes("scopePrices"));
+  const o = 40 + 56 * 430;
+  movedFeed.writeBigUInt64LE(123_456_789n, o);
+  movedFeed.writeBigUInt64LE(5n, o + 8);
+  const calls: unknown[][] = [];
+  const acct = (b: Buffer, owner: string) => ({ data: [b.toString("base64"), "base64"], owner, executable: false, lamports: 1 });
+  const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+    const req = JSON.parse(String(init?.body)) as { id: number; method: string; params: unknown[] };
+    calls.push([req.method, req.params[0]]);
+    const keys = req.params[0] as string[];
+    const result =
+      req.method === "getBlockTime"
+        ? FIXTURE_BLOCK_TIME
+        : keys.length === 4
+          ? { context: { slot: FIXTURE_SLOT }, value: [acct(marketBytes(), SOLANA_PROGRAMS.klend), acct(zec, SOLANA_PROGRAMS.klend), acct(bytes("usdcReserve"), SOLANA_PROGRAMS.klend), acct(bytes("scopePrices"), SOLANA_PROGRAMS.scope)] }
+          : { context: { slot: FIXTURE_SLOT }, value: keys.map((k) => (k === MOVED ? acct(movedFeed, SOLANA_PROGRAMS.scope) : null)) };
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: req.id, result }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const s = await new KaminoSource("http://rpc.test", () => 1_700_000_000_000, { fetchImpl, retries: 0 }).sample();
+  assert.deepEqual(calls.map((c) => c[0]), ["getMultipleAccounts", "getMultipleAccounts", "getBlockTime"]);
+  assert.deepEqual(calls[1]![1], [MOVED], "the second read asks for the feed the ZEC reserve names");
+  assert.equal(s.scopeZec.value, 123_456_789n, "the ZEC price comes from the moved feed");
+  assert.match(s.zec.oracleDrift ?? "", /Scope feed 3NJY/);
+  assert.equal(s.usdc.oracleDrift, null);
+});
+
+/** base58 → bytes (test-only; the alphabet Solana uses). */
+function bs58Decode(s: string): Uint8Array {
+  const A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let n = 0n;
+  for (const c of s) n = n * 58n + BigInt(A.indexOf(c));
+  const out = new Uint8Array(32);
+  for (let i = 31; i >= 0; i--) { out[i] = Number(n & 0xffn); n >>= 8n; }
+  return out;
+}
