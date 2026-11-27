@@ -170,6 +170,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keeper): a SENT burn with no bridge must not write a Base hash into a Solana record, and one record's
    `recordResult` failure must not stop a keeper's tick. Money path. touches: `agent/src/solana`,
    `agent/src/perps`, `agent/test`.
+0. [~ 2026-11-27 builder] **RT-20261126-32** (High): a Base burn whose receipt is not yet visible crashes the
+   whole Solana keeper (a SENT with no bridge writes a Base hash into the Solana record; the store refuses it
+   outside `resumePending`'s try). Fix per the record: keep the bridge, write no `txHash`, and catch
+   `recordResult` per record. Money path. touches: `agent/src/solana`, `agent/test`.
 1. [ ] blocked: founder questions (a)–(e) below. **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
