@@ -171,7 +171,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keeper): a SENT burn with no bridge must not write a Base hash into a Solana record, and one record's
    `recordResult` failure must not stop a keeper's tick. Money path. touches: `agent/src/solana`,
    `agent/src/perps`, `agent/test`.
-0. [ ] **A permanent "no Base account" confirm refusal abandons an open crossing** (found beside RT-20261126-32):
+0. [~ 2026-11-27 builder] **A permanent "no Base account" confirm refusal abandons an open crossing** (found beside RT-20261126-32):
    `KeeperBaseBurner.confirm` refuses permanently, and the Solana resume path's `permanent:` branch then ABANDONS the
    record with the burned USDC undelivered and one escalation. Keep the crossing open, or route it to the by-hand
    delivery runbook loudly. Money path. touches: `agent/src/solana`, `agent/test`.
