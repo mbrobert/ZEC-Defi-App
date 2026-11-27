@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CURATED_POOLS, poolById, ZEC_ENTRY_FACTS_READY_LINE, ZEC_ENTRY_OPEN_QUESTIONS, ZEC_EXIT_FACTS_DOC, ZEC_EXIT_FACTS_READY_LINE, ZEC_EXIT_OPEN_QUESTIONS } from "@zyo/shared";
-import { AERO_TIME_IN_RANGE_FILE, DEMO_ID_MAP, YieldServer, zecEntryFactsPresent, zecRouteFactsPresent } from "../src/server.js";
+import { AERO_MC_CALIBRATION_FILE, AERO_TIME_IN_RANGE_FILE, DEMO_ID_MAP, YieldServer, zecEntryFactsPresent, zecRouteFactsPresent } from "../src/server.js";
 import { ENGINE_FEE_BPS } from "../src/model.js";
 import { onchainToken1 } from "../src/sources/gauges.js";
 import type { YieldConfig } from "../src/config.js";
@@ -680,6 +680,7 @@ function aeroSampleFixture(at: number, over: Partial<AeroEmissionsSample> = {}):
 test("7b-2: /v1/pools serves the Aero pool's emissions and, per preset, the gross APR and the time in range; it goes stale with its source", async () => {
   await withServer(async (dir, track) => {
     copyFileSync(new URL("../../samples/aero-time-in-range.json", import.meta.url), join(dir, AERO_TIME_IN_RANGE_FILE));
+    copyFileSync(new URL("../../samples/aero-mc-calibration.json", import.meta.url), join(dir, AERO_MC_CALIBRATION_FILE));
     const c = clock();
     const fail = { v: false };
     const aeroGauges = {
@@ -712,6 +713,11 @@ test("7b-2: /v1/pools serves the Aero pool's emissions and, per preset, the gros
     assert.equal(aero.aero!.timeInRangeWindow!.days, 36.56);
     assert.equal(aero.aero!.timeInRangeWindow!.from, "2026-10-21T06:08:09.000Z");
     assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.aero, undefined, "only Aero pools carry it");
+    // The LP-leg forecast per preset: σ and the static-range calibration from samples/aero-mc-calibration.json.
+    assert.ok(medium.forecast, "a forecast per preset");
+    assert.equal(medium.forecast!.netEmissionsPct, 47.34, "52.6 % gross less Oilskin's 10 % on rewards");
+    assert.ok(medium.forecast!.mcLpNetPct! < 0, "one month's σ, a range never re-centred: the year forecast is negative");
+    assert.ok(aero.aero!.presets.every((r) => r.forecast!.sigma === medium.forecast!.sigma));
 
     // The source dies: the reading ages into stale and its APRs are withheld, never served as current.
     fail.v = true;
@@ -721,6 +727,7 @@ test("7b-2: /v1/pools serves the Aero pool's emissions and, per preset, the gros
     aero = p.pools.find((x) => x.id === "aero-xyz-usdc-cbzec")!;
     assert.equal(aero.aero!.emissions!.stale, true);
     assert.ok(aero.aero!.presets.every((r) => r.grossEmissionsAprPct === null), "a stale reading publishes no APR");
+    assert.ok(aero.aero!.presets.every((r) => r.forecast!.mcLpNetPct === null && r.forecast!.mcDragPct < 0), "no net without a fresh rate; the drag still shows");
     assert.equal(aero.aero!.presets[1]!.timeInRange!.sevenDays.meanPct, 72.5, "history does not go stale");
   });
 });
@@ -737,7 +744,7 @@ test("7b-2: with no time-in-range file the presets still list, with that field n
     const aero = p.pools.find((x) => x.id === "aero-xyz-usdc-cbzec")!;
     assert.equal(aero.aero!.timeInRangeWindow, null);
     assert.equal(aero.aero!.presets.length, 4);
-    assert.ok(aero.aero!.presets.every((r) => r.timeInRange === null && r.grossEmissionsAprPct === null));
+    assert.ok(aero.aero!.presets.every((r) => r.timeInRange === null && r.grossEmissionsAprPct === null && r.forecast === null));
     assert.equal(aero.aero!.emissions!.reason, "pace_unmeasured");
   });
 });

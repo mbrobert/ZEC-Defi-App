@@ -1815,3 +1815,25 @@ share, prices AERO and cbZEC from these two 30-minute means, and serves the gros
 From these words with the anchor corroborated: **104.0 %** (±5 %), **52.6 %** (±10 %), **26.7 %** (±20 %), **18.9 %**
 (±28.4 %), before the price-move drag the forecast subtracts (σ) and before Oilskin's fee — a reading of one block,
 moved since by every vote, cap change and price move, not a forecast.
+
+### σ, and a year with the range never re-centred (`services/yield/samples/aero-mc-calibration.json`)
+
+`services/yield/scripts/aero-mc.py` over the same 874-sample series. **σ = 1.2923** a year: the zero-mean,
+time-weighted estimate √(Σ r² ÷ Σ Δt) of the pool's log price between consecutive samples (1.1542 over samples a
+day or more apart, the check against hourly noise). Zero-mean because the simulation is zero-drift: ZEC fell by almost
+half in the month and that fall is not carried forward. Then the engine simulator's own core (`lpsim_core.simulate`,
+moved out of `lp-sim.py` unchanged; `lp-sim.py`'s three outputs were re-run before and after the move and are identical
+but for their timestamps), 6,000 paths, seed 7, one year hourly, the range kept as opened (D25):
+
+| Preset (span) | Share of the year in range | Year-end LP value against holding the two tokens: mean | p10 | p90 |
+|---|---|---|---|---|
+| Narrow ±5.0 % (976) | 5.7 % | -47.8 % | -85.6 % | -9.2 % |
+| Medium ±10.0 % (1,906) | 11.0 % | -47.1 % | -84.8 % | -7.3 % |
+| Wide ±20.0 % (3,647) | 21.6 % | -46.0 % | -85.1 % | -4.7 % |
+| Widest ±28.4 % (5,000) | 29.6 % | -45.0 % | -84.6 % | -3.6 % |
+
+With a σ this high and no re-centring, every preset spends most of a simulated year out of range, and the
+position ends the year far behind simply holding the two tokens it was opened with. At the 2026-11-27 rate, the
+emissions earned in range do not make that up at any preset (the yield service serves both forms per preset in
+`/v1/pools`). This is a one-year horizon at one volatile month's σ. Whether the product forecasts that horizon or a
+shorter one is a question for the founder (MASTER-PLAN §6). A reading, not a forecast (D4).

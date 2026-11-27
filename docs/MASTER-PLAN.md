@@ -288,8 +288,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      `projectedCumulativeRewardShare` readings, min'd with `emissionCap`, less the referral share; AERO and cbZEC from
      30-minute means of Aero's AERO/USDC pool and the pool itself), and `/v1/pools` serving the reading and, per
      preset, the gross in-range APR and the time in range, still ungated (Addendum 29's second table).
-     Left: σ for cbZEC from the hourly series and the Monte-Carlo calibration at the four widths, so the forecast
-     can net the drag; then the pool's `/v1/forecast` cells behind the same off switch; prototype parity. touches: `packages/shared`,
+     Third slice landed: σ = 1.29 from the pool's hourly series and the static-range Monte-Carlo calibration at the
+     four widths (`scripts/aero-mc.py` on the engine simulator's core, moved to `lpsim_core.py` unchanged);
+     `/v1/pools` serves each preset's one-year LP forecast on both forms (Addendum 29's third table). The horizon
+     is a founder question (§6, 2026-11-27). Moved to 7b-3, where the wizard needs them: the pool's `/v1/forecast`
+     cells (borrow cost, collateral, entry HF) and prototype parity for the Aero pool. touches: `packages/shared`,
      `services/yield`, `prototype`.
    - 7b-3. [ ] web presets with forecast and time in range, the penalty window and claim-may-fail on the review,
      a "collect deferred rewards" action, copy; `RISKS.md` discloses Aero's powers (Addendum 26 §2); the pool
@@ -297,7 +300,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      the old `aero-cbzec-usdc` entry and the `AERODROME` constant leave, `BASE_TOKENS.AERO` becomes Aero's AERO
      (`AERO_DEX.rewardToken`), and the web tests, e2e flow, demo snapshots, the agent's swap-factory check
      (`agent/src/services/swapFactory.ts`) and both prototypes' pool lists move with them (rule 6). touches:
-     `web`, `docs/RISKS.md`, `packages/shared`, `agent/src/services`, `prototype`, `services/yield/samples`.
+     `web`, `docs/RISKS.md`, `packages/shared`, `agent/src/services`, `prototype`, `services/yield/samples`. Also from
+     7b-2: the Aero pool's `/v1/forecast` cells (borrow cost, collateral, entry HF) and its prototype parity, at the
+     horizon the founder picks (§6, 2026-11-27): `services/yield/src`.
 8. [x] e2b2931 **RT-20261124-22, web half** (Medium): pin each curated engine pool's tick spacing in
    `packages/shared` (read on chain, dated) and have `web/lib/quote.ts` refuse a pool whose RPC answer
    differs. The router half landed in `4bd05dd` (the route is bound to the LP pool for every caller).
@@ -922,6 +927,17 @@ change that lowers a count without widening what the keeper or Oilskin can do
 is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
+
+**Asked 2026-11-27 (7b-2): over what horizon should the Aero preset boxes forecast?** The yield service now prices
+each Aero preset over one year with the range never re-centred (D25), at the pool's own σ of 1.29 from the
+36.56-day history (`VERIFIED-BASE-FACTS.md` Addendum 29). On those terms every preset is in range only 6–30 % of
+the simulated year, and the position ends 45–48 % behind holding the two tokens on average. At the
+2026-11-27 rate, the in-range emissions do not make that up at any preset. That is what a holder who
+opens and never touches the position would face. A holder who closes and reopens when the price leaves the
+range faces something else, and the boxes also show 1-day and 7-day time in range from the history. The options:
+(a) keep one year and say so beside the number; (b) forecast a shorter horizon (30 days, say) matching
+how long a range lasted in the history; (c) show both. Nothing is offered until 7b-3, so nothing a user sees
+depends on this yet.
 
 **Asked 2026-11-26, still open.** How the fee in D30 is charged: a facts pass on Hyperliquid's builder
 fee from a contract-owned account, and the counsel's read.

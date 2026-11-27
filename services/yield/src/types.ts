@@ -664,6 +664,26 @@ export interface AeroPresetPayload {
   grossEmissionsAprPct: number | null;
   /** Null when the time-in-range file is absent or does not carry this width. */
   timeInRange: { oneDay: TimeInRangeReading; sevenDays: TimeInRangeReading } | null;
+  /** The LP leg's one-year forecast at this width; null when the calibration file is absent or lacks the width. */
+  forecast: AeroPresetForecast | null;
+}
+
+/**
+ * One Aero preset's LP-leg forecast over a year (MASTER-PLAN 7b-2; scripts/aero-mc.py): the pool's own σ, the range
+ * never re-centred (D25). The two LP forms are the gate's (closed form, and the Monte-Carlo-calibrated affine form);
+ * the nets are null while there is no fresh gross APR. A forecast, not a promise (D4).
+ */
+export interface AeroPresetForecast {
+  sigma: number;
+  /** Gross in-range emissions APR × the direct venue's keep (Oilskin's fee on rewards); null without a gross APR. */
+  netEmissionsPct: number | null;
+  closedFormLpNetPct: number | null;
+  mcLpNetPct: number | null;
+  /** Simulated share of the year in range, and the year-end LP value against holding the deposit's two tokens. */
+  timeInRangeOverYear: number;
+  mcDragPct: number;
+  mcDragP10Pct: number;
+  mcDragP90Pct: number;
 }
 
 export interface AeroPoolPayload {

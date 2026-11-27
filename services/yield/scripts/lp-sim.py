@@ -48,6 +48,9 @@ sample recorded as active is a hard failure, not a silent table of zeros.
 """
 import argparse, datetime, json, math, sys, zlib
 
+from lpsim_core import H, SLIPPAGE, f_width, half_width
+from lpsim_core import simulate as _core_simulate
+
 import numpy as np
 
 ap = argparse.ArgumentParser()
@@ -108,12 +111,10 @@ if AS_OF < SAMPLED_AT:
         file=sys.stderr,
     )
     sys.exit(2)
-H = 8760
 YEAR = 31_536_000
 
 keep_engine = (1 - INP["fees"]["engineFeeBps"] / 10_000) * (1 - INP["fees"]["performanceBps"] / 10_000)
 keep_direct = 1 - INP["fees"]["performanceBps"] / 10_000
-SLIPPAGE = 0.0005  # extra cost on the swapped half at a rebalance
 
 # ── validation tolerances ──────────────────────────────────────────────────
 # The closed form's DECLARED accuracy may never reach the borrow rate its
@@ -135,14 +136,6 @@ def tolerance_for(preset):
 
 def keep_for(protocol):
     return keep_direct if protocol == "DIRECT" else keep_engine
-
-
-def half_width(bps):  # audit FACT 3 — exact, never bps/200
-    return math.exp(bps * math.log(1.0001) / 2) - 1
-
-
-def f_width(w):  # value per unit liquidity per sqrt(P) for a centered ±w range
-    return 2 - math.sqrt(1 - w) - 1 / math.sqrt(1 + w)
 
 
 def max_offered_ltv_bps(lt_bps):  # mirrors @zyo/shared maxOfferedLtvBps (integer math): floor(LT / floor), no product cap (removed 2026-09-12)
@@ -230,54 +223,7 @@ def cell_seed(pool_id, setting_id):
 
 
 def simulate(sigma, w, delay_h, apr_in_range_pct, fee_bps, seed):
-    dt = 1 / H
-    rng = np.random.default_rng(seed)
-    z = rng.standard_normal((args.paths, H))
-    logp = np.cumsum(-0.5 * sigma**2 * dt + sigma * math.sqrt(dt) * z, axis=1)
-    P = np.exp(logp)
-    V0 = 1.0
-    pa = np.full(args.paths, 1 - w); pb = np.full(args.paths, 1 + w)
-    sp = np.sqrt(np.ones(args.paths))
-    L = np.full(args.paths, V0 / (sp * f_width(w)))
-    x = L * (1 / sp - 1 / np.sqrt(pb)); y = L * (sp - np.sqrt(pa))
-    hold_x = x.copy(); hold_y = y.copy()
-    out_hours = np.zeros(args.paths); in_range_h = np.zeros(args.paths)
-    rebalances = np.zeros(args.paths); emissions = np.zeros(args.paths)
-    # The value-weighted in-range fraction: Σ_t 1{in range}·mintValue_t / H.
-    # Emissions at ANY rate r are exactly r × this, which is what makes the
-    # two-coefficient calibration exact rather than fitted.
-    in_range_value = np.zeros(args.paths)
-    mint_value = np.full(args.paths, V0)
-    cost = (fee_bps / 10_000 + SLIPPAGE) * 0.5
-    for t in range(H):
-        p = P[:, t]
-        inr = (p >= pa) & (p <= pb)
-        in_range_h += inr
-        in_range_value += np.where(inr, mint_value / H, 0.0)
-        emissions += np.where(inr, apr_in_range_pct / 100 * mint_value / H, 0.0)
-        out_hours = np.where(inr, 0.0, out_hours + 1)
-        need = out_hours >= delay_h
-        if need.any():
-            idx = np.nonzero(need)[0]
-            pp = p[idx]; spp = np.sqrt(pp)
-            xa = np.where(pp <= pa[idx], L[idx] * (1 / np.sqrt(pa[idx]) - 1 / np.sqrt(pb[idx])), 0.0)
-            ya = np.where(pp >= pb[idx], L[idx] * (np.sqrt(pb[idx]) - np.sqrt(pa[idx])), 0.0)
-            V = (xa * pp + ya) * (1 - cost)
-            pa[idx] = pp * (1 - w); pb[idx] = pp * (1 + w)
-            L[idx] = V / (spp * f_width(w)); mint_value[idx] = V
-            out_hours[idx] = 0; rebalances[idx] += 1
-    p = P[:, -1]
-    sp = np.sqrt(np.clip(p, pa, pb))
-    lp_val = (L * (1 / sp - 1 / np.sqrt(pb))) * p + L * (sp - np.sqrt(pa))
-    hodl_val = hold_x * p + hold_y
-    drag = lp_val / hodl_val - 1
-    return {
-        "timeInRange": float(in_range_h.mean() / H),
-        "rebalancesPerYear": float(rebalances.mean()),
-        "inRangeEmissionsFactor": float(in_range_value.mean()),
-        "dragPct": {"mean": float(drag.mean() * 100), "p10": float(np.percentile(drag, 10) * 100), "p90": float(np.percentile(drag, 90) * 100)},
-        "emissionsGrossPct": float(emissions.mean() * 100),
-    }
+    return _core_simulate(sigma, w, delay_h, apr_in_range_pct, fee_bps, seed, args.paths, SLIPPAGE)
 
 
 def mc_lp_net(cal, net_pct):

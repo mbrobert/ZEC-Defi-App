@@ -67,7 +67,7 @@ import { evaluateForecastPool, MAX_ENTRY_HF, MIN_ENTRY_HF, type ForecastVenueBor
 import { venueBorrowFromKamino } from "./solanaBorrow.js";
 import { evaluatePool, evaluateGate } from "./gate.js";
 import { calibrationIndex, loadMcCalibration, type McCalibration, type McCalibrationCell } from "./mc-calibration.js";
-import { ENGINE_FEE_BPS, SETTINGS, type Setting } from "./model.js";
+import { ENGINE_FEE_BPS, keepFactor, lpNetPct, priceHalfWidth, round2, SETTINGS, type Setting } from "./model.js";
 import { AaveSource } from "./sources/aave.js";
 import { RegistrySource, type EntryHfFloorSample } from "./sources/registry.js";
 import { BlockscoutSource } from "./sources/blockscout.js";
@@ -77,7 +77,7 @@ import { AeroGaugeSource } from "./sources/aeroGauge.js";
 import { RpcClient } from "./sources/rpc.js";
 import { KaminoSource, type KaminoSample } from "./sources/kamino.js";
 import { evaluateSolanaBorrow, type SolanaBorrowView } from "./solanaBorrow.js";
-import type { AaveRatesSample, Address, AeroEmissionsSample, AeroPoolPayload, EmissionsSample, ForecastCell, ForecastRefusal, ForecastResponse, GateVerdict, PoolBands, PoolLiveSample, PoolPayload, PoolsResponse, TimeInRangeReading } from "./types.js";
+import type { AaveRatesSample, Address, AeroEmissionsSample, AeroPoolPayload, AeroPresetForecast, EmissionsSample, ForecastCell, ForecastRefusal, ForecastResponse, GateVerdict, PoolBands, PoolLiveSample, PoolPayload, PoolsResponse, TimeInRangeReading } from "./types.js";
 
 /** Demo-prototype pool ids ↔ curated registry ids (the demo abbreviates). */
 export const DEMO_ID_MAP: Record<string, string> = {
@@ -118,6 +118,60 @@ interface AeroTimeInRangeDoc {
   pool: string;
   window: AeroPoolPayload["timeInRangeWindow"];
   presets: { preset: string; rangeWidthBps: number; oneDay: TimeInRangeReading; sevenDays: TimeInRangeReading }[];
+}
+
+/** σ and the static-range Monte-Carlo calibration per Aero preset (scripts/aero-mc.py, MASTER-PLAN 7b-2). */
+export const AERO_MC_CALIBRATION_FILE = "aero-mc-calibration.json";
+
+export interface AeroMcCell {
+  preset: string;
+  rangeWidthBps: number;
+  inRangeEmissionsFactor: number;
+  mcDragPct: number;
+  mcDragP10Pct: number;
+  mcDragP90Pct: number;
+  timeInRange: number;
+}
+
+/**
+ * The calibration file, or null (loud) when absent, for another pool, at other widths than the shared presets, or
+ * with a σ that is not a positive number: a forecast at the wrong width or σ is worse than none.
+ */
+export function loadAeroMcCalibration(path: string): { sigma: number; cells: AeroMcCell[] } | null {
+  if (!existsSync(path)) return null;
+  try {
+    const doc = JSON.parse(readFileSync(path, "utf8")) as { pool: string; sigma: { value: number }; cells: AeroMcCell[] };
+    const widths = (doc.cells ?? []).map((c) => c.rangeWidthBps).join();
+    const ok =
+      String(doc.pool).toLowerCase() === AERO_DEX.pools.USDC_cbZEC.address.toLowerCase() &&
+      widths === AERO_RANGE_PRESETS.map((p) => p.rangeWidthBps).join() &&
+      Number.isFinite(doc.sigma?.value) &&
+      doc.sigma.value > 0 &&
+      doc.cells.every((c) => [c.inRangeEmissionsFactor, c.mcDragPct, c.mcDragP10Pct, c.mcDragP90Pct, c.timeInRange].every(Number.isFinite));
+    if (!ok) {
+      console.error(`${path}: not a calibration of the Aero USDC/cbZEC pool at the shared preset widths; no Aero forecast is served`);
+      return null;
+    }
+    return { sigma: doc.sigma.value, cells: doc.cells };
+  } catch (e) {
+    console.error(`${path}: unreadable (${(e as Error).message}); no Aero forecast is served`);
+    return null;
+  }
+}
+
+/** One preset's LP-leg forecast from its calibration cell and the gross in-range APR now (null = none fresh). */
+export function aeroPresetForecast(cell: AeroMcCell, grossAprPct: number | null, doc: { sigma: number }): AeroPresetForecast {
+  const net = grossAprPct === null ? null : grossAprPct * keepFactor("DIRECT");
+  return {
+    sigma: doc.sigma,
+    netEmissionsPct: net === null ? null : round2(net),
+    closedFormLpNetPct: net === null ? null : round2(lpNetPct(net, doc.sigma, priceHalfWidth(cell.rangeWidthBps))),
+    mcLpNetPct: net === null ? null : round2(net * cell.inRangeEmissionsFactor + cell.mcDragPct),
+    timeInRangeOverYear: cell.timeInRange,
+    mcDragPct: round2(cell.mcDragPct),
+    mcDragP10Pct: round2(cell.mcDragP10Pct),
+    mcDragP90Pct: round2(cell.mcDragP90Pct),
+  };
 }
 
 /** The time-in-range file, or null when absent or not for the Aero USDC/cbZEC pool (loud, never a typed number). */
@@ -207,6 +261,7 @@ export class YieldServer {
   private emissions = new Map<string, CacheEntry<EmissionsSample>>();
   private aeroEmissions = new Map<string, CacheEntry<AeroEmissionsSample>>();
   private readonly aeroTimeInRange: AeroTimeInRangeDoc | null;
+  private readonly aeroMc: { sigma: number; cells: AeroMcCell[] } | null;
   private rates: CacheEntry<AaveRatesSample> = { value: null, at: 0 };
   private bands = new Map<string, PoolBands>(); // curatedId → bands
   private volatility: VolatilityInputs;
@@ -261,6 +316,7 @@ export class YieldServer {
     this.gauges = deps?.gauges ?? (rpc ? new GaugeSource(rpc) : undefined);
     this.aeroGauges = deps?.aeroGauges ?? (rpc ? new AeroGaugeSource(rpc) : undefined);
     this.aeroTimeInRange = loadAeroTimeInRange(join(cfg.samplesDir, AERO_TIME_IN_RANGE_FILE));
+    this.aeroMc = loadAeroMcCalibration(join(cfg.samplesDir, AERO_MC_CALIBRATION_FILE));
     this.registry =
       deps?.registry === undefined
         ? rpc && cfg.collateralRegistry
@@ -419,13 +475,16 @@ export class YieldServer {
       emissions,
       presets: AERO_RANGE_PRESETS.map((p) => {
         const row = doc?.presets.find((r) => r.rangeWidthBps === p.rangeWidthBps);
+        const cell = this.aeroMc?.cells.find((c) => c.rangeWidthBps === p.rangeWidthBps);
+        const gross = usable?.[String(p.rangeWidthBps)] ?? null;
         return {
           preset: p.preset,
           label: p.label,
           rangeWidthBps: p.rangeWidthBps,
           halfWidth: formatHalfWidthPct(p.rangeWidthBps),
-          grossEmissionsAprPct: usable?.[String(p.rangeWidthBps)] ?? null,
+          grossEmissionsAprPct: gross,
           timeInRange: row ? { oneDay: row.oneDay, sevenDays: row.sevenDays } : null,
+          forecast: cell && this.aeroMc ? aeroPresetForecast(cell, gross, this.aeroMc) : null,
         };
       }),
       timeInRangeWindow: doc?.window ?? null,
