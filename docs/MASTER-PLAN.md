@@ -1041,7 +1041,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    could not be read and that closing in the window may forfeit AERO. Land with or after item 35 (same reader); 7b-3's
    review carries the same wording. Not a money path (review wording; no signed value changes). touches: `web/lib`,
    `web/app/dashboard`, `web/test`.
-75. [~ 2026-11-27 builder] **Give 6fa248c the money-path review it skipped** (RT-20261127-13, Low, red team 2026-11-27; proof: none
+75. [x] ca5a4c0 **Give 6fa248c the money-path review it skipped** (RT-20261127-13, Low, red team 2026-11-27; proof: none
    recorded; the row cites `git show 6fa248c`): item 11's commit added a deploy-guard refusal
    (`requireEngineRouteFactories`, `contracts/script/Deploy.s.sol:663`, called at `:435`) and a keeper start check on
    the swap route (`agent/src/services/swapFactory.ts`, called at `agent/src/keeper.ts:205-207`). It carries no
@@ -1051,6 +1051,16 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `docs/AUDIT-*.md`, and queue any finding as its own item. The red team's notes already found the premise holds
    for the direct venue, whose swap is bound to its own pool (`Deploy.s.sol:604-617`). Review only, no code unless
    the review finds something. touches: `docs` (the review record).
+76. [ ] **Bind the keeper's swap route to the LP pool's factory, not only its tokens and spacing** (review of
+   `6fa248c`, R75-M1/L1/I1, `docs/AUDIT-2026-11-27.md`): the router's `_requireRouteIsLpPool` checks the LP pool's
+   tokens and tick spacing. The Slipstream SwapRouter finds its pool from those on ITS factory. The deploy guard and
+   the keeper start check cover only the curated menu's USDC pools. The engine also approves Uniswap v3 USDC pools
+   (spacing 10 and 60), so a leg in one would swap in an Aerodrome twin if one exists. Read on chain first (rule 3)
+   whether such twins exist. Preferred fix: the router reads `IFactoryView(pool).factory()` against the swap router's
+   factory, held immutable, failing closed. Alternatively, the deploy and keeper checks walk the engine's
+   `approvedPools`. Tests: a non-menu engine pool on another factory is refused by name, the guard is driven on chain
+   8453, and the keeper wires its start check. Money path (plan first). touches: `contracts/src/router`,
+   `contracts/script`, `agent/src/services`; the router is held by items 10 and 64, so wait for them.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
