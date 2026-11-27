@@ -37,7 +37,7 @@ import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import { planAction, planBurn, type KeeperCall, type PlannedPosition, type PoolInfo } from "./policy.js";
 import { quoteForPool, NO_SWAP, type SwapQuote } from "./quote.js";
-import { KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation } from "./types.js";
+import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation } from "./types.js";
 
 /**
  * The only component that signs anything. Every dispatch:
@@ -140,11 +140,18 @@ function twapGuardRefusal(rv: { name: string; args: readonly unknown[] } | null)
   if (rv.name === "TwapUnavailable") {
     return { status: "REFUSED", permanent: true, reason: `pool ${String(rv.args[0])} cannot answer its ${KEEPER_TWAP_WINDOW_S} s average (TwapUnavailable): a keeper cannot close liquidity there until the pool has that much observation history — the owner can still close` };
   }
-  // The router's keeper-path swap binding (RT-20261124-6). The keeper quotes from the LP pool's own spot, so an
-  // off-spot refusal means the price rose between the read and the simulation: wait and re-quote, do not spend an
-  // attempt. A route the router will not take, or a pool with no USDC leg, never changes by retrying.
+  // The router's keeper-path swap binding (RT-20261124-6). The keeper quotes from the LP pool's own spot (and
+  // checks its quote against the router's own skew test first), so an off-spot refusal means the price moved
+  // between the read and the simulation: wait and re-quote, do not spend an attempt — but only for
+  // KEEPER_QUOTE_WAIT_CAP_S. Every dispatch re-reads spot, so a refusal that outlasts that is a fault, counted and
+  // escalated (Next up 12). A route the router will not take, or a pool with no USDC leg, never changes by retrying.
   if (rv.name === "KeeperQuoteOffSpot") {
-    return { status: "REFUSED", waiting: true, reason: `the router is holding the keeper's swap: the quote is more than ${String(rv.args[2])} bps under the LP pool's live price (KeeperQuoteOffSpot) — waiting to re-quote at the next dispatch` };
+    return {
+      status: "REFUSED",
+      waiting: true,
+      waitCapS: KEEPER_QUOTE_WAIT_CAP_S,
+      reason: `the router is holding the keeper's swap: the quote is more than ${String(rv.args[2])} bps off the LP pool's live price (KeeperQuoteOffSpot) — waiting to re-quote at the next dispatch`,
+    };
   }
   // Next up 10: the router's health gate. The chain reads the account's lending HF at or over the repay rung's disarm
   // of the recorded ladder: the world moved back, or the chain and the keeper read the HF a little differently. Wait

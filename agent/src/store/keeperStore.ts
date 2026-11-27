@@ -290,8 +290,12 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
   /**
    * When this record began to wait on something only time clears (perps: its own send still settling,
    * another protect for the account in flight, a send with no receipt). Cleared by any other result. A
-   * wait is neither counted nor capped, so it is measured from here and a person is told each time it
+   * perps wait is neither counted nor capped, so it is measured from here and a person is told each time it
    * outlasts another interval (AUDIT-2026-11-22 fourth batch, RV-send-4).
+   *
+   * The Base health monitor (its own store) uses it for one thing only: when the current run of CAPPED waits
+   * began (a refusal carrying `waitCapS`, today the router's KeeperQuoteOffSpot, Next up 12). Any other result,
+   * an uncapped wait included, clears it; past the cap each refusal is counted as an attempt and escalated.
    */
   waitingSince?: string;
 }
@@ -1274,7 +1278,7 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
 
   updateDispatch(
     key: string,
-    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "closeIds" | "venueBooks" | "stalls">>,
+    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "closeIds" | "venueBooks" | "stalls" | "waitingSince">>,
     now: Date
   ): Promise<DispatchRecord<Id, Tx>> {
     return this.mutate((s) => {
