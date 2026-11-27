@@ -175,7 +175,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `KeeperBaseBurner.confirm` refuses permanently, and the Solana resume path's `permanent:` branch then ABANDONS the
    record with the burned USDC undelivered and one escalation. Keep the crossing open, or route it to the by-hand
    delivery runbook loudly. Money path. touches: `agent/src/solana`, `agent/test`.
-0. [~ 2026-11-27 builder] **Raw fs errors from the store's persist (rename / readFile) are not marked fatal** (found beside
+0. [x] 8a55ba1 **Raw fs errors from the store's persist (rename / readFile) are not marked fatal** (found beside
    RT-20261126-32): `isFatalStoreError` covers only the store's own error classes. touches: `agent/src/store`, `agent/test`.
 1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
