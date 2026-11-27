@@ -177,6 +177,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    delivery runbook loudly. Money path. touches: `agent/src/solana`, `agent/test`.
 0. [x] 8a55ba1 **Raw fs errors from the store's persist (rename / readFile) are not marked fatal** (found beside
    RT-20261126-32): `isFatalStoreError` covers only the store's own error classes. touches: `agent/src/store`, `agent/test`.
+0. [ ] **Perps keeper: two send-tracking races left after the cap fixes** (fresh-eyes review of 31d5473, both older
+   than it, and the resume-path cap has them as well). (1) A broadcast from an EARLIER attempt that timed out and is
+   not yet visible at the node reads as "never reached the node" to the replay guard, so a later attempt that fails
+   before sending can let the record be abandoned before that nonce lands. (2) A dispatch abandoned on its deadline
+   keeps running on the tick's signal and can still persist a nonce and broadcast after a later attempt ABANDONED the
+   record (`persistBeforeSend` does not check the record's status). Money path. touches: `agent/src/perps`, `agent/test`.
 1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
