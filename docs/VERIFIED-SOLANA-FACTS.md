@@ -705,3 +705,26 @@ missing"). Interface from the pinned klend-sdk 12.0.0 under `solana/readers/node
 reserve's field; the exact condition that raises `FarmAccountsMissing`; whether `init_obligation_farms_for_reserve`
 checks `owner` against the obligation. The program therefore checks the farm accounts itself (RT-20261124-27's
 fix). Kamino Farms' upgrade authority remains the open question it was (see "Not verified" above).
+
+## Addendum 10 (2026-11-27) · Kamino oracle configuration: the four oracle slots, where each reserve names them, and "none"
+
+Read for RT-20261127-2 (`docs/AUDIT-2026-11-27-redteam.md`). The program pinned the Scope `OraclePrices`
+account and passed "none" for Pyth and both Switchboard slots, so a market owner's
+`update_reserve_config(UpdateScopePriceFeed)` locked every exit. The fix reads each reserve's own oracle
+configuration. Interface from the pinned klend-sdk 12.0.0 under `solana/readers/node_modules/@kamino-finance/klend-sdk/dist`;
+no klend Rust source is in the repo.
+
+| Subject | What was read | Source |
+|---|---|---|
+| `refresh_reserve` accounts | `[0]` reserve (w), `[1]` lending market, `[2]` Pyth price, `[3]` Switchboard price aggregator, `[4]` Switchboard TWAP aggregator, `[5]` Scope `OraclePrices`; an empty slot is the klend program id, read-only | `@codegen/klend/instructions/refreshReserve.js` :11-24 |
+| How the SDK fills them | each slot from the reserve's OWN config: `config.tokenInfo.pythConfiguration.price`, `.switchboardConfiguration.priceAggregator`, `.switchboardConfiguration.twapAggregator`, `.scopeConfiguration.priceFeed`; a field that is `nu11111111111111111111111111111111111111111` or the all-zero key `11111111111111111111111111111111` is passed as empty | `classes/action.js` `addRefreshReserveIxs` :2444-2457, `optionalAccount` :2436-2443; `utils/pubkey.js` `NULL_PUBKEY` :8, `isNotNullPubkey` :15-17 |
+| Reserve offsets (with the 8-byte discriminator) | `config` 4856; `tokenInfo` 5032; `scopeConfiguration.priceFeed` **5112**, `.priceChain` u16×4 **5144**, `.twapChain` u16×4 **5152**; `switchboardConfiguration.priceAggregator` **5160**, `.twapAggregator` **5192**; `pythConfiguration.price` **5224**; `blockPriceUsage` 5256 | `@codegen/klend/accounts/Reserve` `layout.offsetOf`, computed in this session |
+| The "none" sentinel's bytes | `nu11…` decodes to `0bc1eed8d074f1c337d44c164bca28d84cce1ba98a40b11c135a9c0000000000` | base58-decoded in this session |
+| Both reserves, 2026-09-12 capture | `agent/test/fixtures/solana/mainnet-2026-09-12.json` (slot 446,506,191, never edited). ZEC `6e8Xcr…ezbH`: Scope feed `3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH`, price chain [430, —, —, —], TWAP chain [429, —, —, —]; USDC `EW9vT7…wUZd`: the same feed, [13, …], [456, …]. On both, Switchboard price, Switchboard TWAP and Pyth = `nu11…` (none) | decoded at the offsets above in this session |
+| Who may change them | `update_reserve_config` modes 19 `UpdateScopePriceFeed`, 20 `UpdatePythPrice`, 21 `UpdateSwitchboardFeed`, 22 `UpdateSwitchboardTwapFeed`, 14 `UpdateTokenInfoScopeTwap`, 15 `UpdateTokenInfoScopeChain`: none is in the SDK's global-admin-only list, so the market owner signs them | `@codegen/klend/types/UpdateConfigMode.js` (discriminators); `classes/reserve.js` :1778-1786 (the global-admin list), :1798 (signer choice) |
+| klend checks a passed feed against the config | proven on a keyless localnet (RT-20261127-2, `redteam/RT-20261127-2` @ a064ccd): after the market owner's `UpdateScopePriceFeed` to the Hubble feed `3NJYftD5sjVfxSnUdZ1wVML8f3aC6mp1CXCL6L7TnU8C` (a Scope `OraclePrices` account; facts "Scope oracle" above), `refresh_reserve` succeeds with that account and fails `InvalidScopePriceAccount` (6056) with `3t4J…` | localnet, 2026-11-27 |
+| klend global config | PDA `["global_config"]` under klend = `BEe6HXZf6cByeb8iCxukjB8k74kJN3cVbBAGi49Hfi6W`; `update_reserve_config` reads it (accounts: signer, global config, lending market, reserve (w), instructions sysvar) | `utils/seeds.js` `globalConfigPda` :232-234; `@codegen/klend/instructions/updateReserveConfig.js` |
+
+**Not established:** whether klend also checks a passed oracle account's OWNER (beyond comparing its key with the
+config); the exact rules that raise `InvalidPythPriceAccount` (6054) and `InvalidSwitchboardAccount` (6055) (the
+IDL's text says "does not match configuration"); how klend prices a multi-link Scope chain.
