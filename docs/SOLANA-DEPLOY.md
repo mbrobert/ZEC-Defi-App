@@ -95,9 +95,12 @@ address lookup table. One table, created once, covering Kamino's context and Cir
 
 **If Kamino moves a reserve's price feed** (RT-20261127-2: the program follows each reserve's own oracle config,
 so nothing locks), the new feed is not in the table: extend it with the new key, or `deposit_for_burn` carries it
-as an extra 32-byte account. `keeper_protect` and the owner's instructions are legacy transactions and carry it
-directly (1 byte when it repeats a key already present, 33 when new; keeper_protect has under 100 bytes spare
-with both farms on).
+as an extra 32-byte account. The owner's instructions are legacy transactions and carry it directly (1 byte when
+it repeats a key already present, 33 when new). `keeper_protect` is legacy while it fits (1,135 bytes today with
+both farms on) and, once the oracles the reserves name push it past 1,232 bytes, the keeper sends it as v0 over
+THIS table (RT-20261127-51, Next up 77): so `CCTP_LOOKUP_TABLE` is also what keeps keeper protection sendable
+when Kamino adds a Pyth or Switchboard feed. Without a usable table an over-size protect is refused by name
+(FAILED, logged), never a crash; the owner's withdraw and repay still fit (1,018 bytes in the same case).
 
 ```bash
 # read-only: the exact 31 addresses and the commands below, filled in (--rpc sets the --url they carry)

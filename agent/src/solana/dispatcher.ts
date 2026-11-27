@@ -16,7 +16,7 @@
  *      Both token accounts the instruction names are created first, in their own transaction, when missing.
  * Without a keeper key the observe-only dispatcher delivers `notify` rungs and REFUSES every action by name.
  */
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionMessage, VersionedTransaction, sendAndConfirmRawTransaction, type AddressLookupTableAccount, type Commitment } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, Keypair, PACKET_DATA_SIZE, PublicKey, Transaction, TransactionMessage, VersionedTransaction, sendAndConfirmRawTransaction, type AddressLookupTableAccount, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { CCTP_DOMAINS, decodeCctpBurnMessageV2 } from "@zyo/shared";
 import type { DispatchRecord } from "../store/keeperStore.js";
 import type { Logger } from "../log.js";
@@ -387,17 +387,24 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       }
     }
     // The program pulls the keeper's payment itself (AUDIT-2026-11-16 S-PA): no transfer instruction precedes it.
-    const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }));
-    tx.add(ixKeeperProtect(keys, plan.rungId, plan.repayUsdc, plan.sellZec, plan.keeperUsdcIn));
+    const ixs = [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ixKeeperProtect(keys, plan.rungId, plan.repayUsdc, plan.sellZec, plan.keeperUsdcIn)];
     const { blockhash, lastValidBlockHeight } = await withDeadline("getLatestBlockhash", this.d.confirmTimeoutMs, signal, () => this.d.connection.getLatestBlockhash(this.d.commitment ?? "confirmed"));
-    tx.recentBlockhash = blockhash;
-    tx.feePayer = this.d.keeper.publicKey;
-    tx.sign(this.d.keeper);
-    const signature = tx.signatures[0]?.signature ? bs58(tx.signatures[0].signature) : null;
-    if (!signature) return { status: "FAILED", error: "could not sign" };
+    const built = await this.protectTransaction(ixs, blockhash, log, signal);
+    if ("error" in built) return { status: "FAILED", error: built.error };
+    const { signature, raw, v0 } = built;
 
-    const sim = await withDeadline("simulateTransaction", this.d.confirmTimeoutMs, signal, () => this.d.connection.simulateTransaction(tx));
+    let sim: Awaited<ReturnType<typeof built.simulate>>;
+    try {
+      sim = await withDeadline("simulateTransaction", this.d.confirmTimeoutMs, signal, () => built.simulate());
+    } catch (e) {
+      if (e instanceof AbortedError || !v0) throw e;
+      // A node refuses a v0 transaction over a closed or changed table as an RPC error, not a simulation result.
+      this.dropChainCaches(log, "a v0 keeper_protect's simulation was refused");
+      return { status: "FAILED", error: `the v0 keeper_protect could not be simulated over the lookup table (re-read next tick): ${errMsg(e)}` };
+    }
     if (sim.value.err) {
+      // A v0 protect rides the cached table: if that is what changed (extended, closed), re-read it next tick.
+      if (v0) this.dropChainCaches(log, "a v0 keeper_protect's simulation failed");
       const name = anchorErrorName(sim.value.logs, this.d.idlErrors);
       const detail = `${name ?? JSON.stringify(sim.value.err)}: ${(sim.value.logs ?? []).filter((l) => /Error|failed/.test(l)).slice(-2).join(" | ")}`;
       if (name && PERMANENT_REFUSALS.has(name)) return { status: "REFUSED", permanent: true, reason: detail };
@@ -407,7 +414,6 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     }
 
     if (intent.persistBeforeSend) await intent.persistBeforeSend({ signature, plan });
-    const raw = tx.serialize();
     try {
       await withDeadline("sendAndConfirm", this.d.confirmTimeoutMs, signal, () =>
         sendAndConfirmRawTransaction(this.d.connection, raw, { signature, blockhash, lastValidBlockHeight }, { commitment: this.d.commitment ?? "confirmed", skipPreflight: true })
@@ -644,6 +650,62 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
   private costUnknown(log: Logger, why: string, signature?: string): null {
     log.warn("delivery cost unknown — nothing recorded", { why, signature: signature ?? null });
     return null;
+  }
+
+  /**
+   * The protect's transaction (RT-20261127-51). Legacy whenever it fits Solana's 1,232-byte packet — today's shape
+   * is 1,135 bytes with both farms on, so nothing changes for it. Only when the oracles a reserve names have pushed
+   * it over (RT-20261127-2 made every instruction carry them) is it built as v0 over the deploy-time lookup table the
+   * cross-chain path already rides (`CCTP_LOOKUP_TABLE`, docs/SOLANA-DEPLOY.md §2b), which holds the Kamino context.
+   * The table can only add protection: a legacy protect never depends on it, and a table that is unset or unreadable
+   * leaves an over-size protect as a named FAILED, never a throw that stops the tick.
+   */
+  private async protectTransaction(
+    ixs: TransactionInstruction[],
+    blockhash: string,
+    log: Logger,
+    signal?: AbortSignal,
+  ): Promise<{ signature: string; raw: Buffer; v0: boolean; simulate: () => ReturnType<Connection["simulateTransaction"]> } | { error: string }> {
+    const legacy = new Transaction().add(...ixs);
+    legacy.recentBlockhash = blockhash;
+    legacy.feePayer = this.d.keeper.publicKey;
+    const legacySize = 1 + 64 + legacy.serializeMessage().length; // one signature
+    if (legacySize <= PACKET_DATA_SIZE) {
+      legacy.sign(this.d.keeper);
+      const sig = legacy.signatures[0]?.signature ? bs58(legacy.signatures[0].signature) : null;
+      if (!sig) return { error: "could not sign" };
+      return { signature: sig, raw: legacy.serialize(), v0: false, simulate: () => this.d.connection.simulateTransaction(legacy) };
+    }
+    let table: AddressLookupTableAccount | null = null;
+    try {
+      table = await this.lookupTable(signal);
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      log.warn("the lookup table could not be read for an over-size keeper_protect", { error: errMsg(e) });
+    }
+    const over = `keeper_protect is ${legacySize} bytes as a legacy transaction, over Solana's ${PACKET_DATA_SIZE}-byte limit (the oracles the reserves name, RT-20261127-51)`;
+    if (!table) return { error: `${over}, and no address lookup table could be used: set CCTP_LOOKUP_TABLE to the deploy-time table (docs/SOLANA-DEPLOY.md §2b)` };
+    if (!table.isActive()) {
+      this.dropChainCaches(log, "the lookup table is deactivated");
+      return { error: `${over}, and the lookup table ${table.key.toBase58()} is deactivated: create and set a new one (docs/SOLANA-DEPLOY.md §2b)` };
+    }
+    let vtx: VersionedTransaction;
+    let raw: Buffer;
+    try {
+      vtx = new VersionedTransaction(new TransactionMessage({ payerKey: this.d.keeper.publicKey, recentBlockhash: blockhash, instructions: ixs }).compileToV0Message([table]));
+      vtx.sign([this.d.keeper]); // throws a RangeError when the v0 message itself is over the packet
+      raw = Buffer.from(vtx.serialize());
+    } catch (e) {
+      this.dropChainCaches(log, "an over-size keeper_protect did not fit as v0 either");
+      return { error: `${over}, and it does not fit as v0 over the lookup table either (${errMsg(e)}): extend the table (docs/SOLANA-DEPLOY.md §2b)` };
+    }
+    if (raw.length > PACKET_DATA_SIZE) {
+      this.dropChainCaches(log, "an over-size keeper_protect did not fit as v0 either");
+      return { error: `${over}, and still ${raw.length} bytes as v0 over the lookup table: extend the table (docs/SOLANA-DEPLOY.md §2b)` };
+    }
+    const sig = bs58(Buffer.from(vtx.signatures[0]!));
+    log.info("keeper_protect sent as v0 over the lookup table (legacy would be over the limit)", { legacyBytes: legacySize, v0Bytes: raw.length });
+    return { signature: sig, raw, v0: true, simulate: () => this.d.connection.simulateTransaction(vtx) };
   }
 
   /** Forget the lookup table and the fee account read from chain, so the next delivery reads both afresh. */
