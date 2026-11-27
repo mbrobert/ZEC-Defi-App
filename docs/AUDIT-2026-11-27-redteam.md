@@ -35,6 +35,42 @@ Known and accepted, not re-filed: Morpho liquidates on the market's own oracle, 
 cbZEC and has no staleness check (Addendum 20, D18), and the deploy's guard inputs are env-overridable
 (RT-20261124-4, Suspected).
 
+## Second session, second pass — CON-11, the MaxFi/Snuggle engine venue (hunted clean)
+
+Read `SnuggleLpVenue` at `34480f3` (unchanged since `ee19c00`), with the router's `_closeAndSettle`. LP =
+liquidity provision; MaxFi/Snuggle = the third-party engine that holds the positions. D19 and D37 take the engine
+pools off the menu at launch, but `Deploy.s.sol` still deploys this venue and hands it to the router, so it was
+attacked as code that ships.
+
+Live reads, read-only, public RPC (Base mainnet), block 62,992,037: the engine proxy's EIP-1967 implementation
+`0x359f90ee4c2e21cbf6e32c5a062eeef306822d28` and admin `0x7885d796eeb6862dc798afa69dce8a0b25f486cb`, both
+unchanged since `VERIFIED-BASE-FACTS.md` Addendum 4 (2026-09-10); `maxPositionsPerUser()` 500; `paused()` false;
+`poolIdsCount()` 262 (214 on 2026-09-10); the end of an empty list still reverts with no data under the venue's
+200,000-gas stipend.
+
+No finding survived. What was tried, and why each died:
+
+- **Planting ids to blind the keeper.** The engine mints only to `msg.sender`, and `positionIndexInUser`
+  ties every listed id to the account whose list holds it (Addendum 4), so an outsider cannot add to a
+  victim's list. The engine's own cap of 500 per user sits below `MAX_ENUMERATION` (512), so
+  `TooManyPositions` is unreachable. The router never enumerates on chain: the keeper passes ids to `closeMany`.
+- **Duplicate, foreign or other-pool ids in `closeMany` and `claim`.** A second copy of an id is no longer the
+  account's once the first copy is withdrawn (or its withdraw is refused), so it lands in `failed`. A foreign or other-pool id is skipped. The batch's
+  pool is the first id the account owns, the same rule as `_closeAndSettle`, so the router sells the tokens the
+  venue paid out.
+- **Performance fee charged on principal.** `_collect` snapshots the balances before the claim of each id and
+  withdraws afterwards. The fee is taken once per distinct token, a failed fee transfer leaves the user
+  untaxed, and nothing but the engine call moves the account's balance inside the window.
+- **Refund folding.** `_refund` is capped at what was sent, and a refused fold leaves the tokens in the account.
+- **The keeper's price band.** `_checkBand` caps the band's width and adds the time-weighted average price (TWAP)
+  check on the keeper path, against the pool `approvedPools` names.
+
+Third-party trust, accepted and not re-filed: MaxFi's proxy admin can upgrade the engine, or repoint an
+`approvedPools` entry's pool and tokens, and so take the engine's principal or point the band check at a pool
+it controls (`RISKS.md` §12 and its closing trust list; CON-11). Nothing watches the implementation slot yet. The registry has grown by
+48 entries since September, so the curated engine ids should be re-read if any engine position exists when
+7b-2 retires them.
+
 # Seventh hunt (2026-11-27) — the cursor owner
 
 Range `9d05fac..69423a2`. Read: 7b302e7 and 141244c (the direct venue on Aero's gauge, the deploy's pool guard),
