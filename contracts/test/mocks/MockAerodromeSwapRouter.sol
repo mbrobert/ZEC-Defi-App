@@ -29,6 +29,12 @@ contract MockAerodromeSwapRouter is IAerodromeSwapRouter {
     ///      does on Base — `Error("Too little received")` (VERIFIED-BASE-FACTS Addendum 28, read 2026-11-26) —
     ///      instead of this mock's own `TooLittleReceived()`.
     bool public realRevert;
+    /// @dev What `factory()` answers (the deploy's Next up 11 check); the verified router's is the CLFactory.
+    address public factory;
+
+    function setFactory(address f) external {
+        factory = f;
+    }
 
     function setRealRevert(bool on) external {
         realRevert = on;

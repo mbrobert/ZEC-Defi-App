@@ -97,6 +97,14 @@ library BaseAddresses {
     address internal constant AERO_USDC_CBZEC_GAUGE = 0xCBa7452690663D6789C0115fe889C9da85Bf8c56;
     address internal constant AERO_GAUGE_FACTORY = 0xf437f62053ACB121665b8fDBfeA8F214FB8E589d;
     address internal constant AERO_LEAF_VOTER = 0x382409fad8503FbCdbB27A4211551fa03e884078;
+    /// @dev The engine menu's USDC pools — the pools a keeper's unwind sells a leg of through the SwapRouter
+    ///      (`packages/shared` `offerablePools()` with a USDC leg: aero-cbbtc-usdc, aero-usdc-weth-5,
+    ///      aero-usdt-usdc). Each answered `factory()` = AERODROME_CL_FACTORY at Base block 62,654,381,
+    ///      2026-11-26 (VERIFIED-BASE-FACTS Addendum 25). Next up 11: the router binds a swap route to the LP
+    ///      pool by (tokens, spacing), and the SwapRouter resolves that pair on its own factory.
+    address internal constant ENGINE_POOL_CBBTC_USDC = 0x4e962BB3889Bf030368F56810A9c96B83CB3E778;
+    address internal constant ENGINE_POOL_WETH_USDC = 0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59;
+    address internal constant ENGINE_POOL_USDT_USDC = 0xa41Bc0AFfbA7Fd420d186b84899d7ab2aC57fcD1;
 
     address internal constant MORPHO_BLUE = 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb;
     /// @dev Morpho Blue markets, read from `idToMarketParams` 2026-09-07 at block 51,003,524
@@ -419,6 +427,12 @@ contract Deploy is Script {
                 abi.encodeCall(ISnuggleVault.userPositions, (address(0xdead), 0))
             );
             if (ok) revert UnexpectedToken("engine userPositions(address,uint256) did not revert past end");
+            // Next up 11: the SwapRouter, and every engine USDC pool a keeper sells a leg of, on one factory.
+            address[] memory enginePools = new address[](3);
+            enginePools[0] = BaseAddresses.ENGINE_POOL_CBBTC_USDC;
+            enginePools[1] = BaseAddresses.ENGINE_POOL_WETH_USDC;
+            enginePools[2] = BaseAddresses.ENGINE_POOL_USDT_USDC;
+            requireEngineRouteFactories(c.aerodromeSwapRouter, BaseAddresses.AERODROME_CL_FACTORY, enginePools);
         }
 
         // The direct venue's three contracts, after the Aave checks so an Aave drift is named first.
@@ -642,6 +656,20 @@ contract Deploy is Script {
         return IAeroRootChain(rootVoter).TOKEN();
     }
 
+    /// @notice Next up 11. The router binds a leg's swap route to the LP pool by its tokens and tick spacing,
+    ///         and the Slipstream SwapRouter resolves the pool it swaps in from that pair on ITS factory: an
+    ///         engine pool from another factory would pass the router's check while the swap ran in the
+    ///         twin. So the SwapRouter must answer `factory()` = `expected`, and so must every pool.
+    function requireEngineRouteFactories(address swapRouter, address expected, address[] memory pools) public view {
+        address f = IFactoryView(swapRouter).factory();
+        if (f != expected) revert SlipstreamDrift("swapRouter.factory", expected, f);
+        for (uint256 i = 0; i < pools.length; i++) {
+            _requireCode("engine USDC pool", pools[i]);
+            f = IFactoryView(pools[i]).factory();
+            if (f != expected) revert SlipstreamDrift("engine pool.factory", expected, f);
+        }
+    }
+
     function _requireCode(string memory name, address a) internal view {
         if (a.code.length == 0) revert NoCode(name, a);
     }
@@ -700,6 +728,10 @@ contract Deploy is Script {
 
 /// @notice The two calls the deploy makes on an Aero concentrated-liquidity pool to raise its price history.
 ///         `slot0` returns six fields on Aero (no fee-protocol byte); the fifth is the next cardinality.
+interface IFactoryView {
+    function factory() external view returns (address);
+}
+
 interface IAeroPoolSlot0 {
     function slot0() external view returns (uint160, int24, uint16, uint16, uint16, bool);
     function increaseObservationCardinalityNext(uint16 next) external;

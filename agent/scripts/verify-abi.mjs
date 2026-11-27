@@ -32,6 +32,8 @@ const {
   aaveVenueAbi,
   collateralVenueAbi,
   guardedMorphoVenueAbi,
+  factoryViewAbi,
+  aerodromeSwapAdapterRouterAbi,
   KEEPER_SELECTORS,
   GRANT_SELECTORS,
   KEEPER_GRANT_SHAPE,
@@ -139,6 +141,13 @@ compare("MorphoBlueVenue", collateralVenueAbi, loadArtifact("MorphoBlueVenue"));
 compare("GuardedMorphoBlueVenue", collateralVenueAbi, loadArtifact("GuardedMorphoBlueVenue"));
 // …and its entry check, which the keeper reads once per tick only to warn a cbZEC owner (D22).
 compare("GuardedMorphoBlueVenue", guardedMorphoVenueAbi, loadArtifact("GuardedMorphoBlueVenue"));
+// Next up 11: the start check reads `factory()` on each served engine pool and on the SwapRouter.
+// ISlipstreamPool is declared in ISlipstream.sol, so its artifact is not at the default <name>.sol path.
+{
+  const p = join(contractsOut, "ISlipstream.sol", "ISlipstreamPool.json");
+  compare("ISlipstreamPool", factoryViewAbi, existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : null);
+}
+compare("AerodromeSwapAdapter", aerodromeSwapAdapterRouterAbi, loadArtifact("AerodromeSwapAdapter"));
 // The perps keeper (BUILD-PLAN Stream D step D4, 2026-09-26): the venue's views, its one root call and every
 // refusal `protect` can raise, so a simulated revert decodes to its real name.
 compare("HyperliquidPerpVenue", hyperliquidPerpVenueAbi, loadArtifact("HyperliquidPerpVenue"));

@@ -296,7 +296,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    price, RT-20261124-30: 88.7 % of fair after one). Gate the keeper path on the account's recorded
    entry-HF ladder, or bound the sale against a price outside the pool. Money path, plan mode.
    touches: `contracts/src/router`, `agent/src`.
-11. [~ 2026-11-26 builder] **Engine pool on another factory** (Low, review of `4bd05dd`): the route binding assumes every
+11. [x] 141244c **Engine pool on another factory** (Low, review of `4bd05dd`): the route binding assumes every
    USDC engine pool is on the SwapRouter's factory (read 2026-11-24); add a deploy-script check and a
    keeper start check that `pool.factory() == SwapRouter.factory()` for every served USDC pool.
    touches: `contracts/script`, `agent/src`.

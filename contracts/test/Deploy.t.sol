@@ -112,6 +112,59 @@ contract DeployTest is Fixture {
         script.guard(c);
     }
 
+    // ---- Next up 11: the SwapRouter and every engine USDC pool on one CL factory --------------------
+
+    function _enginePools(address factory_) internal returns (address[] memory pools) {
+        pools = new address[](3);
+        for (uint256 i = 0; i < 3; i++) {
+            MockCLPool p = new MockCLPool(address(weth), address(usdc), 100, 500, 2 ** 96);
+            p.setGaugeAndNft(address(0), address(0), factory_);
+            pools[i] = address(p);
+        }
+    }
+
+    function test_engineRouteFactories_allOnTheRoutersFactory_pass() public {
+        address f = makeAddr("cl-factory");
+        aeroRouter.setFactory(f);
+        script.requireEngineRouteFactories(address(aeroRouter), f, _enginePools(f));
+    }
+
+    function test_engineRouteFactories_aRouterOnAnotherFactory_refused() public {
+        address f = makeAddr("cl-factory");
+        address other = makeAddr("other-factory");
+        aeroRouter.setFactory(other);
+        address[] memory pools = _enginePools(f);
+        vm.expectRevert(abi.encodeWithSelector(Deploy.SlipstreamDrift.selector, "swapRouter.factory", f, other));
+        script.requireEngineRouteFactories(address(aeroRouter), f, pools);
+    }
+
+    function test_engineRouteFactories_aPoolOnAnotherFactory_refused() public {
+        address f = makeAddr("cl-factory");
+        address other = makeAddr("other-factory");
+        aeroRouter.setFactory(f);
+        address[] memory pools = _enginePools(f);
+        MockCLPool(pools[1]).setGaugeAndNft(address(0), address(0), other); // the twin's factory
+        vm.expectRevert(abi.encodeWithSelector(Deploy.SlipstreamDrift.selector, "engine pool.factory", f, other));
+        script.requireEngineRouteFactories(address(aeroRouter), f, pools);
+    }
+
+    function test_engineRouteFactories_aPoolWithNoCode_refused() public {
+        address f = makeAddr("cl-factory");
+        aeroRouter.setFactory(f);
+        address[] memory pools = _enginePools(f);
+        pools[2] = makeAddr("no-pool-here");
+        vm.expectRevert(abi.encodeWithSelector(Deploy.NoCode.selector, "engine USDC pool", pools[2]));
+        script.requireEngineRouteFactories(address(aeroRouter), f, pools);
+    }
+
+    /// The pools the deploy checks are the ones the facts file read on the SwapRouter's factory.
+    function test_engineRouteFactories_constantsAreTheReadOnes() public pure {
+        assertEq(BaseAddresses.ENGINE_POOL_CBBTC_USDC, 0x4e962BB3889Bf030368F56810A9c96B83CB3E778);
+        assertEq(BaseAddresses.ENGINE_POOL_WETH_USDC, 0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59);
+        assertEq(BaseAddresses.ENGINE_POOL_USDT_USDC, 0xa41Bc0AFfbA7Fd420d186b84899d7ab2aC57fcD1);
+        assertEq(BaseAddresses.AERODROME_CL_FACTORY, 0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A);
+    }
+
     function test_guardCatchesAaveProviderDrift() public {
         Deploy.Config memory c = _config();
         vm.chainId(8453);

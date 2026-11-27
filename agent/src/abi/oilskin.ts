@@ -617,6 +617,11 @@ export const entryGuardErrorsAbi = [
 ] as const;
 
 /** AerodromeSwapAdapter — the keeper never calls it directly; it decodes its reverts. */
+/** `AerodromeSwapAdapter.ROUTER()` — the SwapRouter it swaps through (Next up 11's start check). Pinned by verify-abi. */
+export const aerodromeSwapAdapterRouterAbi = [
+  { type: "function", name: "ROUTER", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }] },
+] as const;
+
 export const swapAdapterAbi = [
   {
     type: "function",
@@ -716,6 +721,15 @@ export const erc20BalanceAbi = [
  * (`abi.encode(int24 tickSpacing)`). No in-repo artifact exists for a live
  * pool; the selector is pinned in scripts/verify-abi.mjs.
  */
+/**
+ * `factory()` on a Slipstream pool and on the SwapRouter (Next up 11): the start check that every served
+ * engine pool sits on the factory the SwapRouter resolves pools from. Pinned by verify-abi against
+ * `ISlipstreamPool`.
+ */
+export const factoryViewAbi = [
+  { type: "function", name: "factory", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }] },
+] as const;
+
 export const clPoolAbi = [
   { type: "function", name: "tickSpacing", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "int24" }] },
 ] as const;

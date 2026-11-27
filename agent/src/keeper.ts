@@ -14,6 +14,7 @@ import { ownerHistoryChannel } from "./notify/ownerNotifier.js";
 import { HealthMonitor, type TickReport } from "./monitors/healthMonitor.js";
 import { AaveReader, aaveAddressesFor, reserveSpecsFor, venueFeedSpecsFor } from "./services/chain.js";
 import { readGuardCheck } from "./services/entryGuard.js";
+import { checkEngineRouteFactories } from "./services/swapFactory.js";
 import { sleep } from "./services/deadline.js";
 import { AccountDiscovery } from "./services/discovery.js";
 import { RouterEntryHfReader } from "./services/entryHf.js";
@@ -195,6 +196,16 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
     }
   );
   logFeedPolicies(log, feedPolicies);
+
+  // Next up 11: every served USDC engine pool must sit on the factory the SwapRouter resolves pools from,
+  // or the router's route binding names a twin. Base mainnet only (the curated pools are mainnet's). Said
+  // loudly; it changes no action — the keeper's price floors still bound such a sale, and a leg that cannot
+  // meet them is kept (Next up 9).
+  if (config.routerAddress && config.chainId === base.id) {
+    const route = await checkEngineRouteFactories(client, config.routerAddress, { deadlineMs: config.rpcDeadlineMs });
+    if (route.ok) log.info("engine pools on the SwapRouter's factory", { swapRouter: route.swapRouter, factory: route.swapFactory });
+    else log.error("ENGINE POOL ROUTE CHECK FAILED — a served pool is not on the SwapRouter's factory, or could not be read", { swapRouter: route.swapRouter, factory: route.swapFactory, mismatched: route.mismatched, unreadable: route.unreadable });
+  }
   const priceMaxAgeBySymbol = policyMap(feedPolicies);
   // The fatal rule stays on the Aave collateral set: a fresh ZEC/USD must not let a keeper whose cbBTC and
   // WETH feeds are both stale start as if it protected anyone. A stale feed-only row is a warning below.

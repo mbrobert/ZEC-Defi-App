@@ -963,7 +963,10 @@ Close is never caught. What remains: a keeper key can leave a leg unsold only
 where the pool really cannot absorb it inside the cap — the leg stays in the
 user's account — never sell it worse. Residual: an engine pool on
 another factory later could let the spacing name a twin pool; the price bound
-still holds the sale to about 97 % of that pool's live price. With same-block
+still holds the sale to about 97 % of that pool's live price. Since Next up 11
+(2026-11-26) the deploy refuses a SwapRouter or an engine USDC pool whose
+`factory()` is not the recorded CLFactory (`requireEngineRouteFactories`), and
+the keeper reads the same at every start and says so loudly on a mismatch. With same-block
 ordering a keeper key can also walk the live price by up to the TWAP guard's ~5 %
 first (§10): about 92 % of fair within one block, and about 5 % lower for each
 300 s window a keeper holds the pool off its price at its own cost (88.7 % after
