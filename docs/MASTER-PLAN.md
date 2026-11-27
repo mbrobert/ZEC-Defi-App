@@ -159,14 +159,14 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    klend V2 call; deposit creates the collateral farm's user state itself (a reopen has no obligation for a client
    init); web and keeper send klend's init first in its own transaction. The keeper pays the rent for up to two
    user states per obligation it protects (not recovered). Awaiting the red team's verify.
-0. [ ] **RT-20261124-19** (High, proven 2026-11-26): on Solana the ZEC a keeper buys is left in the owner's
+0. [~ 2026-11-26 builder] **RT-20261124-19** (High, proven 2026-11-26): on Solana the ZEC a keeper buys is left in the owner's
    account under an SPL delegation and collected in a second transaction, so the owner's `transfer_out` takes
    it first. Red team's smallest fix: `keeper_protect` transfers `sold_zec` to a keeper-owned ZEC token account
    checked in the instruction; delete the `approve` and the agent's `collect` (closes RT-20261126-4 too).
    Exploit test: `redteam/RT-20261124-19` @ `426b9d54`, `solana/tests/redteam-collect.spec.ts`. **Take it after
    RT-20261124-27**: same files, and that item is claimed. Money path, plan mode. touches:
    `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `solana/idl`.
-1. [~ 2026-11-26 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+1. [ ] blocked: founder questions (a)–(e) below. **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
    `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds, `chains.ts`),
@@ -187,6 +187,41 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    USDC per cbZEC, 542,910 USDC free, cbZEC `multiplier()` 1e18); read `borrowRateRay(cbZEC)` never
    `(USDC)`; `SettingStep.tsx:49` and grant sizing (`page.tsx:181-198`) crash or block on a cbZEC row
    with no Aave reserve; hide LP cards for cbZEC (hold and spot only in stage 1).
+   **Mapped 2026-11-26** (read-only, four readers and a critic, at 8571f62; unclaimed for RT-20261124-19).
+   What the code says:
+   - Venue maths: `MorphoBlueVenue.sol:188-195, 354-398`. maxBorrow = floor(floor(coll·price/1e36)·lltv/1e18) on
+     the market oracle (ZEC, not cbZEC). Debt = toAssetsUp. HF = floor(maxBorrow·1e18/owed), the worst across
+     all three markets on the venue. `hf == floor` passes. The 2 wei covers the two roundings only, and only
+     with no prior debt in the market.
+   - `checkEntry` returns nothing; it reverts. `entryRefusal` lets "unguarded" through (`entryGuard.ts:158`),
+     and `readEntryCheck` reads `venueOf` itself (`:120`).
+   - No Morpho read in `web/lib`. `IMorphoBlue` is missing from `scripts/verify-abi.mjs`, so ABI regeneration
+     is in scope. `MORPHO_BLUE` (`base.ts:214-229`) has no cbZEC id, and its single 0.86 LLTV is wrong for
+     the 0.625 market.
+   - The 2026-11-24 re-read is only in this item. It goes into `VERIFIED-BASE-FACTS.md` before code (rule 3).
+   - Aave-only assumptions:
+     - sizing: `plan.ts:254, 471`;
+     - the rate and liquidity shown: `wizard.ts:234-254, 302`, `reads.ts:310`;
+     - the grant's collateral price, `NaN` → blocks Next: `page.tsx:194`;
+     - the collateral fallback to `['cbBTC','WETH']`: `page.tsx:68`;
+     - the enabled gates: `page.tsx:57`, `CollateralStep.tsx:55`;
+     - copy: `plan.ts:318, 350-364, 402`; `wizard.ts:119, 253`; `ReviewStep.tsx:102`.
+   - LP cards are hidden in the web only; the router does not restrict cbZEC LP opens.
+   - Item 3 touches the same shared lines and prototype pins (`verify-simple.mjs:99`, `zecForms.test.ts:116-119`,
+     `collateral.test.ts:113-128`). Fold it in.
+   Founder questions:
+   - (a) Answer (b)'s dashboard half keeps the lane shut after `setEnabled`: the dashboard prices only from
+     Aave (`reads.ts:1024, 316-323`). Should this item add a direct ZEC/USD read for the dashboard, the
+     keeper's feed since `2316a68`, or ship the lane shut until a later item?
+   - (b) A price margin. A borrow at the slider's floor reverts on any downward oracle tick before inclusion;
+     the feed moves on 0.5 % deviation. Accept the revert (it fails safe), or size under the floor by a stated
+     margin, and what margin?
+   - (c) Pinning the guarded venue and its guard: new `NEXT_PUBLIC_OILSKIN_*` env pins (the RT-8 precedent),
+     or structural checks only (`MORPHO`, `REGISTRY`, `LOAN_TOKEN`, market params against `packages/shared`,
+     D21's numbers)?
+   - (d) Should a B20 "blocked" verdict or `multiplier() != 1e18` refuse the open? Today both are shown and
+     gate nothing (`page.tsx:300, 387-406`).
+   - (e) The grant's cbZEC price line: the lower of the Morpho oracle and the Aero pool-implied price?
 2. [x] 2316a68 **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
    valuing a cbZEC Morpho position it reads `checkEntry`, and when the guard would refuse it tells the owner.
    No new action; never blocks a protective step. touches: `agent/src`, `agent/test`.
