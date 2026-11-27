@@ -910,6 +910,142 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    "unavailable", never the snapshot, and the position card shows no health factor (HF) from a view that is not
    live. Not a money path (display only). touches: `web/lib/solana/hooks.ts`,
    `web/components/solana/SolanaPositionCard.tsx`, `web/test`.
+   **Queued 2026-11-27 from the red team's seventh hunt** (731c1b2, `docs/AUDIT-2026-11-27-redteam.md`).
+   RT-20261127-2 (High) is being fixed by the red team on the founder's word; RT-20261127-10 rides with item 0;
+   RT-20261127-50 is done (1ac7122); Suspected rows are not queued.
+67. [ ] **A stalled dispatch is never counted on the Solana and perps keepers** (RT-20261127-6, Medium, red team
+   2026-11-27; proof: local `redteam/RT-20261127-6` @ `b011a033`,
+   `agent/test/redteam-keeper-dispatch-deadline-silent.test.ts`, 2 pass, 2 fail): when a dispatch or a resumed
+   dispatch hits its deadline, `agent/src/solana/monitor.ts:308` (resume) and `:439` (fire), and
+   `agent/src/perps/monitor.ts:297` and `:458`, catch the `DeadlineError` and return before `recordResult`
+   (`solana/monitor.ts:562`, `perps/monitor.ts:636`). The Solana dispatcher's own read deadlines throw the same
+   error class (`withDeadline` on `confirmTimeoutMs`, `agent/src/solana/dispatcher.ts:275` through `:664`). A slow
+   or withholding RPC (remote procedure call) node, or an ordinary provider slowdown, therefore leaves attempts
+   at 0 and the record PENDING, and nothing escalates. Every rung, the emergency one included, retries for ever,
+   and the owner is told only that the rung fired. Smallest fix: port the Base keeper's audit C-HIGH-3 stall
+   counter and quarantine (`quarantineOrCount`, `agent/src/monitors/healthMonitor.ts:538-568`; the record's
+   `stalls` field already exists, `agent/src/store/keeperStore.ts:245`). Count each stall, escalate critically
+   after N stalls and name the stalled key, and tell the dispatcher's own read deadline apart from the
+   monitor's. Base's cap is `maxRecordStalls` (default 3, `agent/src/config.ts:228`), and the Solana and perps
+   keepers have no counterpart yet. This edits the same monitors as items 34, 38, 39, 41 and 54, so land them
+   one after another, never in parallel. Money path, plan mode. touches: `agent/src/solana`, `agent/src/perps`,
+   `agent/test`.
+68. [ ] **One oversized discovery window stops Base and perps discovery for good** (RT-20261127-8, Medium, red team
+   2026-11-27; proof: local `redteam/RT-20261127-8` @ `64b43aa1`, `agent/test/redteam-discovery-wedge.test.ts`,
+   1 pass, 1 fail): `AccountDiscovery.scan` (`agent/src/services/discovery.ts:42`, its `getLogs` at `:54-55`)
+   asks for a fixed `chunkBlocks` window (`discoveryChunkBlocks`, default 2,000, `agent/src/config.ts:215`). It
+   has no way to shrink or skip that window. An error therefore exits before `onWindow` runs, `setCursor`
+   (`agent/src/monitors/healthMonitor.ts:613`) never moves, and the failure is only logged (`:357`). An outsider
+   can create enough accounts in one window to pass the provider's `eth_getLogs` result cap (modelled at 10
+   results; no provider's real cap is recorded). That stops registration for good. Every account created after
+   that window goes unregistered, unvalued and unprotected, while the web still shows its grant as active and no
+   escalation fires. The perps monitor scans the same way through the same scanner (`agent/src/perps/keeper.ts:150`;
+   scan `perps/monitor.ts:317`, cursor `:330`, log-only catch `:219`; not proven). Smallest fix: on a `getLogs`
+   error, split the window in half, again and again down to a single block, and escalate critically any window
+   that still fails. Never leave the cursor stuck without a word. Apply the same fix to the perps scan. Checker's
+   note: splitting the window needs no cap value; a test that pins a real provider's cap records it first
+   (rule 3). Item 33 changes the same `discover` functions, so land the two one after the other. Money path,
+   plan mode. touches: `agent/src/services`, `agent/src/monitors`, `agent/src/perps`, `agent/test`.
+69. [ ] **Empty accounts use up the independent price and switch real perps shorts off** (RT-20261127-7, Medium,
+   red team 2026-11-27; proof: local `redteam/RT-20261127-7` @ `6ff3d49d`,
+   `agent/test/redteam-independent-price-amplification.test.ts`, 2 pass, 1 fail): `PerpsReader.snapshot` fetches
+   the independent mark once per account per tick (`agent/src/perps/reader.ts:260-268`; the audit cites
+   `:260-266`). That mark is the second ZEC price, read from the venue's own info API (application programming
+   interface, `metaAndAssetCtxs`, `agent/src/perps/config.ts:35`) beside the on-chain precompile. The fetch runs
+   before an empty account is found to have no position (NO_POSITION, `agent/src/perps/valuation.ts:131`). An
+   outsider who creates accounts through the public factory, paying only gas, uses up the API's quota. Once the
+   API answers 429 (too many requests), check P3 (`valuation.ts:108-110`) fails closed and every real position
+   goes UNKNOWN. The red team proved it with 20 empty accounts and a 5-call quota: the victim's repay rung never
+   ran in 3 ticks, and 14 escalations went out. Smallest fix: fetch the independent mark once per tick and share
+   it across accounts, since it is the same ZEC mark for each, or skip it for an account with no position. A
+   cache per account does not fix it while the quota is smaller than the number of real positions. Checker's
+   note, from the row: the Solana reader makes the same per-account call (`agent/src/solana/reader.ts:166-173`,
+   `zecUsd()`; not proven). Take it in the same change or record why not. Money path, plan mode. touches:
+   `agent/src/perps`, `agent/src/solana` (reader only), `agent/test`.
+70. [ ] **The cross-chain burn closes the LP that backs a Base loan on the same account** (RT-20261127-4, Medium, red
+   team 2026-11-27; proof: local `redteam/RT-20261127-4` @ 88289ffe). **Expected closed by item 10, verify.** One
+   owner has one `OilskinAccount`, and it can hold a Base leveraged position and the cross-chain loop's LP (liquidity
+   provision) at once. `closeLpAndBurn` (`contracts/src/router/StrategyRouter.sol:637`) and `setSolanaRecipient`
+   (`:584`) check neither for a debt nor for an LP-only id. `dispatchBurn` (`agent/src/dispatch/keeperDispatcher.ts:777`)
+   → `planBurn` (`agent/src/dispatch/policy.ts:312-370`) names every LP id the account holds. No attacker is needed:
+   on one price fall, two honest keepers act. A Solana rung burns the Base loan's LP to Solana and the Base debt stays
+   (30,000 USDC in the proof). The Base keeper's `planAction` then finds no LP and no idle USDC, and the loan is
+   liquidated. A lying Solana RPC (remote procedure call; RT-20261126-6, item 43) can cause this on demand. Red team's
+   smallest fix: the router refuses `closeLpAndBurn` while the account owes on any venue, or the burn closes only ids
+   that `openLpOnly` minted; and `dispatchBurn` refuses while there is a Base debt. Item 10's uncommitted diff (not on
+   main) takes the second option on the keeper path (`lpOnlyPosition`, `KeeperIdNotLpOnly`; the agent's burn path
+   lists only those ids). It adds no Base-debt refusal, so `planBurn` still burns the account's idle USDC; check that
+   half. When item 10 lands, run the proof against it. The write-up also names a mirror case with no fix of its own:
+   a Base keeper unwind spends the loop's `openLpOnly` LP first and leaves the Solana rung a sale or nothing. Test it.
+   Money path, plan mode. touches: `contracts/src/router`, `contracts/test`, `agent/src/dispatch`, `agent/test`.
+71. [ ] **The cross-chain reserve never answers the repay rung it exists for** (RT-20261127-5, Medium, red team 2026-11-27;
+   proof: local `redteam/RT-20261127-5` @ 375b32f0). `reserve_units_for` (`solana/programs/oilskin/src/health.rs:143`)
+   sizes the reserve to lift HF (health factor) from exactly the repay rung to its disarm level. The rung fires only
+   strictly below the rung (`expected_rung`, `solana/programs/oilskin/src/instructions/keeper_protect.rs:77-85`), so
+   the repay needed always exceeds the reserve: 4.1164 % against 4.1096 % of debt at HF 1.3999. Interest since the
+   burn and the keeper's 50 bps margin widen the gap. `planProtect` plans repay-only only when idle USDC covers the
+   need (`agent/src/solana/policy.ts:92`). Otherwise it plans a sale. The default keeper capital is 0
+   (`agent/src/solana/config.ts:89`), so the sale is refused "keeper capital short" (`:129`, not permanent) and
+   abandoned. `pair.ts` never bridges a repay rung (`:57`). On chain, a partial repay is `ProtectionIneffective`
+   (`keeper_protect.rs:297`). The result: for every loop position, protection is off from the repay rung to the
+   de-risk rung, and the reserve goes unused. BACKLOG O-7's premise is false ("the rung repaid what it had"; a top-up
+   is "requested"); correct it in the same commit (rule 6). Red team's smallest fix: either size the reserve against
+   the rung with a margin, or let `keeper_protect` accept a repay that spends all the Account's idle USDC, plan that
+   repay, and route the rest across. Founder question: the first option changes D29 (1× the repay rung's need); the
+   second fits D29. The agent test covers the plan, and the on-chain `ProtectionIneffective` half needs the program
+   change too. Coordinate with item 37 (same instruction) and item 25 (same reserve). Money path, plan mode.
+   touches: `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `agent/test`, `docs/BACKLOG.md`.
+72. [ ] **The Solana keeper goes blind after a restart while discovery fails** (RT-20261127-9, Low, red team
+   2026-11-27; proof: local `redteam/RT-20261127-9` @ `0d53676f`): the monitor keeps each account's view only in
+   memory (`views`, `agent/src/solana/monitor.ts:110`), refilled only by a scan that succeeds (`discover`, `:325`);
+   a failed scan is logged and the tick goes on (`:217-222`). In a freshly restarted process every registered
+   account then has no view and is marked UNKNOWN, "account not found on chain this tick" (`:348-350`), without
+   being read, so no rung fires for any account until a scan succeeds. An RPC (remote procedure call) outage or a
+   refused `getProgramAccounts` at start is enough. The audit records no smallest fix; the gap the row names is the
+   restart. Suggested: when a registered account has no view, read it by its address (a new one-account reader
+   method, decoded with the same `decodeUserAccount` that `discover` uses, `agent/src/solana/reader.ts:96-115`)
+   before calling it not found, and keep "not found" for an account the chain answered as missing. After item 0;
+   items 34, 38 and 54 change the same monitor. Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
+73. [ ] **The direct Aero venue: a stale staking record, and a stake skipped for want of gas** (RT-20261127-11,
+   RT-20261127-12, both Low, red team 2026-11-27; proof: local `redteam/RT-20261127-11` @ `050eabd8`,
+   `redteam/RT-20261127-12` @ `f91a8b33`). -11: while 7b302e7's staking record holds an id, `_ownedBy`
+   (`contracts/src/venues/SlipstreamLpVenue.sol:881-884`) answers only from `GAUGE.stakedContains` and never asks
+   the NPM (the position manager); the record's only removals (`:277` in `close`, `:312` in `closeMany`) sit behind
+   that check. An id that left the gauge another way (the owner's own raw exec, or Aero's emergencyWithdraw once
+   enabled) is listed by `positionsOf` but `ownedPool` says not owned: close refuses it, the router's unwind closes
+   nothing and the keeper skips it silently (`agent/src/dispatch/keeperDispatcher.ts:1161`); a raw re-stake
+   recovers it. -12: `_stake` (`:682-716`) catches the gauge deposit's revert with no gas floor, and Aero's settle
+   needs `gasleft()` above its 200,000 tape cap (VERIFIED-BASE-FACTS Addendum 26 §3), so a wallet estimate a little
+   above the successful path mines the open unstaked, earning no AERO for its life (there is no re-stake entry); a
+   keeper close is not exposed. The audit records no smallest fix for either. Suggested: when the record holds an id
+   the gauge no longer lists, fall back to the NPM owner in this pool and let close drop the record; for -12,
+   refuse the open when the deposit fails for want of gas (a `gasleft()` floor above the cap by a margin measured
+   on Aero's fork, not guessed) or add a re-stake entry. -12 depends on Aero's deposit settling, which the fork has
+   not confirmed: confirm it in `AeroFork.t.sol` first (rule 3). A new error or entry changes the ABI (application
+   binary interface): regenerate it and run the agent's ABI seam. Money path, plan mode. touches:
+   `contracts/src/venues`, `contracts/test`, maybe `contracts/abi`, `web/lib/abi`, `agent/src/abi`.
+74. [ ] **An unreadable Aero penalty reads as none on the Close review** (RT-20261127-1, Low, red team 2026-11-27;
+   proof: local `redteam/RT-20261127-1` @ `b5a8a872`): the venue reverts `PenaltyUnreadable`
+   (`contracts/src/venues/SlipstreamLpVenue.sol:499-513`) so a penalty is never reported as none, but
+   `readDirectPositions` turns that failed `earlyWithdrawPenalty` row into `earlyPenalty: null` (`web/lib/reads.ts:807-825`),
+   the same value a position outside the window gets, and `buildUnwindPlan` (`web/lib/plan.ts:587-590`) leaves the
+   forfeit sentence out. A flaky RPC (remote procedure call) or a failed read of Aero's factory is enough: the user
+   closes inside the window unwarned and can lose up to all the AERO earned in it (70 blocks today). The audit records
+   no smallest fix; the gap is one value for two answers. Suggested: carry "penalty unread" apart from "no penalty"
+   (through `web/lib/positions.ts:102` and `web/app/dashboard/page.tsx:188`), and have the review say the penalty
+   could not be read and that closing in the window may forfeit AERO. Land with or after item 35 (same reader); 7b-3's
+   review carries the same wording. Not a money path (review wording; no signed value changes). touches: `web/lib`,
+   `web/app/dashboard`, `web/test`.
+75. [ ] **Give 6fa248c the money-path review it skipped** (RT-20261127-13, Low, red team 2026-11-27; proof: none
+   recorded; the row cites `git show 6fa248c`): item 11's commit added a deploy-guard refusal
+   (`requireEngineRouteFactories`, `contracts/script/Deploy.s.sol:663`, called at `:435`) and a keeper start check on
+   the swap route (`agent/src/services/swapFactory.ts`, called at `agent/src/keeper.ts:205-207`). It carries no
+   `Money-path: yes` trailer, so it never got the fresh-eyes review the builder skill requires before a money path is
+   pushed (`.claude/skills/builder/SKILL.md:52-56`). The audit records no smallest fix; the gap is the review itself:
+   run `/code-review high`, or a review subagent that sees only `git show 6fa248c`, record the result in a dated
+   `docs/AUDIT-*.md`, and queue any finding as its own item. The red team's notes already found the premise holds
+   for the direct venue, whose swap is bound to its own pool (`Deploy.s.sol:604-617`). Review only, no code unless
+   the review finds something. touches: `docs` (the review record).
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
