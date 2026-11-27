@@ -353,12 +353,13 @@ class NonceDispatcher implements PerpsDispatcher {
   }
 }
 
-function perpsMonitor(dispatcher: PerpsDispatcher, escalations: { account: string; reasons: string[] }[], concurrency = 2) {
+function perpsMonitor(dispatcher: PerpsDispatcher, escalations: { account: string; reasons: string[] }[], concurrency = 2, opts: { now?: () => Date; waitingEscalateS?: number } = {}) {
   const evm = new FakeHyperEvm();
   const client = evm.chain.publicClient();
   const store = perpsStore();
-  const config: PerpsMonitorConfig = { concurrency, unknownEscalationStreak: 2, maxDispatchAttempts: 3, maxResumePerTick: 25, dispatchDeadlineMs: 5_000, maxRungRefires: 2, discoveryFromBlock: evm.chain.blockNumber };
+  const config: PerpsMonitorConfig = { concurrency, unknownEscalationStreak: 2, maxDispatchAttempts: 3, maxResumePerTick: 25, dispatchDeadlineMs: 5_000, maxRungRefires: 2, discoveryFromBlock: evm.chain.blockNumber, ...(opts.waitingEscalateS ? { waitingEscalateS: opts.waitingEscalateS } : {}) };
   const monitor = new PerpsMonitor({
+    ...(opts.now ? { now: opts.now } : {}),
     reader: new PerpsReader(client, VENUE, { deadlineMs: 5_000, independent: null }),
     discovery: new AccountDiscovery(client, { factory: PERPS_FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1_000, deadlineMs: 5_000 }),
     store,
@@ -601,5 +602,217 @@ describe("review: observe-only never judges a keeper's send settled", () => {
     const rec = { key: `${A}:1:1:repay`, account: A, episode: 1, seq: 1, action: "repay", rung: "repay", hf: 1.1, status: "FAILED", attempts: 3, createdAt: now, updatedAt: now } as PerpsDispatchRecord;
     assert.equal(await d.sendSettled(rec), true);
     assert.equal(await d.sendSettled({ ...rec, sentNonce: 4 }), false, "a keeper's send it cannot read is never called settled");
+  });
+});
+
+describe("follow-ups to the RT-20261127-10 cap (2026-11-27)", () => {
+  it("a nonce left from an earlier attempt that has SETTLED does not hold the record at the cap: it is abandoned in the tick it reaches the cap", async () => {
+    let sends = 0;
+    const fake: PerpsDispatcher = {
+      async dispatch(intent) {
+        if (intent.record.action === "notify") return { status: "NOTIFIED" };
+        if (intent.record.account !== A) return { status: "CONFIRMED", txHash: keccak256(toHex(intent.record.key)) };
+        if (sends++ === 0) {
+          await intent.persistBeforeSend!({ nonce: 0, perp: { rung: 1, topUpE6: "1", reduceSz: "1", sziBefore: "-1", spotE6Before: "1" }, plan: {} } as never);
+          return { status: "SENT", txHash: keccak256(toHex("first")) };
+        }
+        return { status: "FAILED", error: "simulation refused (before any send)" };
+      },
+      async confirm() {
+        return { status: "FAILED", error: "dropped: the receipt never came and the nonce moved on" };
+      },
+      async sendSettled() {
+        return true; // nonce 0 settled long ago
+      },
+    };
+    const escalations: { account: string; reasons: string[] }[] = [];
+    const r = perpsMonitor(fake, escalations, 1);
+    await r.store.open();
+    r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    try {
+      let reachedCap = false;
+      for (let i = 0; i < 10; i++) {
+        r.evm.advance();
+        await r.tick();
+        const rec = r.store.listDispatches().find((d) => d.account === A && d.rung === "repay");
+        if (rec && rec.attempts >= r.config.maxDispatchAttempts) {
+          reachedCap = true;
+          assert.equal(rec.status, "ABANDONED", `tick ${i + 1}: at the cap with a settled nonce it is abandoned in the same tick, not held (${rec.status}, ${rec.error})`);
+          break;
+        }
+      }
+      assert.ok(reachedCap, "harness: the record reached the cap");
+    } finally {
+      await r.store.close();
+    }
+  });
+
+  it("a record held at the cap while its nonce never settles is re-told every waitingEscalateS, not once per process", async () => {
+    let clock = Date.parse("2026-11-27T10:00:00.000Z");
+    let first = true;
+    const fake: PerpsDispatcher = {
+      async dispatch(intent) {
+        if (intent.record.action === "notify") return { status: "NOTIFIED" };
+        if (intent.record.account !== A) return { status: "CONFIRMED", txHash: keccak256(toHex(intent.record.key)) };
+        if (first) {
+          first = false;
+          await intent.persistBeforeSend!({ nonce: 0, perp: { rung: 1, topUpE6: "1", reduceSz: "1", sziBefore: "-1", spotE6Before: "1" }, plan: {} } as never);
+          return { status: "SENT", txHash: "0xdeadbeef" as Hex };
+        }
+        return { status: "FAILED", waiting: false, error: "a send may already be out under nonce 0 and its fate cannot be read (fail closed)" };
+      },
+      async confirm(rec) {
+        return { status: "CONFIRMED", txHash: rec.txHash! };
+      },
+      async sendSettled() {
+        return false; // stuck pending
+      },
+    };
+    const escalations: { account: string; reasons: string[] }[] = [];
+    const r = perpsMonitor(fake, escalations, 1, { now: () => new Date(clock), waitingEscalateS: 600 });
+    await r.store.open();
+    r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    try {
+      for (let i = 0; i < 12; i++) {
+        clock += 400_000; // 400 s a tick
+        r.evm.advance();
+        await r.tick();
+      }
+      const rec = r.store.listDispatches().find((d) => d.account === A && d.rung === "repay")!;
+      assert.notEqual(rec.status, "ABANDONED", "never abandoned while its nonce is unsettled");
+      const capTells = escalations.filter((e) => e.account === A && e.reasons.some((x) => /reached its attempt cap with a send still out/.test(x)));
+      assert.ok(capTells.length >= 2, `re-told on the waitingEscalateS cadence (${capTells.length} tells)`);
+    } finally {
+      await r.store.close();
+    }
+  });
+});
+
+describe("review of dc8c5f5: the inline cap check never abandons a record whose own cap attempt just broadcast", () => {
+  it("the cap attempt persists a nonce and its broadcast times out: held until that nonce settles, and no deeper rung sends beside it", async () => {
+    const SETTLE_T = 3;
+    class TimedOutBroadcast implements PerpsDispatcher {
+      tick = 0;
+      next = 0;
+      first?: string;
+      calls = new Map<string, number>();
+      sentAt = new Map<number, number>();
+      sends: { tick: number; key: string; nonce: number; unsettledOthers: number[] }[] = [];
+      unsettled(): number[] {
+        return [...this.sentAt.entries()].filter(([, t]) => this.tick - t < SETTLE_T).map(([n]) => n);
+      }
+      async dispatch(intent: PerpsDispatchIntent): Promise<PerpsDispatchResult> {
+        const r = intent.record;
+        if (r.action === "notify") return { status: "NOTIFIED" };
+        this.first ??= r.key;
+        const c = (this.calls.get(r.key) ?? 0) + 1;
+        this.calls.set(r.key, c);
+        if (r.sentNonce !== undefined && this.unsettled().includes(r.sentNonce)) return { status: "FAILED", waiting: true, error: "nonce unsettled" };
+        if (r.key === this.first && c < 3) return { status: "FAILED", error: "simulation failed: rpc" };
+        const nonce = this.next++;
+        await intent.persistBeforeSend!({ nonce, perp: { rung: 1, topUpE6: "1", reduceSz: "1", sziBefore: "-1", spotE6Before: "1" }, plan: {} } as never);
+        this.sends.push({ tick: this.tick, key: r.key, nonce, unsettledOthers: this.unsettled() });
+        this.sentAt.set(nonce, this.tick);
+        if (r.key === this.first) return { status: "FAILED", error: "send failed: DeadlineError: writeContract execAsKeeper: no answer within 15000ms" };
+        return { status: "SENT", txHash: keccak256(toHex(`s${nonce}`)) };
+      }
+      async confirm(rec: PerpsDispatchRecord): Promise<PerpsDispatchResult> {
+        // as the real confirm: CONFIRMED only once the receipt is in and the CoreWriter delay has passed
+        if (rec.sentNonce !== undefined && this.unsettled().includes(rec.sentNonce)) return { status: "SENT", txHash: rec.txHash! };
+        return { status: "CONFIRMED", txHash: rec.txHash! };
+      }
+      async sendSettled(rec: PerpsDispatchRecord): Promise<boolean> {
+        const n = rec.sentNonce;
+        if (n === undefined) return true;
+        if (this.sentAt.get(n) === this.tick) return true; // the tick of the timed-out broadcast: the node does not show it yet
+        return !this.unsettled().includes(n);
+      }
+    }
+    const fake = new TimedOutBroadcast();
+    const r = perpsMonitor(fake, [], 1);
+    await r.store.open();
+    r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    try {
+      for (let i = 0; i < 8; i++) {
+        fake.tick = i;
+        if (i === 3) r.evm.scene(PERP_ACCOUNT_A, 20);
+        r.evm.advance();
+        await r.tick();
+      }
+      const beside = fake.sends.filter((s) => s.unsettledOthers.length > 0);
+      assert.deepEqual(beside, [], "a second protect was sent while the first nonce was unsettled");
+    } finally {
+      await r.store.close();
+    }
+  });
+});
+
+describe("the inline cap check: a replay pinned to the SAME nonce is a send too", () => {
+  it("each attempt re-sends under nonce 0 (never reached the node), the cap attempt's broadcast times out: held, and no deeper rung sends beside it", async () => {
+    const SETTLE_P = 3;
+    class Pinned implements PerpsDispatcher {
+      tick = 0;
+      next = 1; // nonce 0 is the pinned one
+      first?: string;
+      calls = new Map<string, number>();
+      sentAt = new Map<number, number>();
+      sends: { tick: number; key: string; nonce: number; unsettledOthers: number[] }[] = [];
+      unsettled(): number[] {
+        return [...this.sentAt.entries()].filter(([, t]) => this.tick - t < SETTLE_P).map(([n]) => n);
+      }
+      async dispatch(intent: PerpsDispatchIntent): Promise<PerpsDispatchResult> {
+        const r = intent.record;
+        if (r.action === "notify") return { status: "NOTIFIED" };
+        this.first ??= r.key;
+        if (r.sentNonce !== undefined && this.unsettled().includes(r.sentNonce)) return { status: "FAILED", waiting: true, error: "nonce unsettled" };
+        if (r.key === this.first) {
+          const c = (this.calls.get(r.key) ?? 0) + 1;
+          this.calls.set(r.key, c);
+          await intent.persistBeforeSend!({ nonce: 0, perp: { rung: 1, topUpE6: "1", reduceSz: "1", sziBefore: "-1", spotE6Before: "1" }, plan: {} } as never);
+          if (c >= 3) {
+            // the cap attempt's broadcast does reach the node, but times out answering; it lands next tick
+            this.sends.push({ tick: this.tick, key: r.key, nonce: 0, unsettledOthers: this.unsettled() });
+            this.sentAt.set(0, this.tick);
+          }
+          return { status: "FAILED", error: "send failed: DeadlineError: writeContract execAsKeeper: no answer within 15000ms" };
+        }
+        const nonce = this.next++;
+        await intent.persistBeforeSend!({ nonce, perp: { rung: 1, topUpE6: "1", reduceSz: "1", sziBefore: "-1", spotE6Before: "1" }, plan: {} } as never);
+        this.sends.push({ tick: this.tick, key: r.key, nonce, unsettledOthers: this.unsettled() });
+        this.sentAt.set(nonce, this.tick);
+        return { status: "SENT", txHash: keccak256(toHex(`p${nonce}`)) };
+      }
+      async confirm(rec: PerpsDispatchRecord): Promise<PerpsDispatchResult> {
+        if (rec.sentNonce !== undefined && this.unsettled().includes(rec.sentNonce)) return { status: "SENT", txHash: rec.txHash! };
+        return { status: "CONFIRMED", txHash: rec.txHash! };
+      }
+      async sendSettled(rec: PerpsDispatchRecord): Promise<boolean> {
+        const n = rec.sentNonce;
+        if (n === undefined || !this.sentAt.has(n)) return true; // never reached the node
+        if (this.sentAt.get(n) === this.tick) return true; // the tick of the timed-out broadcast: not visible yet
+        return !this.unsettled().includes(n);
+      }
+    }
+    const fake = new Pinned();
+    const r = perpsMonitor(fake, [], 1);
+    await r.store.open();
+    r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    try {
+      for (let i = 0; i < 8; i++) {
+        fake.tick = i;
+        if (i === 3) r.evm.scene(PERP_ACCOUNT_A, 20);
+        r.evm.advance();
+        await r.tick();
+      }
+      assert.ok(fake.sends.some((x) => x.nonce === 0), "harness: the pinned send went out");
+      const beside = fake.sends.filter((x) => x.unsettledOthers.length > 0);
+      assert.deepEqual(beside, [], "a second protect was sent while the pinned nonce was unsettled");
+    } finally {
+      await r.store.close();
+    }
   });
 });

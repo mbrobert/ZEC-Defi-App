@@ -299,8 +299,12 @@ export class PerpsMonitor {
             }
             if (!settled) {
               l.warn("at the attempt cap, but its last send may still be out — waiting for its nonce to settle before abandoning", { sentNonce: rec.sentNonce, attempts: rec.attempts });
-              if (!this.capWaitTold.has(rec.key)) {
-                this.capWaitTold.add(rec.key);
+              // Told when the hold starts and again each time it outlasts another `waitingEscalateS`, the cadence any
+              // other long wait gets: a nonce stuck pending, or reads failing closed, must not hold in silence.
+              const nowMs = this.now().getTime();
+              const last = this.capWaitToldAt.get(rec.key);
+              if (last === undefined || nowMs - last >= (this.d.config.waitingEscalateS ?? 600) * 1000) {
+                this.capWaitToldAt.set(rec.key, nowMs);
                 await this.escalate(rec.account, [`dispatch ${rec.key} reached its attempt cap with a send still out under nonce ${rec.sentNonce} — it is abandoned once that send settles: ${rec.error ?? "?"}`], rec.attempts);
               }
               continue;
@@ -326,7 +330,7 @@ export class PerpsMonitor {
         result = { status: "FAILED", error: errMsg(e) };
       }
       try {
-        await this.recordResult(rec, result, l);
+        await this.recordResult(rec, result, l, handle.signal);
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         // A FATAL store error (tampered, lock lost, the write itself failed) still stops the keeper: one that cannot
@@ -496,7 +500,7 @@ export class PerpsMonitor {
       result = { status: "FAILED", error: errMsg(e) };
     }
     handle.bump();
-    await this.recordResult(record, result, l);
+    await this.recordResult(record, result, l, handle.signal);
     return { account: rec.account, valuation: "OK", hf: valuation.hf, distanceBps, fired: fire.id, dispatch: result };
   }
 
@@ -581,6 +585,7 @@ export class PerpsMonitor {
           d.perp = perp;
           d.updatedAt = this.now().toISOString();
         });
+        this.persistedThisAttempt.add(record.key);
       },
       onGrantRead: (g) => {
         void this.warnExpiry(record.account, g, l).catch(() => undefined);
@@ -623,8 +628,10 @@ export class PerpsMonitor {
   private readonly expiryTold = new Set<string>();
   /** Records whose unrecordable result a person has already been told about (RT-20261127-10). */
   private readonly unrecordedTold = new Set<string>();
-  /** Records held at the attempt cap while their last send settles, whose person has been told (RT-20261127-10 review). */
-  private readonly capWaitTold = new Set<string>();
+  /** When a person was last told that a record is held at the attempt cap while its send settles (RT-20261127-10 review). */
+  private readonly capWaitToldAt = new Map<string, number>();
+  /** Records whose persistBeforeSend ran during the attempt now being recorded (consumed by recordResult). */
+  private readonly persistedThisAttempt = new Set<string>();
 
   /**
    * A live grant inside `grantExpiryWarnS` of its expiry is told to a person once per expiry (K-7), from either
@@ -716,7 +723,9 @@ export class PerpsMonitor {
   }
 
 
-  private async recordResult(rec: Disp, result: PerpsDispatchResult, l: Logger): Promise<void> {
+  private async recordResult(rec: Disp, result: PerpsDispatchResult, l: Logger, signal?: AbortSignal): Promise<void> {
+    // Whether THIS attempt reached persistBeforeSend, i.e. may have broadcast — consumed here, once per attempt.
+    const sentThisAttempt = this.persistedThisAttempt.delete(rec.key);
     const nowIso = this.now().toISOString();
     // A wait that only time clears is retried but is not an attempt (the Base keeper's rule, PK-1): counted, a
     // record whose own send was still settling was ABANDONED with that send in flight and nobody confirming it.
@@ -729,6 +738,25 @@ export class PerpsMonitor {
     const hash = "txHash" in result ? result.txHash : undefined;
     const patch: Partial<Disp> = { attempts, updatedAt: nowIso, txHash: hash ?? rec.txHash };
     let escalation: string | null = null;
+    // At the cap with a send that may be out (the STORED record's nonce — persistBeforeSend writes it after `rec` was
+    // copied): ask the replay guard now. Settled, it is abandoned in this same tick; a nonce left from an earlier
+    // attempt no longer holds the record (and every other protect for the account) one more tick. Not settled, or
+    // unreadable, it is held FAILED for the resume path's cap (review of RT-20261127-10).
+    const capNonce = attempts >= this.d.config.maxDispatchAttempts && !isLastResort && !waiting ? sendNonceOf(this.d.store, rec) : undefined;
+    let holdAtCap = capNonce !== undefined;
+    // Asked inline only when THIS attempt never reached persistBeforeSend (so it broadcast nothing) and the result is a
+    // retryable failure. A send this attempt just made — a new nonce, or a replay pinned to the same one — may have
+    // timed out and not be visible at the node yet — "never reached the node" would abandon it moments before it lands, and a deeper rung
+    // would then send beside it (review of dc8c5f5). That case is held, and the resume path's cap asks a tick later.
+    const retryable = (result.status === "FAILED" || result.status === "REFUSED" || result.status === "LOGGED_ONLY") && !("permanent" in result && result.permanent);
+    if (capNonce !== undefined && !sentThisAttempt && retryable && this.d.dispatcher.sendSettled) {
+      try {
+        holdAtCap = !(await withDeadline(`settled ${rec.key}`, this.d.config.dispatchDeadlineMs, signal, () => this.d.dispatcher.sendSettled!({ ...rec, sentNonce: capNonce }, signal)));
+      } catch (e) {
+        if (e instanceof AbortedError || signal?.aborted) throw e;
+        holdAtCap = true;
+      }
+    }
     switch (result.status) {
       case "NOTIFIED":
       case "CONFIRMED":
@@ -749,14 +777,14 @@ export class PerpsMonitor {
           patch.status = "ABANDONED";
           patch.error = `permanent: ${msg}`;
           escalation = `dispatch abandoned — retrying cannot fix this: ${msg}`;
-        } else if (attempts >= this.d.config.maxDispatchAttempts && !isLastResort && !waiting && sendNonceOf(this.d.store, rec) !== undefined) {
+        } else if (holdAtCap) {
           // At the cap, but a send of this record may still be out (the STORED record carries the nonce
           // persistBeforeSend wrote — `rec` is the copy from before the send): it stays FAILED, so `sendMayBeOut`
           // keeps it in flight, and the resume path's cap abandons it only once `sendSettled` says that nonce
           // settled. Abandoned here, it dropped out of the in-flight view with its protect unconfirmed and a
           // deeper rung planned beside it (third review of RT-20261127-10).
           patch.status = result.status;
-          patch.error = `${msg} (at the attempt cap; abandoned once the send under nonce ${sendNonceOf(this.d.store, rec)} settles)`;
+          patch.error = `${msg} (at the attempt cap; abandoned once the send under nonce ${capNonce} settles)`;
         } else if (attempts >= this.d.config.maxDispatchAttempts && !isLastResort && !waiting) {
           patch.status = "ABANDONED";
           patch.error = `after ${attempts} attempts: ${msg}`;
