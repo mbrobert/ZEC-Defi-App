@@ -1240,6 +1240,10 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
       const terminalByAccount = new Map<string, DispatchRecord<Id, Tx>[]>();
       for (const d of s.dispatches) {
         if (!TERMINAL_STATUSES.includes(d.status)) continue;
+        // A record whose crossing is still open (USDC burned on Base, not delivered) is never pruned, whatever its
+        // status: it is what tells the keeper the account is waiting on a burn, and dropping it could let a second
+        // burn through (review of the crossing fix, found beside RT-20261126-32).
+        if (d.bridge && d.bridge.stage !== "delivered") continue;
         const arr = terminalByAccount.get(d.account) ?? [];
         arr.push(d);
         terminalByAccount.set(d.account, arr);
@@ -1260,6 +1264,7 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     const counts = new Map<string, number>();
     for (const d of this.snapshot().dispatches) {
       if (!TERMINAL_STATUSES.includes(d.status)) continue;
+      if (d.bridge && d.bridge.stage !== "delivered") continue; // never pruned (see prune)
       const n = (counts.get(d.account) ?? 0) + 1;
       if (n > this.keepTerminalPerAccount) return true;
       counts.set(d.account, n);

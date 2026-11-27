@@ -808,3 +808,66 @@ describe("a crossing in flight is never forgotten (AUDIT 2026-11-16 H-1, M-3, L-
     await r.close();
   });
 });
+
+// ---- Next up 0 (found beside RT-20261126-32): a permanent refusal on an open crossing is undelivered USDC ----
+
+describe("Solana monitor: a crossing the keeper cannot finish is routed as undelivered USDC, not a grant problem", () => {
+  const BURN = "0x" + "ab".repeat(32);
+  const NO_BASE_ACCOUNT = "the bridge record carries no Base account — the receipt cannot be judged, and no retry changes that; deliver by hand from the burn hash (CROSSCHAIN-RUNBOOK §3)";
+
+  async function crossingThenPermanent(bridged: boolean) {
+    const r = await rig();
+    const a = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 3_990n * ONE_USDC);
+    await r.tick();
+    r.world.zecUsd = P_REPAY;
+    r.fake.script.push(() =>
+      bridged
+        ? { status: "SENT", signature: BURN, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN, amountUsdc: "1500000000", recipient: "0x" + "22".repeat(32) } }
+        : { status: "SENT", signature: SIG(1) }
+    );
+    await r.tick(); // fires; the record is SENT (a crossing, when bridged)
+    const refuse = (): SolanaDispatchResult => ({ status: "REFUSED", permanent: true, reason: NO_BASE_ACCOUNT });
+    r.fake.confirmScript.push(refuse, refuse);
+    await r.tick(); // the confirm refuses permanently
+    await r.tick(); // a plain record is ended here; an open crossing is confirmed again (and refused again)
+    return { r, a };
+  }
+
+  it("the crossing stays open and is confirmed again; a person is told once, naming the burn, the amount and the runbook; never as a grant problem", async () => {
+    const { r, a } = await crossingThenPermanent(true);
+    const rec = r.store.listDispatches({ account: a })[0];
+    assert.notEqual(rec.status, "ABANDONED", "an undelivered crossing is not ended: a configuration fix lets it finish");
+    assert.equal(rec.bridge?.burnTxHash, BURN, "it still tracks the burn, so the account is still waiting on it");
+    assert.match(rec.error ?? "", new RegExp(BURN));
+    const confirms = r.fake.confirms.length;
+    r.fake.confirmScript.push(() => ({ status: "REFUSED", permanent: true, reason: NO_BASE_ACCOUNT }));
+    await r.tick();
+    assert.equal(r.fake.confirms.length, confirms + 1, "confirmed again on the next tick");
+    // The alerts a person is sent (the per-dispatch record line is not one of them).
+    const said = r.notifier.events.filter((e) => e.account === a && (e.kind === "escalation" || e.kind === "grant-misconfigured"));
+    assert.equal(said.length, 1, `told once, not every tick: ${said.map((e) => e.reasons?.[0]).join(" | ")}`);
+    assert.equal(said[0].kind, "escalation");
+    const text = said[0].reasons!.join("\n");
+    assert.match(text, new RegExp(BURN));
+    assert.match(text, /1500\.000000 USDC/);
+    assert.match(text, /is NOT delivered/);
+    assert.match(text, /CROSSCHAIN-RUNBOOK §3/);
+    assert.doesNotMatch(text, /needs the owner/);
+    await r.close();
+  });
+
+  it("observe-only (no key): an open crossing is not ended either — it waits for a keeper that can finish it", async () => {
+    const { r, a } = await crossingThenPermanent(true);
+    // crossingThenPermanent's permanent refusal is the observe-only shape too ("nothing was ever sent"): same rule.
+    assert.equal(r.store.listDispatches({ account: a })[0].bridge?.stage, "burn-sent");
+    await r.close();
+  });
+
+  it("a permanent refusal on a plain record is unchanged: it is the owner's grant problem", async () => {
+    const { r, a } = await crossingThenPermanent(false);
+    const kinds = r.notifier.events.filter((e) => e.severity === "critical" && e.account === a).map((e) => e.kind);
+    assert.ok(kinds.includes("grant-misconfigured"), `kinds: ${kinds.join(",")}`);
+    assert.equal(r.store.listDispatches({ account: a })[0].status, "ABANDONED");
+    await r.close();
+  });
+});

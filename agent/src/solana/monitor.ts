@@ -87,6 +87,21 @@ function openBridge(d: Disp): boolean {
   return !!d.bridge && d.bridge.stage !== "delivered";
 }
 
+/** USDC base units (6 dp) as text, e.g. "1500.000000". */
+function usdcText(raw: string): string {
+  const v = BigInt(raw);
+  return `${v / 1_000_000n}.${(v % 1_000_000n).toString().padStart(6, "0")}`;
+}
+
+/**
+ * The one sentence a person needs when the keeper cannot finish a crossing (found beside RT-20261126-32): the USDC is
+ * burned on Base and NOT delivered, and only a person can deliver it now. Never filed as an owner grant problem.
+ */
+function undeliveredCrossing(rec: Disp, reason: string): string {
+  const b = rec.bridge!;
+  return `crossing ${rec.key}: ${usdcText(b.amountUsdc)} USDC burned on Base (burn ${b.burnTxHash}, stage ${b.stage}) is NOT delivered, and the keeper cannot finish it: ${reason}${reason.includes("CROSSCHAIN-RUNBOOK") ? "" : ". Deliver it by hand from the burn hash (CROSSCHAIN-RUNBOOK §3)"}.`;
+}
+
 /**
  * A burn that went out on Base but whose result the store refused: containment ABANDONED it without a bridge
  * (`preSendBurn` had already written its closeIds). It still counts as a burn in flight for `bridgeInFlightAgeS`,
@@ -322,7 +337,11 @@ export class SolanaMonitor {
         continue;
       }
       if (rec.status !== "SENT") {
-        if (rec.error?.includes("permanent:")) {
+        // An open crossing is never ended here, even on a "permanent:" refusal: its USDC is burned on Base and not
+        // delivered, a refusal from configuration (observe-only, no lookup table) clears once it is fixed, and ending
+        // it could let a second burn through. It is confirmed again; recordResult tells a person (found beside
+        // RT-20261126-32).
+        if (rec.error?.includes("permanent:") && !crossing) {
           // A refusal only the owner can clear (grant not live, rung excluded): retrying is noise — Base's rule.
           await this.setStatus(rec, "ABANDONED", rec.error, l);
           await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
@@ -703,7 +722,16 @@ export class SolanaMonitor {
       case "FAILED":
       case "REFUSED": {
         const msg = "error" in result ? result.error : result.reason;
-        if (result.status === "REFUSED" && result.permanent) {
+        if (result.status === "REFUSED" && result.permanent && crossing) {
+          // Not an owner's grant problem, and not the end of the crossing: burned USDC the keeper cannot deliver right
+          // now. It stays open (confirmed again each tick, so a configuration fix lets it finish). The record names the
+          // burn and the runbook.
+          patch.status = "REFUSED";
+          patch.error = undeliveredCrossing(rec, msg);
+          // Told the first time it becomes undelivered; every later refusal is the same fact and is only logged.
+          if (!(rec.error ?? "").includes("is NOT delivered")) escalation = patch.error;
+          else l.error("crossing still undelivered — the person was told when it first stopped", { key: rec.key, burn: rec.bridge!.burnTxHash });
+        } else if (result.status === "REFUSED" && result.permanent) {
           patch.status = "REFUSED";
           patch.error = `permanent: ${msg}`;
           escalation = `keeper refused permanently: ${msg}`;
@@ -715,7 +743,7 @@ export class SolanaMonitor {
           // already reads, so a record left in the store by a crash is abandoned rather than retried too.
           patch.status = "ABANDONED";
           patch.error = `permanent: ${msg}`;
-          escalation = `dispatch abandoned — retrying cannot fix this: ${msg}`;
+          escalation = crossing ? `dispatch abandoned — retrying cannot fix this. ${undeliveredCrossing(rec, msg)}` : `dispatch abandoned — retrying cannot fix this: ${msg}`;
         } else if (crossing) {
           // Stays open (the resume path keeps driving the stage machine); a person is told once, at the cap.
           patch.status = result.status;
@@ -740,7 +768,8 @@ export class SolanaMonitor {
     const level = result.status === "CONFIRMED" || result.status === "NOTIFIED" ? "info" : "warn";
     l[level](`dispatch ${result.status}`, { key: rec.key, rung: rec.rung, action: rec.action, attempts, signature: sig, detail: patch.error });
     await this.emit({ kind: "dispatch", severity: escalation ? "critical" : result.status === "CONFIRMED" ? "info" : "warn", account: rec.account, rung: rec.rung, action: rec.action, hf: rec.hf, status: patch.status, key: rec.key, txHash: sig, reasons: patch.error ? [patch.error] : undefined });
-    if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" ? "grant-misconfigured" : "escalation");
+    // An open crossing is never an owner's grant problem, whatever the status says (review of the crossing fix, L-4).
+    if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" && !crossing ? "grant-misconfigured" : "escalation");
   }
 
   private async bookkeep(account: string, patch: Partial<Omit<Rec, "account" | "owner">>, l: Logger): Promise<void> {

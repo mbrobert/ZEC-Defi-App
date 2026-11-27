@@ -4,6 +4,7 @@ import { mkdtemp, readFile, readdir, rm, stat, writeFile, link, unlink } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BASE58_ID_CODEC,
   DuplicateIdError,
   KeeperStore,
   StoreError,
@@ -347,4 +348,28 @@ describe("keeper store — counters and episodes", () => {
     doc.dispatches[0].venueBooks = "nope";
     assert.throws(() => validateState(doc), /venueBooks malformed/);
   });
+});
+
+
+it("prune never drops a record whose crossing is still open, whatever its status (found beside RT-20261126-32)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "prune-crossing-"));
+  const store = new KeeperStore<string, string>(join(dir, "s.json"), { idCodec: BASE58_ID_CODEC, keepTerminalPerAccount: 1 });
+  await store.open();
+  const acct = "C49keAS3MRJ6nP3zykxqYJi8vMCU8xTwVYiJd4WgePTa";
+  await store.mutate((s) => {
+    s.counters.episode = Math.max(s.counters.episode, 1);
+    s.counters.dispatchSeq = Math.max(s.counters.dispatchSeq, 3);
+    const base = { account: acct, owner: acct, episode: 1, rung: "derisk", action: "derisk", hf: 1.1, attempts: 1, createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() };
+    s.dispatches.push(
+      { ...base, key: `${acct}:1:1:derisk`, seq: 1, status: "ABANDONED", bridge: { chain: "base", stage: "burn-sent", burnTxHash: "0x" + "ab".repeat(32), amountUsdc: "1" } } as never,
+      { ...base, key: `${acct}:1:2:derisk`, seq: 2, status: "CONFIRMED" } as never,
+      { ...base, key: `${acct}:1:3:derisk`, seq: 3, status: "CONFIRMED" } as never,
+    );
+  });
+  await store.prune();
+  const keys = store.listDispatches({ account: acct }).map((d) => d.key);
+  assert.ok(keys.includes(`${acct}:1:1:derisk`), "the open crossing survives");
+  assert.ok(!keys.includes(`${acct}:1:2:derisk`), "an old plain terminal record is pruned as before");
+  await store.close();
+  await rm(dir, { recursive: true, force: true });
 });
