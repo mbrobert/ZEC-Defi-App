@@ -159,7 +159,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    klend V2 call; deposit creates the collateral farm's user state itself (a reopen has no obligation for a client
    init); web and keeper send klend's init first in its own transaction. The keeper pays the rent for up to two
    user states per obligation it protects (not recovered). Awaiting the red team's verify.
-0. [~ 2026-11-26 builder] **RT-20261124-19** (High, proven 2026-11-26): on Solana the ZEC a keeper buys is left in the owner's
+0. [x] 3120924 **RT-20261124-19** (High, proven 2026-11-26; closes RT-20261126-4 too; awaiting the red team's verify): on Solana the ZEC a keeper buys is left in the owner's
    account under an SPL delegation and collected in a second transaction, so the owner's `transfer_out` takes
    it first. Red team's smallest fix: `keeper_protect` transfers `sold_zec` to a keeper-owned ZEC token account
    checked in the instruction; delete the `approve` and the agent's `collect` (closes RT-20261126-4 too).
