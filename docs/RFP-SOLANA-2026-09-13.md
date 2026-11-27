@@ -48,8 +48,10 @@ chains to the same standard, say so in §6 question 5 — we would prefer one fi
 - **The keeper's whole surface is one instruction**, `keeper_protect`, inside a `Grant` PDA the owner creates
   and can revoke individually or all at once by an epoch bump. The grant bounds per-period USDC repaid and ZEC
   sold, a slippage allowance, an expiry, and a bitmask of which ladder rungs may be acted on. Collateral leaves
-  the obligation only into the Account's own token account, and leaves that only under an SPL delegation sized
-  by a payment already received at Kamino's own oracle price.
+  the obligation only into the Account's own token account, and leaves that only into a ZEC token account the
+  keeper owns, in the same instruction, in the amount Kamino released, against a payment already received at
+  Kamino's own oracle price. Nothing is ever left delegated. (Until 2026-11-27 it was an SPL delegation the
+  keeper pulled in a second transaction, which the owner could empty first: RT-20261124-19, fixed in 3120924.)
 - **Whoever holds the program's upgrade authority can change all of the above.** That is a deployer key until
   the Squads hand-over, and the multisig afterwards. Our copy says so in those words.
 - **Third parties we depend on and do not control:** Kamino (klend), Scope (its oracle), the ZEC bridge
