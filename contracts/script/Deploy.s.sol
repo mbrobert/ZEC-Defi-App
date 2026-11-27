@@ -433,6 +433,10 @@ contract Deploy is Script {
             ISlipstreamGauge gauge = ISlipstreamGauge(c.cbzecUsdcGauge);
             if (pool.nft() != c.cbzecUsdcNpm) revert SlipstreamDrift("pool.nft", c.cbzecUsdcNpm, pool.nft());
             if (pool.gauge() != c.cbzecUsdcGauge) revert SlipstreamDrift("pool.gauge", c.cbzecUsdcGauge, pool.gauge());
+            // The launch pool is USDC/cbZEC (token0 USDC, token1 cbZEC, Addendum 26 §1): another pool with a
+            // live gauge would pass every check above (7b-1 review F5).
+            if (pool.token0() != c.usdc) revert SlipstreamDrift("pool.token0", c.usdc, pool.token0());
+            if (pool.token1() != c.cbzec) revert SlipstreamDrift("pool.token1", c.cbzec, pool.token1());
             if (!ISlipstreamGaugeFactory(gauge.gaugeFactory()).isGauge(c.cbzecUsdcGauge)) {
                 revert SlipstreamDrift("gaugeFactory.isGauge", c.cbzecUsdcGauge, address(0));
             }

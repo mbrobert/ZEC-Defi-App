@@ -307,6 +307,19 @@ contract DeployTest is Fixture {
         script.guard(c);
     }
 
+    /// 7b-1 review F5: the pool the direct venue binds to must be USDC/cbZEC — another Aero pool with a
+    /// live gauge would pass every other check.
+    function test_guardNamesAPoolThatIsNotUsdcCbzec() public {
+        Deploy.Config memory c = _config();
+        vm.mockCall(c.cbzecUsdcPool, abi.encodeWithSignature("token1()"), abi.encode(address(weth)));
+        vm.expectRevert(abi.encodeWithSelector(Deploy.SlipstreamDrift.selector, "pool.token1", c.cbzec, address(weth)));
+        script.guard(c);
+        vm.clearMockedCalls();
+        vm.mockCall(c.cbzecUsdcPool, abi.encodeWithSignature("token0()"), abi.encode(address(weth)));
+        vm.expectRevert(abi.encodeWithSelector(Deploy.SlipstreamDrift.selector, "pool.token0", c.usdc, address(weth)));
+        script.guard(c);
+    }
+
     /// AUDIT-2026-11-22 RC-2: the keeper's price guard fails closed on a pool with no observation
     /// history over its window, so the guard names such a pool before anything is deployed over it.
     function test_guardRefusesAPoolThatCannotAnswerTheKeeperGuardsWindow() public {
