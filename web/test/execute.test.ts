@@ -1,8 +1,9 @@
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Address, Hex } from "viem";
-import { BASE_TOKENS, CHAIN_ID, PERMIT2 } from "@zyo/shared";
-import { decideUnwindWithdraw, GrantTokenUnknown, grantPoolTokenPricing, grantTokenLimits, isExecutionRevert, poolImpliedUsdPrices, runClaim, runGrant, runOpen, runRevokeAll, runUnwind, type RunContext, type StepEvent } from "../lib/execute";
+import { AERODROME, BASE_TOKENS, CHAIN_ID, PERMIT2, directPoolId } from "@zyo/shared";
+import type { ReadClient } from "../lib/reads";
+import { decideUnwindWithdraw, GrantTokenUnknown, grantPoolTokenPricing, grantTokenLimits, isExecutionRevert, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runOpen, runRevokeAll, runUnwind, type RunContext, type StepEvent } from "../lib/execute";
 import { ContractFunctionRevertedError, decodeFunctionData, encodeErrorResult } from "viem";
 import { ENTRY_CHECK_ABI, entryGuardPlain } from "../lib/entryGuard";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
@@ -774,4 +775,86 @@ test("a pool token this app cannot know is permanent: the open goes ahead, and i
 
 test("grantPoolTokenPricing throws the permanent kind for an unknown token", () => {
   assert.throws(() => grantPoolTokenPricing(["LINK"], DEMO_MARKET), GrantTokenUnknown);
+});
+
+// ---- Next up 14: the band's centre is the read RPC's answer, so it is bounded by the Aave oracle where one exists ----
+
+describe("quoteBand: the centre is checked against the oracle (Next up 14)", () => {
+  const WETH_USDC_ID = "0x0ea72f44ccaf524e3fda5e4a6682fda7a79e42dc2858ee27be311e9337aa72a8" as `0x${string}`; // aero-usdc-weth-5
+  const WETH = BASE_TOKENS.WETH.address.toLowerCase();
+  const USDC = BASE_TOKENS.USDC.address.toLowerCase();
+  /** sqrtPriceX96 for WETH (token0, 18 dp) at `usd` USDC (token1, 6 dp). */
+  const sqrtFor = (usd: number) => BigInt(Math.round(Math.sqrt(usd * 10 ** (6 - 18)) * 2 ** 96));
+  function bandRead(sqrtP: bigint, oracle: Record<string, bigint> | null) {
+    const calls: string[] = [];
+    const read = {
+      multicall: async () => {
+        throw new Error("no multicall");
+      },
+      readContract: async (a: { functionName: string; args?: readonly unknown[] }) => {
+        calls.push(a.functionName);
+        if (a.functionName === "poolSqrtPriceX96") return sqrtP;
+        if (a.functionName === "getAssetPrice") {
+          if (!oracle) throw new Error("oracle unreadable");
+          return oracle[String(a.args?.[0] ?? "").toLowerCase()];
+        }
+        throw new Error(`unexpected ${a.functionName}`);
+      },
+      getCode: async () => "0x60" as const,
+    } as unknown as ReadClient;
+    return { read, calls };
+  }
+  const ORACLE = { [WETH]: 245_345_000_000n, [USDC]: 100_000_000n }; // 2,453.45 USD, 1.00 USD (8 dp)
+
+  it("a centre 10 % below the oracle's WETH price is refused, and nothing is signed", async () => {
+    const { read } = bandRead(sqrtFor(2453.45 * 0.9), ORACLE);
+    await assert.rejects(() => quoteBand(read, DEMO_DEPLOYMENT.lpVenue, WETH_USDC_ID, 500), /nothing was signed/i);
+  });
+
+  it("a centre 2 % from the oracle is quoted", async () => {
+    const { read } = bandRead(sqrtFor(2453.45 * 1.02), ORACLE);
+    const band = await quoteBand(read, DEMO_DEPLOYMENT.lpVenue, WETH_USDC_ID, 500);
+    assert.ok(band.minSqrtPriceX96 < band.maxSqrtPriceX96);
+  });
+
+  it("a pool id that is not on the curated list is refused before any read", async () => {
+    const { read, calls } = bandRead(sqrtFor(2453.45), ORACLE);
+    await assert.rejects(() => quoteBand(read, DEMO_DEPLOYMENT.lpVenue, ("0x" + "11".repeat(32)) as `0x${string}`, 500), /not on Oilskin's list/);
+    assert.deepEqual(calls, []);
+  });
+
+  it("a cbZEC pool has no Aave oracle to bound it: its band is quoted without asking one", async () => {
+    const { read, calls } = bandRead(2n ** 96n, null);
+    const id = directPoolId(AERODROME.pools.cbZEC_USDC.address);
+    const band = await quoteBand(read, DEMO_DEPLOYMENT.lpVenue, id, 500);
+    assert.ok(band.minSqrtPriceX96 > 0n);
+    assert.ok(!calls.includes("getAssetPrice"), "no oracle read for a pair without one");
+  });
+
+  it("an oracle that cannot be read, or answers 0, is skipped (a stated residual: the same RPC can force it; the follow-up closes it)", async () => {
+    const band = await quoteBand(bandRead(sqrtFor(2453.45 * 0.9), null).read, DEMO_DEPLOYMENT.lpVenue, WETH_USDC_ID, 500);
+    assert.ok(band.minSqrtPriceX96 > 0n);
+    const zero = await quoteBand(bandRead(sqrtFor(2453.45 * 0.9), { [WETH]: 0n, [USDC]: 100_000_000n }).read, DEMO_DEPLOYMENT.lpVenue, WETH_USDC_ID, 500);
+    assert.ok(zero.minSqrtPriceX96 > 0n);
+  });
+
+  it("USDC as token0 (the cbBTC/USDC pool): a centre 10 % off the oracle is refused, 1 % passes", async () => {
+    const CBBTC_USDC_ID = "0xb1830be2f9077713501ee7b52c92f6c8307ea8ceb16309d1f7fb1ad2643837e6" as `0x${string}`; // token0 USDC (6), token1 cbBTC (8)
+    const CBBTC = BASE_TOKENS.cbBTC.address.toLowerCase();
+    const oracle = { [USDC]: 100_000_000n, [CBBTC]: 8_000_000_000_000n }; // 1 USD, 80,000 USD
+    const sqrtUsdcInBtc = (btcUsd: number) => BigInt(Math.round(Math.sqrt((1 / btcUsd) * 10 ** (8 - 6)) * 2 ** 96));
+    await assert.rejects(() => quoteBand(bandRead(sqrtUsdcInBtc(80_000 * 0.9), oracle).read, DEMO_DEPLOYMENT.lpVenue, CBBTC_USDC_ID, 500), /nothing was signed/i);
+    const band = await quoteBand(bandRead(sqrtUsdcInBtc(80_000 * 1.01), oracle).read, DEMO_DEPLOYMENT.lpVenue, CBBTC_USDC_ID, 500);
+    assert.ok(band.minSqrtPriceX96 > 0n);
+  });
+
+  it("a pair with no USDC leg (WETH/cbBTC, 18 vs 8 decimals) is bounded by the oracle ratio too", async () => {
+    const WETH_CBBTC_ID = "0xc97cb5ca633aa7364b3c5789cb0b59b6de362ec48a09b5e4c8e805cedd99c35f" as `0x${string}`; // token0 WETH (18), token1 cbBTC (8)
+    const CBBTC = BASE_TOKENS.cbBTC.address.toLowerCase();
+    const oracle = { [WETH]: 250_000_000_000n, [CBBTC]: 8_000_000_000_000n }; // 2,500 and 80,000 USD → 0.03125 cbBTC per WETH
+    const sqrtWethInBtc = (ratio: number) => BigInt(Math.round(Math.sqrt(ratio * 10 ** (8 - 18)) * 2 ** 96));
+    await assert.rejects(() => quoteBand(bandRead(sqrtWethInBtc(0.03125 * 1.1), oracle).read, DEMO_DEPLOYMENT.lpVenue, WETH_CBBTC_ID, 500), /nothing was signed/i);
+    const band = await quoteBand(bandRead(sqrtWethInBtc(0.03125 * 1.01), oracle).read, DEMO_DEPLOYMENT.lpVenue, WETH_CBBTC_ID, 500);
+    assert.ok(band.minSqrtPriceX96 > 0n);
+  });
 });

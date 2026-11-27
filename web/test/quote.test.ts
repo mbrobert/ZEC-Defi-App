@@ -138,6 +138,8 @@ test("every failure is a refusal with a plain sentence — never a weaker quote"
 });
 
 test("a pool that does not hold USDC is refused, and says the position is untouched", async () => {
+  // The curated WETH/cbBTC pool (aero-weth-cbbtc, spacing 100): its RPC tokens match its pin, and neither is USDC.
+  const WETH_CBBTC = "0x70acdf2ad0bf2402c957154f944c19ef4e1cbae1" as Address;
   const read: ReadClient = {
     ...usdcToken0Client(),
     readContract: async (a: { functionName: string; args?: readonly unknown[] }) => {
@@ -147,7 +149,7 @@ test("a pool that does not hold USDC is refused, and says the position is untouc
     },
   };
   await assert.rejects(
-    () => quoteUnwindSwap({ read, deployment: LIVE, poolAddress: POOL, maxSlippageBps: 100 }),
+    () => quoteUnwindSwap({ read, deployment: LIVE, poolAddress: WETH_CBBTC, maxSlippageBps: 100 }),
     (e: unknown) => {
       assert.ok(e instanceof QuoteRefused);
       assert.match((e as QuoteRefused).plain, /does not hold USDC/);
@@ -210,4 +212,77 @@ test("the curated pool is found whatever the address's letter case, and the rout
   const q = await quoteUnwindSwap({ read, deployment: LIVE, poolAddress: POOL.toUpperCase().replace("0X", "0x") as Address, maxSlippageBps: 100 });
   assert.equal(q.tickSpacing, 100);
   assert.equal(q.routeData, `0x${"0".repeat(62)}64`);
+});
+
+
+// ---- Next up 14: the quote's tokens and decimals are the curated pool's, never the read RPC's ----
+
+test("the quote's decimals and symbol come from BASE_TOKENS: an RPC answering 18 decimals for cbBTC changes nothing", async () => {
+  const base = usdcToken0Client();
+  const read: ReadClient = {
+    ...base,
+    readContract: async (a: { functionName: string; args?: readonly unknown[] }) => {
+      if (a.functionName === "decimals") return 18;
+      if (a.functionName === "symbol") return "FAKE";
+      return base.readContract(a as never);
+    },
+  };
+  const q = await quoteUnwindSwap({ read, deployment: LIVE, poolAddress: POOL, maxSlippageBps: 100 });
+  assert.equal(q.quotedIn, 10n ** 8n, "one whole cbBTC, at cbBTC's own 8 decimals");
+  assert.equal(q.tokenDecimals, 8);
+  assert.equal(q.tokenSymbol, "cbBTC");
+});
+
+test("an RPC token pair that differs from the curated pool's is refused before any minimum is read", async () => {
+  const base = usdcToken0Client();
+  const calls: string[] = [];
+  const read: ReadClient = {
+    ...base,
+    readContract: async (a: { functionName: string; args?: readonly unknown[] }) => {
+      calls.push(a.functionName);
+      if (a.functionName === "token1") return BASE_TOKENS.WETH.address; // the pin says cbBTC
+      return base.readContract(a as never);
+    },
+  };
+  await assert.rejects(
+    () => quoteUnwindSwap({ read, deployment: LIVE, poolAddress: POOL, maxSlippageBps: 100 }),
+    (e: unknown) => {
+      assert.ok(e instanceof QuoteRefused, String(e));
+      assert.match(e.plain, /does not match the pool Oilskin verified/);
+      return true;
+    },
+  );
+  assert.ok(!calls.includes("minOutFor"));
+});
+
+
+test("a curated pool whose other leg is outside BASE_TOKENS (USDT/USDC) still quotes, its decimals read as before (review M-1)", async () => {
+  const USDT_USDC = "0xa41bc0affba7fd420d186b84899d7ab2ac57fcd1" as Address; // aero-usdt-usdc: token0 USDC, token1 USDT, spacing 1
+  const USDT = "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2" as Address; // VERIFIED-BASE-FACTS Addendum 25
+  const base = usdcToken0Client();
+  const read: ReadClient = {
+    ...base,
+    readContract: async (a: { functionName: string; args?: readonly unknown[] }) => {
+      switch (a.functionName) {
+        case "slot0":
+          return [sqrtX96(1, 6, 6), 0, 0, 0, 0, 0, true];
+        case "tickSpacing":
+          return 1;
+        case "token1":
+          return USDT;
+        case "decimals":
+          return 6;
+        case "getAssetPrice":
+          if (String(a.args?.[0] ?? "").toLowerCase() === USDT.toLowerCase()) throw new Error("not an Aave reserve");
+          return 100_000_000n;
+        default:
+          return base.readContract(a as never);
+      }
+    },
+  };
+  const q = await quoteUnwindSwap({ read, deployment: LIVE, poolAddress: USDT_USDC, maxSlippageBps: 100 });
+  assert.equal(q.tokenAddress.toLowerCase(), USDT.toLowerCase());
+  assert.equal(q.tokenDecimals, 6);
+  assert.equal(q.tokenSymbol, "USDT");
+  assert.equal(q.quotedIn, 10n ** 6n);
 });

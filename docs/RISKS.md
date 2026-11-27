@@ -605,7 +605,14 @@ knows, and at most at what it would set for that token from the whole debt
 RPC can no longer have the owner re-sign an inflated or foreign budget. A line
 it cannot price refuses the re-grant by name. Residual: the prices and the debt
 the caps (and every sized line) are computed from are still read over that same
-RPC.
+RPC. Since Next up 14 the unwind quote takes the pool's tokens, decimals and
+symbol from the curated pool (an RPC token pair that differs is refused), and a
+price band is quoted only for a curated pool with its centre within 3 % of the
+Aave oracle where both legs are Aave reserves. Residuals, stated: that oracle is
+read over the same RPC (a consistent lie, or a forced unreadable read, which is
+skipped so a Close cannot stall, passes); pairs with cbZEC or AERO are not
+bounded; a curated leg outside `BASE_TOKENS` (USDT) keeps its RPC-read decimals.
+Next up 66 is the fix.
 
 **Does not.**
 - **A grant without `allowCallback: true` looks live and can do nothing** — the

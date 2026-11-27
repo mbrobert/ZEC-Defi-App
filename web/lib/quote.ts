@@ -105,8 +105,26 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
     );
   }
   const tickSpacing = pinned.tickSpacing;
-  const token0 = token0Raw as Address;
-  const token1 = token1Raw as Address;
+  // The pool's tokens, decimals and symbols are the curated pool's (Next up 14), never the read RPC's: a lying
+  // RPC could swap which leg is sold, or scale its price by 10^Δdecimals, and the floor would follow it.
+  const tokens = BASE_TOKENS as Readonly<Record<string, { address: Address; decimals: number } | undefined>>;
+  const pin0 = tokens[pinned.token0];
+  const pin1 = tokens[pinned.token1];
+  // A curated pool leg outside BASE_TOKENS (USDT in aero-usdt-usdc) has no pinned address or decimals: for that
+  // leg alone the RPC's answer stands, as before this change, so its owner's Close still works. Every leg that
+  // IS pinned must match the RPC's answer, or the quote is refused.
+  // Both legs pinned: the RPC's order must be the pin's (the curated order is the chain's for every such pool). One
+  // leg pinned: the curated record's order is not the chain's for every such pool (aero-usdt-usdc lists USDT first;
+  // on chain USDC is token0), so the pinned leg must be one of the two the RPC names.
+  const same = (raw: unknown, pin: { address: Address }) => sameAddress(raw as Address, pin.address);
+  const ok = pin0 && pin1 ? same(token0Raw, pin0) && same(token1Raw, pin1) : pin0 || pin1 ? [token0Raw, token1Raw].some((raw) => same(raw, (pin0 ?? pin1)!)) : false;
+  if (!ok) {
+    throw new QuoteRefused(
+      "The network's answer for this pool's settings does not match the pool Oilskin verified, so the swap could be routed through a different pool. Nothing was signed — try again, or switch to another network connection.",
+    );
+  }
+  const token0 = (pin0 && pin1 ? pin0.address : token0Raw) as Address;
+  const token1 = (pin0 && pin1 ? pin1.address : token1Raw) as Address;
 
   const usdcIsToken0 = sameAddress(token0, USDC.address);
   const usdcIsToken1 = sameAddress(token1, USDC.address);
@@ -114,14 +132,17 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
     throw new QuoteRefused("This pool does not hold USDC, so Oilskin cannot close it through the router. Your position is untouched; close it from your account directly.");
   }
   const token = usdcIsToken0 ? token1 : token0;
-
-  const [decRaw, symRaw] = await safeMulticall(i.read, [
-    { address: token, abi: ERC20_ABI, functionName: "decimals" },
-    { address: token, abi: ERC20_ABI, functionName: "symbol" },
-  ]);
-  if (decRaw === null) throw new QuoteRefused("The token being sold could not be read, so the swap cannot be quoted. Nothing was signed.");
-  const decimals = Number(decRaw);
-  const tokenSymbol = typeof symRaw === "string" && symRaw.length > 0 && symRaw.length <= 12 ? symRaw : "the pool token";
+  const legPin = [pin0, pin1].find((p) => p !== undefined && sameAddress(p.address, token));
+  const pinnedLeg = legPin;
+  const tokenSymbol = pin0 && sameAddress(pin0.address, token) ? pinned.token0 : pin1 && sameAddress(pin1.address, token) ? pinned.token1 : [pinned.token0, pinned.token1].find((sym) => !(sym in BASE_TOKENS)) ?? "the pool token";
+  let decimals: number;
+  if (pinnedLeg) decimals = pinnedLeg.decimals;
+  else {
+    // The unpinned leg only (see above): its decimals are the RPC's answer, as before Next up 14.
+    const [decRaw] = await safeMulticall(i.read, [{ address: token, abi: ERC20_ABI, functionName: "decimals" }]);
+    if (decRaw === null) throw new QuoteRefused("The token being sold could not be read, so the swap cannot be quoted. Nothing was signed.");
+    decimals = Number(decRaw);
+  }
 
   // Price of the non-USDC token in USDC, from the pool itself.
   const p01 = poolPriceToken0InToken1(sqrtPriceX96, usdcIsToken0 ? USDC.decimals : decimals, usdcIsToken0 ? decimals : USDC.decimals);

@@ -17,9 +17,9 @@
  */
 import type { Address, Hex } from "viem";
 import { LP_VENUE_ABI } from "./abi/oilskin";
-import { ERC20_ABI } from "./abi/aave";
-import { type TokenSymbol } from "@zyo/shared";
-import { BASE_TOKENS, CHAIN_ID, PERMIT2 } from "./chain";
+import { AAVE_ORACLE_ABI, ERC20_ABI } from "./abi/aave";
+import { poolByLpPoolId, type CuratedPool, type TokenSymbol } from "@zyo/shared";
+import { AAVE_V3, BASE_TOKENS, CHAIN, CHAIN_ID, PERMIT2 } from "./chain";
 import { assessGas, shortenRevert, type GasAssessment, type GasClient } from "./gas";
 import {
   encodeClaimWrite,
@@ -38,7 +38,7 @@ import {
   type WriteSpec,
   UNWIND_SELECTOR,
 } from "./plan";
-import { QuoteRefused, quoteUnwindSwap } from "./quote";
+import { MAX_QUOTE_DIVERGENCE, poolPriceToken0InToken1, QuoteRefused, quoteUnwindSwap } from "./quote";
 import { readKeeperGrant, safeMulticall, type MarketRead, type ReadClient } from "./reads";
 import { grantCoversOpen, mergeGrantLines, type KeeperGrantRead } from "./keeper";
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
@@ -129,11 +129,55 @@ export function lpVenueFor(d: Deployment, venue: "engine" | "direct" | undefined
   return d.lpVenue;
 }
 
-/** Quote the deposit/close/claim band from the pool's live sqrtPrice, read through its venue. */
+/**
+ * Quote the deposit/close/claim band from the pool's live sqrtPrice, read through its venue. The pool must be a
+ * curated one (Next up 14), and the centre — the read RPC's answer — must sit within MAX_QUOTE_DIVERGENCE of the
+ * Aave oracle wherever both legs have an oracle price (`requireBandCentreNearOracle`).
+ */
 export async function quoteBand(read: ReadClient, lpVenue: Address, enginePoolId: `0x${string}`, toleranceBps: number): Promise<PriceBand> {
+  const pool = poolByLpPoolId(enginePoolId);
+  if (!pool) throw new Error("This pool is not on Oilskin's list, so the app will not quote a price band for it. Nothing was signed.");
   const sqrtP = (await read.readContract({ address: lpVenue, abi: LP_VENUE_ABI, functionName: "poolSqrtPriceX96", args: [enginePoolId] })) as bigint;
   if (typeof sqrtP !== "bigint" || sqrtP <= 0n) throw new Error("pool price unreadable — refusing to quote a band");
+  await requireBandCentreNearOracle(read, pool, sqrtP);
   return bandFromSqrtPrice(sqrtP, toleranceBps);
+}
+
+/**
+ * Next up 14. The band the owner signs is centred on the pool price the read RPC reported. Where BOTH legs are Aave
+ * reserves on this chain (cbBTC, WETH, USDC), the centre must be within MAX_QUOTE_DIVERGENCE (3 %, the quote's own
+ * bound) of the oracle's ratio. What this does and does not catch, stated plainly: it catches a pool moved on chain
+ * while the RPC is honest, and an RPC that lies about the pool but not the oracle. It does NOT catch an RPC that
+ * lies about both consistently — the oracle is read over the same RPC — nor one that simply makes the oracle read fail:
+ * an unreadable oracle (or a 0 price) is skipped, as the quote's own cross-check skips, so a transient failure cannot
+ * stall the owner's own Close. An oracle read the wallet's RPC cannot answer (on chain, or over an independent pinned
+ * RPC) is the queued follow-up that closes both. A pair with a leg Aave does not price (cbZEC, AERO) is not bounded.
+ */
+async function requireBandCentreNearOracle(read: ReadClient, pool: CuratedPool, sqrtP: bigint): Promise<void> {
+  const tokens = BASE_TOKENS as Readonly<Record<string, { address: Address; decimals: number } | undefined>>;
+  const t0 = tokens[pool.token0];
+  const t1 = tokens[pool.token1];
+  const aave = CHAIN.aaveReserves as readonly string[];
+  if (!t0 || !t1 || !aave.includes(pool.token0) || !aave.includes(pool.token1)) return;
+  let p0: unknown;
+  let p1: unknown;
+  try {
+    [p0, p1] = await Promise.all([
+      read.readContract({ address: AAVE_V3.oracle as Address, abi: AAVE_ORACLE_ABI, functionName: "getAssetPrice", args: [t0.address] }),
+      read.readContract({ address: AAVE_V3.oracle as Address, abi: AAVE_ORACLE_ABI, functionName: "getAssetPrice", args: [t1.address] }),
+    ]);
+  } catch {
+    return;
+  }
+  if (typeof p0 !== "bigint" || typeof p1 !== "bigint" || p0 <= 0n || p1 <= 0n) return;
+  const poolPrice = poolPriceToken0InToken1(sqrtP, t0.decimals, t1.decimals); // token1 per token0
+  const oraclePrice = Number(p0) / Number(p1);
+  const delta = Math.abs(poolPrice - oraclePrice) / oraclePrice;
+  if (!(delta <= MAX_QUOTE_DIVERGENCE)) {
+    throw new Error(
+      `The pool's price for ${pool.token0}/${pool.token1} (${poolPrice.toPrecision(6)}) is ${(delta * 100).toFixed(1)}% from the price the Chainlink feeds Aave uses give (${oraclePrice.toPrecision(6)}), so the price band would not protect you. Nothing was signed — wait a few minutes and try again; your position and your loan are unchanged.`,
+    );
+  }
 }
 
 /**
