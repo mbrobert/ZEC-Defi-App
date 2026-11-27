@@ -83,8 +83,8 @@ export const COLLATERAL_ASSETS: Readonly<Record<CollateralSymbol, CollateralAsse
      * Two hazards travel with this feed and both are carried in the data rather than in a comment:
      * it reports **18 decimals** where every other Chainlink feed here reports 8, so `decimals` must
      * be read and never assumed; and it prices **ZEC**, while the product holds **cbZEC**, so any
-     * surface valuing cbZEC with it also owes the Aerodrome cbZEC/USDC cross-check the adapter does
-     * on chain (its `PegBreak`). Stated in `riskNotes` below, because a user sees those.
+     * surface valuing cbZEC with it also owes the Aero USDC/cbZEC cross-check the adapter does on chain
+     * (its `PegBreak`; the entry guard, D21). Stated in `riskNotes` below, because a user sees those.
      */
     feed: { kind: "chainlink", ...CHAINLINK_FEEDS.ZEC_USD },
     zecForm: "cbzec-base",
@@ -98,7 +98,7 @@ export const COLLATERAL_ASSETS: Readonly<Record<CollateralSymbol, CollateralAsse
       ...ZEC_FORMS["cbzec-base"].riskNotes,
       // The form's own notes say what cbZEC is; this one says what *this registry* does with it,
       // which is a fact about Base collateral rather than about the form, and so belongs here.
-      "Priced by Chainlink's ZEC/USD feed, which prices ZEC and not cbZEC: if the wrapper ever traded below ZEC, that feed would still quote ZEC's price and overvalue it. Oilskin's oracle adapter compares that price with the Aerodrome cbZEC/USDC pool's time-weighted price and refuses one that has drifted too far, and the entry guard built for the Morpho Blue market (not wired yet) uses it to refuse a new supply or borrow. The Morpho Blue market's own oracle, which decides liquidation, makes no such comparison and does not check the price's age (VERIFIED-BASE-FACTS Addendum 20); the feed's own aggregator has no usable circuit breaker of its own.",
+      "Priced by Chainlink's ZEC/USD feed, which prices ZEC and not cbZEC: if the wrapper ever traded below ZEC, that feed would still quote ZEC's price and overvalue it. Oilskin's price check on the Morpho Blue market compares that price with the 30-minute average of Aero's USDC/cbZEC pool and refuses a new deposit or borrow when the two have drifted too far apart or the price is too old; Oilskin's keeper tells you when that check would refuse, and does not sell or act on it. The check is built into Oilskin's deploy, and nothing is deployed yet. The Morpho Blue market's own oracle, which decides liquidation, makes no such comparison and does not check the price's age (VERIFIED-BASE-FACTS Addendum 20); the feed's own aggregator has no usable circuit breaker of its own.",
     ],
   },
 };

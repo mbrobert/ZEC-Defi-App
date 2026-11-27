@@ -144,7 +144,8 @@ export const CHAINLINK_FEEDS = {
    * 8** — the only feed here that is not 8, and an assumed 8 against it is wrong by 10^10. Behind it
    * is a `DualAggregator 1.0.0` whose min/max answer are effectively unbounded, so it is no circuit
    * breaker of its own. It prices ZEC; the product holds cbZEC, so anything valuing cbZEC with it
-   * must also cross-check the Aerodrome cbZEC/USDC pool (`ChainlinkOracleAdapter`).
+   * must also cross-check Aero's USDC/cbZEC pool — what the cbZEC entry guard (`ChainlinkOracleAdapter`
+   * over `Deploy.s.sol`'s `AERO_USDC_CBZEC_POOL`, D21) does, and what the keeper warns on (D22).
    */
   ZEC_USD: { description: "ZEC / USD", address: "0x69e5BC4988a9AF30Ec827C5609c0D41028446ec0", decimals: 18 },
 } as const satisfies Record<string, ChainlinkFeed>;
@@ -153,8 +154,8 @@ export const CHAINLINK_FEEDS = {
  * The Chainlink ZEC/USD proxy on Base. `null` until 2026-09-13, when the feed went live and was read
  * on chain (Addendum 16); the founder's decision the same day made it the sole cbZEC price source,
  * replacing Pyth, "until a cbZEC/USD source is available". This is still a ZEC feed: cbZEC keeps its
- * peg cross-check, and cbZEC remains registered-disabled as collateral (D3 is unchanged — a price
- * source is not a lending market).
+ * peg cross-check, and cbZEC remains registered-disabled as collateral until the founder's
+ * `setEnabled` (D18 replaced D3: Oilskin uses the existing Morpho Blue market and creates none).
  */
 export const CHAINLINK_ZEC_USD: Address = "0x69e5BC4988a9AF30Ec827C5609c0D41028446ec0";
 

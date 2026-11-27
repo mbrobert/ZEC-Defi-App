@@ -30,7 +30,10 @@ test("registry: cbBTC + WETH enabled on aave-v3, cbZEC disabled with a reason", 
   assert.equal(COLLATERAL_ASSETS.WETH.enabled, true);
   assert.equal(COLLATERAL_ASSETS.cbZEC.enabled, false);
   assert.ok((COLLATERAL_ASSETS.cbZEC.disabledReason ?? "").length > 20);
-  assert.match(COLLATERAL_ASSETS.cbZEC.disabledReason!, /no lending market|not listed/i);
+  // Item 3 (2026-11-26): the deploy now lists the Morpho market switched off behind the entry guard, so the
+  // reason says that, and that nothing is deployed, rather than "not listed".
+  assert.match(COLLATERAL_ASSETS.cbZEC.disabledReason!, /switched off/i);
+  assert.match(COLLATERAL_ASSETS.cbZEC.disabledReason!, /nothing is deployed yet/i);
   assert.deepEqual(
     enabledCollateral().map((a) => a.symbol),
     ["cbBTC", "WETH"],
