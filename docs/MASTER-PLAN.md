@@ -786,6 +786,101 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (`PRICE_MAX_AGE_S_cbZEC` does work). Red team's fix: match the symbol case-insensitively, or refuse a
    `PRICE_MAX_AGE_S_*` key that names no wired feed; correct the comment (and `SETUP.md:87` if the rule
    changes). proof: local `redteam/RT-20261126-31` @ `84718ce0`. touches: `agent/src`, `agent/test`.
+   **Queued 2026-11-27 from the red team's sixth hunt** (b82255a). RT-20261126-32 (High) is picked up by the builder
+   grep, not queued; RT-20261126-39 is Suspected.
+60. [ ] **The Base keeper's slow sends: waits counted as attempts, and a fee nobody raises** (RT-20261126-33,
+   -34, both Medium, red team 2026-11-26; perps' RV-state-3 fix never reached Base). -33: `recordResult`
+   (`agent/src/monitors/healthMonitor.ts:963-964`) adds an attempt for every result except a REFUSED marked
+   `waiting` (`agent/src/dispatch/types.ts:61` allows `waiting` on REFUSED only). So each re-confirm of an
+   unmined SENT counts, and the replay guard's "still unmined … waiting" (`keeperDispatcher.ts:534`) comes
+   back as a plain FAILED (`:586`, `:813`). After a few slow ticks, one real failure reaches
+   `maxDispatchAttempts` and the repay or de-risk rung is ABANDONED for the episode
+   (`healthMonitor.ts:488-493`), sometimes with its own transaction still in the pool. -34: both sends
+   (`keeperDispatcher.ts:749-757`, `:881`) leave the fee to viem's default (max fee = 1.2 × base fee + tip),
+   and nothing re-sends a nonce at a higher fee. One repay priced under a base fee that then climbs past its
+   cap therefore holds up every later keeper send, for every account and every rung including the last resort
+   (proven: base fee ×3, five ticks, an emergency unwind at HF (health factor) 1.04 never lands). Smallest
+   fix: port perps' `reconfirm` (`agent/src/perps/monitor.ts:643-644`) and mark the replay guard's wait
+   `waiting: true`, so neither one counts as an attempt. A SENT older than a bound is replaced at the same
+   nonce with a fee that can be included (the current base fee times a headroom, capped), and escalated if it
+   still does not land. The bound, the headroom and the cap are new settings, and the audit gives no values
+   for them. Correct the runbook's §2 row "FAILED, retried with the same key"
+   (`docs/CROSSCHAIN-RUNBOOK-2026-09-13.md:54`; rule 6). Land inside item 40 (same code; the red team says
+   RT-20261124-11's fix lands with -34). proof: local `redteam/RT-20261126-33` @ `57bdde77`,
+   `redteam/RT-20261126-34` @ `4721e554`. Money path, plan mode. touches: `agent/src/dispatch`,
+   `agent/src/monitors`, `agent/src/config.ts`, `agent/test`, `docs/CROSSCHAIN-RUNBOOK-2026-09-13.md`.
+61. [ ] **A burn whose send answer was lost is sent again, or answered twice** (RT-20261126-35, Medium, red
+   team 2026-11-26; latent until `KeeperBaseBurner` is wired). `dispatchBurn` persists `sentNonce` before the
+   send (`agent/src/dispatch/keeperDispatcher.ts:870-872`; Solana's write is
+   `agent/src/solana/monitor.ts:535`). When the send's answer is lost (a deadline, an RPC (remote procedure
+   call) error after relay, a crash), it returns FAILED with no hash (`:886`). The Solana record then has
+   `sentNonce` and no `bridge`, so `openBridge` and `bridgeInFlightAgeS` ignore it (`monitor.ts:85-87`,
+   `:498-507`) and the route is the bridge again. Case A: the replay guard sees the nonce consumed and goes
+   on; the burner only logs that a burn may be out (`agent/src/solana/baseBurner.ts:76-80`), and `planBurn`,
+   sized by the unchanged Solana need, sends a second `closeLpAndBurn`. Case B: the first burn already closed
+   everything, so `planBurn` returns NOTHING and the result is REFUSED. The same need is then answered in the
+   same tick from the reserve or a keeper-funded ZEC sale (`agent/src/solana/dispatcher.ts:234`). In both
+   cases nobody attests or delivers the first burn's USDC, and a withholding Base RPC causes this on every
+   attempt. Smallest fix: treat a burn record with `sentNonce` and no bridge as possibly in flight. Before
+   re-planning, look for the router's `BurnedToSolana` (`StrategyRouter.sol:206`) for the account since the
+   record was created, and adopt it as the crossing. Until then, neither chain acts again for that need. Take
+   it with item 42 (same crossing records), after item 40 (its `serialised()` wraps this nonce read and send).
+   proof: local `redteam/RT-20261126-35` @ `c479df3b`. Money path, plan mode. touches: `agent/src/dispatch`,
+   `agent/src/solana`, `agent/test`.
+62. [ ] **A retried rung still unwinds to the ladder the owner just replaced** (RT-20261126-36, Low, red team
+   2026-11-26): a dispatch record stores `disarmHf` (`agent/src/store/keeperStore.ts:243`) but not the entry
+   HF (health factor) it was fired under (the record is `:203-297`; the audit cites `:203-233`). `worldCheck`
+   judges a resumed FAILED or REFUSED record only against that `disarmHf`
+   (`agent/src/dispatch/keeperDispatcher.ts:1321-1376`, `disarmFor` `:1373-1375`), in the resume pass that
+   runs before any evaluation (`agent/src/monitors/healthMonitor.ts:470-510`). An owner who repays or
+   withdraws after a transient first failure gets a new ladder on chain (D9; `StrategyRouter.sol:520-525`,
+   Solana `repay.rs:50`, `withdraw.rs:58`), and the keeper still unwinds to the old level. Proven: entry 2.00
+   re-recorded to 1.62, and the keeper closes LP (liquidity provision) sized to the old 1.73 disarm. The harm
+   is bounded by the owner's own action inside one episode. Smallest fix: store the entry HF a record was
+   fired under, and supersede a resumed record when the on-chain record has moved. Checker's note, not the red
+   team's: the Solana dispatcher reads the same stored `disarmHf` (`agent/src/solana/dispatcher.ts:187`); the
+   proof is on Base only. After item 40 (same dispatcher and monitor); coordinate with item 36 (it changes how
+   `entryHfWad` is written). proof: local `redteam/RT-20261126-36` @ `d0a84b65`. Money path, plan mode.
+   touches: `agent/src/store`, `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
+63. [ ] **The Solana keeper misreads two Kamino reserve fields** (RT-20261126-37 Low, RT-20261126-38 Low, red team
+   2026-11-26). -37: the USDC reserve's `borrowFactorPct` is decoded (`agent/src/solana/layouts.ts:279`) and never
+   read. S5 recomputes the HF (health factor) without it (`agent/src/solana/valuation.ts:120-130`) and the policy
+   sizes repays without it (`agent/src/solana/policy.ts:57-138`; checker's reading: `usdcNeededFor` `:66-71`, which
+   the bridge route also asks, and the sale's withdraw bound `yLtv` `:107-108`), while
+   `docs/SOLANA-ARCHITECTURE.md:233` says it touches only ZEC borrows. It is 100 on USDC today
+   (`docs/VERIFIED-SOLANA-FACTS.md:78`); if Kamino's market owner raises it, every account with debt goes UNKNOWN
+   (a 20 % disagreement at 120) while Kamino's own HF, the one liquidation uses, falls, and the repay would be
+   undersized even with S5 relaxed. Fix: carry `borrowFactorPct` through S5, the repay sizing and the sale bounds,
+   and correct SOLANA-ARCHITECTURE:233. -38: S2 refuses any account whose ZEC or USDC reserve `status` is not 0
+   (`valuation.ts:90-91`), yet klend-sdk (Kamino's software development kit) 12.0.0 shows Hidden (2) raises no error
+   and Obsolete (1) blocks only borrows and rollovers, not repay, withdraw or liquidation, and `keeper_protect`
+   never reads it: Kamino hiding or winding down the market switches the whole Solana keeper off while liquidations
+   go on. Fix: S2 refuses only a state that stops the keeper's own actions (the SDK shows none for Hidden, and for
+   Obsolete none for repay or withdraw), and warns the owner rather than going UNKNOWN. The facts file records only
+   status 0 (`VERIFIED-SOLANA-FACTS.md:73`): read what 1 and 2 block into it first (rule 3; -38 was not run on
+   localnet). Same S2 block as item 37 (`valuation.ts:89`): land in sequence with it, and after item 0
+   RT-20261124-19 (same agent folder, claimed). proof: local `redteam/RT-20261126-37` @ `72784947`,
+   `redteam/RT-20261126-38` @ `3e20951d`. Money path, plan mode. touches: `agent/src/solana`, `agent/test`,
+   `docs/SOLANA-ARCHITECTURE.md`, `docs/VERIFIED-SOLANA-FACTS.md`.
+64. [ ] **A keeper's slippage of 0 strands a deep pool's leg** (RT-20261126-40, Low, red team 2026-11-26; proof: local
+   `redteam/RT-20261126-40` @ `f53e364d`, `contracts/test/redteam/RedTeamKeeperStrandsDeepLeg.t.sol`): item 9 keeps
+   a leg only when the swap refuses on price, but `_requireKeeperQuoteBound`
+   (`contracts/src/router/StrategyRouter.sol:984-1003`) caps `maxSlippageBps` at 200 bps (basis points;
+   `KEEPER_MAX_SLIPPAGE_BPS`, `:72`) with no lower bound. A keeper key quoting at spot (or up to 100 bps above it,
+   `KEEPER_QUOTE_MAX_SKEW_BPS`, `:68`) with `maxSlippageBps = 0` sets a floor no pool with a fee can pay; the catch in
+   `_toUsdc` (`:891-903`) emits `KeeperLegKept`, and the unwind closes the position and repays from the USDC half
+   only (the proof keeps all 4.5 WETH on a pool charging 0.08 %). Nothing is taken, but it breaks `docs/RISKS.md:962-963`
+   (a leg stays unsold only where the pool really cannot absorb it); the agent's own 1-to-200 check
+   (`agent/src/dispatch/quote.ts:93`) binds only the honest process. Fix: on the keeper path, catch a price refusal
+   only when `maxSlippageBps` is at least a floor that covers the pool's fee (for example, require it to equal
+   `KEEPER_MAX_SLIPPAGE_BPS`, or a minimum above the largest curated pool's `fee()`), and otherwise re-raise. Both
+   attack tests pass, the control and `KeeperThinPoolLeg.t.sol` stay green, and a keeper at the +100 bps edge with the
+   minimum slippage still sells on a fee-free deep pool. Checker's note: the agent's default `swapMaxSlippageBps` is
+   100 (`agent/src/config.ts:223`, env range 1-200 at `:380`), so a router minimum above it must be matched there or
+   the honest keeper's thin-pool leg reverts the unwind again (item 9's bug); if the fix adds a named error,
+   regenerate the ABI (application binary interface) files and run the agent's ABI seam. After item 10 (same function; never in parallel). Money path, plan mode.
+   touches: `contracts/src/router` (`_requireKeeperQuoteBound`), `contracts/test/audit-regressions`, maybe
+   `agent/src/config.ts`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
