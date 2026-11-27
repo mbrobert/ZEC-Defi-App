@@ -401,6 +401,11 @@ export class StoreWriteError extends StoreError {
     this.name = "StoreWriteError";
   }
 }
+/** "EACCES: permission denied, rename …" — a Node error's message, which already carries its code. */
+function errText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 /** Errors after which the keeper must stop rather than keep pretending. */
 export function isFatalStoreError(e: unknown): boolean {
   return e instanceof StoreTamperedError || e instanceof StoreLockLostError || e instanceof StoreWriteError;
@@ -595,6 +600,12 @@ export interface KeeperStoreOptions {
    * truncated the store (audit C-HIGH-4) — so it must be testable.
    */
   writeChunk?: (fd: number, buf: Buffer, offset: number, length: number) => number;
+  /**
+   * Test hooks for the two calls `persist()` makes after the fsync: the rename that publishes the new store and the
+   * read-back that verifies it. Default to `fs/promises`. A real disk fails them with EACCES, EIO, EXDEV… and that
+   * failure must poison the store like any other failed write (Next up, beside RT-20261126-32).
+   */
+  fsOps?: { rename?: (from: string, to: string) => Promise<void>; readFile?: (path: string) => Promise<string> };
   /** How ids look on this chain. Defaults to EVM (0x, lower-cased); the Solana keeper passes BASE58_ID_CODEC. */
   idCodec?: IdCodec;
 }
@@ -619,6 +630,8 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
   private readonly keepTerminalPerAccount: number;
   private readonly ownerNotifyHistoryCap: number;
   private readonly writeChunk: (fd: number, buf: Buffer, offset: number, length: number) => number;
+  private readonly renameFile: (from: string, to: string) => Promise<void>;
+  private readonly readBack: (path: string) => Promise<string>;
   private readonly now: () => Date;
   readonly codec: IdCodec;
   /** Random per-process id written into the lock and re-verified before every write. */
@@ -640,6 +653,8 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     this.keepTerminalPerAccount = opts.keepTerminalPerAccount ?? STORE_DEFAULTS.keepTerminalPerAccount;
     this.ownerNotifyHistoryCap = opts.ownerNotifyHistoryCap ?? STORE_DEFAULTS.ownerNotifyHistoryCap;
     this.writeChunk = opts.writeChunk ?? ((fd, buf, offset, length) => writeSync(fd, buf, offset, length));
+    this.renameFile = opts.fsOps?.rename ?? ((from, to) => rename(from, to));
+    this.readBack = opts.fsOps?.readFile ?? ((p) => readFile(p, "utf8"));
     this.now = opts.now ?? (() => new Date());
     this.codec = opts.idCodec ?? EVM_ID_CODEC;
   }
@@ -865,14 +880,34 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     // Last-good copy, best effort: a corrupt primary then degrades to
     // "resume from the previous store" instead of "never start again".
     await copyFile(this.path, this.bakPath).catch(() => undefined);
-    await rename(tmp, this.path);
-    // Fingerprint the FILE, not the intended content: hashing what we meant to
-    // write is how a truncation stayed invisible.
-    const onDisk = await readFile(this.path, "utf8");
+    // Publish and verify. Every failure here is a failed write and poisons the store: a raw EACCES / EIO / EXDEV
+    // from the rename, the read-back or the stat used to escape as a plain Node error, which no keeper's fatal check
+    // recognised, so a keeper that could no longer record what it did kept acting (Next up, beside RT-20261126-32).
+    // A rename that fails leaves the old primary in place; its temp file is removed. A read-back or stat that fails
+    // after the rename landed leaves the NEW content on disk while memory rolls back — the store is poisoned, so the
+    // keeper stops and the restart re-reads the disk.
+    try {
+      await this.renameFile(tmp, this.path);
+    } catch (e) {
+      await unlink(tmp).catch(() => undefined);
+      throw this.poison(new StoreWriteError(`rename ${tmp} → ${this.path}: ${errText(e)}`));
+    }
+    let onDisk: string;
+    try {
+      // Fingerprint the FILE, not the intended content: hashing what we meant to
+      // write is how a truncation stayed invisible.
+      onDisk = await this.readBack(this.path);
+    } catch (e) {
+      throw this.poison(new StoreWriteError(`read-back of ${this.path} after rename: ${errText(e)}`));
+    }
     if (onDisk.length !== content.length) {
       throw this.poison(new StoreWriteError(`${this.path} is ${onDisk.length} chars after rename, expected ${content.length}`));
     }
-    this.fingerprint = await this.fingerprintOf(onDisk);
+    try {
+      this.fingerprint = await this.fingerprintOf(onDisk);
+    } catch (e) {
+      throw this.poison(new StoreWriteError(`stat of ${this.path} after rename: ${errText(e)}`));
+    }
     // Bring the last-good copy up to THIS write (K-L3). Until here `.bak` held the state before it, which is
     // the right thing to have had while the rename could still go wrong; now that the primary is verified, a
     // copy one write old would lose exactly the record a recovery most needs. Best effort and atomic: a
