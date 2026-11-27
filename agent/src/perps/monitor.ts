@@ -324,6 +324,7 @@ export class PerpsMonitor {
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         if (e instanceof DeadlineError) {
+          this.liveAttempt.delete(rec.key);
           l.error("resumed dispatch exceeded its deadline — moving on", { error: errMsg(e) });
           continue;
         }
@@ -493,6 +494,7 @@ export class PerpsMonitor {
     } catch (e) {
       if (e instanceof AbortedError || handle.signal.aborted) throw e;
       if (e instanceof DeadlineError) {
+        this.liveAttempt.delete(record.key);
         l.error("dispatch exceeded its deadline — left for the resume path", { error: errMsg(e) });
         handle.bump();
         return { account: rec.account, valuation: "OK", hf: valuation.hf, distanceBps, fired: fire.id, dispatch: null, error: errMsg(e) };
@@ -574,13 +576,22 @@ export class PerpsMonitor {
 
   /** Everything a dispatch is handed, built ONE way for the fire path and the resume path alike (AUDIT-2026-09-25 CC-2's rule). */
   private dispatchIntent(record: Disp, l: Logger): PerpsDispatchIntent {
+    // One live attempt per record (Next up 0, review of 31d5473): a dispatch the monitor's deadline gave up on keeps
+    // running on the tick's signal (ending a tick does not abort it). Its persist is refused once a newer attempt
+    // began or its deadline retired it, and when the stored record is no longer one a send may be made for — so it
+    // never writes a nonce onto, or broadcasts for, a record a later attempt has recorded or ABANDONED.
+    const attempt = Symbol(record.key);
+    this.liveAttempt.set(record.key, attempt);
     return {
       record,
       sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs,
       persistBeforeSend: async ({ nonce, perp }) => {
         await this.d.store.mutate((s) => {
+          // checked inside the write, so the check and the write are one step in the store's queue
+          if (this.liveAttempt.get(record.key) !== attempt) throw new Error(`attempt retired (its deadline passed or a newer attempt of ${record.key} began) — not sent`);
           const d = s.dispatches.find((x) => x.key === record.key);
           if (!d) throw new Error(`dispatch ${record.key} vanished`);
+          if (d.status === "SENT" || !RESUMABLE.has(d.status)) throw new Error(`dispatch ${record.key} is ${d.status} — not sent`);
           d.sentNonce = nonce;
           d.perp = perp;
           d.updatedAt = this.now().toISOString();
@@ -632,6 +643,8 @@ export class PerpsMonitor {
   private readonly capWaitToldAt = new Map<string, number>();
   /** Records whose persistBeforeSend ran during the attempt now being recorded (consumed by recordResult). */
   private readonly persistedThisAttempt = new Set<string>();
+  /** The one attempt per record whose persistBeforeSend may still write a nonce and let a send go out. */
+  private readonly liveAttempt = new Map<string, symbol>();
 
   /**
    * A live grant inside `grantExpiryWarnS` of its expiry is told to a person once per expiry (K-7), from either
@@ -726,6 +739,7 @@ export class PerpsMonitor {
   private async recordResult(rec: Disp, result: PerpsDispatchResult, l: Logger, signal?: AbortSignal): Promise<void> {
     // Whether THIS attempt reached persistBeforeSend, i.e. may have broadcast — consumed here, once per attempt.
     const sentThisAttempt = this.persistedThisAttempt.delete(rec.key);
+    this.liveAttempt.delete(rec.key); // this attempt is over: nothing it left running may send for it now
     const nowIso = this.now().toISOString();
     // A wait that only time clears is retried but is not an attempt (the Base keeper's rule, PK-1): counted, a
     // record whose own send was still settling was ABANDONED with that send in flight and nobody confirming it.

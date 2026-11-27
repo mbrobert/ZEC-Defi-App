@@ -85,7 +85,8 @@ export interface PerpsDispatcher {
    * reached the node) — the replay guard's own judgement, with no send. The monitor's attempt cap asks it before
    * ABANDONING a record whose send may be out, so a record is never abandoned with its last protect unconfirmed and
    * dropped from the in-flight view while a more severe rung plans beside it (review of RT-20261127-10). Unreadable
-   * counts as not settled (fail closed). Optional: without it the cap abandons as before.
+   * counts as not settled (fail closed). A request under that nonce still on its way from this process is not
+   * settled either, though the node may not show it yet (Next up 0). Optional: without it the cap abandons as before.
    */
   sendSettled?(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean>;
 }
@@ -172,6 +173,14 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    * accepted, a floor would leave a gap that blocks every later send, while a repeated nonce is only refused.
    */
   private sendQueue: Promise<unknown> = Promise.resolve();
+  /**
+   * Nonces whose broadcast request from THIS process has not settled (Next up 0, review of 31d5473). A send's
+   * deadline rejects the wait, not the request: viem's http transport runs it on to its own timeout
+   * (`rpcDeadlineMs`, one retry). While it runs, the node may not show the nonce yet (`pending == sent`), which the
+   * replay guard reads as "never reached the node". While its nonce is here, `sendSettled` is false and the replay
+   * guard waits; and a replay the guard let through is sent only under that same nonce (`pinTo`), never a new one.
+   */
+  private readonly broadcasting = new Map<number, number>();
   /** (account, grant expiry) pairs already told their zero slippage band — once each, never on the send path. */
   private readonly slippageTold = new Set<string>();
   constructor(private readonly d: KeeperPerpsDispatcherDeps) {
@@ -182,6 +191,25 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     const run = this.sendQueue.then(work, work);
     this.sendQueue = run.catch(() => undefined);
     return run;
+  }
+
+  /** Runs the broadcast and keeps its nonce in `broadcasting` until the REQUEST settles, not its deadline. */
+  private tracked<T>(nonce: number, send: () => Promise<T>): Promise<T> {
+    this.broadcasting.set(nonce, (this.broadcasting.get(nonce) ?? 0) + 1);
+    const done = () => {
+      const n = (this.broadcasting.get(nonce) ?? 1) - 1;
+      if (n <= 0) this.broadcasting.delete(nonce);
+      else this.broadcasting.set(nonce, n);
+    };
+    let p: Promise<T>;
+    try {
+      p = send();
+    } catch (e) {
+      done();
+      throw e;
+    }
+    p.then(done, done);
+    return p;
   }
 
   private hostNowS(): number {
@@ -208,7 +236,9 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     // 1. Re-value now, at the head — unless a send of this record may already be out (M-2).
     const head = await this.d.reader.head(signal);
     const inFlight = await this.replayGuard(record, head.number, signal, log);
-    if (inFlight) return { status: "FAILED", error: inFlight.error, waiting: inFlight.waiting };
+    if (inFlight && "error" in inFlight) return { status: "FAILED", error: inFlight.error, waiting: inFlight.waiting };
+    // A replay of a send that never reached the node goes out under THAT nonce or not at all (review of the races fix).
+    const pinTo = inFlight?.pinTo;
     // An owner action (addMargin, reduce, withdrawToEvm) sent in the last `actionDelayBlocks` may not have landed on
     // HyperCore: the precompiles still show the position before it, and a plan sized against that closes more of
     // the short (or moves more reserve) than the owner left (K-3). The same delay `confirm` waits after a keeper send.
@@ -293,6 +323,12 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
         if (e instanceof AbortedError) throw e;
         return { status: "FAILED", error: `refusing to send: the keeper's pending nonce could not be read (${errMsg(e)})` };
       }
+      // The guard found nothing under the persisted nonce, so this replay is safe only pinned to it (the two sends can
+      // then only collide). If the pending nonce moved while it was planned — the first send arrived late, or anything
+      // else took that nonce — a send under the new one could land BESIDE the first: send nothing, judge it again.
+      if (pinTo !== undefined && nonce !== pinTo) {
+        return { status: "FAILED", waiting: true, error: `the persisted nonce ${pinTo} was taken while this replay was planned (pending is now ${nonce}) — not sent; the next attempt judges what landed` };
+      }
       if (intent.persistBeforeSend) {
         try {
           await intent.persistBeforeSend({ nonce, perp, plan });
@@ -304,7 +340,7 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       let txHash: Hex;
       try {
         txHash = await this.call("writeContract execAsKeeper", signal, () =>
-          this.d.wallet.writeContract({ address: account, abi: perpKeeperExecAbi, functionName: "execAsKeeper", args: [[...calls]], nonce, account: this.d.wallet.account, chain: this.d.wallet.chain })
+          this.tracked(nonce, () => this.d.wallet.writeContract({ address: account, abi: perpKeeperExecAbi, functionName: "execAsKeeper", args: [[...calls]], nonce, account: this.d.wallet.account, chain: this.d.wallet.chain }))
         );
       } catch (e) {
         if (e instanceof AbortedError) throw e;
@@ -332,18 +368,26 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    */
   async sendSettled(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean> {
     if (record.sentNonce === undefined) return true;
+    // A request under this nonce still on its way from this process is not settled, whatever the node shows yet.
+    if (this.broadcasting.has(record.sentNonce)) return false;
     try {
       const head = await this.d.reader.head(signal);
-      return (await this.replayGuard(record, head.number, signal, this.d.log.child({ key: record.key, account: record.account }))) === null;
+      const g = await this.replayGuard(record, head.number, signal, this.d.log.child({ key: record.key, account: record.account }));
+      return g === null || !("error" in g);
     } catch (e) {
       if (e instanceof AbortedError) throw e;
       return false;
     }
   }
 
-  private async replayGuard(record: PerpsDispatchRecord, headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<{ error: string; waiting: boolean } | null> {
+  private async replayGuard(record: PerpsDispatchRecord, headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<{ error: string; waiting: boolean } | { pinTo: number } | null> {
     const sent = record.sentNonce;
     if (sent === undefined) return null;
+    // This process's own request under that nonce is still on its way: the node may not show it yet, and a replay
+    // planned now could be sized before it and sent beside it (review of the races fix).
+    if (this.broadcasting.has(sent)) {
+      return { error: `the broadcast under the persisted nonce ${sent} is still on its way from this keeper — waiting for it rather than sending a second`, waiting: true };
+    }
     let latest: number;
     let pending: number;
     try {
@@ -372,7 +416,7 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       return { error: `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — waiting for it rather than sending a second`, waiting: true };
     }
     log.warn("the persisted pre-send nonce never reached the node — the replay is pinned to it", { sentNonce: sent, pending });
-    return null;
+    return { pinTo: sent };
   }
 
   /**

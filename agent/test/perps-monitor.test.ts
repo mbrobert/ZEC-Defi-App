@@ -137,6 +137,12 @@ describe("PerpsMonitor", () => {
     try {
       r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
       r.evm.scene(PERP_ACCOUNT_A, 10);
+      const PERSISTED = { nonce: 7, perp: { rung: 1, topUpE6: RESERVE0.toString(), reduceSz: "0", sziBefore: "-500", spotE6Before: RESERVE0.toString() }, plan: { kind: "refused" as const, reason: "n/a", permanent: false } };
+      // the dispatcher persists its intent before the broadcast, inside the attempt (as the real one does)
+      r.fake.script.push(async (i) => {
+        await i.persistBeforeSend!(PERSISTED);
+        return { status: "CONFIRMED", txHash: hashOf(i.record.key) };
+      });
       const t = await r.tick();
       const o = t.outcomes[0]!;
       assert.equal(o.fired, "repay");
@@ -155,11 +161,13 @@ describe("PerpsMonitor", () => {
       const fired = r.notifier.events.find((e) => e.kind === "rung-fired")!;
       assert.equal(fired.detail?.chain, "hyperevm");
       assert.match(String(fired.detail?.copy), /^your short is \d+\.\d\d % from liquidation; ZEC is at \$1692\.84$/);
-      // the intent the dispatcher persists lands on the record with the nonce
-      await intent.persistBeforeSend!({ nonce: 7, perp: { rung: 1, topUpE6: RESERVE0.toString(), reduceSz: "0", sziBefore: "-500", spotE6Before: RESERVE0.toString() }, plan: { kind: "refused", reason: "n/a", permanent: false } });
+      // the intent the dispatcher persisted lands on the record with the nonce
       const d = r.store.getDispatch(intent.record.key)!;
       assert.equal(d.sentNonce, 7);
       assert.equal(d.perp?.topUpE6, RESERVE0.toString());
+      // once the attempt is recorded, nothing it left running may persist (or send) for it (Next up 0)
+      await assert.rejects(intent.persistBeforeSend!({ ...PERSISTED, nonce: 8 }), /attempt retired/);
+      assert.equal(r.store.getDispatch(intent.record.key)!.sentNonce, 7);
       // the grant surfaced by the dispatcher is bookkept on the account
       intent.onGrantRead!({ live: false, why: "the PerpGrant expired at 1", expiry: 1, allowedRungs: 0b1110, topUpLeft: 0n, reduceLeft: 0n, reduceAllowed: true, maxSlippageBps: 50 });
       // The bookkeeping write is fire-and-forget; the store serialises mutations, so an empty one queued behind it
