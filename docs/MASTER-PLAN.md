@@ -183,7 +183,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    before sending can let the record be abandoned before that nonce lands. (2) A dispatch abandoned on its deadline
    keeps running on the tick's signal and can still persist a nonce and broadcast after a later attempt ABANDONED the
    record (`persistBeforeSend` does not check the record's status). Money path. touches: `agent/src/perps`, `agent/test`.
-1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+1. [~ 2026-11-27 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
    `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds, `chains.ts`),
