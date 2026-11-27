@@ -921,7 +921,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    "unavailable", never the snapshot, and the position card shows no health factor (HF) from a view that is not
    live. Not a money path (display only). touches: `web/lib/solana/hooks.ts`,
    `web/components/solana/SolanaPositionCard.tsx`, `web/test`.
-77. [~ 2026-11-27 red team 97d403, plan with the founder] **The keeper's protect outgrows a legacy transaction**
+77. [x] e980503 (founder approved the plan 2026-11-27) **The keeper's protect outgrows a legacy transaction**
    (RT-20261127-51, Low, red team 2026-11-27; proof: local `redteam/RT-20261127-51` @ `031d9b3e`,
    `agent/test/redteam-solana-oracle-txsize.test.ts`): send `keeper_protect` as a v0 transaction over the deploy-time
    lookup table (`CCTP_LOOKUP_TABLE`), legacy when no table is configured or it cannot be read, and a size error as a
