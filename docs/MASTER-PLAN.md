@@ -170,6 +170,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keeper): a SENT burn with no bridge must not write a Base hash into a Solana record, and one record's
    `recordResult` failure must not stop a keeper's tick. Money path. touches: `agent/src/solana`,
    `agent/src/perps`, `agent/test`.
+0. [~ 2026-11-27 builder] **RT-20261127-2** (High): a Kamino market-owner move of a ZCASH reserve's Scope price
+   account locks every Solana program exit (`kamino_ctx.rs` pins `SCOPE_ORACLE_PRICES`; `refresh_all` refreshes
+   both reserves with it). Fix per the record: each reserve's oracle accounts from its own config, Scope-owned,
+   and `keeper_protect`'s price check on the same account. Money path, plan mode. touches:
+   `solana/programs/oilskin`, `solana/tests`, `solana/idl`, `agent/src/solana`, `web/lib/solana`, `agent/test`, `web/test`.
 1. [ ] blocked: founder questions (a)–(e) below. **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
