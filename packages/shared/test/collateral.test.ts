@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  MORPHO_BLUE,
   COLLATERAL_ASSETS,
   COLLATERAL_SYMBOLS,
   enabledCollateral,
@@ -41,8 +42,9 @@ test("registry: cbBTC + WETH enabled on aave-v3, cbZEC disabled with a reason", 
   for (const s of COLLATERAL_SYMBOLS) {
     const a = COLLATERAL_ASSETS[s];
     assert.equal(a.symbol, s);
-    assert.equal(a.venue, "aave-v3");
-    assert.equal(a.venueDataSource, AAVE_V3.poolDataProvider);
+    // cbZEC lends on Morpho Blue (D18), the others on Aave v3.
+    assert.equal(a.venue, s === "cbZEC" ? "morpho-blue" : "aave-v3");
+    assert.equal(a.venueDataSource, s === "cbZEC" ? MORPHO_BLUE.address : AAVE_V3.poolDataProvider);
     assert.equal(a.address, BASE_TOKENS[s].address);
     assert.equal(a.decimals, BASE_TOKENS[s].decimals);
   }
@@ -250,4 +252,12 @@ test("isOfferableLtv", () => {
   assert.equal(isOfferableLtv(6000, 4801), false);
   assert.equal(isOfferableLtv(6000, 0), false);
   assert.throws(() => isOfferableLtv(6000, 1.5), RangeError);
+});
+
+test("cbZEC opens by the registry's switch, not by this flag: enabled stays false, switch is \"registry\" (founder, 2026-11-24)", () => {
+  const z = COLLATERAL_ASSETS.cbZEC;
+  assert.equal(z.enabled, false, "the shared flag never opens the lane");
+  assert.equal(z.switch, "registry");
+  assert.equal(COLLATERAL_ASSETS.cbBTC.switch, undefined);
+  assert.equal(COLLATERAL_ASSETS.WETH.switch, undefined);
 });

@@ -6,7 +6,7 @@
  * functions below. The only typed numbers here are token decimals and the
  * product policy constants (ENTRY_HF_FLOOR via health.ts, the 50% cap).
  */
-import { AAVE_V3, BASE_TOKENS, CHAINLINK_FEEDS, type TokenSymbol } from "./base.js";
+import { AAVE_V3, BASE_TOKENS, CHAINLINK_FEEDS, MORPHO_BLUE, type TokenSymbol } from "./base.js";
 import type { Address } from "./evm.js";
 import { ENTRY_HF_FLOOR, entryHfForLtv, liquidationDropPct, assertBps, entryHfAtLtvBps } from "./health.js";
 import { ZEC_FORMS, type ZecForm, type ZecFormId } from "./zecForms.js";
@@ -29,6 +29,12 @@ export interface CollateralAsset {
   /** Price feed the UI and keeper use for display; the venue uses its own oracle. */
   feed: PriceFeedRef;
   enabled: boolean;
+  /**
+   * `"registry"`: the lane opens when the on-chain registry's `isEnabled(asset)` reads true, never by `enabled`
+   * (which stays false). The founder's rule for cbZEC (2026-11-24): the registry is the one switch, so the web and
+   * the chain cannot disagree about whether a lane is open. Absent: `enabled` decides, as for cbBTC and WETH.
+   */
+  switch?: "registry";
   /** Shown verbatim in the UI when enabled is false. */
   disabledReason?: string;
   /** Extra risk facts the UI must state (B20 rebase, peg, etc.). */
@@ -72,8 +78,9 @@ export const COLLATERAL_ASSETS: Readonly<Record<CollateralSymbol, CollateralAsse
     symbol: "cbZEC",
     address: BASE_TOKENS.cbZEC.address,
     decimals: BASE_TOKENS.cbZEC.decimals,
-    venue: "aave-v3",
-    venueDataSource: AAVE_V3.poolDataProvider,
+    // The Morpho Blue cbZEC/USDC market (D18), through Oilskin's GuardedMorphoBlueVenue; cbZEC is not an Aave reserve.
+    venue: "morpho-blue",
+    venueDataSource: MORPHO_BLUE.address,
     /**
      * Chainlink `ZEC / USD`, not Pyth — the founder's decision of 2026-09-13, "use chainlink zec/usd
      * exclusively until a cbZEC/USD source is available", which `ChainlinkOracleAdapter` implements
@@ -93,6 +100,7 @@ export const COLLATERAL_ASSETS: Readonly<Record<CollateralSymbol, CollateralAsse
     // ships", which decision D3 of 2026-09-12 reversed — Oilskin does not create that market and
     // waits for an external one. A second copy of a reason is a second chance to be out of date.
     enabled: ZEC_FORMS["cbzec-base"].enabled,
+    switch: ZEC_FORMS["cbzec-base"].switch,
     disabledReason: ZEC_FORMS["cbzec-base"].disabledReason,
     riskNotes: [
       ...ZEC_FORMS["cbzec-base"].riskNotes,

@@ -108,12 +108,16 @@ test("zecFormRegistryFaults catches the mistakes it exists to catch", () => {
 // The two rows, and the decisions they encode
 // ---------------------------------------------------------------------------
 
-test("cbzec-base is disabled with D3's reason, has no venue, and is not an Aave reserve", () => {
+test("cbzec-base is disabled with D3's reason, lends on Morpho Blue behind the registry's switch, and is not an Aave reserve", () => {
   const f = ZEC_FORMS["cbzec-base"];
   assert.equal(f.chain, "base");
   assert.equal(f.custody, "custodial");
   assert.equal(f.enabled, false);
-  assert.equal(f.collateralVenue, null);
+  // The Morpho Blue cbZEC/USDC market accepts this exact asset (VERIFIED-BASE-FACTS Addendum 30); the lane opens
+  // when the registry's isEnabled(cbZEC) reads true, never by this flag (founder, 2026-11-24).
+  assert.equal(f.collateralVenue, "morpho-blue");
+  assert.equal(f.switch, "registry");
+  assert.match(f.verifiedIn.section, /^Addendum 30 /);
   assert.ok((f.disabledReason ?? "").length > 20);
   assert.match(f.disabledReason!, /no lending market|not an Aave v3 reserve/i);
   assert.match(f.disabledReason!, /D3/);

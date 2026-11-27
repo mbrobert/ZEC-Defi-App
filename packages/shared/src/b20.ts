@@ -29,8 +29,10 @@ export interface B20ProbeInput {
 }
 
 export interface B20ProbeVerdict {
-  /** Rebase multiplier as a plain number (1 = no rebase), or null. */
+  /** Rebase multiplier as a plain number (1 = no rebase), or null. For display: a float, rounded. */
   multiplierRatio: number | null;
+  /** The multiplier exactly as read (WAD, 1e18 = no rebase), or null. A gate compares this, never the ratio. */
+  multiplierWad: bigint | null;
   /** One plain sentence for the page. Always names what was NOT seen. */
   sentence: string;
   /** "clear" only when the multiplier read and the transfer simulation both succeeded. */
@@ -51,6 +53,7 @@ export function describeB20Probe(p: B20ProbeInput): B20ProbeVerdict {
   const cannot = "Oilskin cannot see the issuer's policy beyond that, and it can change after this read";
   if (!p.fromKnown) {
     return {
+      multiplierWad: p.multiplier,
       multiplierRatio: ratio,
       status: "unknown",
       sentence: `Read just now: ${mult}. No wallet address to simulate a transfer from, so whether transfers from ${who} are blocked or paused was not checked; ${cannot}.`,
@@ -58,6 +61,7 @@ export function describeB20Probe(p: B20ProbeInput): B20ProbeVerdict {
   }
   if (p.transfer === "ok" && ratio !== null) {
     return {
+      multiplierWad: p.multiplier,
       multiplierRatio: ratio,
       status: "clear",
       sentence: `Read just now: ${mult}, and a zero-amount transfer from ${who} to itself succeeded, so ${who} is not blocked and the token is not paused at this moment; ${cannot}.`,
@@ -65,12 +69,14 @@ export function describeB20Probe(p: B20ProbeInput): B20ProbeVerdict {
   }
   if (p.transfer === "reverted") {
     return {
+      multiplierWad: p.multiplier,
       multiplierRatio: ratio,
       status: "blocked",
       sentence: `Read just now: ${mult}, and a zero-amount transfer from ${who} to itself was refused (${p.detail ?? "no reason given"}) — ${who} may be blocked or the token paused; do not send cbZEC here until you know why. ${cannot}.`,
     };
   }
   return {
+    multiplierWad: p.multiplier,
     multiplierRatio: ratio,
     status: "unknown",
     sentence: `Read just now: ${mult}; the transfer simulation did not come back${p.detail ? ` (${p.detail})` : ""}, so whether transfers from ${who} are blocked or paused is not known; ${cannot}.`,

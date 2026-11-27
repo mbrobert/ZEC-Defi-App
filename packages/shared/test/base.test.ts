@@ -95,7 +95,9 @@ test("Chainlink feeds, Pyth, Aerodrome, Morpho, Compound, Permit2, CoW", () => {
     "chain-verified 2026-09-07 (VERIFIED-BASE-FACTS, Morpho addendum)",
   );
   assert.equal(MORPHO_BLUE.marketIds.WETH_USDC, "0x8793cf302b8ffd655ab97bd1c695dbd967807e8367a65cb2f4edaf1380ba1bda");
-  assert.equal(MORPHO_BLUE.lltvWad, 860000000000000000n);
+  // Per market since the cbZEC wizard (2026-11-27): the cbZEC market lends at 62.5 %, not 86 %.
+  assert.deepEqual(MORPHO_BLUE.lltvWad, { cbBTC_USDC: 860000000000000000n, WETH_USDC: 860000000000000000n, cbZEC_USDC: 625000000000000000n });
+  assert.equal(MORPHO_BLUE.marketIds.cbZEC_USDC, "0xe458a501c1103ca3b256f2bcb45d223263fb34b6349d82675494ce3a94ce1327");
   assert.equal(COMPOUND_V3.usdcComet, "0xb125E6687d4313864e53df431d5425969c15Eb2F");
   assert.equal(PERMIT2, "0x000000000022D473030F116dDEE9F6B43aC78BA3");
   assert.equal(COW_PROTOCOL.settlement, "0x9008D19f58AAbD9eD0D60971565AA8510560ab41");
@@ -189,4 +191,20 @@ test("AERO_DEX names the Aero contracts Deploy.s.sol pins, and Aero's AERO is no
   assert.equal(AERO_DEX.pools.USDC_cbZEC.token0, "USDC");
   assert.equal(AERO_DEX.pools.USDC_cbZEC.token1, "cbZEC");
   assert.equal(AERO_DEX.pools.USDC_cbZEC.tickSpacing, 200);
+});
+
+test("MORPHO_BLUE's cbZEC/USDC market: the id and every param are the ones VERIFIED-BASE-FACTS Addendum 30 read at block 63,099,130", () => {
+  const facts = readFileSync(new URL("../../../docs/VERIFIED-BASE-FACTS.md", import.meta.url), "utf8");
+  const i = facts.indexOf("## Addendum 30");
+  assert.ok(i >= 0, "Addendum 30 exists");
+  const a30 = facts.slice(i, facts.indexOf("\n## ", i + 5) === -1 ? undefined : facts.indexOf("\n## ", i + 5));
+  const m = shared.MORPHO_BLUE;
+  assert.ok(a30.includes(m.marketIds.cbZEC_USDC), "the market id is the one read");
+  assert.equal(m.cbZecMarket.loanToken, shared.BASE_TOKENS.USDC.address);
+  assert.equal(m.cbZecMarket.collateralToken, shared.BASE_TOKENS.cbZEC.address);
+  assert.ok(a30.includes(m.cbZecMarket.oracle), "the oracle is the one read");
+  assert.ok(a30.includes(m.cbZecMarket.irm), "the IRM is the one read");
+  assert.equal(m.cbZecMarket.lltv, 625000000000000000n);
+  assert.equal(m.cbZecMarket.lltv, m.lltvWad.cbZEC_USDC);
+  assert.ok(a30.includes("625,000,000,000,000,000"), "the LLTV is the one read");
 });

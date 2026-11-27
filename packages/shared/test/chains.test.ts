@@ -115,6 +115,7 @@ test("collateralAssetsFor: 8453 is COLLATERAL_ASSETS itself; on 84532 cbBTC is W
   assert.deepEqual(c.cbBTC.feed, { kind: "chainlink", description: "BTC / USD", address: "0x0FB99723Aee6f420beAD13e6bBB79b7E6F034298", decimals: 8 });
   assert.equal(c.WETH.feed.kind === "chainlink" ? c.WETH.feed.address : null, "0x4aDC67696bA383F43DD60A9e78F2C97Fbbfc7cb1");
   assert.equal(c.cbZEC.address, "0x1111111111111111111111111111111111111111");
+  assert.equal(c.cbZEC.venueDataSource, CHAINS[84532].morphoBlue, "a Morpho row keeps its venue on every chain");
   assert.equal(c.cbZEC.feed.kind === "pyth" ? c.cbZEC.feed.contract : null, CHAINS[84532].pyth);
   assert.equal(c.cbZEC.enabled, false);
   assert.equal(c.cbBTC.riskNotes, COLLATERAL_ASSETS.cbBTC.riskNotes);

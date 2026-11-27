@@ -48,3 +48,11 @@ test("subject: a probe run from the user's Oilskin account names the account, no
   // the default wording is unchanged for the spot page
   assert.match(describeB20Probe({ multiplier: WAD, transfer: "ok", fromKnown: true }).sentence, /from your address to itself/);
 });
+
+test("describeB20Probe carries the raw multiplier (WAD bigint), so a gate compares it exactly with 1e18 rather than a float", () => {
+  const one = describeB20Probe({ multiplier: 10n ** 18n, transfer: "ok", fromKnown: true });
+  assert.equal(one.multiplierWad, 10n ** 18n);
+  const off = describeB20Probe({ multiplier: 10n ** 18n + 1n, transfer: "ok", fromKnown: true });
+  assert.equal(off.multiplierWad, 10n ** 18n + 1n, "one wei off is not 1e18, though the float ratio rounds to 1");
+  assert.equal(describeB20Probe({ multiplier: null, transfer: "ok", fromKnown: true }).multiplierWad, null);
+});

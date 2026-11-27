@@ -128,6 +128,11 @@ export interface ZecForm {
   lookalikePrefix: string | null;
   /** See rule 2 in the module comment: a venue accepted it at the dated read; surfaces re-read. */
   enabled: boolean;
+  /**
+   * `"registry"`: the lane opens when the on-chain registry's `isEnabled` reads true, never by `enabled` (which
+   * stays false) — the founder's rule for cbZEC, 2026-11-24. Absent: `enabled` decides.
+   */
+  switch?: "registry";
   /** Shown verbatim when `enabled` is false. Never softened. */
   disabledReason?: string;
   /** Stated before the button, always. */
@@ -158,9 +163,12 @@ export const ZEC_FORMS: Readonly<Record<ZecFormId, ZecForm>> = {
     },
     identityRequirement: "required",
     identitySource: "docs/CBZEC-2026-09.md",
-    collateralVenue: null,
+    // The Morpho Blue cbZEC/USDC market accepts this exact asset (VERIFIED-BASE-FACTS Addendum 30). The lane stays
+    // shut until the registry's isEnabled(cbZEC) reads true: `switch`, not `enabled`, opens it (founder, 2026-11-24).
+    collateralVenue: "morpho-blue",
     lookalikePrefix: COUNTERFEIT_PREFIX,
     enabled: false,
+    switch: "registry",
     disabledReason:
       "Not enabled as collateral here yet. cbZEC is not an Aave v3 reserve. A Morpho Blue market on Base lends USDC against it (read 2026-11-16, liquidation threshold 62.5%). Oilskin plans to use that market (decision D18, 2026-11-22, which replaced D3) and does not create a market of its own. That market's price oracle was read on 2026-11-22: it prices ZEC rather than cbZEC and does not check how old its price is. Nothing is deployed yet: Oilskin's deploy lists that market in its registry switched off, behind a price check that refuses a new deposit or borrow when ZEC's price is too old or cbZEC has drifted too far from it, and it stays off until Oilskin switches it on. The Solana lane lends against bridged ZEC; that program is built and not yet deployed.",
     riskNotes: [
@@ -175,7 +183,7 @@ export const ZEC_FORMS: Readonly<Record<ZecFormId, ZecForm>> = {
     ],
     verifiedIn: {
       file: "docs/VERIFIED-BASE-FACTS.md",
-      section: "Tokens (all verified: `symbol()`, `decimals()`, `totalSupply()`)",
+      section: "Addendum 30 — 2026-11-27: the cbZEC wizard's reads, block 63,099,130",
     },
   },
 

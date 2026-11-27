@@ -257,18 +257,35 @@ export const AERO_DEX = {
 export const MORPHO_BLUE = {
   address: "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb",
   /**
-   * The two listed USDC markets, read from `idToMarketParams` on 2026-09-07
-   * (block 51,003,524; docs/VERIFIED-BASE-FACTS.md, Morpho addendum). Both 86 %
-   * LLTV (liquidation loan-to-value), AdaptiveCurve IRM, Chainlink-fed oracles
-   * (cbBTC market: BTC/USD, no cbBTC leg). A cbZEC/USDC market exists since 2026-09 (VERIFIED-BASE-FACTS Addendum 18) and is not wired here. The
-   * MorphoBlueVenue is built over these; the registry still points at Aave.
+   * The USDC markets, read from `idToMarketParams`: cbBTC and WETH on 2026-09-07 (block 51,003,524;
+   * docs/VERIFIED-BASE-FACTS.md, Morpho addendum), both 86 % LLTV (liquidation loan-to-value), AdaptiveCurve IRM,
+   * Chainlink-fed oracles (cbBTC market: BTC/USD, no cbBTC leg); and cbZEC/USDC (Addenda 18, 20, 30; re-read
+   * 2026-11-27 at block 63,099,130, the id recomputed from its params), 62.5 % LLTV, an oracle that prices ZEC and
+   * not cbZEC. The Base cbZEC lane borrows on that market through `GuardedMorphoBlueVenue` (D18, D20, D21); the
+   * registry keeps cbBTC and WETH on Aave.
    */
   marketIds: {
     cbBTC_USDC: "0x9103c3b4e834476c9a62ea009ba2c884ee42e94e6e314a26f04d312434191836",
     WETH_USDC: "0x8793cf302b8ffd655ab97bd1c695dbd967807e8367a65cb2f4edaf1380ba1bda",
+    cbZEC_USDC: "0xe458a501c1103ca3b256f2bcb45d223263fb34b6349d82675494ce3a94ce1327",
   },
-  /** LLTV of both markets at the read, WAD. Read live from the venue in code; here for display. */
-  lltvWad: 860000000000000000n,
+  /** Each market's LLTV at its read, WAD. The venue's own value is read live in code; this is the pin it must match. */
+  lltvWad: {
+    cbBTC_USDC: 860000000000000000n,
+    WETH_USDC: 860000000000000000n,
+    cbZEC_USDC: 625000000000000000n,
+  },
+  /**
+   * The cbZEC/USDC market's params (Addendum 30, block 63,099,130): `keccak256(abi.encode(loanToken, collateralToken,
+   * oracle, irm, lltv))` is `marketIds.cbZEC_USDC`, which the web recomputes before it trusts a venue's answer.
+   */
+  cbZecMarket: {
+    loanToken: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    collateralToken: "0xB2000000000000000000008501b13360000cb2EC",
+    oracle: "0xa3CB2d7204F47a468B82C6fAb1CA9675e9F7A272",
+    irm: "0x46415998764C29aB2a25CbeA6254146D50D22687",
+    lltv: 625000000000000000n,
+  },
 } as const;
 
 export const COMPOUND_V3 = {

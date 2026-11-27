@@ -243,7 +243,9 @@ export function collateralAssetsFor(table: ChainTable, tokens: Readonly<Record<T
       symbol === "cbZEC"
         ? { kind: "pyth", contract: table.pyth, priceId: PYTH.priceIds.ZEC_USD, description: "Crypto.ZEC/USD (pull-based; nobody pushes it on Base Sepolia)" }
         : { kind: "chainlink", ...table.collateralFeeds[symbol] };
-    out[symbol] = { ...base, address: token.address, decimals: token.decimals, venueDataSource: table.aave.poolDataProvider, feed };
+    // Each row keeps its own venue: an Aave row reads this chain's data provider, a Morpho row this chain's Morpho Blue.
+    const venueDataSource = base.venue === "morpho-blue" ? table.morphoBlue : table.aave.poolDataProvider;
+    out[symbol] = { ...base, address: token.address, decimals: token.decimals, venueDataSource, feed };
   }
   return out;
 }
