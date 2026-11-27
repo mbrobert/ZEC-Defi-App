@@ -12,17 +12,20 @@ import { MagicCard } from "@/components/magicui/MagicCard";
 import Chip from "@/components/Chip";
 
 /**
- * The connected wallet's position: collateral, debt, the health factor recomputed from Scope's price (Kamino's
- * cached one beside it with its slot), the price at which liquidation begins, the ladder the keeper runs today,
- * the grant's state, and the two things only the owner can do — close everything, revoke the keeper.
+ * The connected wallet's position: collateral, debt, the health factor recomputed from the yield service's live read
+ * of Kamino (ZEC price and liquidation threshold), the price at which liquidation begins, the ladder the keeper runs
+ * today, the grant's state, and the two things only the owner can do — close everything, revoke the keeper. A view
+ * that is not live (the demo snapshot, an unavailable read) prices nothing: this card only ever shows a real loan,
+ * so its health factor reads "unreadable" rather than a number from another day (RT-20261127-50).
  */
 export default function SolanaPositionCard({ position, view, nowS, onClose, onRevoke, busy }: { position: SolanaPosition; view: SolanaBorrowView; nowS: number; onClose: () => void; onRevoke: () => void; busy: boolean }) {
   const p = position;
   const collateralZec = fromUnits(p.collateralZecUnits, 8);
   const debtUsdc = fromUnits(p.debtUsdcUnits, 6);
   const idleUsdc = fromUnits(p.accountUsdc.amount, 6);
-  const price = view.zecPriceUsd;
-  const lt = view.liquidationThresholdBps;
+  const live = view.source === "live";
+  const price = live ? view.zecPriceUsd : null;
+  const lt = live ? view.liquidationThresholdBps : null;
   const hf = price !== null && lt !== null && debtUsdc > 0 ? (collateralZec * price * lt) / 10_000 / (debtUsdc * (view.usdcPriceUsd ?? 1)) : null;
   const liq = lt !== null && debtUsdc > 0 && collateralZec > 0 ? (debtUsdc * (view.usdcPriceUsd ?? 1)) / ((collateralZec * lt) / 10_000) : null;
   const band = hfBand(debtUsdc > 0 ? hf : null, HF_LADDER);
@@ -58,7 +61,7 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
         <div>
           <dt className="text-oil-ink3">Liquidation begins at</dt>
           <dd className="num text-[15px]">{liq !== null ? `${fmtUsd(liq)} / ZEC` : "—"}</dd>
-          <dd className="num text-[12px] text-oil-ink3">{price !== null ? `ZEC ${fmtUsd(price)} now${view.source === "live" ? "" : " (snapshot)"}` : ""}</dd>
+          <dd className="num text-[12px] text-oil-ink3">{price !== null ? `ZEC ${fmtUsd(price)} now` : "the price could not be read just now"}</dd>
         </div>
       </dl>
       <div>

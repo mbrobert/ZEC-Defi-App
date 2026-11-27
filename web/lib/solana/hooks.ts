@@ -9,7 +9,7 @@ import { ENV } from "@/lib/env";
 import { SOLANA_ENV, solanaConfigured, solanaKeeperConfigured } from "./env";
 import { readSolanaPosition, readZecScopePrice, type ScopePrice, type SolanaPosition } from "./reads";
 import { KAMINO_ZCASH_MARKET } from "@zyo/shared";
-import { demoSolanaBorrow, fetchSolanaBorrow, type SolanaBorrowQuery, type SolanaBorrowView } from "./yield";
+import { demoSolanaBorrow, fetchSolanaBorrow, unavailableSolanaBorrow, type SolanaBorrowQuery, type SolanaBorrowView } from "./yield";
 import { fetchForecast, type ForecastView } from "@/lib/forecast";
 import { demoLoopForecast, LOOP_COLLATERAL_LABEL } from "./loop";
 
@@ -31,7 +31,11 @@ export function useSolanaSession(): SolanaSession {
   return { mode: live ? "live" : "demo", connected: live, publicKey: live ? publicKey : null, configured, keeperConfigured: solanaKeeperConfigured(), offline };
 }
 
-/** The yield service's view of Kamino for this query; the demo snapshot when offline or unreachable (and said so). */
+/**
+ * The yield service's view of Kamino for this query. The demo snapshot only in an offline (demo) build: anywhere
+ * else a read that failed, timed out or has not answered yet is "unavailable" (every number null), never the
+ * snapshot, because the dashboard prices a real loan from this view (RT-20261127-50).
+ */
 export function useSolanaBorrowView(q: SolanaBorrowQuery): { view: SolanaBorrowView; loading: boolean } {
   const { offline } = useSolanaSession();
   const key = [q.collateralZec ?? "", q.amountUsdc ?? "", q.entryHf ?? ""].join("|");
@@ -46,13 +50,13 @@ export function useSolanaBorrowView(q: SolanaBorrowQuery): { view: SolanaBorrowV
         clearTimeout(t);
         return v;
       } catch {
-        return demoSolanaBorrow();
+        return unavailableSolanaBorrow("kamino_unavailable");
       }
     },
-    placeholderData: demoSolanaBorrow(),
+    placeholderData: offline ? demoSolanaBorrow() : undefined,
     refetchInterval: offline ? false : 60_000,
   });
-  return { view: fq.data ?? demoSolanaBorrow(), loading: fq.isFetching };
+  return { view: fq.data ?? (offline ? demoSolanaBorrow() : unavailableSolanaBorrow("kamino_unavailable")), loading: fq.isFetching };
 }
 
 /**
