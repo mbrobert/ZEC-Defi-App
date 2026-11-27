@@ -237,6 +237,19 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      is signed.
    - (e) The grant's cbZEC price line is the lower of the Morpho market oracle and the Aero USDC/cbZEC pool-implied
      price.
+   **Founder answers (2026-11-27, second set):**
+   - (e') The pool-implied price is the pool's LIVE (spot) price. The founder chose it knowing that a one-block
+     push can widen the cbZEC allowance a user signs; the 30-minute average was offered and declined.
+   - (f) A mismatch in the cbZEC venue or guard pin closes only the cbZEC lane. A mismatch in an immutable view
+     (`MORPHO`, `REGISTRY`, `LOAN_TOKEN`) still refuses every write, as the RT-20261124-8 pins do.
+   - (g) A B20 probe with no verdict for this wallet (no wallet yet, or no answer) refuses the cbZEC open (fail closed).
+   - (h) Closing a cbZEC position (the dashboard's unwind plan and its price cross-check still assume Aave) is the
+     NEXT item, and it must land before the founder runs `setEnabled(cbZEC)`.
+   - Facts for this item: `VERIFIED-BASE-FACTS` Addendum 30 (block 63,099,130). The guard's 50 bps gap is D21's.
+1b. [ ] blocked: item 1 first. **Close a cbZEC position on Base** — the dashboard's unwind plan (`plan.ts`
+   `buildUnwindPlan`, "repays your Aave loan") and its price cross-check ("Aave has no price for cbZEC") assume Aave.
+   This item MUST land before the founder runs `setEnabled(cbZEC)` (founder, 2026-11-27). Money path. touches:
+   `web/lib`, `web/app/dashboard`, `web/test`.
 2. [x] 2316a68 **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
    valuing a cbZEC Morpho position it reads `checkEntry`, and when the guard would refuse it tells the owner.
    No new action; never blocks a protective step. touches: `agent/src`, `agent/test`.
