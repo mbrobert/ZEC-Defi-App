@@ -525,7 +525,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keeps all six and must still be refused in that state. First read the bit meanings and klend's liquidation rule
    into `VERIFIED-SOLANA-FACTS.md` (it says they were not re-derived; rule 3); if liquidation also refuses, the row
    drops to Low. **Waits for item 0 RT-20261124-19** (same instruction and agent folder, claimed). proof: local
-   `redteam/RT-20261126-21` @ `fb0a9b5f`. Money path, plan mode. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
+   `redteam/RT-20261126-21` @ `6cfb2de2` (moved 2026-11-27 from `fb0a9b5f`; it also proves klend liquidates in the same state). Money path, plan mode. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
    `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `agent/test`.
 38. [ ] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
@@ -738,8 +738,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `OBSERVE_ONLY_SENT_NOTE` at `:468`), and `patch.rungRefires = {}` at episode end (perps:
    `agent/src/perps/monitor.ts:377-379`) in both `SolanaMonitor` and Base's `HealthMonitor`
    (`agent/src/monitors/healthMonitor.ts:707`, the same gap; the write-up names both). proof: local
-   `redteam/RT-20261126-3` @ `7df27825`, `redteam/RT-20261126-5` @ `edecb499`. Money path, plan mode.
-   touches: `agent/src/solana`, `agent/src/monitors`, `agent/test`.
+   `redteam/RT-20261126-3` @ `7df27825`, `redteam/RT-20261126-5` @ `edecb499`. RT-3's fix must also cover a
+   second entry (AUDIT-2026-11-26, sixth hunt): a crossing whose delivery is refused for the lookup table
+   (`CCTP_LOOKUP_TABLE` unset, or a null `getAddressLookupTable`, `agent/src/solana/dispatcher.ts:500-508`) is
+   REFUSED permanent, then ABANDONED by the resume before the crossing exemption is checked (`monitor.ts:284-289`);
+   open crossings are never abandoned on a "permanent:" marker, and the bridge route refuses when no table is set.
+   Money path, plan mode. touches: `agent/src/solana`, `agent/src/monitors`, `agent/test`.
 55. [ ] **RT-20261126-8: Door 1's quote reader takes quotes the entry reader refuses** (Low, red team
    2026-11-26; latent: the exit is switched off and its proxy is unbuilt). `isQuote` (`web/lib/exit.ts:114-118`)
    checks only that each field is present and typed (strings non-empty, the expiry a finite number), and the
