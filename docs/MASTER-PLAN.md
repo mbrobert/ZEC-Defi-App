@@ -177,7 +177,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    delivery runbook loudly. Money path. touches: `agent/src/solana`, `agent/test`.
 0. [ ] **Raw fs errors from the store's persist (rename / readFile) are not marked fatal** (found beside
    RT-20261126-32): `isFatalStoreError` covers only the store's own error classes. touches: `agent/src/store`, `agent/test`.
-1. [ ] blocked: founder questions (a)–(e) below. **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+1. [ ] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
    `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds, `chains.ts`),
@@ -220,19 +220,17 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    - LP cards are hidden in the web only; the router does not restrict cbZEC LP opens.
    - Item 3 touches the same shared lines and prototype pins (`verify-simple.mjs:99`, `zecForms.test.ts:116-119`,
      `collateral.test.ts:113-128`). Fold it in.
-   Founder questions:
-   - (a) Answer (b)'s dashboard half keeps the lane shut after `setEnabled`: the dashboard prices only from
-     Aave (`reads.ts:1024, 316-323`). Should this item add a direct ZEC/USD read for the dashboard, the
-     keeper's feed since `2316a68`, or ship the lane shut until a later item?
-   - (b) A price margin. A borrow at the slider's floor reverts on any downward oracle tick before inclusion;
-     the feed moves on 0.5 % deviation. Accept the revert (it fails safe), or size under the floor by a stated
-     margin, and what margin?
-   - (c) Pinning the guarded venue and its guard: new `NEXT_PUBLIC_OILSKIN_*` env pins (the RT-8 precedent),
-     or structural checks only (`MORPHO`, `REGISTRY`, `LOAN_TOKEN`, market params against `packages/shared`,
-     D21's numbers)?
-   - (d) Should a B20 "blocked" verdict or `multiplier() != 1e18` refuse the open? Today both are shown and
-     gate nothing (`page.tsx:300, 387-406`).
-   - (e) The grant's cbZEC price line: the lower of the Morpho oracle and the Aero pool-implied price?
+   **Founder answers (2026-11-27), which unblock the item:**
+   - (a) This item adds the dashboard's own Chainlink ZEC/USD read (the feed the keeper uses since `2316a68`), so
+     the lane opens after the founder's `setEnabled`.
+   - (b) Size the borrow 0.5 % under the floor, one feed-deviation step (`VERIFIED-BASE-FACTS`), on top of the
+     venue's own bigint arithmetic, so a normal tick does not revert `EntryHfTooLow`.
+   - (c) Pin the guarded venue and its Chainlink guard as new `NEXT_PUBLIC_OILSKIN_*` env pins (the RT-20261124-8
+     precedent); refuse any read that differs.
+   - (d) A B20 "blocked" verdict, or `multiplier() != 1e18`, refuses the open with a plain sentence before anything
+     is signed.
+   - (e) The grant's cbZEC price line is the lower of the Morpho market oracle and the Aero USDC/cbZEC pool-implied
+     price.
 2. [x] 2316a68 **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
    valuing a cbZEC Morpho position it reads `checkEntry`, and when the guard would refuse it tells the owner.
    No new action; never blocks a protective step. touches: `agent/src`, `agent/test`.
@@ -1081,6 +1079,10 @@ change that lowers a count without widening what the keeper or Oilskin can do
 is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
+
+**Decided 2026-11-27 — the red team's role.** The red team built and pushed RT-20261127-2's fix itself
+(`85dbdf3..58cecdc`) on the founder's word. That stands as a one-off. The CLAUDE.md rule is unchanged: the red team
+writes audit records and proofs, and a builder writes the fix.
 
 **Answered 2026-11-27 (D38: both horizons, one year and 30 days). Asked 2026-11-27 (7b-2): over what horizon should the Aero preset boxes forecast?** The yield service now prices
 each Aero preset over one year with the range never re-centred (D25), at the pool's own σ of 1.29 from the
