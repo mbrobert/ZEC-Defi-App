@@ -140,6 +140,32 @@ That re-introduced Next up 9's lock: in the falling market that fires a rung, th
 it lands, so a thin pool's protective unwind reverted (proved with a 0.3 % move). `2ebc613` restores design A as the
 founder chose it, and pins the 1-2 % skew-edge window as a stated residual (RISKS §13).
 
+## Second session, fifth pass — 5717d0e, the cbZEC wizard's facts (Addendum 30), re-read clean
+
+Range: `5717d0e`, the only commit after the cursor owner's pass end (`80373b4`) that touches a scoped path
+(`docs/VERIFIED-*`). It is the trust anchor for MASTER-PLAN Next up 1 (the Base cbZEC wizard), so every number was
+re-read independently, read-only (`cast call` / `cast block` on `https://mainnet.base.org`), at the addendum's own
+block 63,099,130 (timestamp 1795810201, as recorded).
+
+Every chain read reproduces exactly: `idToMarketParams` (USDC, cbZEC, oracle `0xa3CB…A272`, IRM `0x4641…2687`, LLTV =
+liquidation loan-to-value 6.25e17) and the id recomputed as `keccak256(abi.encode(…))`; all six `market(id)` fields;
+the oracle's `price()` 7.4573894e36, `BASE_FEED_1` `0xC4a1…4890`, `SCALE_FACTOR` 1e16 and zero for the other feeds and
+the vault; both ZEC/USD proxies' `latestRoundData()` (same answer and timestamps, phase 2 and phase 1 round ids),
+`aggregator()`, `owner()`, zero `proposedAggregator()`, 18 decimals; cbZEC's `multiplier()` 1e18, `totalSupply()` and
+Morpho Blue's balance; the B20 probe `transfer(self, 0)` from Morpho Blue returns `true`; the Aero pool's `slot0()`
+(tick −20,063), `fee()` 1,384, `liquidity()`, `token0()`, `factory()` and `observe([1800, 0])`. The derived figures
+check out too: free liquidity and 85.59 % utilisation, 466.09 and 372.87 USDC per cbZEC, the 4,556 s feed age, 69.3 %
+of supply in Morpho, −30.4 bps spot against the feed, the mean tick −20,079.68 rounded toward −∞ to −20,080, and
+liquidity 28.6 % lower. The code pins the proxy the addendum names (`Deploy.s.sol:73`, `packages/shared/src/base.ts:160`).
+
+Tried and not filed: **the market liquidates on one ZEC/USD proxy (`0xC4a1…`, not in Chainlink's directory) while the
+guard and the keeper read another (`0x69e5…`, the directory's).** Today both point at one aggregator. If Chainlink's
+4-of-9 owner ever repoints one and not the other, entry is refused by the guard's market-gap check
+(`MarketOracleDiverges`), and the keeper acts on the more pessimistic of the venue's own health factor (the market's
+oracle) and its feed-implied one (`agent/src/engine/venueValuation.ts:56-61`), so a divergence makes it act sooner,
+never later. The residual is the directory proxy itself going silent past the keeper's 90,000 s floor (then UNKNOWN),
+which is the feed Chainlink maintains.
+
 # Seventh hunt (2026-11-27) — the cursor owner
 
 Range `9d05fac..69423a2`. Read: 7b302e7 and 141244c (the direct venue on Aero's gauge, the deploy's pool guard),
