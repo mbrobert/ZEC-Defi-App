@@ -86,6 +86,15 @@ function openBridge(d: Disp): boolean {
   return !!d.bridge && d.bridge.stage !== "delivered";
 }
 
+/**
+ * A burn that went out on Base but whose result the store refused: containment ABANDONED it without a bridge
+ * (`preSendBurn` had already written its closeIds). It still counts as a burn in flight for `bridgeInFlightAgeS`,
+ * so the next rung waits out the stall window instead of burning a second time (review of RT-20261126-32).
+ */
+function unrecordedBurn(d: Disp): boolean {
+  return d.status === "ABANDONED" && d.closeIds !== undefined && /could not record the result/.test(d.error ?? "");
+}
+
 function errMsg(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e);
 }
@@ -110,6 +119,8 @@ export class SolanaMonitor {
   private views = new Map<string, DiscoveredSolanaAccount>();
   /** Rotates the resume budget so a record that waits for ever cannot starve the ones behind it (L-2). */
   private resumeTurn = 0;
+  /** Records whose unrecordable result a person has already been told about (RT-20261126-32). */
+  private readonly unrecordedTold = new Set<string>();
   /** The reserves' farm pair last announced (RT-20261124-27): a change to a non-default pair is said once, by name. */
   private farmsAnnounced = `${PublicKey.default.toBase58()}|${PublicKey.default.toBase58()}`;
 
@@ -311,7 +322,15 @@ export class SolanaMonitor {
         }
         result = { status: "FAILED", error: errMsg(e) };
       }
-      await this.recordResult(rec, result, l, handle.signal);
+      try {
+        await this.recordResult(rec, result, l, handle.signal);
+      } catch (e) {
+        if (e instanceof AbortedError || handle.signal.aborted) throw e;
+        // A FATAL store error (tampered, lock lost, the write itself failed) still stops the keeper: one that cannot
+        // record what it did must not act. Only a refused RESULT is contained to its record.
+        if (this.fatal(e)) throw e;
+        await this.containUnrecorded(rec, result, e, l);
+      }
       n++;
       handle.bump();
     }
@@ -444,7 +463,16 @@ export class SolanaMonitor {
       result = { status: "FAILED", error: errMsg(e) };
     }
     handle.bump();
-    await this.recordResult(record, result, l, handle.signal);
+    try {
+      await this.recordResult(record, result, l, handle.signal);
+    } catch (e) {
+      // The same containment as the resume path: a burn that went out on this very send must not be left PENDING to
+      // be burned again next tick (fresh-eyes review of RT-20261126-32).
+      if (e instanceof AbortedError || handle.signal.aborted) throw e;
+      if (this.fatal(e)) throw e;
+      await this.containUnrecorded(record, result, e, l);
+      return { account: rec.account, valuation: "OK", hf: valuation.hf, fired: fire.id, dispatch: result, error: errMsg(e) };
+    }
     return { account: rec.account, valuation: "OK", hf: valuation.hf, fired: fire.id, dispatch: result };
   }
 
@@ -499,7 +527,7 @@ export class SolanaMonitor {
     const nowMs = this.now().getTime();
     let youngest: number | null = null;
     for (const d of this.d.store.listDispatches({ account })) {
-      if (!openBridge(d)) continue;
+      if (!openBridge(d) && !unrecordedBurn(d)) continue;
       const age = Math.max(0, Math.floor((nowMs - Date.parse(d.createdAt)) / 1000));
       if (youngest === null || age < youngest) youngest = age;
     }
@@ -559,6 +587,58 @@ export class SolanaMonitor {
     l.info(`dispatch ${status.toLowerCase()}`, { error });
   }
 
+  /**
+   * RT-20261126-32: a result the store refuses (a hash its codec rejects, any field that fails validation) is contained
+   * to THAT record — it used to throw out of the resume loop, reject the tick and exit the keeper, and every restart
+   * resumed the same record first, so every account went unprotected. In-flight state is judged from the RESULT as
+   * well as the record (fresh-eyes review):
+   *  - a record that was SENT, or a crossing already open, stays as it was: confirmed again, never re-sent;
+   *  - a result that reports a Base burn (it carries a bridge) on a record not yet tracking one is ABANDONED and a
+   *    person is told with the burn hash: the USDC is out on Base, the record cannot track it, and Solana has no
+   *    nonce guard, so re-dispatching would burn a second time (deliver by hand, CROSSCHAIN-RUNBOOK §3);
+   *  - anything else becomes FAILED and is charged one attempt, so the existing cap applies (the program refuses a
+   *    keeper_protect whose rung is no longer crossed, so a re-plan cannot act twice).
+   * A person is told the first time, and then at recordResult's last-resort cadence (attempt 1, then every
+   * `maxDispatchAttempts`), so a last-resort rung the cap never abandons is not retried in silence.
+   */
+  private async containUnrecorded(rec: Disp, result: SolanaDispatchResult, e: unknown, l: Logger): Promise<void> {
+    const reported = "bridge" in result && result.bridge ? result.bridge : undefined;
+    const ids = [reported ? `burn ${reported.burnTxHash} (stage ${reported.stage})` : null, "signature" in result && result.signature ? `signature ${result.signature}` : null].filter(Boolean).join(", ");
+    const msg = `could not record the result${ids ? ` (${ids})` : ""}: ${errMsg(e)}`;
+    l.error("the dispatch result could not be recorded — contained to this record", { error: errMsg(e), result: result.status, ids });
+    const inFlight = rec.status === "SENT" || openBridge(rec);
+    const abandon = !inFlight && !!reported;
+    let charged: number | null = null;
+    try {
+      await this.d.store.mutate((s) => {
+        const d = s.dispatches.find((x) => x.key === rec.key);
+        if (!d) return;
+        d.error = abandon ? `permanent: ${msg} — the burned USDC is out on Base and this record cannot track it; deliver by hand` : msg;
+        d.updatedAt = this.now().toISOString();
+        if (abandon) d.status = "ABANDONED";
+        else if (!inFlight) {
+          d.status = "FAILED";
+          d.attempts = rec.attempts + 1;
+          charged = d.attempts;
+        }
+      });
+    } catch (e2) {
+      if (this.fatal(e2)) throw e2;
+      l.error("the containment write failed too — the record is left as it was", { error: errMsg(e2) });
+    }
+    const n = charged as number | null;
+    const cadence = n !== null && (n === 1 || n % this.d.config.maxDispatchAttempts === 0);
+    if (abandon || cadence || !this.unrecordedTold.has(rec.key)) {
+      this.unrecordedTold.add(rec.key);
+      try {
+        await this.escalate(rec.account, [`dispatch ${rec.key}: ${abandon ? "ABANDONED — " : ""}${msg}`], n ?? rec.attempts);
+      } catch (e3) {
+        l.error("escalation of an unrecorded result failed", { error: errMsg(e3) });
+      }
+    }
+  }
+
+
   private async recordResult(rec: Disp, result: SolanaDispatchResult, l: Logger, signal: AbortSignal): Promise<void> {
     void signal;
     const nowIso = this.now().toISOString();
@@ -569,7 +649,11 @@ export class SolanaMonitor {
     const sig = "signature" in result ? result.signature : undefined;
     // A Base burn's hash is not a Solana signature: it lives in `bridge.burnTxHash` (the store checks `txHash`
     // against the Solana codec), and the dispatcher confirms a bridge record from there.
-    const bridged = "bridge" in result && result.bridge ? result.bridge : undefined;
+    const reported = "bridge" in result && result.bridge ? result.bridge : undefined;
+    // RT-20261126-32: on a crossing, a result with no bridge (a Base receipt not visible yet answers SENT with only the
+    // Base hash) is a wait on the SAME crossing — it keeps the record's bridge, and its hash is never filed as the
+    // Solana record's txHash, which the store's base58 codec refuses.
+    const bridged = reported ?? (crossing ? rec.bridge : undefined);
     const patch: Partial<Disp> = { attempts, updatedAt: nowIso, txHash: bridged ? rec.txHash : (sig ?? rec.txHash) };
     let escalation: string | null = null;
     if (bridged && crossing && bridged.burnTxHash !== rec.bridge!.burnTxHash) {

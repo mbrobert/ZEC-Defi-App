@@ -104,6 +104,11 @@ function sendMayBeOut(d: Disp): boolean {
   return d.status === "SENT" || (RESUMABLE.has(d.status) && d.sentNonce !== undefined);
 }
 
+/** The nonce a send of `rec` went out under, read from the STORE (persistBeforeSend writes it after `rec` was copied). */
+function sendNonceOf(store: { listDispatches(f?: { account?: Address }): Disp[] }, rec: Disp): number | undefined {
+  return store.listDispatches({ account: rec.account }).find((d) => d.key === rec.key)?.sentNonce ?? rec.sentNonce;
+}
+
 function errMsg(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e);
 }
@@ -281,6 +286,26 @@ export class PerpsMonitor {
         }
         if (rec.attempts >= this.d.config.maxDispatchAttempts && rec.rung !== this.lastResortRung.id) {
           // (the last resort is never abandoned here: recordResult keeps it retrying and tells a person)
+          // A record whose last send may still be out is not abandoned until the replay guard says that nonce has
+          // settled: abandoned, it would drop out of the in-flight view (`sendMayBeOut`) with its protect unconfirmed,
+          // and a more severe rung could plan beside it (review of RT-20261127-10).
+          if (sendMayBeOut(rec) && this.d.dispatcher.sendSettled) {
+            let settled = false;
+            try {
+              settled = await withDeadline(`settled ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () => this.d.dispatcher.sendSettled!(rec, handle.signal));
+            } catch (e) {
+              if (e instanceof AbortedError || handle.signal.aborted) throw e;
+              settled = false;
+            }
+            if (!settled) {
+              l.warn("at the attempt cap, but its last send may still be out — waiting for its nonce to settle before abandoning", { sentNonce: rec.sentNonce, attempts: rec.attempts });
+              if (!this.capWaitTold.has(rec.key)) {
+                this.capWaitTold.add(rec.key);
+                await this.escalate(rec.account, [`dispatch ${rec.key} reached its attempt cap with a send still out under nonce ${rec.sentNonce} — it is abandoned once that send settles: ${rec.error ?? "?"}`], rec.attempts);
+              }
+              continue;
+            }
+          }
           await this.setStatus(rec, "ABANDONED", `gave up after ${rec.attempts} attempts: ${rec.error ?? "?"}`, l);
           l.error("dispatch ABANDONED — human intervention required", { attempts: rec.attempts, lastError: rec.error });
           await this.escalate(rec.account, [`dispatch ${rec.key} abandoned: ${rec.error ?? "?"}`], rec.attempts);
@@ -300,7 +325,15 @@ export class PerpsMonitor {
         }
         result = { status: "FAILED", error: errMsg(e) };
       }
-      await this.recordResult(rec, result, l);
+      try {
+        await this.recordResult(rec, result, l);
+      } catch (e) {
+        if (e instanceof AbortedError || handle.signal.aborted) throw e;
+        // A FATAL store error (tampered, lock lost, the write itself failed) still stops the keeper: one that cannot
+        // record what it did must not act. Only a refused RESULT is contained to its record.
+        if (this.fatal(e)) throw e;
+        await this.containUnrecorded(rec, result, e, l);
+      }
       n++;
       handle.bump();
     }
@@ -588,6 +621,10 @@ export class PerpsMonitor {
 
   /** Accounts and expiries told this process, set before the first await so two readers cannot both tell. */
   private readonly expiryTold = new Set<string>();
+  /** Records whose unrecordable result a person has already been told about (RT-20261127-10). */
+  private readonly unrecordedTold = new Set<string>();
+  /** Records held at the attempt cap while their last send settles, whose person has been told (RT-20261127-10 review). */
+  private readonly capWaitTold = new Set<string>();
 
   /**
    * A live grant inside `grantExpiryWarnS` of its expiry is told to a person once per expiry (K-7), from either
@@ -633,6 +670,52 @@ export class PerpsMonitor {
     l.info(`dispatch ${status.toLowerCase()}`, { error });
   }
 
+  /**
+   * RT-20261127-10: a result the store refuses (a hash its codec rejects, any field that fails validation) is contained
+   * to THAT record — it used to throw out of the resume loop, reject the tick and exit the keeper, and every restart
+   * resumed the same record first. In-flight state is judged from the RESULT as well as the record (fresh-eyes
+   * review):
+   *  - a record that was SENT stays SENT: confirmed again, never re-sent;
+   *  - any other record becomes FAILED and is charged one attempt, a send the result reports out included, so the
+   *    existing cap bounds the re-sends (an uncharged out-send re-sent for ever once its nonce settled). A send that
+   *    may be out keeps its `sentNonce`, so `sendMayBeOut` holds it in flight and the replay guard waits for it, and
+   *    the cap does not ABANDON it until `sendSettled` says that nonce has settled.
+   * A person is told the first time, and then at recordResult's last-resort cadence (attempt 1, then every
+   * `maxDispatchAttempts`), so a last-resort rung the cap never abandons is not retried in silence.
+   */
+  private async containUnrecorded(rec: Disp, result: PerpsDispatchResult, e: unknown, l: Logger): Promise<void> {
+    const hash = "txHash" in result ? result.txHash : undefined;
+    const msg = `could not record the result${hash ? ` (hash ${String(hash)})` : ""}: ${errMsg(e)}`;
+    l.error("the dispatch result could not be recorded — contained to this record", { error: errMsg(e), result: result.status });
+    let charged: number | null = null;
+    try {
+      await this.d.store.mutate((s) => {
+        const d = s.dispatches.find((x) => x.key === rec.key);
+        if (!d) return;
+        d.error = msg;
+        d.updatedAt = this.now().toISOString();
+        if (rec.status === "SENT") return;
+        d.status = "FAILED";
+        d.attempts = rec.attempts + 1;
+        charged = d.attempts;
+      });
+    } catch (e2) {
+      if (this.fatal(e2)) throw e2;
+      l.error("the containment write failed too — the record is left as it was", { error: errMsg(e2) });
+    }
+    const n = charged as number | null;
+    const cadence = n !== null && (n === 1 || n % this.d.config.maxDispatchAttempts === 0);
+    if (cadence || !this.unrecordedTold.has(rec.key)) {
+      this.unrecordedTold.add(rec.key);
+      try {
+        await this.escalate(rec.account, [`dispatch ${rec.key}: ${msg}`], n ?? rec.attempts);
+      } catch (e3) {
+        l.error("escalation of an unrecorded result failed", { error: errMsg(e3) });
+      }
+    }
+  }
+
+
   private async recordResult(rec: Disp, result: PerpsDispatchResult, l: Logger): Promise<void> {
     const nowIso = this.now().toISOString();
     // A wait that only time clears is retried but is not an attempt (the Base keeper's rule, PK-1): counted, a
@@ -666,6 +749,14 @@ export class PerpsMonitor {
           patch.status = "ABANDONED";
           patch.error = `permanent: ${msg}`;
           escalation = `dispatch abandoned — retrying cannot fix this: ${msg}`;
+        } else if (attempts >= this.d.config.maxDispatchAttempts && !isLastResort && !waiting && sendNonceOf(this.d.store, rec) !== undefined) {
+          // At the cap, but a send of this record may still be out (the STORED record carries the nonce
+          // persistBeforeSend wrote — `rec` is the copy from before the send): it stays FAILED, so `sendMayBeOut`
+          // keeps it in flight, and the resume path's cap abandons it only once `sendSettled` says that nonce
+          // settled. Abandoned here, it dropped out of the in-flight view with its protect unconfirmed and a
+          // deeper rung planned beside it (third review of RT-20261127-10).
+          patch.status = result.status;
+          patch.error = `${msg} (at the attempt cap; abandoned once the send under nonce ${sendNonceOf(this.d.store, rec)} settles)`;
         } else if (attempts >= this.d.config.maxDispatchAttempts && !isLastResort && !waiting) {
           patch.status = "ABANDONED";
           patch.error = `after ${attempts} attempts: ${msg}`;

@@ -80,6 +80,14 @@ export interface PerpsDispatcher {
   grantFor?(account: Address, head: { number: bigint; timestamp: bigint }, signal?: AbortSignal): Promise<PerpsGrantSnapshot>;
   dispatch(intent: PerpsDispatchIntent, signal?: AbortSignal): Promise<PerpsDispatchResult>;
   confirm(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<PerpsDispatchResult>;
+  /**
+   * Whether the send this record's `sentNonce` names has settled (mined and past the CoreWriter delay, or never
+   * reached the node) — the replay guard's own judgement, with no send. The monitor's attempt cap asks it before
+   * ABANDONING a record whose send may be out, so a record is never abandoned with its last protect unconfirmed and
+   * dropped from the in-flight view while a more severe rung plans beside it (review of RT-20261127-10). Unreadable
+   * counts as not settled (fail closed). Optional: without it the cap abandons as before.
+   */
+  sendSettled?(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean>;
 }
 
 /** ABI for the `execAsKeeper` simulation and send: the account's functions plus every error the venue can bubble. */
@@ -322,6 +330,17 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    *
    * A read that fails is a fate that cannot be told: fail closed. Returns an error string, or null to proceed.
    */
+  async sendSettled(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean> {
+    if (record.sentNonce === undefined) return true;
+    try {
+      const head = await this.d.reader.head(signal);
+      return (await this.replayGuard(record, head.number, signal, this.d.log.child({ key: record.key, account: record.account }))) === null;
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return false;
+    }
+  }
+
   private async replayGuard(record: PerpsDispatchRecord, headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<{ error: string; waiting: boolean } | null> {
     const sent = record.sentNonce;
     if (sent === undefined) return null;
@@ -476,6 +495,14 @@ export class PerpsObserveOnlyDispatcher implements PerpsDispatcher {
     private readonly notifier?: Notifier,
     private readonly now: () => Date = () => new Date()
   ) {}
+  /**
+   * Observe-only has no keeper nonce to read, so it cannot say a keeper's send settled: a record the keeper left
+   * held at the attempt cap, its send possibly out, waits for the keeper to come back rather than being ABANDONED
+   * here and dropped from the in-flight view (review of RT-20261127-10).
+   */
+  async sendSettled(record: PerpsDispatchRecord): Promise<boolean> {
+    return record.sentNonce === undefined;
+  }
   async dispatch({ record }: PerpsDispatchIntent): Promise<PerpsDispatchResult> {
     if (record.action === "notify") {
       let delivery: { personReached: boolean } = { personReached: false };

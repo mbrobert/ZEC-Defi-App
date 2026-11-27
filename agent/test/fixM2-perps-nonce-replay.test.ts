@@ -168,3 +168,21 @@ describe("K-M2 (perps): a protect that may already be out is never sent a second
     assert.equal(evm.sent.length, 0);
   });
 });
+
+describe("sendSettled: the replay guard's judgement with no send (the attempt cap asks it — review of RT-20261127-10)", () => {
+  it("no nonce → settled; unmined → not; mined inside the CoreWriter delay → not; past it → settled; unreadable → not (fail closed); never sends", async () => {
+    const { evm, d, mempool, faults } = rig();
+    assert.equal(await d.sendSettled(record("repay")), true, "no nonce on the record: nothing can be out");
+    mempool.held = 1;
+    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), false, "held unmined");
+    mempool.held = 0;
+    const first = await d.dispatch({ record: record("repay"), persistBeforeSend: async () => undefined });
+    assert.equal(first.status, "SENT");
+    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), false, "mined, CoreWriter delay still running");
+    evm.advance(BigInt(DELAY));
+    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), true, "mined and past the delay");
+    faults.latest = 1;
+    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), false, "unreadable: fail closed");
+    assert.equal(evm.sent.length, 1, "sendSettled itself never sends");
+  });
+});
