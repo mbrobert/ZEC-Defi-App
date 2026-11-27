@@ -8,6 +8,7 @@ import { PublicKey, TransactionInstruction, type AccountMeta } from "@solana/web
 import { OILSKIN_SOLANA_IDL } from "./idl.generated";
 import { ata, lendingMarketAuthority, obligationPda, PK, userMetadataPda } from "./addresses";
 import { farmPairMetas, type FarmSlot } from "./farms";
+import { oracleAccounts, type ReserveOracles } from "./oracles";
 
 type IxName = keyof typeof OILSKIN_SOLANA_IDL.instructions;
 
@@ -42,8 +43,11 @@ export function concat(...parts: Uint8Array[]): Buffer {
 const w = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: true });
 const ro = (pubkey: PublicKey, isSigner = false): AccountMeta => ({ pubkey, isSigner, isWritable: false });
 
-/** The `kamino` composite every Kamino-touching instruction carries, in IDL order. */
-export function kaminoMetas(): AccountMeta[] {
+/**
+ * The `kamino` composite every Kamino-touching instruction carries, in IDL order. `scope_prices` is the Scope feed
+ * the ZEC reserve's own config names (RT-20261127-2; `oracles.ts`), read fresh — never a constant.
+ */
+export function kaminoMetas(oracles: ReserveOracles): AccountMeta[] {
   return [
     ro(PK.klend),
     ro(PK.market),
@@ -57,7 +61,7 @@ export function kaminoMetas(): AccountMeta[] {
     w(PK.zecCollateralSupply),
     w(PK.usdcLiquiditySupply),
     w(PK.usdcFeeVault),
-    ro(PK.scopePrices),
+    ro(oracleAccounts(oracles).scopePrices),
     ro(PK.farms),
     ro(PK.instructionsSysvar),
     ro(PK.tokenProgram),
@@ -82,33 +86,35 @@ export function ixInitAccount(k: AccountKeys): TransactionInstruction {
 
 // RT-20261124-27: each Kamino-touching instruction ends with its farm slot pair(s) — `zecFarm` (the ZEC reserve's
 // collateral farm) and/or `usdcFarm` (the USDC reserve's debt farm) — read fresh by lib/solana/farms.ts.
-export function ixDeposit(k: AccountKeys, amountZec: bigint, zecFarm: FarmSlot): TransactionInstruction {
+// RT-20261127-2: then any oracle a reserve names besides the feed in `kamino.scope_prices` (a second Scope feed, Pyth,
+// Switchboard), as read-only remaining accounts — none today — read fresh by lib/solana/oracles.ts.
+export function ixDeposit(k: AccountKeys, amountZec: bigint, zecFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
   return new TransactionInstruction({
     programId: k.program,
-    keys: [w(k.owner, true), w(k.account), w(d.obligation), ro(d.userMetadata), ro(PK.rent), ro(PK.systemProgram), w(d.ownerZec), w(d.accountZec), ...kaminoMetas(), ro(PK.tokenProgram), ...farmPairMetas(zecFarm, k.program)],
+    keys: [w(k.owner, true), w(k.account), w(d.obligation), ro(d.userMetadata), ro(PK.rent), ro(PK.systemProgram), w(d.ownerZec), w(d.accountZec), ...kaminoMetas(oracles), ro(PK.tokenProgram), ...farmPairMetas(zecFarm, k.program), ...oracleAccounts(oracles).remaining],
     data: concat(disc("deposit"), u64le(amountZec)),
   });
 }
 
-export function ixBorrow(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot): TransactionInstruction {
+export function ixBorrow(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(), ...farmPairMetas(usdcFarm, k.program)], data: concat(disc("borrow"), u64le(amountUsdc)) });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(usdcFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("borrow"), u64le(amountUsdc)) });
 }
 
-export function ixRepay(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot): TransactionInstruction {
+export function ixRepay(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(), ...farmPairMetas(usdcFarm, k.program)], data: concat(disc("repay"), u64le(amountUsdc)) });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(usdcFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("repay"), u64le(amountUsdc)) });
 }
 
-export function ixWithdraw(k: AccountKeys, collateralAmount: bigint, zecFarm: FarmSlot): TransactionInstruction {
+export function ixWithdraw(k: AccountKeys, collateralAmount: bigint, zecFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), ...kaminoMetas(), ...farmPairMetas(zecFarm, k.program)], data: concat(disc("withdraw"), u64le(collateralAmount)) });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), ...kaminoMetas(oracles), ...farmPairMetas(zecFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("withdraw"), u64le(collateralAmount)) });
 }
 
-export function ixClosePosition(k: AccountKeys, farms: { zec: FarmSlot; usdc: FarmSlot }): TransactionInstruction {
+export function ixClosePosition(k: AccountKeys, farms: { zec: FarmSlot; usdc: FarmSlot }, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), w(d.accountUsdc), ...kaminoMetas(), ...farmPairMetas(farms.zec, k.program), ...farmPairMetas(farms.usdc, k.program)], data: disc("close_position") });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(farms.zec, k.program), ...farmPairMetas(farms.usdc, k.program), ...oracleAccounts(oracles).remaining], data: disc("close_position") });
 }
 
 /** Move `amount` of `mint` from the Account's token account to the owner's wallet (owner-only). */

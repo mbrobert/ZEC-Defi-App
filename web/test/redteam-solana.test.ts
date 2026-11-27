@@ -9,6 +9,7 @@ import { canSignWithMarketSource, canSignWithView } from "../lib/solana/sign-gat
 import { demoSolanaBorrow, normalizeSolanaBorrow } from "../lib/solana/yield";
 import { accountPda, ata, PK } from "../lib/solana/addresses";
 import { encodeGrantParams, ixBorrow, ixTransferOut, u64le } from "../lib/solana/instructions";
+import { TODAY_ORACLES } from "./solanaOraclesFixture";
 import { grantParamsFor, planSolanaOpen } from "../lib/solana/plan";
 import { crossingSteps, planLoop, type LoopPlan } from "../lib/solana/loop";
 import * as loop from "../lib/solana/loop";
@@ -62,7 +63,7 @@ test("attack: transfer_out is pointed at the attacker's token account → the de
 
 test("attack: a borrow instruction that lands the USDC outside the user's Account → the only USDC account in it is the Account's own", () => {
   const account = accountPda(PROGRAM, owner);
-  const ix = ixBorrow({ program: PROGRAM, owner, account }, 1n, { farm: null }); // RT-20261124-27: the debt farm slot (none)
+  const ix = ixBorrow({ program: PROGRAM, owner, account }, 1n, { farm: null }, TODAY_ORACLES); // RT-20261124-27: the debt farm slot (none)
   assert.ok(ix.keys.some((k) => k.pubkey.equals(ata(account, PK.usdcMint)) && k.isWritable));
   assert.ok(!ix.keys.some((k) => k.pubkey.equals(ata(owner, PK.usdcMint))));
 });

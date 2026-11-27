@@ -8,7 +8,6 @@ import { PublicKey } from "@solana/web3.js";
 import { ENV } from "@/lib/env";
 import { SOLANA_ENV, solanaConfigured, solanaKeeperConfigured } from "./env";
 import { readSolanaPosition, readZecScopePrice, type ScopePrice, type SolanaPosition } from "./reads";
-import { KAMINO_ZCASH_MARKET } from "@zyo/shared";
 import { demoSolanaBorrow, fetchSolanaBorrow, unavailableSolanaBorrow, type SolanaBorrowQuery, type SolanaBorrowView } from "./yield";
 import { fetchForecast, type ForecastView } from "@/lib/forecast";
 import { demoLoopForecast, LOOP_COLLATERAL_LABEL } from "./loop";
@@ -138,7 +137,7 @@ export function useZecChainPrice(): ScopePrice | null {
     enabled: connected,
     queryFn: async () => {
       try {
-        return await readZecScopePrice(connection, KAMINO_ZCASH_MARKET.reserves.ZEC.scopePriceChain[0]);
+        return await readZecScopePrice(connection);
       } catch {
         return null;
       }

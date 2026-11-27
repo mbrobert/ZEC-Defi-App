@@ -14,6 +14,7 @@ import { RESERVE_LEN } from "../lib/solana/reads";
 import { runSolanaOpen } from "../lib/solana/execute";
 import { planSolanaOpen } from "../lib/solana/plan";
 import { demoSolanaBorrow } from "../lib/solana/yield";
+import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const PROGRAM = new PublicKey("11111111111111111111111111111112");
 
@@ -105,7 +106,7 @@ test("an open with both farms on and no user states yet: the deposit sends NO cl
   const plan = planSolanaOpen({ collateralZec: 1, entryHf: 1.55, view: demoSolanaBorrow() })!; // deposit and borrow
   assert.ok(plan.borrowUnits > 0n);
   const farms = await readObligationFarms(fakeConn(m), obligation); // as /solana/new reads them at signing
-  await runSolanaOpen({ conn: fakeConn(m), wallet, programId: PROGRAM, account, keeper: null, plan, accountExists: true, nowS: 1_700_000_000, emit: () => {}, farms });
+  await runSolanaOpen({ conn: fakeConn(m), wallet, programId: PROGRAM, account, keeper: null, plan, accountExists: true, nowS: 1_700_000_000, emit: () => {}, farms, oracles: TODAY_ORACLES });
   const body = (tx: Transaction) => tx.instructions.filter((ix) => !ix.programId.equals(new PublicKey("ComputeBudget111111111111111111111111111111")));
   const sentBodies = sent.map(body);
   assert.equal(sentBodies.length, 3, "deposit, then the debt init's own transaction, then the borrow");

@@ -17,6 +17,7 @@ import { OILSKIN_SOLANA_IDL } from "../lib/solana/idl.generated";
 import { grantParamsFor, planSolanaOpen } from "../lib/solana/plan";
 import { runSolanaOpen } from "../lib/solana/execute";
 import type { SolanaPosition } from "../lib/solana/reads";
+import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const PROGRAM = new PublicKey("11111111111111111111111111111112");
 const NOW_S = 1_700_000_000;
@@ -112,6 +113,7 @@ test("RT-20261124-21: a returning user's 1 ZEC top-up must not shrink the keeper
   try {
     // `position` / `existing` are what the wizard already holds; today's OpenRun has no slot for them and ignores them.
     await runSolanaOpen({
+      oracles: TODAY_ORACLES, // RT-20261127-2 call shape: the reserves' oracles, read at signing
       conn: r.conn,
       wallet: r.wallet,
       programId: PROGRAM,
@@ -154,7 +156,7 @@ test("RT-20261124-21: a returning user's 1 ZEC top-up must not shrink the keeper
 test("control: a fresh account's open still signs the grant sized to this position (stays valid after the fix)", async () => {
   const r = rig();
   const plan = planSolanaOpen({ collateralZec: 1, entryHf: 1.629, view: demoSolanaBorrow() })!;
-  await runSolanaOpen({ conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: r.keeper, plan, accountExists: false, nowS: NOW_S, emit: () => {} });
+  await runSolanaOpen({ conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: r.keeper, plan, accountExists: false, nowS: NOW_S, emit: () => {}, oracles: TODAY_ORACLES });
   const grants = r.sent.flatMap((tx) => tx.instructions.filter(isGrantIx)).map(decodeGrantIx);
   assert.equal(grants.length, 1, "one grant on a fresh open");
   const want = grantParamsFor(plan, NOW_S);

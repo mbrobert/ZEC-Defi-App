@@ -6,6 +6,7 @@
 import { ComputeBudgetProgram, Transaction, type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { grantPda, obligationPda, PK } from "./addresses";
 import { FARM_MODE, initFarmIxs, NO_FARMS, readObligationFarms, type ObligationFarms } from "./farms";
+import { readReserveOracles, type ReserveOracles } from "./oracles";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
 import { DEFAULT_GRANT_CHOICE, grantParamsFor, openSteps, SolanaGrantUnsizedError, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
@@ -107,6 +108,11 @@ export interface OpenRun {
    * (`FarmAccountMismatch`) before touching Kamino — a refusal, never a lock.
    */
   farms?: ObligationFarms;
+  /**
+   * Both reserves' price oracles, read at signing (RT-20261127-2; `readReserveOracles`). Required: the program takes
+   * the accounts each reserve's own config names, so there is no safe default to fall back on.
+   */
+  oracles: ReserveOracles;
   emit: SolanaEmit;
 }
 /**
@@ -142,8 +148,11 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   const f = r.farms ?? NO_FARMS;
   const ixsFor = async (id: string): Promise<TransactionInstruction[]> => {
     if (id === "init") return [ixInitAccount(k)];
-    if (id === "deposit") return [ixDeposit(k, r.plan.collateralUnits, f.zec)];
-    if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, f.usdc)];
+    if (id === "deposit") return [ixDeposit(k, r.plan.collateralUnits, f.zec, r.oracles)];
+    // RT-20261127-2 review: the borrow comes one or two wallet prompts after the read at signing, so its oracles are
+    // read again right before it (as the close does); if that read fails, the read at signing is used — a stale one
+    // is refused by the program by name (OracleAccountMissing), never a lock. The deposit uses the read at signing.
+    if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, f.usdc, await readReserveOracles(r.conn).catch(() => r.oracles))];
     return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(r.plan, r.nowS, choice, r.existing))];
   };
   for (let i = 0; i < steps.length; i++) {
@@ -217,7 +226,8 @@ export async function runSolanaClose(r: CloseRun): Promise<string[]> {
         const base = { payer: owner, account: r.position.account, obligation };
         const inits = [...initFarmIxs(f.usdc, { ...base, reserve: PK.usdcReserve, mode: FARM_MODE.debt }), ...initFarmIxs(f.zec, { ...base, reserve: PK.zecReserve, mode: FARM_MODE.collateral })];
         await createFarmStatesFirst(r.conn, r.wallet, inits, obligation, i, r.emit);
-        ixs = [ixClosePosition(k, f)];
+        // RT-20261127-2: the reserves' price oracles, read fresh with the farms.
+        ixs = [ixClosePosition(k, f, await readReserveOracles(r.conn))];
         break;
       }
       case "transfer_zec":

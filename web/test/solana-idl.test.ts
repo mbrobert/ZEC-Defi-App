@@ -11,6 +11,7 @@ import { accountPda, grantPda, lendingMarketAuthority, obligationPda, PK } from 
 import { farmUserStatePda } from "../lib/solana/farms";
 import { GRANT_LEN, USER_ACCOUNT_LEN } from "../lib/solana/reads";
 import { encodeGrantParams, ixBorrow, ixClosePosition, ixDeposit, ixGrant, ixInitAccount, ixRepay, ixRevoke, ixRevokeAll, ixTransferOut, ixWithdraw, kaminoMetas, u64le, anchorErrorName } from "../lib/solana/instructions";
+import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const idlRaw = readFileSync(join(__dirname, "../../solana/idl/oilskin.json"), "utf8");
 const idl = JSON.parse(idlRaw);
@@ -63,24 +64,24 @@ test("every owner instruction encodes to the IDL: accounts, flags, fixed address
   check("init_account", ixInitAccount(k));
   // RT-20261124-27: no farm on either reserve (today's mainnet) — Anchor's None (the program's id, read-only) in each slot
   const none = { farm: null } as const;
-  check("deposit", ixDeposit(k, 10n * 100_000_000n, none));
-  check("borrow", ixBorrow(k, 3_990_000_000n, none));
-  check("repay", ixRepay(k, 1n, none));
-  check("withdraw", ixWithdraw(k, 1n, none));
-  check("close_position", ixClosePosition(k, { zec: none, usdc: none }));
+  check("deposit", ixDeposit(k, 10n * 100_000_000n, none, TODAY_ORACLES));
+  check("borrow", ixBorrow(k, 3_990_000_000n, none, TODAY_ORACLES));
+  check("repay", ixRepay(k, 1n, none, TODAY_ORACLES));
+  check("withdraw", ixWithdraw(k, 1n, none, TODAY_ORACLES));
+  check("close_position", ixClosePosition(k, { zec: none, usdc: none }, TODAY_ORACLES));
   check("transfer_out", ixTransferOut(k, PK.usdcMint, 1n));
   check("grant", ixGrant(k, keeper, grant, params));
   check("revoke", ixRevoke(k, keeper, grant));
   check("revoke_all", ixRevokeAll(k));
   assert.equal(ixInitAccount(k).data.length, 8);
-  assert.equal(ixDeposit(k, 1n, none).data.length, 16);
+  assert.equal(ixDeposit(k, 1n, none, TODAY_ORACLES).data.length, 16);
   assert.equal(ixGrant(k, keeper, grant, params).data.length, 8 + 32 + 35, "disc + keeper pubkey + GrantParams (i64 u64 u64 u64 u16 u8)");
   assert.equal(ixRevoke(k, keeper, grant).data.length, 40);
   // the keeper pubkey rides right after the discriminator
   assert.deepEqual([...ixGrant(k, keeper, grant, params).data.subarray(8, 40)], [...keeper.toBytes()]);
   // the composite is the same 16 accounts every Kamino-touching instruction carries
-  assert.equal(kaminoMetas().length, 16);
-  assert.equal(kaminoMetas()[2]!.pubkey.toBase58(), lendingMarketAuthority().toBase58());
+  assert.equal(kaminoMetas(TODAY_ORACLES).length, 16);
+  assert.equal(kaminoMetas(TODAY_ORACLES)[2]!.pubkey.toBase58(), lendingMarketAuthority().toBase58());
 });
 
 test("RT-20261124-27: with farms on, each farm slot carries the farm and THIS obligation's user state, writable, at the IDL's own position for that name", () => {
@@ -95,11 +96,11 @@ test("RT-20261124-27: with farms on, each farm slot carries the farm and THIS ob
     return ix.keys[i]!;
   };
   const cases: [string, ReturnType<typeof ixInitAccount>, ("zec" | "usdc")[]][] = [
-    ["deposit", ixDeposit(k, 1n, zec), ["zec"]],
-    ["withdraw", ixWithdraw(k, 1n, zec), ["zec"]],
-    ["borrow", ixBorrow(k, 1n, usdc), ["usdc"]],
-    ["repay", ixRepay(k, 1n, usdc), ["usdc"]],
-    ["close_position", ixClosePosition(k, { zec, usdc }), ["zec", "usdc"]],
+    ["deposit", ixDeposit(k, 1n, zec, TODAY_ORACLES), ["zec"]],
+    ["withdraw", ixWithdraw(k, 1n, zec, TODAY_ORACLES), ["zec"]],
+    ["borrow", ixBorrow(k, 1n, usdc, TODAY_ORACLES), ["usdc"]],
+    ["repay", ixRepay(k, 1n, usdc, TODAY_ORACLES), ["usdc"]],
+    ["close_position", ixClosePosition(k, { zec, usdc }, TODAY_ORACLES), ["zec", "usdc"]],
   ];
   for (const [name, ix, slots] of cases) {
     check(name, ix);

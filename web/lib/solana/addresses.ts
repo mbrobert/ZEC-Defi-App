@@ -18,7 +18,6 @@ export const PK = {
   rent: SYSVAR_RENT_PUBKEY,
   instructionsSysvar: SYSVAR_INSTRUCTIONS_PUBKEY,
   market: pk(KAMINO_ZCASH_MARKET.lendingMarket),
-  scopePrices: pk(KAMINO_ZCASH_MARKET.scopeOraclePrices),
   zecMint: pk(SOLANA_TOKENS.ZEC.mint),
   usdcMint: pk(SOLANA_TOKENS.USDC.mint),
   zecReserve: pk(KAMINO_ZCASH_MARKET.reserves.ZEC.address),

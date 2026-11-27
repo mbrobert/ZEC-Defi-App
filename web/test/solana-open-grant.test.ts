@@ -12,6 +12,7 @@ import { accountPda } from "../lib/solana/addresses";
 import { OILSKIN_SOLANA_IDL } from "../lib/solana/idl.generated";
 import { planSolanaOpen, SolanaGrantUnsizedError } from "../lib/solana/plan";
 import { runSolanaOpen } from "../lib/solana/execute";
+import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const PROGRAM = new PublicKey("11111111111111111111111111111112");
 const NOW_S = 1_700_000_000;
@@ -44,7 +45,7 @@ const plan = () => planSolanaOpen({ collateralZec: 1, entryHf: 1.629, view: demo
 test("an existing account whose position was not read: the open refuses by name before ANY wallet prompt", async () => {
   const r = rig();
   await assert.rejects(
-    runSolanaOpen({ conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: r.keeper, plan: plan(), accountExists: true, nowS: NOW_S, emit: () => {} }),
+    runSolanaOpen({ oracles: TODAY_ORACLES, conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: r.keeper, plan: plan(), accountExists: true, nowS: NOW_S, emit: () => {} }),
     (e: unknown) => e instanceof SolanaGrantUnsizedError && /could not read your current position/.test(e.message)
   );
   assert.equal(r.sent.length, 0, "nothing was sent: no deposit, no borrow, no grant");
@@ -54,7 +55,7 @@ test("an existing account with its position read: the grant covers the whole loa
   const r = rig();
   const p = plan();
   const existing = { debtUsdcUnits: 10_000n * 10n ** 6n, collateralZecUnits: 100n * 10n ** 8n };
-  await runSolanaOpen({ conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: r.keeper, plan: p, accountExists: true, nowS: NOW_S, emit: () => {}, existing });
+  await runSolanaOpen({ oracles: TODAY_ORACLES, conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: r.keeper, plan: p, accountExists: true, nowS: NOW_S, emit: () => {}, existing });
   const grants = r.sent.flatMap((tx) => tx.instructions.filter(isGrantIx)).map(grantBudgets);
   assert.equal(grants.length, 1);
   assert.equal(grants[0]!.repay, existing.debtUsdcUnits + p.borrowUnits);
@@ -63,10 +64,10 @@ test("an existing account with its position read: the grant covers the whole loa
 
 test("no keeper configured, or a deposit-only top-up: no grant is signed, so nothing needs the position read", async () => {
   const r = rig();
-  await runSolanaOpen({ conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: null, plan: plan(), accountExists: true, nowS: NOW_S, emit: () => {} });
+  await runSolanaOpen({ oracles: TODAY_ORACLES, conn: r.conn, wallet: r.wallet, programId: PROGRAM, account: r.account, keeper: null, plan: plan(), accountExists: true, nowS: NOW_S, emit: () => {} });
   assert.equal(r.sent.flatMap((tx) => tx.instructions.filter(isGrantIx)).length, 0);
   const r2 = rig();
   const depositOnly = planSolanaOpen({ collateralZec: 1, entryHf: Number.POSITIVE_INFINITY, view: demoSolanaBorrow() })!;
-  await runSolanaOpen({ conn: r2.conn, wallet: r2.wallet, programId: PROGRAM, account: r2.account, keeper: r2.keeper, plan: depositOnly, accountExists: true, nowS: NOW_S, emit: () => {} });
+  await runSolanaOpen({ oracles: TODAY_ORACLES, conn: r2.conn, wallet: r2.wallet, programId: PROGRAM, account: r2.account, keeper: r2.keeper, plan: depositOnly, accountExists: true, nowS: NOW_S, emit: () => {} });
   assert.equal(r2.sent.length, 1, "the deposit alone; the live grant stays as it is");
 });

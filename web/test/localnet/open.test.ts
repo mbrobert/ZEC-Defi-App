@@ -22,6 +22,8 @@ import { closeSteps, runSolanaClose, runSolanaOpen, type SolanaEmit, type Solana
 import { grantRemaining, readSolanaPosition } from "../../lib/solana/reads";
 import { openSteps, planSolanaOpen, solanaHfBounds } from "../../lib/solana/plan";
 import { demoSolanaBorrow } from "../../lib/solana/yield";
+import { SNAPSHOT_SCOPE_FEED } from "../solanaOraclesFixture";
+import { readReserveOracles } from "../../lib/solana/oracles";
 
 const REPO = resolve(__dirname, "../../..");
 const RPC = process.env.OILSKIN_LOCALNET_RPC ?? "http://127.0.0.1:8899";
@@ -52,7 +54,7 @@ function ixStampFresh(payer: PublicKey): TransactionInstruction {
   indices.forEach((i, n) => data.writeUInt16LE(i, 12 + n * 2));
   return new TransactionInstruction({
     programId: new PublicKey(SOLANA_PROGRAMS.scope),
-    keys: [{ pubkey: PK.scopePrices, isSigner: false, isWritable: true }, { pubkey: payer, isSigner: true, isWritable: true }],
+    keys: [{ pubkey: SNAPSHOT_SCOPE_FEED, isSigner: false, isWritable: true }, { pubkey: payer, isSigner: true, isWritable: true }],
     data,
   });
 }
@@ -65,7 +67,7 @@ function ixSetPrice(payer: PublicKey, index: number, value: bigint, exp: bigint)
   data.writeBigUInt64LE(exp, 18);
   return new TransactionInstruction({
     programId: new PublicKey(SOLANA_PROGRAMS.scope),
-    keys: [{ pubkey: PK.scopePrices, isSigner: false, isWritable: true }, { pubkey: payer, isSigner: true, isWritable: true }],
+    keys: [{ pubkey: SNAPSHOT_SCOPE_FEED, isSigner: false, isWritable: true }, { pubkey: payer, isSigner: true, isWritable: true }],
     data,
   });
 }
@@ -145,7 +147,7 @@ test("the web's open and close run signed on localnet, through the same encoders
   // ── open: four signatures, the wizard's function, the throwaway key signing ──
   const wallet = keypairWallet(owner);
   const account = accountPda(programId, owner.publicKey);
-  const sigs = await runSolanaOpen({ conn, wallet, programId, account, keeper, plan, accountExists: false, nowS, emit });
+  const sigs = await runSolanaOpen({ conn, wallet, programId, account, keeper, plan, accountExists: false, nowS, emit, oracles: await readReserveOracles(conn) });
   assert.equal(sigs.length, 4);
   assert.deepEqual(events.filter((e) => e.type === "done").map((e) => e.step), [0, 1, 2, 3]);
   assert.equal(events.some((e) => e.type === "failed"), false, JSON.stringify(events.filter((e) => e.type === "failed")));

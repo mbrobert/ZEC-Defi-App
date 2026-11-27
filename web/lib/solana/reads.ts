@@ -284,8 +284,27 @@ export function decodeScopePrice(b: Uint8Array | null | undefined, index: number
  * service reports, so that a service that lies about the price is caught before a loan is sized from it
  * (AUDIT-2026-11-22, web pass: "prices come from the yield service and are trusted"). Null when unreadable.
  */
-export async function readZecScopePrice(conn: Connection, index: number): Promise<ScopePrice | null> {
-  const info = await conn.getAccountInfo(PK.scopePrices, "confirmed");
+export async function readZecScopePrice(conn: Connection): Promise<ScopePrice | null> {
+  // RT-20261127-2: the feed and index the ZEC reserve's own config names, never shared's dated constant.
+  const reserve = await conn.getAccountInfo(PK.zecReserve, "confirmed");
+  if (!reserve || !reserve.owner.equals(PK.klend)) return null;
+  const source = scopeSourceAt(reserve.data);
+  if (!source) return null;
+  const info = await conn.getAccountInfo(source.feed, "confirmed");
   if (!info || !info.owner.equals(PK.scope)) return null;
-  return decodeScopePrice(info.data, index);
+  return decodeScopePrice(info.data, source.index);
+}
+
+/**
+ * The Scope feed and single price index a reserve's config names (VERIFIED-SOLANA-FACTS Addendum 10: feed at 5112,
+ * chain u16×4 at 5144). Null when the reserve names no Scope feed (`nu11…` or the zero key) or a multi-link chain.
+ */
+export function scopeSourceAt(data: Uint8Array): { feed: PublicKey; index: number } | null {
+  if (data.length !== RESERVE_LEN) return null;
+  const feed = new PublicKey(data.subarray(5112, 5144));
+  if (feed.equals(PublicKey.default) || feed.toBase58() === "nu11111111111111111111111111111111111111111") return null;
+  const view = new DataView(data.buffer, data.byteOffset + 5144, 8);
+  const chain = [0, 1, 2, 3].map((i) => view.getUint16(2 * i, true));
+  if (chain[0] === 0xffff || chain.slice(1).some((x) => x !== 0xffff)) return null;
+  return { feed, index: chain[0]! };
 }
