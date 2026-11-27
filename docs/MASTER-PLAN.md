@@ -327,7 +327,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    stops scaling at the first non-zero `quotedOut`, so rounding can exceed the router's 1 % keeper skew
    and the rung waits forever on `KeeperQuoteOffSpot`; scale until `quotedOut` ≥ 1e6, and cap how long a
    rung may wait on that refusal. touches: `agent/src/dispatch`.
-13. [~ 2026-11-27 builder] **Keeper re-grant carries token lines the read RPC chose** (found by the RT-20261124-8 sweep):
+13. [x] 7b1ff61 **Keeper re-grant carries token lines the read RPC chose** (found by the RT-20261124-8 sweep):
    `mergeGrantLines` (`web/lib/keeper.ts:279-293`) carries forward `grantTokens` / `tokenBudgetOf`
    answers, any address and any amount, into the grant the owner signs. Keep only `BASE_TOKENS` lines and
    refuse a carried amount above what the fresh sizing would give. Money path. touches: `web/lib`, `web/test`.
