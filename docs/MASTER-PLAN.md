@@ -880,7 +880,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    RT-20261124-19 (same agent folder, claimed). proof: local `redteam/RT-20261126-37` @ `72784947`,
    `redteam/RT-20261126-38` @ `3e20951d`. Money path, plan mode. touches: `agent/src/solana`, `agent/test`,
    `docs/SOLANA-ARCHITECTURE.md`, `docs/VERIFIED-SOLANA-FACTS.md`.
-64. [ ] **A keeper's slippage of 0 strands a deep pool's leg** (RT-20261126-40, Low, red team 2026-11-26; proof: local
+64. [~ 2026-11-27 red team 97d403, design A (founder): a leg is kept only at the full 200 bps] **A keeper's slippage of 0 strands a deep pool's leg** (RT-20261126-40, Low, red team 2026-11-26; proof: local
    `redteam/RT-20261126-40` @ `f53e364d`, `contracts/test/redteam/RedTeamKeeperStrandsDeepLeg.t.sol`): item 9 keeps
    a leg only when the swap refuses on price, but `_requireKeeperQuoteBound`
    (`contracts/src/router/StrategyRouter.sol:984-1003`) caps `maxSlippageBps` at 200 bps (basis points;
