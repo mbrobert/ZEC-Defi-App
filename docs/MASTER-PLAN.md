@@ -408,6 +408,376 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `harvest_reward`, Oilskin has no instruction that does. Lost yield, not principal; no farm is on today. Read the
    Farms harvest rules into VERIFIED-SOLANA-FACTS first (rule 3), then decide. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
    maybe `solana/programs/oilskin`.
+   **Queued 2026-11-27 from the red-team records** (builder SKILL §4.1; the red team found 21 open Mediums and 16
+   open Lows with no item). Order is the red team's, by prize: P1, an outsider switching protection off; P2, the ZEC
+   launch paths; P3, keeper reliability; P4, the cross-chain loop; P5, web; then the Lows. Each item names its proof
+   branch by the sha the row records; import it only by that sha (builder SKILL §3). RT-20261126-4 is closed by the
+   RT-20261124-19 fix (item 0) and RT-20261126-13 is item 21, so neither is repeated here.
+31. [ ] **A cent of donated Aave collateral switches an account's protection off** (RT-20261124-9, Medium, red team
+   2026-11-24; proof: local `redteam/RT-20261124-9` @ `8a5ea75e`): anyone can supply dust of an Aave reserve the
+   keeper does not track (loan-to-value above 0, not isolated, under its supply cap) on the victim's behalf.
+   `agent/src/engine/valuation.ts:337-346` then fails closed with `G3 UNTRACKED_COLLATERAL`, and the combine in
+   `agent/src/engine/venueValuation.ts:309-313` (the audit's `:300-304`, moved by `2316a68`) makes the whole
+   account UNKNOWN, Morpho-only accounts included (a cent is enough there; an Aave account needs more than the
+   1 % tolerance). No rung fires until liquidation, and the owner is told "untracked collateral" in words that
+   blame them. Smallest fix: when the pool sees MORE collateral than the keeper values, count the untracked part
+   as worth zero, since the HF (health factor) from tracked collateral alone is a safe lower bound (accept
+   `hfLocal <= poolHF × (1 + tolerance)`), and flag it instead of switching protection off; the other direction
+   stays a fault. This reverses audit C-MED-5's fail-closed rule (`valuation.ts:115-121`,
+   `agent/src/monitors/healthMonitor.ts:680-684`). Checker's note, not the red team's: make sure the weighted-LT
+   (liquidation threshold) check just below (`valuation.ts:348-353`) does not trip on the same donation. Not
+   proven by the test: that Base's Aave v3 turns a third party's first supply on as collateral; read the
+   candidate reserves' configuration into `VERIFIED-BASE-FACTS.md` first (rule 3). Money path, plan mode.
+   touches: `agent/src/engine`, `agent/src/monitors`, `agent/src/notify`, `agent/test`, `docs/VERIFIED-BASE-FACTS.md`.
+32. [ ] **Dust LP positions minted to an account block the emergency unwind** (RT-20261124-23, Medium, red team
+   2026-11-24; proof: local `redteam/RT-20261124-23` @ `52fc3ff1`): anyone can mint up to 512 dust Slipstream LP
+   (liquidity provision) positions in the victim's pool to the victim's account (the position manager's `mint`
+   takes any recipient). `positionsOf` lists them (`contracts/src/venues/SlipstreamLpVenue.sol:354-382`), the
+   last resort takes every id (`agent/src/dispatch/policy.ts:221-228`), and every id of one pool goes into ONE
+   call (`:404-460`; `planBurn` `:326-366`; both files unchanged since the proof): 513 ids in one emergency
+   transaction, past any per-transaction gas cap, so the last-resort rung can never be sent and the position is
+   liquidated. Smallest fix, in the keeper planner: leave out ids whose value probe returned 0 when any id has a
+   positive value; split each pool's ids into calls of at most K ids (the red team's example is 32), most
+   valuable first, so the real position closes in the first transaction; probe the ids the account minted
+   itself (its `LpMinted` events) before the unstaked window (the probe budget `maxValueProbes` is 24 by
+   default, `keeperDispatcher.ts:1257`). The refuters' limits stand: a single-position account that is not
+   short closes the real id alone on repay and derisk, so the loss needs a jump to the emergency rung, several
+   positions or the short branch. Which gas cap binds on Base (EIP-7825, the RPC (remote procedure call) node's
+   `eth_call` cap, the block) is not pinned in this repo: read it into `VERIFIED-BASE-FACTS.md` before choosing
+   K (rule 3). Money path, plan mode. touches: `agent/src/dispatch`, `agent/test`, `docs/VERIFIED-BASE-FACTS.md`.
+33. [ ] **Factory-made accounts flood the Base keeper's store** (RT-20261124-18, Medium, red team 2026-11-24; proof:
+   local `redteam/RT-20261124-18` @ `91b38d76`): anyone may create an account for any owner
+   (`contracts/src/account/OilskinAccountFactory.sol:47-58`). The keeper registers each one in its own store write
+   (`discover`, `agent/src/monitors/healthMonitor.ts:591-619`), then values every account on every tick (`:371`)
+   with no grant or debt check and writes each result (`evaluateOne` from `:623`; the no-fire write `:696-710`
+   through `bookkeep` `:1052-1061`), and each write rewrites the whole store file (`mutate`,
+   `agent/src/store/keeperStore.ts:1028-1054`). The audit's `:474-501`, `:506-596` moved with `2316a68`. 300 minted
+   accounts cost 605 whole-store writes in the discovering tick (5 without), the cost recurs, and protection for
+   real users falls behind. Smallest fix: register a discovery window's accounts in one store write; do not write
+   a no-debt result whose state did not change; evaluate every tick only accounts with a live grant for this
+   keeper or non-zero debt, and the rest on a slow, bounded schedule; the same in `agent/src/perps/monitor.ts`
+   (discovery `:323`, `bookkeep` `:714`). Money path, plan mode. touches: `agent/src/monitors`, `agent/src/store`,
+   `agent/src/perps`, `agent/test`.
+34. [ ] **Sybil last-resort records push a victim's emergency retry out** (RT-20261126-11, Medium, red team 2026-11-26;
+   proof: local `redteam/RT-20261126-11` @ `b1eefb4e`): the Base resume pass sorts records by insertion and slides
+   its window of `maxResumePerTick` (25) by one record per tick (`resumePending`,
+   `agent/src/monitors/healthMonitor.ts:454-469`; the audit's `:323-334` moved with `2316a68`), and the Solana
+   monitor does the same (`agent/src/solana/monitor.ts:265-269`). An outsider's cheap Sybil accounts in distress
+   then push a victim's retry out by L − 25 ticks, and each Sybil raises a critical escalation on every resume
+   (`:494-506`): with 100 Sybils the victim's emergency is not retried in 10 ticks, and 207 critical alerts go out.
+   Smallest fix: resume least-recently-tried first, not by insertion or a stride-one rotation; put SENT confirms
+   and accounts not yet tried this episode ahead of last-resort retries already at the attempt cap; spend neither
+   the shared budget nor a critical escalation on a last resort the keeper cannot act on (the proof test allows
+   one escalation per `maxDispatchAttempts` resumes). The perps twin is RT-20261126-10
+   (`agent/src/perps/monitor.ts:263-265`), same write-up. Money path, plan mode. touches: `agent/src/monitors`,
+   `agent/src/solana`, `agent/test`.
+35. [ ] **A failed LP position read deletes that pool's keeper budget line** (RT-20261124-1, Medium, red team 2026-11-24;
+   proof: local `redteam/RT-20261124-1` @ `662a5f70`): a bypass of the FS-4 fix (AUDIT-2026-11-22), and no
+   attacker is needed. `safeMulticall` turns one rate-limited LP (liquidity provision) row into `null`, and
+   `readPositions` and `readDirectPositions` skip it without a word (`web/lib/reads.ts:744`, `:808`; the audit's
+   `:686`, `:750`, moved by `2cefccf`), so `lpPositions` comes back short and `/new` counts sizing as complete
+   (`web/app/new/page.tsx:215`). `runOpen`'s `mergeGrantLines` (`web/lib/execute.ts:206`) and the dashboard's
+   `sizedAll` (`web/app/dashboard/page.tsx:335-336`) then drop the live line for that pool's token; the owner
+   signs, the keeper's unwind reverts `TokenNotBudgeted` (`OilskinAccount.sol:561`), and the position runs to
+   liquidation. Smallest fix: in both readers keep a failed row as a position with `pool: undefined` (its
+   `positionId` kept), or have `readAccount` set `lpUnreadable` whenever `lpPositions` is shorter than the two id
+   lists together; either way both pages carry the line forward or refuse to size (the dashboard already refuses
+   on `lpUnreadable`, `:301`). A fix on `/new` alone, or in `readPositions` alone, is a bypass. RT-20261124-16 (a
+   failed `getCode`, same outcome) is not closed by this. Money path, plan mode. touches: `web/lib`, `web/test`.
+36. [ ] **One entry record for an account with two books** (RT-20261126-19, Medium): the router keeps one `entryHfWad`
+   per account but writes it from one venue. `_supplyAndBorrow` records the entry venue's own HF (health factor,
+   `StrategyRouter.sol:794`, reached from both open paths at `:394` and `:433`) and `_rerecordEntryHf` (`:520-525`)
+   the worst HF over the unwound asset's venues only (`:497`), writing 0 when they owe nothing; the keeper derives one
+   ladder from it and runs it on the account's worst venue (`healthMonitor.ts:864` `resolveLadder`,
+   `venueValuation.ts:324-326`). cbBTC on Aave at 1.40 plus a cbZEC open at about 2.58 records 2.58, and the
+   2.00-capped ladder (repay 1.64) unwinds the 1.40 book; closing the cbZEC book in full writes 0 while Aave still
+   owes. Fix: every write (both opens and the owner re-record) takes the worst HF across every venue the account owes
+   on, and the re-record clears only when no venue holds debt (or per-venue records with a per-venue keeper ladder);
+   a keeper-only fix is a bypass. Both tests and the `proposeVenue`/`acceptVenue` variant (the old venue still owing)
+   must pass. **Lands before stage 1 item 4 switches cbZEC on**; coordinate with item 10 (same file; its gate may
+   read this record). proof: local `redteam/RT-20261126-19` @ `220b4233`. Money path, plan mode.
+   touches: `contracts/src/router`, `contracts/test`.
+37. [ ] **A lagging TWAP shuts out the keeper's plain repay on Solana** (RT-20261126-21, Medium): `keeper_protect` requires
+   all six klend price-status bits (`PRICE_STATUS_ALL_CHECKS`, `keeper_protect.rs:185-188`) before it reaches the
+   `sell_zec > 0` branch, so a repay-only rung that prices nothing is refused `PriceNotChecked` when only the TWAP
+   (time-weighted average price) bit is clear, while the owner's own klend repay goes through; the agent's valuation
+   returns UNKNOWN on the same bits (`agent/src/solana/valuation.ts:89`, S2). Fix: a rung with `sell_zec == 0` needs
+   only the bits klend's own repay and liquidation need, and S2 lets a repay-only verdict through on them; a sale
+   keeps all six and must still be refused in that state. First read the bit meanings and klend's liquidation rule
+   into `VERIFIED-SOLANA-FACTS.md` (it says they were not re-derived; rule 3); if liquidation also refuses, the row
+   drops to Low. **Waits for item 0 RT-20261124-19** (same instruction and agent folder, claimed). proof: local
+   `redteam/RT-20261126-21` @ `fb0a9b5f`. Money path, plan mode. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
+   `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `agent/test`.
+38. [ ] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
+   ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
+   dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
+   `keeper_protect` refused `RungNotCrossed` becomes SUPERSEDED (`dispatcher.ts:123`, `:338`) while a rung re-arms
+   only after CONFIRMED (`monitor.ts:464`), so the health factor (HF) falls to 0.98 and nothing more is sent. Fix,
+   copied from `agent/src/perps/monitor.ts`: never abandon the last resort and do not count a wait as an attempt
+   (PK-1); re-arm a rung the world superseded (`supersededByWorld`, PK-3). Siblings RT-20261126-5 (Low, PK-9) and -3
+   (Low, K-8) sit in the same files. After item 0 RT-20261124-19 (it edits `dispatcher.ts`). proof: local
+   `redteam/RT-20261126-1` @ `b3b0ceb3`, `redteam/RT-20261126-2` @ `67542cfb`. Money path, plan mode.
+   touches: `agent/src/solana`, `agent/test`.
+39. [ ] **A standing grant check on the Base and Solana keepers** (RT-20261126-9, Medium; K-7 never ported): both keepers
+   read a grant only inside a dispatch (`agent/src/dispatch/keeperDispatcher.ts:599-630`,
+   `agent/src/solana/dispatcher.ts:198-203`), so a lapsed, revoked or wrong-keeper grant is first found at the repay
+   rung, and the 7-day expiry warning `web/lib/keeper.ts:53-58` promises arrives only during a dispatch. Fix, copied
+   from the perps monitor (`checkGrant` / `warnExpiry`, `agent/src/perps/monitor.ts:559-606`): read each protected
+   account's grant every `grantCheckEveryS`, tell the owner when it is first seen not live and once per expiry inside
+   `grantExpiryWarnS`; a failed read never stops the ladder. Reads and notices only. After item 0 RT-20261124-19 and
+   the PK-1 / PK-3 port (same Solana monitor). proof: local `redteam/RT-20261126-9` @ `53d79a75`. Money path, plan
+   mode. touches: `agent/src/monitors`, `agent/src/dispatch`, `agent/src/solana`, `agent/test`.
+40. [ ] **The Base keeper's sends: one nonce at a time, and a dropped send declared dead** (RT-20261124-11 and
+   -12, both Medium; perps' PK-2 and PK-4 fixes never reached Base): dispatches run four at a time
+   (`healthMonitor.ts:379-384`) and each reads the pending nonce unqueued (`keeperDispatcher.ts:714-719`,
+   `:864-869`; the audit's `:657-662`, `:807-812` have moved), so an outsider who pushes Sybil accounts
+   across a rung in the victim's tick gets the victim's protective send refused or replaced. And `confirm` /
+   `confirmBurn` return SENT for as long as there is no receipt (`:938-941`, `:912`; audit `:881-884`,
+   `:855`), while `healthMonitor.ts:922-925` (audit `:805-807`) never re-arms beside a SENT, so a dropped or
+   replaced send leaves the emergency unwind silently gone. Fix: port perps' `serialised()` with its
+   `sendByMs` cut-off around the nonce read, pre-send write and send of `dispatch` and `dispatchBurn`
+   (`perps/dispatcher.ts:173`, `:277-286`); port its confirm verdict into `confirm` and `confirmBurn`
+   (`:380-406`: latest > sentNonce, or pending <= sentNonce, is a drop, counted as a wait, not an attempt);
+   escalate a SENT older than `waitingEscalateS` (`perps/monitor.ts:686-698`; Base has no such setting yet).
+   proof: local `redteam/RT-20261124-11` @ `86d0e103` (3 fail), `redteam/RT-20261124-12` @ `4fca0f18`
+   (1 fail). Money path, plan mode. touches: `agent/src/dispatch`, `agent/src/monitors`,
+   `agent/src/config.ts`, `agent/test`.
+41. [ ] **The perps resume pass: least-recently-tried, confirms first** (RT-20261126-10, Medium): the pass
+   takes the first `maxResumePerTick` resumable records (10, `perps/keeper.ts:46`) in store order and never
+   rotates (`agent/src/perps/monitor.ts:263-265`), so ten last-resort records that an outsider's Sybil perps
+   accounts keep retrying forever hold every slot, and a victim's confirm and retry never run. Fix: order
+   candidates by when each was last tried, not insertion order; put SENT confirms and records not yet tried
+   this episode ahead of last-resort retries already at the attempts cap; spend neither the shared budget nor
+   a critical escalation on a last resort the keeper cannot act on. proof: local `redteam/RT-20261126-10` @
+   `60181905` (2 fail; the 9-Sybil control passes). RT-20261126-11, its Base and Solana twin, takes the
+   same fix in other files and is not part of this item. Money path, plan mode. touches: `agent/src/perps`,
+   `agent/test`.
+42. [ ] **The cross-chain burn: four dead ends and a silent kept leg** (RT-20261124-14, RT-20261126-20, -27, -28 Medium;
+   RT-20261126-30 Low; red team 2026-11-24 and 2026-11-26). All are latent until the founder's two-key process
+   wires `KeeperBaseBurner`. Each leaves a paired Solana loan's Base half unable to protect it, or silent about what
+   it did. Lines are today's main.
+   - **-14** (proof: local `redteam/RT-20261124-14` @ d9cefc4e): the burn is filed under the source `MessageSent`
+     nonce (`agent/src/dispatch/keeperDispatcher.ts:462`, `:919`; was `:405`). CCTP (Cross-Chain Transfer
+     Protocol) V2 leaves that nonce empty, because Circle assigns it at attestation. So `byNonce`
+     (`agent/src/solana/dispatcher.ts:408`) never finds the burn, the crossing waits as SENT for ever, and the USDC
+     is not delivered. Fix: look the burn up `byTx` (`attestation.ts:47`), match every field Circle does not fill,
+     and adopt the attested nonce. Make `contracts/test/mocks/MockCctpV2.sol:162` emit an empty nonce, so the rigs
+     stop hiding it.
+   - **-27** (proof: local `redteam/RT-20261126-27` @ 52ab3877): a burn that closes LP (liquidity provision) in two
+     pools sends two CCTP messages in one transaction (`policy.ts:346-376`). `summarizeBurns`
+     (`keeperDispatcher.ts:407`) keeps only the last, so `confirmBurn` fails for ever. Fix: one pool per burn
+     transaction, or track every message as its own leg (the test accepts either).
+   - **-28** (proof: local `redteam/RT-20261126-28` @ 9a22326c): a burn that was mined and reverted returns a
+     non-permanent FAILED (`keeperDispatcher.ts:913`). `advanceBridge` passes it through (`solana/dispatcher.ts:398`),
+     so the burn reads "in flight" for the life of the store. Fix: a reverted burn receipt is permanent and closes
+     the crossing, and the escalation says that nothing left Base.
+   - **-20** (proof: local `redteam/RT-20261126-20` @ f7ce8165): one donated unit of USDC, or a close's dust, makes
+     the idle-only burn's fee bound revert (`policy.ts:346`, `:376`; `StrategyRouter.sol:659-661`). The simulation
+     revert is classed FAILED (`keeperDispatcher.ts:862`), and FAILED blocks the reserve fallback, which only
+     REFUSED takes (`solana/dispatcher.ts:234`). Fix: `planBurn` returns NOTHING when the burnable amount cannot
+     carry the fee, and a simulation revert (nothing broadcast) is REFUSED, never FAILED.
+   - **-30** (proof: local `redteam/RT-20261126-30` @ 9b003407): `summarizeBurns` never reads `KeeperLegKept`
+     (`contracts/src/router/StrategyRouter.sol:893-903`). Fix: read it, and have the CONFIRMED note and the
+     zero-burn FAILED name the kept leg, as `repaidNothingError` does on the unwind path.
+   For -20, -27 and -28, a fix that changes only the message text or only the mock leaves the original test
+   failing. Money path, plan mode. touches: `agent/src/dispatch`, `agent/src/solana`, `agent/test`,
+   `contracts/test/mocks`.
+43. [ ] **A second Solana source before an irreversible Base burn** (RT-20261126-6, Medium, red team 2026-11-26; proof:
+   local `redteam/RT-20261126-6` @ 4bc05cfd). The bridge route is decided on one Solana RPC (remote procedure
+   call) node's simulated obligation (`agent/src/solana/dispatcher.ts:189-233`, `reader.ts:127-160`). Nothing on
+   either chain checks the rung before `closeLpAndBurn` on Base. A lying Solana RPC provider can therefore make the
+   honest keepers, on its word alone, close the user's whole LP (liquidity provision) and burn it home. The swap
+   band and Circle's fee are lost, and the USDC is left idle or undelivered. RISKS trust item 7 promises that a
+   lying RPC yields UNKNOWN, not action. Latent until `KeeperBaseBurner` is wired. Fix (from the exploit test,
+   because the audit has no write-up for it): before the burn, re-read the obligation through a second,
+   independently operated Solana RPC, and refuse the bridge if the two disagree or the second cannot be read. The
+   honest-RPC control still burns nothing. Founder question: which second provider, set as a new variable beside
+   `SOLANA_RPC_URL` (`agent/src/solana/config.ts:121`). Take it after the cross-chain burn item (same dispatcher).
+   Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
+44. [ ] **Closing in a venue-change window does not protect** (RT-20261124-7, Medium; proof: local
+   `redteam/RT-20261124-7` @ `adcb164e`, `contracts/test/redteam/RedTeamVenueSwapAfterExit.t.sol`): the dashboard's
+   pending-venue banner (`web/app/dashboard/page.tsx:418`) says "close the position or revoke your keeper permission",
+   but no exit clears `keeperAssetAllowed` (`StrategyRouter.sol:566`, set at `:577-581` and `:1115-1118`, checked at
+   `:466`; the row's `:989-993` has moved). If the user keeps a grant for another position, after the timelock the
+   honest keeper's `unwind` on the closed asset runs the swapped-in venue in its repay leg (`_repayAcross`), which
+   withdraws the user's other collateral (WETH on Aave) to the attacker, who must hold the registry owner (the Safe).
+   `7a702e5`'s keeper-withdraw refusal does not stop it: the proof's unwind withdraws nothing. Fix: record the venue a
+   keeper may use per account and asset where `keeperAssetAllowed` is set, and refuse a keeper `unwind` when
+   `_exitVenues(asset)[0]` differs; the banner says only revoking protects (or the web's Close sends
+   `setKeeperAsset(asset, false)` in the same batch); the keeper pauses on `VenueChangeAccepted`. Take after item 10
+   (same router and keeper files). Money path, plan mode. touches: `contracts/src/router`, `contracts/test`,
+   `web/app/dashboard`, `agent/src`, the generated ABI (application binary interface) files.
+45. [ ] **A failed `getCode` reads a returning account as new** (RT-20261124-16, Medium; proof: local
+   `redteam/RT-20261124-16` @ `6a805a8c`, `web/test/redteam-getcode-regrant.test.ts`): one failed `eth_getCode`
+   (`web/lib/reads.ts:915`, `.catch(() => undefined)`; the row's `:857-859` has moved) makes the account read as not
+   deployed, so `/new` sizes the re-grant from zero debt (`web/lib/keeper.ts:263`), skips the live-grant read
+   (`web/lib/execute.ts:191`) and drops every held position's keeper budget line: RT-20261124-1's outcome by another
+   read, which RT-1's fix does not close. A rate-limited or lying public RPC (remote procedure call) is enough. Fix:
+   do not swallow the failure; `readAccount` throws or keeps `deployed` three-valued (deployed / not deployed /
+   unread), so `grantDebtUsd` refuses, and `runOpen` reads the predicted account's code itself at sign time. Money
+   path, plan mode. touches: `web/lib`, `web/app/new`, `web/test`.
+46. [ ] **"Try again" after a sent open opens a second position** (RT-20261126-7, Medium; proof: local
+   `redteam/RT-20261126-7` @ `7198d420`, `web/test/redteam-open-retry-double.test.ts`): once the open is sent, a
+   failed receipt read (`web/lib/execute.ts:110`, reached from the open at `:263`) escapes `runOpen`; no attacker is
+   needed, a rate-limited or slow public RPC (remote procedure call) is enough. SignStep's catch
+   (`web/components/wizard/SignStep.tsx:180-182`, in `start()` at `:157`; the row's `:163-177` has moved) then shows
+   "Try again from where it stopped" (`:305`), which re-runs the whole flow and signs a second Permit2 permit and a
+   second open of the same size. Fix: once the open's hash is reported as submitted, never return to the start;
+   catch the receipt failure in `runOpen`'s open branch and say the open was sent (with its hash) but its result
+   could not be read, do not sign again, check Positions; resume from the receipt, never the Permit2 step (the grant
+   step is already guarded this way, `:271-290`). Money path, plan mode. touches: `web/lib`,
+   `web/components/wizard`, `web/test`.
+47. [ ] **The bridge-in forgets "do not send ZEC to it"** (RT-20261124-2, Low, red team 2026-11-24): after a status
+   read answers 404 (not found) or a mismatch, the next read that times out comes back "unreadable" and
+   `setStatus` overwrites it (`web/components/ZecBridgeIn.tsx:150`, in the polling block `:148-158`);
+   `disowned` (`:205`) looks only at the latest read, so the send prompt and the Copy button come back for an
+   address the bridge has just disowned. Smallest fix: latch a disowning read in its own state, set in `tick()`
+   on not-found or mismatch, cleared only in `discard()` (`:117`), and derive `disowned` from it; an unreadable
+   read must never lift it (a later good `PENDING_DEPOSIT` read may, if the founder wants). The same expression
+   under a new name is a bypass. proof: local `redteam/RT-20261124-2` @ `31939b39`
+   (`web/test/redteam-entry-disowned.test.ts`). Money path (a deposit address), plan mode.
+   touches: `web/components`, `web/test`.
+48. [ ] **The keeper goes blind on a non-Aave venue** (RT-20261124-10, Low; RT-20261124-17, Low): two ways
+   `evaluateOtherVenue` (`agent/src/engine/venueValuation.ts`) turns an account UNKNOWN, so no rung fires.
+   RT-10: an outsider's 1-wei Morpho `supplyCollateral` on the victim's behalf, on a venue where the victim owes
+   nothing, values to 0 for an 18-decimal asset (`:178`), or, while that venue has a problem this tick, marks
+   it "exposed" (`:154`, `:157`); latent until an 18-decimal asset, or cbZEC (D18) for the second half, is on
+   Morpho. RT-17: `VenueReader` reads thresholds and collateral only for ENABLED assets
+   (`agent/src/services/venues.ts:249-251`, `:291-299`), so the registry owner's immediate
+   `setEnabled(asset, false)` turns a live Morpho loan into "debt with zero collateral" while the dashboard
+   says active. The audit writes no fix; the tests' safe outcomes are: collateral with no debt behind it
+   changes nothing (the account stays OK), and a disabled asset with debt is still read, valued and protected
+   (the venue still answers for it on chain). RT-10's lines moved in `2316a68` (row: `:144-147`, `:168`).
+   proof: local `redteam/RT-20261124-10` @ `9927df72` (`agent/test/redteam-donation-morpho-dust.test.ts`),
+   local `redteam/RT-20261124-17` @ `c33a1295` (`agent/test/redteam-disabled-asset-protection.test.ts`).
+   Money path (keeper rungs), plan mode. touches: `agent/src/engine`, `agent/src/services`, `agent/test`.
+49. [ ] **An observe-only restart abandons in-flight Base sends** (RT-20261124-13, Low): with no `KEEPER_PRIVATE_KEY`
+   for one tick, `ObserveOnlyDispatcher` answers every action and every confirm REFUSED permanent
+   (`agent/src/dispatch/observeOnly.ts:49`, `:53`); the monitor marks the record ABANDONED and escalates
+   "grant-misconfigured" (`agent/src/monitors/healthMonitor.ts:482-486`), and `reArmIneffective` re-arms only
+   CONFIRMED rungs (`:939`), so the emergency rung stays latched after the key returns. Fix (the audit: "the
+   same story for K-8", fixed on perps only): port it. A record already sent is left waiting for a keeper-mode
+   process (`LEFT_FOR_KEEPER`, `agent/src/perps/dispatcher.ts:495-498`), stays SENT with no re-grant page to
+   the owner, and a keeper re-arms a rung an observe-only process refused (`agent/src/perps/monitor.ts:509`).
+   healthMonitor lines moved (row: `:365-369`, `:821`). proof: local `redteam/RT-20261124-13` @ `db2133a1`
+   (`agent/test/redteam-base-observe-restart.test.ts`). Money path (keeper rungs), plan mode.
+   touches: `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
+50. [ ] **A contract posing as a paired Base account steers the cross-chain keeper** (RT-20261124-15, Low; latent until
+   a process constructs `KeeperBaseBurner`, `agent/src/solana/keeper.ts:161`): `setSolanaRecipient` takes any
+   caller (`contracts/src/router/StrategyRouter.sol:584-587`), and `dispatchBurn`
+   (`agent/src/dispatch/keeperDispatcher.ts:777`) checks only that record and the target's own `grantOf`, then
+   sends with an estimated gas limit and no cap (`:880-882`): keeper gas drained, real crossings delayed. The
+   audit writes no fix; the test's four safe outcomes are: (a) refuse, permanently and before any send, an
+   account the factory never made; (b) a burn receipt that reverted or carries no router `BurnedToSolana` is
+   terminal (today FAILED but not permanent, `:913`, `:915`, so the crossing stays open forever); (c) N stuck
+   crossings delay a real one in the Solana resume pass by at most ceil((N+1)/budget) ticks (the offset moves
+   by one today, `agent/src/solana/monitor.ts:269`); (d) `summarizeBurns` takes `MessageSent` only from
+   Circle's transmitter (`:448`). Lines moved (row: `:720-747`, `:797`, `:823-826`, `:856-858`; router
+   `:547-550`). proof: local `redteam/RT-20261124-15` @ `7149a11f` (`agent/test/redteam-fake-pair.test.ts`).
+   Money path (the burn by CCTP = Circle's Cross-Chain Transfer Protocol), plan mode.
+   touches: `agent/src/dispatch`, `agent/src/solana`, `agent/test`.
+51. [ ] **The Solana grant's 30-day expiry trusts the RPC's clock** (RT-20261124-24, Low): `/solana/new` takes `nowS`
+   from `connection.getBlockTime(slot)` (`web/app/solana/new/page.tsx:129-130`), the grant's expiry is that plus
+   30 days (`web/lib/solana/plan.ts:208`), and `grant.rs:45` checks only `expiry_ts > now`. A lying Solana RPC
+   (remote procedure call) has the user sign "for 30 days" a grant that dies in two minutes, or never. The
+   test passes when the open refuses to sign or the encoded expiry is 29 to 31 days from the host's own clock:
+   compare the block time with the host clock and refuse when they disagree, or take the expiry from the host
+   clock. The same `nowS` feeds `existingFromPosition` (`page.tsx:134`). An upper bound in `grant.rs` is a
+   program change the proof does not require. Lines moved (row: `page.tsx:95-96`, `plan.ts:145`). proof: local
+   `redteam/RT-20261124-24` @ `eab49bf2` (`web/test/redteam-solana-grant-expiry.test.ts`). Money path (a grant
+   the user signs), plan mode. touches: `web/app/solana`, `web/lib/solana`, `web/test`.
+52. [ ] **A dropped `PROVIDER()` read doubles the keeper grant** (RT-20261124-25, Low): in `readVenueHealth`
+   (`web/lib/reads.ts`) a `PROVIDER()` row that does not come back classifies the Aave venue as "other" (`:590`),
+   so its debt is counted a second time in `otherDebtUsdc` (`:628`) and the pool-versus-venue cross-check, which
+   needs an "aave" venue, is skipped (`:1030-1036`); `grantDebtUsd` (`web/lib/keeper.ts:261-269`) then sizes
+   every grant line at twice the debt. It costs money only with a stolen keeper key. The audit writes no fix;
+   the test passes when an unreadable `PROVIDER()` row makes the grant sizing refuse, or yields the real debt
+   (within 1 %), never about twice it, for example by reading that venue as unreadable rather than "other".
+   Lines moved (row: `:531`, `:570`, `:972-980`). proof: local `redteam/RT-20261124-25` @ `a5380c71`
+   (`web/test/redteam-provider-row.test.ts`). Money path (grant sizing), plan mode.
+   touches: `web/lib`, `web/test`.
+53. [ ] **A contract-wallet owner's perps margin is stranded on HyperEVM** (RT-20261124-26, Low; latent, no screen calls
+   it yet): `setPerpRecipient` (`contracts/src/router/StrategyRouter.sol:692-702`) certifies the HyperEVM account
+   of any owner, a Safe or a Coinbase Smart Wallet included, and with `PERP_FACTORY` = 0 (the default,
+   `contracts/script/Deploy.s.sol:335`) checks nothing; `burnToPerp` (`:713-742`) then mints the margin to an
+   account only that contract address could operate on chain 999, where it has no code. The audit writes no fix;
+   the test passes when the setter or the burn refuses a contract owner (one with code on Base), whether or not
+   `PERP_FACTORY` is set, and an EOA (externally owned account) owner still onboards. Lines moved (row:
+   `:655-664`, `:676-705`). proof: local `redteam/RT-20261124-26` @ `b2326417`
+   (`contracts/test/redteam/RedTeamPerpContractOwner.t.sol`). Money path (the CCTP burn to HyperEVM), plan
+   mode. touches: `contracts/src/router`, `contracts/test`, and the generated ABI files if a new error is added
+   (shared with 7b-1: whichever lands second regenerates them).
+54. [ ] **RT-20261126-3 and -5: two perps keeper fixes the Solana keeper never got** (both Low, red team
+   2026-11-26). RT-3 (K-8): one tick without `KEEPER_SOLANA_KEYPAIR` and the observe-only `confirm` answers
+   every in-flight `keeper_protect` and every open crossing "permanent: nothing was ever sent"
+   (`agent/src/solana/dispatcher.ts:696`; the row cites `:649`, code moved), the result handler marks it
+   `permanent:` (`agent/src/solana/monitor.ts:592-595`, cited `:566-569`), and the resume pass ABANDONS it
+   (`:285-288`): a rescue in flight is dropped and burned USDC left undelivered (recoverable by hand). RT-5
+   (PK-9): `rungRefires` is not cleared when an episode ends (`monitor.ts:380`, cited `:353-354`), so lifetime
+   refires run out and a later episode's rung stays latched. Red team's fix, port the perps twins: an
+   observe-only process leaves SENT records and crossings alone (perps: `agent/src/perps/dispatcher.ts:498-504`,
+   `OBSERVE_ONLY_SENT_NOTE` at `:468`), and `patch.rungRefires = {}` at episode end (perps:
+   `agent/src/perps/monitor.ts:377-379`) in both `SolanaMonitor` and Base's `HealthMonitor`
+   (`agent/src/monitors/healthMonitor.ts:707`, the same gap; the write-up names both). proof: local
+   `redteam/RT-20261126-3` @ `7df27825`, `redteam/RT-20261126-5` @ `edecb499`. Money path, plan mode.
+   touches: `agent/src/solana`, `agent/src/monitors`, `agent/test`.
+55. [ ] **RT-20261126-8: Door 1's quote reader takes quotes the entry reader refuses** (Low, red team
+   2026-11-26; latent: the exit is switched off and its proxy is unbuilt). `isQuote` (`web/lib/exit.ts:114-118`)
+   checks only that each field is present and typed (strings non-empty, the expiry a finite number), and the
+   branch that accepts it (`:88-97`) checks only the echoed address and amount, so an expired quote, a zero,
+   negative or non-numeric ZEC amount and a fee larger than the input all pass. The row names no separate fix;
+   it measures the reader against the entry reader, which refuses all of these: give Door 1's reader the same
+   refusals. Item 20 deletes this reader with `fetchExitQuote`'s proxy ((b)) and gives the new exit quote
+   `readEntryQuote`'s strictness ((a)), so land it with item 20 and carry the red team's seven failing cases
+   into its tests. proof: local `redteam/RT-20261126-8` @ `c6b5c708`
+   (`web/test/redteam-door1-quote-reader.test.ts`, 7 fail). Money path, plan mode (with item 20).
+   touches: `web/lib`, `web/test`.
+56. [ ] **RT-20261126-22: the perps venue ignores isolated margin** (Low, red team 2026-11-26). `_live`
+   (`contracts/src/venues/HyperliquidPerpVenue.sol:587-589`) checks only szDecimals and maxLeverage, and
+   `_short` (`:604-611`) never reads `pos.isIsolated`, while the keeper refuses both by name
+   (`agent/src/perps/valuation.ts:97` P1, `:136` P4) and the design runs on cross margin only (D28). If
+   Hyperliquid marks ZEC isolated-only, `open` sends a short and records a cross-margin distance (about 50 %)
+   for a position liquidated on a move of about one leverage step, and `health` prices it as cross: a position
+   the keeper will not protect, opened by the product's own button. Red team's fix: refuse an open when
+   `onlyIsolated` and a health read when `isIsolated`, each by a named error, as the keeper does. A new error
+   changes the ABI (application binary interface): regenerate it (`scripts/verify-abi.mjs --write`,
+   `web/scripts/sync-abi.mjs`) and run the agent's ABI seam. proof: local `redteam/RT-20261126-22` @
+   `ccc83378`. Money path, plan mode. touches: `contracts/src/venues`, `contracts/test`, `contracts/abi`,
+   `web/lib/abi`, `agent/src/abi`.
+57. [ ] **RT-20261126-23: the health factor (HF) the user is shown is not the HF the open lands at** (Low, red team
+   2026-11-26). The web sizes a fixed USDC borrow from the browser RPC's Aave price and LT (liquidation
+   threshold) (`web/lib/reads.ts:295-310`, `web/lib/math.ts:101-102`), `runOpen` (`web/lib/execute.ts:143`)
+   re-reads neither, and `OpenParams` / `BorrowOnlyParams` (`contracts/src/router/StrategyRouter.sol:101-125`)
+   carry no minimum HF, so the router checks only the registry floor (`:792`). An RPC lying 24 % high on cbBTC
+   opens a "Sheltered 1.55" choice at 1.25 and skips the below-Sheltered acknowledgement; with an honest RPC, a
+   10 % fall between Review and signing lands 1.55 at 1.395. The audit records no smallest fix; the gap the row
+   names is a minimum HF the owner signs, set from the Review, below which the router refuses the open.
+   Founder question first: is that minimum the shown HF itself (any downward price tick before inclusion then
+   reverts the open, the question item 1 (b) asks for cbZEC) or a stated margin under it? proof: local
+   `redteam/RT-20261126-23` @ `1babcb5e`. Money path, plan mode (a struct change: regenerate the ABI, run the
+   agent's ABI seam). touches: `contracts/src/router`, `contracts/test`, `contracts/abi`, `web/lib`,
+   `web/test`, `agent/src/abi`.
+58. [ ] **RT-20261126-26: klend's obligation rent is stranded in the Account PDA** (Low, red team 2026-11-26).
+   The wallet pays each obligation's rent (fee payer in `kamino::ix_init_obligation`, `kamino.rs:498`, called
+   from `solana/programs/oilskin/src/instructions/deposit.rs:61` on a reopen and `init_account.rs:101` on the
+   first open); klend refunds it to the Account PDA (program-derived address) when it closes an emptied
+   obligation (the PDA is the writable owner in `ix_withdraw_v2`, `kamino.rs:611-616`); and no instruction takes
+   lamports out of the PDA (no `close_account`). Each close and reopen strands 24,165,120 lamports (about
+   0.024 SOL), measured on localnet, and the wallet pays again. No attacker; the user's SOL is unreachable until
+   an upgrade adds a way out. Red team's fix, either: an owner-signed instruction that moves the PDA's lamports
+   above its own rent-exempt minimum to the owner, or pay the obligation's rent from the PDA so the refund
+   returns where it came from. Take it after item 0's RT-20261124-19 (same program). proof: local
+   `redteam/RT-20261126-26` @ `59ccc0a4` (`solana/tests/redteam-rent-sink.spec.ts`, keyless localnet).
+   Money path, plan mode. touches: `solana/programs/oilskin`, `solana/tests`, `solana/idl`.
+59. [ ] **RT-20261126-31: the cbZEC feed-age override the comment names is ignored** (Low, red team
+   2026-11-26). The comment on `FEED_AGE_FLOORS_S` (`agent/src/keeper.ts:63-65`) names
+   `PRICE_MAX_AGE_S_CBZEC`; `readPriceMaxAgeOverrides` (`agent/src/config.ts:246-254`) keeps the suffix's
+   case and stores `CBZEC`; `buildFeedPolicies` looks up the exact symbol `cbZEC` (`agent/src/engine/feeds.ts:128`).
+   So the 90,000 s floor stays, the startup row's source `floor` is the only sign, and an operator tightening
+   the bound during a suspected ZEC/USD stall, or widening it through a quiet stretch, believes it applied
+   (`PRICE_MAX_AGE_S_cbZEC` does work). Red team's fix: match the symbol case-insensitively, or refuse a
+   `PRICE_MAX_AGE_S_*` key that names no wired feed; correct the comment (and `SETUP.md:87` if the rule
+   changes). proof: local `redteam/RT-20261126-31` @ `84718ce0`. touches: `agent/src`, `agent/test`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
