@@ -71,6 +71,41 @@ it controls (`RISKS.md` §12 and its closing trust list; CON-11). Nothing watche
 48 entries since September, so the curated engine ids should be re-read if any engine position exists when
 7b-2 retires them.
 
+## Second session, third pass — RT-20261127-50 (the Solana dashboard's health factor)
+
+The third pass hunted the web's read paths for a read that fails and is shown as a reading. HF = health factor.
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261127-50 | Low | Open | In a live Solana session, a yield service that is down or answers after 6 s makes `useSolanaBorrowView` return the 2026-09-12 demo snapshot (`web/lib/solana/hooks.ts:49`, and `:52` as the first render), and the dashboard's position card computes the holder's real HF, its band chip and the collateral value from that snapshot's ZEC price (`web/components/solana/SolanaPositionCard.tsx:24-28`, fed by `web/app/solana/page.tsx:21`). The only sign is "(snapshot)" after the price line. Attacker: anyone who can keep the public yield service from answering (no rate limit, WEB-12), or no attacker at all when it fails on its own. Prize: a holder told "Healthy" on a loan that today's price may have pushed toward liquidation, who then does not act. | local `redteam/RT-20261127-50` @ 391ba2a99a8f912c23f48f97a048743b172eb859, from `web/` on that branch: `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-solana-snapshot-hf.test.ts` (1 pass, 2 fail) | — |
+
+**Attacker and preconditions.** A holder with a live Kamino loan opens `/solana` while the yield service is
+unreachable or slow. It is a public GET server (`services/yield`) with no rate limit, so keeping it from answering
+costs little. Nothing needs a key.
+
+**Steps.** `useSolanaBorrowView` catches the failed fetch and returns `demoSolanaBorrow()`, and it starts every
+render from the same snapshot (`placeholderData`). `SolanaPositionCard` multiplies the holder's real collateral by
+`view.zecPriceUsd` (1,126.80425, the 2026-09-12 capture) and the snapshot's liquidation threshold. The proof renders
+the real card for a 10 ZEC / 3,000 USDC loan with the snapshot view, and gets HF `2.442` and the chip "Healthy".
+
+**What the attacker walks away with.** Nothing directly. The cost falls on the holder: the dashboard is the
+product's own statement of how the loan stands, and the card's doc comment says the HF is "recomputed from Scope's
+price". A holder who relies on it in a falling market and does not add collateral or close pays Kamino's
+liquidation penalty.
+
+**Why Low.** No signature depends on it: the open refuses a view that is not live (`web/app/solana/new/page.tsx:112-115`,
+`canSignWithView` and the Scope price cross-check), and the close (`runSolanaClose`) and revoke take no input from
+the view. The keeper reads its own prices. The loss needs a market move and a holder who acts on the screen.
+
+**The smallest fix accepted.** In a live session, a failed or pending fetch yields `unavailableSolanaBorrow(...)`
+(already in `web/lib/solana/yield.ts`), never the snapshot, and the card shows "unreadable" for HF, band and value
+whenever `view.source !== "live"`. Better still, price the card from the Scope read the open already uses
+(`useZecChainPrice`), as its doc comment says it does.
+
+**Fix versus bypass.** All three tests pass. A fix that only relabels the price line, or that keeps a snapshot
+number on screen beside the word "snapshot", is a bypass: a live loan's HF must never be computed from a view that
+is not live. Re-check the same fallback in `useLoopForecast` (`hooks.ts:70-81`) if it ever feeds a live position.
+
 # Seventh hunt (2026-11-27) — the cursor owner
 
 Range `9d05fac..69423a2`. Read: 7b302e7 and 141244c (the direct venue on Aero's gauge, the deploy's pool guard),
