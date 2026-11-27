@@ -281,7 +281,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      fork/AeroFork, audit-regressions/DirectVenuePenalty), `docs/VERIFIED-BASE-FACTS.md`; and, shared with item
      9, the generated ABI files (`contracts/abi/oilskin-abi.json`, `web/lib/abi/oilskin.generated.ts`,
      `web/scripts/sync-abi.mjs`, `agent/src/abi/oilskin.ts`): whichever lands second regenerates them.
-   - 7b-2. [ ] shared pool entry on Aero (off the menu), the eight Aerodrome engine pools and the old cbZEC entry
+   - 7b-2. [~ 2026-11-27 builder] shared pool entry on Aero (off the menu), the eight Aerodrome engine pools and the old cbZEC entry
      removed, Aero's AERO, presets inside the cap; the yield service's Aero emissions source, σ and calibration
      at the new widths, time in range per preset; prototype parity. touches: `packages/shared`,
      `services/yield`, `prototype`.
