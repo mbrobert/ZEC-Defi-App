@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { CURATED_POOLS, poolById, ZEC_ENTRY_FACTS_READY_LINE, ZEC_ENTRY_OPEN_QUESTIONS, ZEC_EXIT_FACTS_DOC, ZEC_EXIT_FACTS_READY_LINE, ZEC_EXIT_OPEN_QUESTIONS } from "@zyo/shared";
-import { DEMO_ID_MAP, YieldServer, zecEntryFactsPresent, zecRouteFactsPresent } from "../src/server.js";
+import { AERO_TIME_IN_RANGE_FILE, DEMO_ID_MAP, YieldServer, zecEntryFactsPresent, zecRouteFactsPresent } from "../src/server.js";
 import { ENGINE_FEE_BPS } from "../src/model.js";
 import { onchainToken1 } from "../src/sources/gauges.js";
 import type { YieldConfig } from "../src/config.js";
 import type { AaveSource } from "../src/sources/aave.js";
 import type { GaugeSource } from "../src/sources/gauges.js";
 import type { GeckoSource } from "../src/sources/gecko.js";
-import type { EmissionsSample, GateVerdict, PoolBands, PoolsResponse } from "../src/types.js";
+import type { AeroGaugeSource } from "../src/sources/aeroGauge.js";
+import type { AeroEmissionsSample, EmissionsSample, GateVerdict, PoolBands, PoolsResponse } from "../src/types.js";
 import { emissionsFixture, mcCalibrationDocFixture, NOW_MS, ratesFixture, volatilityFixture } from "./fixtures/model.js";
 
 const STALE_AFTER = 600_000;
@@ -657,5 +658,86 @@ test("7b-2: /v1/pools lists the Aero pool as Aero, off the menu, ungated; its ow
     assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.venue, "Aerodrome 0.04%");
     assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.offMenu, undefined);
     assert.equal(p.stale, false, "an off-menu pool's missing sample does not stale the payload");
+  });
+});
+
+// MASTER-PLAN 7b-2 (D24): /v1/pools carries, for the off-menu Aero pool, its emissions reading and one row per Aero
+// preset — the gross in-range emissions APR at that width and the share of time that width stayed in range over the
+// pool's own history (samples/aero-time-in-range.json, VERIFIED-BASE-FACTS Addendum 29). Still never gated.
+function aeroSampleFixture(at: number, over: Partial<AeroEmissionsSample> = {}): AeroEmissionsSample {
+  return {
+    poolId: "aero-xyz-usdc-cbzec", pool: "0xe7030be388b8e247abe0c9fa876673e83fbcbd3c", gauge: "0xcba7452690663d6789c0115fe889c9da85bf8c56",
+    block: 62994550, blockTimestamp: Math.floor(at / 1000), activated: true, emissionCapWeiPerSec: "133327707844190255", referralPips: 0,
+    paceWeiPerSec: "133334379266809951", rewardRateWeiPerSec: "133327707844190255", stakedLiquidity: "11992609637149",
+    samples: 3, corroborated: true, outlier: false, sqrtPriceX96: "28880333040520974232550031877", feePips: 1409,
+    aeroTwapTick: -285393, aeroUsd: 0.4038, cbzecTwapTick: -20221, cbzecUsd: 755.34,
+    aprByWidthPct: { "976": 104.03, "1906": 52.6, "3647": 26.7, "5000": 18.9 },
+    sampledAt: new Date(at).toISOString(),
+    ...over,
+  };
+}
+
+test("7b-2: /v1/pools serves the Aero pool's emissions and, per preset, the gross APR and the time in range; it goes stale with its source", async () => {
+  await withServer(async (dir, track) => {
+    copyFileSync(new URL("../../samples/aero-time-in-range.json", import.meta.url), join(dir, AERO_TIME_IN_RANGE_FILE));
+    const c = clock();
+    const fail = { v: false };
+    const aeroGauges = {
+      sample: async (poolId: string) => {
+        if (fail.v) throw new Error("rpc down");
+        assert.equal(poolId, "aero-xyz-usdc-cbzec");
+        return aeroSampleFixture(c.now());
+      },
+    } as unknown as AeroGaugeSource;
+    const server = new YieldServer(cfg(dir), { gecko: geckoStub, aave: aaveStub(c), gauges: gaugesStub(c), aeroGauges, volatility: volatilityFixture(), mcCalibration: mcCalibrationDocFixture(), now: c.now });
+    const http = await server.start();
+    track(server, http);
+    const port = (http.address() as { port: number }).port;
+
+    let p = (await get(port, "/v1/pools")).body as PoolsResponse;
+    let aero = p.pools.find((x) => x.id === "aero-xyz-usdc-cbzec")!;
+    assert.deepEqual(aero.gate, []);
+    assert.equal(aero.emissions, null, "the Aerodrome emissions field stays for Aerodrome pools");
+    assert.equal(aero.aero!.emissions!.stale, false);
+    assert.equal(aero.aero!.emissions!.rewardRateWeiPerSec, "133327707844190255");
+    assert.deepEqual(aero.aero!.presets.map((r) => [r.preset, r.rangeWidthBps, r.halfWidth, r.grossEmissionsAprPct]), [
+      ["NARROW", 976, "±5.0%", 104.03],
+      ["MEDIUM", 1906, "±10.0%", 52.6],
+      ["WIDE", 3647, "±20.0%", 26.7],
+      ["WIDEST", 5000, "±28.4%", 18.9],
+    ]);
+    const medium = aero.aero!.presets[1]!;
+    assert.equal(medium.timeInRange!.sevenDays.meanPct, 72.5, "Addendum 29's row");
+    assert.equal(medium.timeInRange!.oneDay.neverLeftPct, 85.4);
+    assert.equal(aero.aero!.timeInRangeWindow!.days, 36.56);
+    assert.equal(aero.aero!.timeInRangeWindow!.from, "2026-10-21T06:08:09.000Z");
+    assert.equal(p.pools.find((x) => x.id === "aero-cbbtc-usdc")!.aero, undefined, "only Aero pools carry it");
+
+    // The source dies: the reading ages into stale and its APRs are withheld, never served as current.
+    fail.v = true;
+    c.advance(STALE_AFTER + 1);
+    await server.refresh();
+    p = (await get(port, "/v1/pools")).body as PoolsResponse;
+    aero = p.pools.find((x) => x.id === "aero-xyz-usdc-cbzec")!;
+    assert.equal(aero.aero!.emissions!.stale, true);
+    assert.ok(aero.aero!.presets.every((r) => r.grossEmissionsAprPct === null), "a stale reading publishes no APR");
+    assert.equal(aero.aero!.presets[1]!.timeInRange!.sevenDays.meanPct, 72.5, "history does not go stale");
+  });
+});
+
+test("7b-2: with no time-in-range file the presets still list, with that field null (never a typed number)", async () => {
+  await withServer(async (dir, track) => {
+    const c = clock();
+    const aeroGauges = { sample: async () => aeroSampleFixture(c.now(), { aprByWidthPct: null, reason: "pace_unmeasured" }) } as unknown as AeroGaugeSource;
+    const server = new YieldServer(cfg(dir), { gecko: geckoStub, aave: aaveStub(c), gauges: gaugesStub(c), aeroGauges, volatility: volatilityFixture(), mcCalibration: mcCalibrationDocFixture(), now: c.now });
+    const http = await server.start();
+    track(server, http);
+    const port = (http.address() as { port: number }).port;
+    const p = (await get(port, "/v1/pools")).body as PoolsResponse;
+    const aero = p.pools.find((x) => x.id === "aero-xyz-usdc-cbzec")!;
+    assert.equal(aero.aero!.timeInRangeWindow, null);
+    assert.equal(aero.aero!.presets.length, 4);
+    assert.ok(aero.aero!.presets.every((r) => r.timeInRange === null && r.grossEmissionsAprPct === null));
+    assert.equal(aero.aero!.emissions!.reason, "pace_unmeasured");
   });
 });

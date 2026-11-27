@@ -40,9 +40,12 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  AERO_DEX,
+  AERO_RANGE_PRESETS,
   COLLATERAL_ASSETS,
   COLLATERAL_SYMBOLS,
   CURATED_POOLS,
+  formatHalfWidthPct,
   ENTRY_HF_FLOOR,
   isCollateralSymbol,
   kaminoCurveAprBps,
@@ -70,10 +73,11 @@ import { RegistrySource, type EntryHfFloorSample } from "./sources/registry.js";
 import { BlockscoutSource } from "./sources/blockscout.js";
 import { GeckoSource } from "./sources/gecko.js";
 import { AERO_ADDRESS, GaugeSource, onchainToken1 } from "./sources/gauges.js";
+import { AeroGaugeSource } from "./sources/aeroGauge.js";
 import { RpcClient } from "./sources/rpc.js";
 import { KaminoSource, type KaminoSample } from "./sources/kamino.js";
 import { evaluateSolanaBorrow, type SolanaBorrowView } from "./solanaBorrow.js";
-import type { AaveRatesSample, Address, EmissionsSample, ForecastCell, ForecastRefusal, ForecastResponse, GateVerdict, PoolBands, PoolLiveSample, PoolPayload, PoolsResponse } from "./types.js";
+import type { AaveRatesSample, Address, AeroEmissionsSample, AeroPoolPayload, EmissionsSample, ForecastCell, ForecastRefusal, ForecastResponse, GateVerdict, PoolBands, PoolLiveSample, PoolPayload, PoolsResponse, TimeInRangeReading } from "./types.js";
 
 /** Demo-prototype pool ids ↔ curated registry ids (the demo abbreviates). */
 export const DEMO_ID_MAP: Record<string, string> = {
@@ -107,6 +111,30 @@ const MAX_MIX_IDS = 16;
 export const VOLATILITY_FILE = "volatility.json";
 /** The Monte-Carlo calibration of the closed form (scripts/lp-sim.py --calibration). */
 export const MC_CALIBRATION_FILE = "mc-calibration.json";
+/** Each Aero preset's time in range over the pool's history (MASTER-PLAN 7b-2, VERIFIED-BASE-FACTS Addendum 29). */
+export const AERO_TIME_IN_RANGE_FILE = "aero-time-in-range.json";
+
+interface AeroTimeInRangeDoc {
+  pool: string;
+  window: AeroPoolPayload["timeInRangeWindow"];
+  presets: { preset: string; rangeWidthBps: number; oneDay: TimeInRangeReading; sevenDays: TimeInRangeReading }[];
+}
+
+/** The time-in-range file, or null when absent or not for the Aero USDC/cbZEC pool (loud, never a typed number). */
+export function loadAeroTimeInRange(path: string): AeroTimeInRangeDoc | null {
+  if (!existsSync(path)) return null;
+  try {
+    const doc = JSON.parse(readFileSync(path, "utf8")) as AeroTimeInRangeDoc;
+    if (String(doc.pool).toLowerCase() !== AERO_DEX.pools.USDC_cbZEC.address.toLowerCase() || !Array.isArray(doc.presets) || !doc.window) {
+      console.error(`${path}: not the Aero USDC/cbZEC time-in-range file; time in range is not served`);
+      return null;
+    }
+    return doc;
+  } catch (e) {
+    console.error(`${path}: unreadable (${(e as Error).message}); time in range is not served`);
+    return null;
+  }
+}
 
 interface CacheEntry<T> {
   value: T | null;
@@ -177,6 +205,8 @@ export function zecRouteFactsPresent(docsDir = defaultDocsDir(), declares: (mark
 export class YieldServer {
   private live = new Map<string, CacheEntry<PoolLiveSample>>();
   private emissions = new Map<string, CacheEntry<EmissionsSample>>();
+  private aeroEmissions = new Map<string, CacheEntry<AeroEmissionsSample>>();
+  private readonly aeroTimeInRange: AeroTimeInRangeDoc | null;
   private rates: CacheEntry<AaveRatesSample> = { value: null, at: 0 };
   private bands = new Map<string, PoolBands>(); // curatedId → bands
   private volatility: VolatilityInputs;
@@ -190,6 +220,7 @@ export class YieldServer {
   private readonly gecko: GeckoSource;
   private readonly aave?: AaveSource;
   private readonly gauges?: GaugeSource;
+  private readonly aeroGauges?: AeroGaugeSource;
   /** The registry's entry floor, read with the rates (A4.4); absent = no registry configured. */
   private readonly registry?: RegistrySource;
   private floor: CacheEntry<EntryHfFloorSample> = { value: null, at: 0 };
@@ -204,6 +235,8 @@ export class YieldServer {
       gecko?: GeckoSource;
       aave?: AaveSource;
       gauges?: GaugeSource;
+      /** Aero's gauge source (MASTER-PLAN 7b-2); built from the RPC when absent. */
+      aeroGauges?: AeroGaugeSource;
       /** The registry floor source; null = none (tests), undefined = build one from the config when it names a registry. */
       registry?: RegistrySource | null;
       /** The Kamino source; null = none (tests), undefined = build one when the config names a Solana RPC. */
@@ -226,6 +259,8 @@ export class YieldServer {
         : undefined;
     this.aave = deps?.aave ?? (rpc ? new AaveSource(rpc, this.now) : undefined);
     this.gauges = deps?.gauges ?? (rpc ? new GaugeSource(rpc) : undefined);
+    this.aeroGauges = deps?.aeroGauges ?? (rpc ? new AeroGaugeSource(rpc) : undefined);
+    this.aeroTimeInRange = loadAeroTimeInRange(join(cfg.samplesDir, AERO_TIME_IN_RANGE_FILE));
     this.registry =
       deps?.registry === undefined
         ? rpc && cfg.collateralRegistry
@@ -318,6 +353,7 @@ export class YieldServer {
       }
 
       await this.refreshEmissions(deadline);
+      await this.refreshAeroEmissions(deadline);
 
       this.loadBandsFromDisk(); // pick up fresh backfills without restart
       this.lastRefresh = this.now();
@@ -357,6 +393,43 @@ export class YieldServer {
         this.emissions.set(pool.id, { value: prev?.value ?? null, at: prev?.at ?? 0, error: (e as Error).message });
       }
     });
+  }
+
+  /** Aero pools (MASTER-PLAN 7b-2): their own gauge source; a failed read keeps the last sample, aging into stale. */
+  private async refreshAeroEmissions(deadline: AbortSignal): Promise<void> {
+    if (!this.aeroGauges) return;
+    const src = this.aeroGauges;
+    const pools = CURATED_POOLS.filter((p) => p.dex === "AERO" && p.poolAddress && p.gauge);
+    await runBounded(pools, 1, deadline, async (pool) => {
+      try {
+        this.aeroEmissions.set(pool.id, { value: await src.sample(pool.id), at: this.now() });
+      } catch (e) {
+        const prev = this.aeroEmissions.get(pool.id);
+        this.aeroEmissions.set(pool.id, { value: prev?.value ?? null, at: prev?.at ?? 0, error: (e as Error).message });
+      }
+    });
+  }
+
+  private aeroForServe(pool: CuratedPool): AeroPoolPayload {
+    const e = this.aeroEmissions.get(pool.id);
+    const emissions = e?.value ? { ...e.value, stale: this.isStale(e) } : null;
+    const usable = emissions && !emissions.stale ? emissions.aprByWidthPct : null;
+    const doc = this.aeroTimeInRange;
+    return {
+      emissions,
+      presets: AERO_RANGE_PRESETS.map((p) => {
+        const row = doc?.presets.find((r) => r.rangeWidthBps === p.rangeWidthBps);
+        return {
+          preset: p.preset,
+          label: p.label,
+          rangeWidthBps: p.rangeWidthBps,
+          halfWidth: formatHalfWidthPct(p.rangeWidthBps),
+          grossEmissionsAprPct: usable?.[String(p.rangeWidthBps)] ?? null,
+          timeInRange: row ? { oneDay: row.oneDay, sevenDays: row.sevenDays } : null,
+        };
+      }),
+      timeInRangeWindow: doc?.window ?? null,
+    };
   }
 
   /** AERO (or any token) USD price from whichever live sample carries it. */
@@ -434,6 +507,7 @@ export class YieldServer {
         pairClass: p.pairClass,
         ...(p.note ? { note: p.note } : {}),
         ...(p.offMenu ? { offMenu: true as const } : {}),
+        ...(p.dex === "AERO" ? { aero: this.aeroForServe(p) } : {}),
         live: this.liveForServe(p.id),
         emissions: this.emissionsForServe(p.id),
         gate: p.dex === "AERODROME" && !p.offMenu ? this.gateFor(p) : [],

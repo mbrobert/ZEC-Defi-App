@@ -284,9 +284,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      empty (removing them here would have emptied it and pulled web, agent and prototype rewrites into 7b-2).
      First slice landed: the `aero-xyz-usdc-cbzec` entry (`offMenu`), `AERO_DEX`, `AERO_RANGE_PRESETS`, each
      preset's time in range (`VERIFIED-BASE-FACTS.md` Addendum 29, `services/yield/samples/aero-time-in-range.json`).
-     Left: the Aero emissions source (the gauge's pace from two `projectedCumulativeRewardShare` reads, capped by
-     `emissionCap`; AERO priced from Aero's AERO/USDC pool), σ and calibration at the four widths, and serving the
-     forecast and time in range for the pool while it stays off the menu. touches: `packages/shared`,
+     Second slice landed: `services/yield/src/sources/aeroGauge.ts` (the pace between two of its own
+     `projectedCumulativeRewardShare` readings, min'd with `emissionCap`, less the referral share; AERO and cbZEC from
+     30-minute means of Aero's AERO/USDC pool and the pool itself), and `/v1/pools` serving the reading and, per
+     preset, the gross in-range APR and the time in range, still ungated (Addendum 29's second table).
+     Left: σ for cbZEC from the hourly series and the Monte-Carlo calibration at the four widths, so the forecast
+     can net the drag; then the pool's `/v1/forecast` cells behind the same off switch; prototype parity. touches: `packages/shared`,
      `services/yield`, `prototype`.
    - 7b-3. [ ] web presets with forecast and time in range, the penalty window and claim-may-fail on the review,
      a "collect deferred rewards" action, copy; `RISKS.md` discloses Aero's powers (Addendum 26 §2); the pool

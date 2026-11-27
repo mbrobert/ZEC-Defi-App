@@ -195,18 +195,74 @@ function strict(pool: string, raw: string | undefined, words: number, what: stri
   return hex;
 }
 
+/**
+ * The staked-liquidity anchor every emissions source divides by (wave-1 lens D HIGH-2, see the header): a reading
+ * is tested against the MEDIAN of the accepted history once MIN_STAKED_SAMPLES readings have agreed; an outlier is
+ * kept out of the average; MIN_STAKED_SAMPLES outliers in a row drop the anchor and re-corroborate from scratch.
+ * Shared by `GaugeSource` (Aerodrome) and `AeroGaugeSource` (Aero, MASTER-PLAN 7b-2) so the rule lives once.
+ */
+export class StakedLiquidityFilter {
+  /** key (lowercase pool) → recent NON-outlier stakedLiquidity readings (as Number). */
+  private stakedHistory = new Map<string, number[]>();
+  /** key → consecutive readings rejected against the current anchor. */
+  private outlierStreak = new Map<string, number>();
+
+  constructor(private readonly maxSamples = 12) {}
+
+  accept(key: string, reading: number): { outlier: boolean; corroborated: boolean; samples: number; average: number } {
+    let history = this.stakedHistory.get(key) ?? [];
+    let streak = this.outlierStreak.get(key) ?? 0;
+    let outlier = false;
+    if (history.length >= MIN_STAKED_SAMPLES) {
+      outlier = !agreesWithAnchor(median(history), reading);
+    }
+    if (outlier) {
+      streak += 1;
+      if (streak >= MIN_STAKED_SAMPLES) {
+        // MIN_STAKED_SAMPLES readings in a row disagree with the anchor: the
+        // ANCHOR is the anomaly, not the readings. Drop it and re-corroborate
+        // from scratch — until then nothing is published (fail closed), so a
+        // bad anchor can neither be trusted nor stick.
+        history = [];
+        streak = 0;
+        outlier = false;
+      }
+    } else {
+      streak = 0;
+    }
+    if (!outlier) {
+      history.push(reading);
+      while (history.length > this.maxSamples) history.shift();
+    }
+    // Prune the history against its OWN anchor. The corroborating window is
+    // filled before any anchor exists, so an anomalous early reading would
+    // otherwise sit inside the average it is supposed to be excluded from —
+    // one 2,000×-low first reading still pulled the served APR 17 % high.
+    // Dropping below MIN_STAKED_SAMPLES here simply means the pool is not
+    // corroborated yet, which is the fail-closed direction.
+    if (history.length >= MIN_STAKED_SAMPLES) {
+      const anchor = median(history);
+      history = history.filter((x) => agreesWithAnchor(anchor, x));
+    }
+    this.stakedHistory.set(key, history);
+    this.outlierStreak.set(key, streak);
+    const corroborated = history.length >= MIN_STAKED_SAMPLES;
+    const average = history.length ? history.reduce((sum, x) => sum + x, 0) / history.length : reading;
+    return { outlier, corroborated, samples: history.length, average };
+  }
+}
+
 export class GaugeSource {
   /** pool (lowercase) → gauge; gauges never move for a pool, cache forever. */
   private gaugeCache = new Map<string, Address>();
-  /** pool (lowercase) → recent NON-outlier stakedLiquidity readings (as Number). */
-  private stakedHistory = new Map<string, number[]>();
-  /** pool (lowercase) → consecutive readings rejected against the current anchor. */
-  private outlierStreak = new Map<string, number>();
+  private readonly staked: StakedLiquidityFilter;
 
   constructor(
     private readonly rpc: RpcClient,
-    private readonly maxSamples = 12
-  ) {}
+    maxSamples = 12
+  ) {
+    this.staked = new StakedLiquidityFilter(maxSamples);
+  }
 
   /**
    * Resolve (and cache) the CL gauge for a pool via the Aerodrome Voter.
@@ -275,45 +331,7 @@ export class GaugeSource {
     // rolling average of the accepted readings (instantaneous values are
     // noisy). Never against the first reading — see the header.
     const key = pool.toLowerCase();
-    const reading = Number(stakedLiquidity);
-    let history = this.stakedHistory.get(key) ?? [];
-    let streak = this.outlierStreak.get(key) ?? 0;
-    let outlier = false;
-    if (history.length >= MIN_STAKED_SAMPLES) {
-      outlier = !agreesWithAnchor(median(history), reading);
-    }
-    if (outlier) {
-      streak += 1;
-      if (streak >= MIN_STAKED_SAMPLES) {
-        // MIN_STAKED_SAMPLES readings in a row disagree with the anchor: the
-        // ANCHOR is the anomaly, not the readings. Drop it and re-corroborate
-        // from scratch — until then nothing is published (fail closed), so a
-        // bad anchor can neither be trusted nor stick.
-        history = [];
-        streak = 0;
-        outlier = false;
-      }
-    } else {
-      streak = 0;
-    }
-    if (!outlier) {
-      history.push(reading);
-      while (history.length > this.maxSamples) history.shift();
-    }
-    // Prune the history against its OWN anchor. The corroborating window is
-    // filled before any anchor exists, so an anomalous early reading would
-    // otherwise sit inside the average it is supposed to be excluded from —
-    // one 2,000×-low first reading still pulled the served APR 17 % high.
-    // Dropping below MIN_STAKED_SAMPLES here simply means the pool is not
-    // corroborated yet, which is the fail-closed direction.
-    if (history.length >= MIN_STAKED_SAMPLES) {
-      const anchor = median(history);
-      history = history.filter((x) => agreesWithAnchor(anchor, x));
-    }
-    this.stakedHistory.set(key, history);
-    this.outlierStreak.set(key, streak);
-    const corroborated = history.length >= MIN_STAKED_SAMPLES;
-    const stakedAvg = history.length ? history.reduce((s, x) => s + x, 0) / history.length : reading;
+    const { outlier, corroborated, samples, average: stakedAvg } = this.staked.accept(key, Number(stakedLiquidity));
 
     const base = {
       poolId,
@@ -323,7 +341,7 @@ export class GaugeSource {
       periodFinish,
       epochActive,
       stakedLiquidity: stakedLiquidity.toString(),
-      samples: history.length,
+      samples,
       corroborated,
       outlier,
       sqrtPriceX96: sqrtPriceX96.toString(),

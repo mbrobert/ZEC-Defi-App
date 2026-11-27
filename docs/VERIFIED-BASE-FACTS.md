@@ -1792,3 +1792,26 @@ and 69.6 / 80.5 / 1.2 / 3.0). Output: `services/yield/samples/aero-time-in-range
 Higher than Addendum 26 §6's symmetric rows at the same nominal width because the venue snaps both bounds
 outward, by up to 200 ticks (about 2 %) a side. "Never left" is an upper bound (hourly samples miss moves inside an
 hour). One month in which ZEC fell by almost half: a reading of that month, not a forecast (D4).
+
+### The gauge's pace, its cap, and the two prices the forecast reads (block 62,994,550)
+
+`cast call` at **block 62,994,550** (timestamp 1795789285, 2026-11-27 14:21:25 UTC), and the share again at block
+62,993,050 (timestamp 1795788985, 300 s earlier). Raw words: `services/yield/samples/aero-gauge-2026-11-27.json`,
+which `services/yield/test/aero-gauge.test.ts` replays.
+
+| Read | Value |
+|---|---|
+| LeafVoter `projectedCumulativeRewardShare(gauge)` (`0x768cb01a`) | 334,020,095,446,011,618,542,579 → 334,060,095,759,791,661,528,079 over 300 s: **133,334,379,266,809,951 wei/s** |
+| CLGaugeFactory `emissionCap(gauge)` (`0x27a0100a`) | **133,327,707,844,190,255** wei/s, below the measured pace by 0.005 %, so the cap is the rate now (it read 894,015,359,026,374,996 on 2026-11-26, Addendum 26 §5: cut to about a seventh within a day) |
+| LeafVoter `isActivated(gauge)` (`0xc9faa7c5`) | true |
+| CLGaugeFactory `referralConfig(gauge)` (`0xab302544`) | (zero address, 0): no referral share |
+| pool `fee()` | **1,409** pips (1,384 at block 62,992,677, six minutes earlier: the hook moves it) |
+| pool `stakedLiquidity()` | 11,992,609,637,149 (of `liquidity()` 12,027,787,216,450) |
+| pool `observe([1800, 0])` | mean tick −20,220.08 → **−20,221** rounded toward −∞: **755.34 USDC per cbZEC** (900 observations) |
+| Aero's AERO/USDC pool `0xD0Acf293547457Fb4fE9eE32CA93e89497626816` (`CLFactory.getPool(AERO, USDC, 200)`; token0 AERO, token1 USDC) `observe([1800, 0])` | mean tick **−285,393**: **0.4038 USDC per AERO** (1,801 observations; `slot0` spot tick the same) |
+
+The forecast source (`services/yield/src/sources/aeroGauge.ts`) takes the rate as min(pace, cap) less the referral
+share, prices AERO and cbZEC from these two 30-minute means, and serves the gross in-range emissions APR per preset.
+From these words with the anchor corroborated: **104.0 %** (±5 %), **52.6 %** (±10 %), **26.7 %** (±20 %), **18.9 %**
+(±28.4 %), before the price-move drag the forecast subtracts (σ) and before Oilskin's fee — a reading of one block,
+moved since by every vote, cap change and price move, not a forecast.

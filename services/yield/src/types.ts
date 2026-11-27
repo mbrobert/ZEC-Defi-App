@@ -257,6 +257,43 @@ export interface PoolLiveSample {
  * `sampledAt` (audit Lens F: a dead gauge RPC once served a frozen
  * `epochActive:true` as fresh).
  */
+/**
+ * One Aero gauge reading (MASTER-PLAN 7b-2; `sources/aeroGauge.ts`). Aero's gauge has no reward rate to read, so
+ * `paceWeiPerSec` is measured between two of this source's readings and `rewardRateWeiPerSec` is
+ * min(pace, emissionCap) less the referral share, 0 when the gauge is not emitting. `aprByWidthPct` is keyed by
+ * the Aero presets' total spans; null (with `reason`) whenever there is nothing honest to divide.
+ */
+export interface AeroEmissionsSample {
+  poolId: string;
+  pool: Address;
+  gauge: Address;
+  /** Every read of the sample is pinned to this block (the tip less TIP_LAG_BLOCKS). */
+  block: number;
+  blockTimestamp: number;
+  /** LeafVoter.isActivated(gauge). */
+  activated: boolean;
+  emissionCapWeiPerSec: string;
+  /** The gauge factory's referral share of every claim, in pips (1,000,000 = 100 %). */
+  referralPips: number;
+  /** Null on a first reading, a share that went backwards, or a window outside [30 s, 3,600 s]. */
+  paceWeiPerSec: string | null;
+  rewardRateWeiPerSec: string;
+  stakedLiquidity: string;
+  samples: number;
+  corroborated: boolean;
+  outlier: boolean;
+  sqrtPriceX96: string;
+  feePips: number;
+  /** 30-minute mean ticks and the USD prices from them (USDC taken as 1 USD). */
+  aeroTwapTick: number;
+  aeroUsd: number;
+  cbzecTwapTick: number;
+  cbzecUsd: number;
+  aprByWidthPct: Record<string, number> | null;
+  reason?: "not_emitting" | "pace_unmeasured" | "insufficient_samples" | "outlier" | "no_staked_liquidity";
+  sampledAt: string;
+}
+
 export interface EmissionsSample {
   poolId: string;
   pool: Address;
@@ -607,6 +644,35 @@ export interface ForecastResponse {
 // API payloads
 // ---------------------------------------------------------------------------
 
+/** One horizon's time-in-range reading for one width (services/yield/scripts/aero-time-in-range.mjs). */
+export interface TimeInRangeReading {
+  starts: number;
+  meanPct: number;
+  medianPct: number;
+  worstPct: number;
+  neverLeftPct: number;
+}
+
+/** One Aero preset box (D24): its width, the gross in-range emissions APR now, and its time in range in the history. */
+export interface AeroPresetPayload {
+  preset: string;
+  label: string;
+  rangeWidthBps: number;
+  /** "±10.0%", derived from the span (formatHalfWidthPct), never typed. */
+  halfWidth: string;
+  /** Gross in-range emissions APR at this width; null when the reading is stale or has none (its `reason`). */
+  grossEmissionsAprPct: number | null;
+  /** Null when the time-in-range file is absent or does not carry this width. */
+  timeInRange: { oneDay: TimeInRangeReading; sevenDays: TimeInRangeReading } | null;
+}
+
+export interface AeroPoolPayload {
+  emissions: (AeroEmissionsSample & { stale: boolean }) | null;
+  presets: AeroPresetPayload[];
+  /** The price history the time-in-range rows were read over; null with no file. */
+  timeInRangeWindow: { from: string; to: string; days: number; samples: number; fromBlock: number; toBlock: number } | null;
+}
+
 export interface PoolPayload {
   id: string;
   name: string;
@@ -618,6 +684,8 @@ export interface PoolPayload {
   note?: string;
   /** Present (true) only for a pool kept off every menu (`CuratedPool.offMenu`): listed, never gated or offered. */
   offMenu?: true;
+  /** Aero pools only (dex "AERO", MASTER-PLAN 7b-2): the gauge reading and one row per Aero range preset. */
+  aero?: AeroPoolPayload;
   live: PoolLiveSample | null;
   /** Gauge emissions (AERODROME pools only); null when unavailable/failed. */
   emissions: (EmissionsSample & { stale: boolean }) | null;
