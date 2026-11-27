@@ -915,6 +915,13 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    "unavailable", never the snapshot, and the position card shows no health factor (HF) from a view that is not
    live. Not a money path (display only). touches: `web/lib/solana/hooks.ts`,
    `web/components/solana/SolanaPositionCard.tsx`, `web/test`.
+77. [~ 2026-11-27 red team 97d403, plan with the founder] **The keeper's protect outgrows a legacy transaction**
+   (RT-20261127-51, Low, red team 2026-11-27; proof: local `redteam/RT-20261127-51` @ `031d9b3e`,
+   `agent/test/redteam-solana-oracle-txsize.test.ts`): send `keeper_protect` as a v0 transaction over the deploy-time
+   lookup table (`CCTP_LOOKUP_TABLE`), legacy when no table is configured or it cannot be read, and a size error as a
+   named FAILED, never a throw. Money path, plan mode. touches: `agent/src/solana/dispatcher.ts`, `agent/test`,
+   maybe `solana/scripts/lookup-table.mjs`, `docs/SOLANA-DEPLOY.md`. Sequence with builder dd8b2a's two
+   dispatcher follow-ups.
    **Queued 2026-11-27 from the red team's seventh hunt** (731c1b2, `docs/AUDIT-2026-11-27-redteam.md`).
    RT-20261127-2 (High) is being fixed by the red team on the founder's word; RT-20261127-10 rides with item 0;
    RT-20261127-50 is done (1ac7122); Suspected rows are not queued.
