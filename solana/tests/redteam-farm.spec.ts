@@ -101,6 +101,7 @@ describe("red team RT-20261124-27 (localnet): a Kamino farm on the ZCASH reserve
   const [lma] = PublicKey.findProgramAddressSync([Buffer.from("lma"), MARKET.toBuffer()], KLEND);
   const ownerZec = getAssociatedTokenAddressSync(ZEC_MINT, owner.publicKey);
   const keeperUsdc = getAssociatedTokenAddressSync(USDC_MINT, keeper.publicKey);
+  const keeperZec = getAssociatedTokenAddressSync(ZEC_MINT, keeper.publicKey);
   const accountZec = getAssociatedTokenAddressSync(ZEC_MINT, account, true);
   const accountUsdc = getAssociatedTokenAddressSync(USDC_MINT, account, true);
   const kamino = {
@@ -198,7 +199,7 @@ describe("red team RT-20261124-27 (localnet): a Kamino farm on the ZCASH reserve
     await sendInits([...u.inits, ...z.inits], keeper);
     return program.methods
       .keeperProtect(rung, new BN(repayUsdc.toString()), new BN(0), new BN(0))
-      .accountsStrict({ keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc, kamino, tokenProgram: TOKEN_PROGRAM_ID, zecFarm: z.group, usdcFarm: u.group } as any)
+      .accountsStrict({ keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc, keeperZec, kamino, tokenProgram: TOKEN_PROGRAM_ID, zecFarm: z.group, usdcFarm: u.group } as any)
       .preInstructions(cu)
       .signers([keeper])
       .rpc();
@@ -254,7 +255,8 @@ describe("red team RT-20261124-27 (localnet): a Kamino farm on the ZCASH reserve
       new Transaction().add(
         createAssociatedTokenAccountIdempotentInstruction(owner.publicKey, ownerZec, owner.publicKey, ZEC_MINT),
         createMintToInstruction(ZEC_MINT, ownerZec, zecAuthority.publicKey, 10n * ONE_ZEC),
-        createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperUsdc, keeper.publicKey, USDC_MINT)
+        createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperUsdc, keeper.publicKey, USDC_MINT),
+        createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperZec, keeper.publicKey, ZEC_MINT)
       ),
       [owner, keeper, zecAuthority]
     );

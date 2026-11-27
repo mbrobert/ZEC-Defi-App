@@ -6,7 +6,7 @@
  * byte-verified against a live mainnet obligation and reserve on 2026-09-12; every address comes from
  * `@zyo/shared`. Nothing is typed from memory.
  */
-import { PublicKey, SYSVAR_INSTRUCTIONS_PUBKEY, TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, SYSVAR_INSTRUCTIONS_PUBKEY, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import { KAMINO_ZCASH_MARKET, KLEND_SEEDS, SOLANA_PROGRAMS, SOLANA_TOKENS } from "@zyo/shared";
 import { farmPairMetas, type ObligationFarms } from "./farms.js";
 
@@ -339,7 +339,7 @@ export function ixRefreshObligation(obligation: PublicKey, reserves: PublicKey[]
 
 /** Account order of `keeper_protect`, exactly as the IDL lists it (verified by scripts/verify-solana-idl.mjs). */
 export const KEEPER_PROTECT_ACCOUNT_ORDER = [
-  "keeper", "account", "grant", "obligation", "account_zec", "account_usdc", "keeper_usdc",
+  "keeper", "account", "grant", "obligation", "account_zec", "account_usdc", "keeper_usdc", "keeper_zec",
   "kamino.klend_program", "kamino.lending_market", "kamino.lending_market_authority", "kamino.zec_reserve", "kamino.usdc_reserve",
   "kamino.zec_mint", "kamino.usdc_mint", "kamino.zec_liquidity_supply", "kamino.zec_collateral_mint", "kamino.zec_collateral_supply",
   "kamino.usdc_liquidity_supply", "kamino.usdc_fee_vault", "kamino.scope_prices", "kamino.farms_program", "kamino.instructions_sysvar",
@@ -358,6 +358,11 @@ export interface KeeperProtectKeys {
   accountUsdc: PublicKey;
   /** The keeper's own USDC token account; the instruction pulls a sale's payment from it (AUDIT-2026-11-16 S-PA). */
   keeperUsdc: PublicKey;
+  /**
+   * The keeper's own ZEC token account: the instruction pays the ZEC a sale releases into it, in the same
+   * instruction (RT-20261124-19). Required on every protect, a repay-only one too.
+   */
+  keeperZec: PublicKey;
   /** Both reserves' farms, read fresh before the dispatch (RT-20261124-27). */
   farms: ObligationFarms;
 }
@@ -377,6 +382,7 @@ export function ixKeeperProtect(k: KeeperProtectKeys, rungId: number, repayUsdc:
       w(k.accountZec),
       w(k.accountUsdc),
       w(k.keeperUsdc),
+      w(k.keeperZec),
       ro(PK.klend),
       ro(PK.market),
       ro(lendingMarketAuthority()),
@@ -401,12 +407,15 @@ export function ixKeeperProtect(k: KeeperProtectKeys, rungId: number, repayUsdc:
   });
 }
 
-/** SPL Token `Transfer` (instruction 3): source → destination, signed by `authority` (owner or delegate). */
-export function ixSplTransfer(source: PublicKey, destination: PublicKey, authority: PublicKey, amount: bigint): TransactionInstruction {
+/**
+ * Associated Token Program `CreateIdempotent` (instruction 1): the keeper's own ZEC / USDC token account before a
+ * protect names it (`keeper_protect` requires both). A no-op when it already exists.
+ */
+export function ixCreateAtaIdempotent(payer: PublicKey, owner: PublicKey, mint: PublicKey): TransactionInstruction {
   return new TransactionInstruction({
-    programId: PK.tokenProgram,
-    keys: [w(source), w(destination), ro(authority, true)],
-    data: Buffer.concat([Buffer.from([3]), u64le(amount)]),
+    programId: PK.associatedToken,
+    keys: [w(payer, true), w(ata(owner, mint)), ro(owner), ro(mint), ro(SystemProgram.programId), ro(PK.tokenProgram)],
+    data: Buffer.from([1]),
   });
 }
 

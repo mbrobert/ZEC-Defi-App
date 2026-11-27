@@ -12,7 +12,7 @@ instruction in §3 and `keeper_protect`, the ladder walked by the Scope mock (re
 HF 1.125, the sale path inside the de-risk band at HF 1.07 — the 1.25 floor's ladder since 2026-09-12), and the
 **keeper process** (§5, `agent/src/solana/`): discovery by program-account scan,
 valuation from one simulated refresh, the repay-only plan from the Account's idle USDC and the funded sale inside
-Kamino's cap, the signed transaction landing, the delegated ZEC collected, observe-only refusing by name
+Kamino's cap, the signed transaction landing with the ZEC paid into the keeper's own account inside it, observe-only refusing by name
 (`solana/tests/keeper.spec.ts`, 5). **Cannot be built:** `release_obligation` (§3, §12 (3)). **Not yet
 built:** the pool-size gate (§7), the web flow (§8); nothing is deployed and no keeper runs anywhere. Three facts
 the program run established and the code now embodies: klend marks a reserve stale after every state change, so
@@ -174,15 +174,20 @@ sell, repay" cannot exist on this venue, and neither can an in-program swap of c
 **repay first, then release what the repayment earned**: the instruction itself moves `keeper_usdc_in` from the
 keeper's own USDC token account into the Account's (the keeper's capital, or a klend flash loan it repays after
 selling), repays `repay_usdc` to Kamino, withdraws `sell_zec` of collateral into the Account's ZEC token account,
-and approves the keeper as SPL delegate for exactly what arrived — provided **`keeper_usdc_in`**, the keeper's
+and transfers exactly what arrived on into the keeper's own ZEC token account (`keeper_zec`), in the same
+instruction — provided **`keeper_usdc_in`**, the keeper's
 own payment, covers that ZEC at the Scope price (entry 430) less the grant's slippage allowance. Until
 2026-11-16 the payment was a separate transfer before the instruction and the floor was held against
 `repay_usdc`, which let a keeper repay with the owner's idle USDC and take collateral for it
 (`AUDIT-2026-11-16.md` S-PA); `repay_usdc − keeper_usdc_in` may still come from idle USDC and earns the keeper
-nothing. The keeper's USDC token account is named in the instruction even for a plain repay, so a keeper key
-needs one before its first action. The keeper pulls the ZEC with a later
-instruction and sells it wherever it likes. Collateral leaves Kamino only into the Account's own token
-account, and leaves that account only under a delegation sized by a payment the instruction itself took from the keeper; the keeper's
+nothing. The keeper's USDC and ZEC token accounts are both named in the instruction even for a plain repay, so a
+keeper key needs both before its first action (the agent creates them, in their own transaction, when missing).
+Until 2026-11-26 the ZEC was only approved to the keeper as SPL delegate and pulled in a second transaction; the
+owner's `transfer_out` took it in between, so the keeper's USDC repaid the debt and the owner kept the ZEC
+(RT-20261124-19, and an uncollected sale's delegation was overwritten by the next, RT-20261126-4). The keeper
+sells the ZEC wherever it likes. Collateral leaves Kamino only into the Account's own token account, and leaves
+that account for a ZEC account the keeper owns (`token::authority = keeper`) only in the amount Kamino released,
+paid for by money the instruction itself took from the keeper; nothing is ever left delegated. The keeper's
 margin on a sale is bounded by the allowance the owner signed (≤ 5 %). With `sell_zec = 0` the same instruction
 is a plain repay from the Account's idle USDC.
 
@@ -209,7 +214,8 @@ Checks, in order, each a named error:
    `sell_zec` (converted to cTokens at the reserve's exchange rate, rounded down so the release never exceeds
    what the grant was charged, and re-measured as the token
    account's delta), require `keeper_usdc_in ≥ scope_price(430) × delta × (1 − max_sell_slippage_bps)`
-   (`SaleBelowFloor`), then SPL-approve the keeper as delegate for the delta.
+   (`SaleBelowFloor`), then transfer the delta, PDA-signed, into `keeper_zec` (a ZEC token account the keeper
+   owns). No SPL approval is ever made.
 7. **Outcome check:** HF after ≥ `LADDER[rung_id].disarm_hf_bps`, **or** the repay budget is now exhausted,
    **or** (on a sale) the sell budget is — otherwise `ProtectionIneffective`: an action that changed nothing
    cannot be recorded as a success (Base's "a confirmed action that did not clear its rung re-arms it" becomes
@@ -217,8 +223,8 @@ Checks, in order, each a named error:
 8. Event `KeeperProtected { account, keeper, rung, repaid_usdc, sold_zec, hf_before_bps, hf_after_bps }`.
 
 What the keeper can never do, by construction: move any token to any account but the Account's own ATAs and
-Kamino; change a Grant; take collateral except under a delegation the program sized against USDC it had
-already repaid at the Scope price; act above the rung; act after `revoke`/`revoke_all`/expiry.
+Kamino, and the sale's ZEC into a ZEC account the keeper itself owns; change a Grant; take collateral except the
+amount Kamino released against USDC the program had already repaid at the Scope price; act above the rung; act after `revoke`/`revoke_all`/expiry.
 
 ## 4 · Health on chain
 
@@ -262,7 +268,7 @@ open under the other codec (`store/keeperStore.ts`, `idCodec` in the file).
 | `valuation.ts` | Fail-closed rules on that snapshot — S1 obligation refreshed at the simulation slot and not stale; S2 both reserves active, the ZEC reserve's price status carrying all six klend checks; S3 Scope 430 fresh (≤ min(config, the reserve's own max age)), not future-dated, Scope 13 within 10 % of a dollar; S4 the independent price fresh and within 200 bps of Scope (required when a source is configured); S5 the HF recomputed from Scope and the LT agrees with Kamino's within 100 bps; S6 positive values. Anything else is `UNKNOWN` with the reasons named; `NO_DEBT` at or under `LOAN_DUST_UNITS` | `test/solana-layouts.test.ts`, `test/solana-monitor.test.ts` |
 | `pair.ts` (2026-09-13, A5.2) | The pair rule and the bridge decision (pure), `BasePairReader` (one `eth_call` on the Base router), `unreadPair` when no Base RPC is configured | `agent/test/solana-pair.test.ts` |
 | `policy.ts` | The plan for a fired rung. Target `T` = the rung's disarm HF × (1 + `KEEPER_PLAN_MARGIN_BPS`). **Repay-only** when the Account's idle USDC covers `need = D − C·P·LT / T`. Otherwise a **sale**: `Y` ZEC = max of what reaches `T` and what Kamino's LTV cap needs to let the collateral out; the keeper pays `X = Y·P·(1 − d)` USDC in, `d` ≤ the grant's allowance and ≤ `KEEPER_SALE_DISCOUNT_BPS` (0 by default: fair Scope value); every clamp (grant period budgets, `KEEPER_MAX_SALE_USDC`, the keeper's balance) is applied and named. Refusals by name: no live grant, a rung the grant excludes, discount above the allowance, already above the disarm level, keeper capital short | `test/solana-policy.test.ts` |
-| `dispatcher.ts` | Re-values, reads the grant, plans, builds one transaction (compute budget 1.4 M CU, the keeper's USDC transfer when a sale, `keeper_protect(rung, repay, sell)`), signs with the keeper key, **simulates** (a program refusal is classified by anchor error name: `GrantNotLive` / `RungNotAllowed` / `RungIsNotifyOnly` / `UnknownRung` permanent, `RungNotCrossed` / `RungUnderstated` superseding, the rest transient), **persists the signature before broadcast**, sends, confirms, and after a sale **collects** the delegated ZEC into the keeper's own token account in a second transaction. Observe-only dispatcher without a key: warn delivered or `LOGGED_ONLY`, every action `REFUSED` permanently by name | `solana/tests/keeper.spec.ts` |
+| `dispatcher.ts` | Re-values, reads the grant, plans, builds one transaction (compute budget 1.4 M CU, the keeper's USDC transfer when a sale, `keeper_protect(rung, repay, sell)`), signs with the keeper key, **simulates** (a program refusal is classified by anchor error name: `GrantNotLive` / `RungNotAllowed` / `RungIsNotifyOnly` / `UnknownRung` permanent, `RungNotCrossed` / `RungUnderstated` superseding, the rest transient), **persists the signature before broadcast**, sends and confirms; before it, creates the keeper's own USDC and ZEC token accounts in their own transaction when either is missing. A sale needs nothing after: its ZEC is paid into the keeper's own account inside `keeper_protect` (RT-20261124-19). Observe-only dispatcher without a key: warn delivered or `LOGGED_ONLY`, every action `REFUSED` permanently by name | `solana/tests/keeper.spec.ts` |
 | `monitor.ts` | The Base tick order — resume pending → head → discover/register → rotated evaluate under concurrency → prune — with the same idempotency record (`account:episode:seq:action`, on disk as `PENDING` before the dispatcher is called), UNKNOWN streaks that escalate at the configured count, the confirmed-but-ineffective re-arm bounded per rung, permanent refusals abandoned instead of retried, `SENT` confirmed on the resume path, and an aborted tick that says so | `test/solana-monitor.test.ts` (8) |
 | `config.ts`, `keeper.ts`, `index.ts` | `SOLANA_RPC_URL`, `OILSKIN_SOLANA_PROGRAM_ID` (required), `SOLANA_STORE_PATH` (absolute), `KEEPER_SOLANA_KEYPAIR` (absolute path to a keypair file; **the CLI's default key is refused**; absent → observe-only, which then needs `SOLANA_SIM_PAYER`, a funded pubkey the read-only simulations name), `SOLANA_PRICE_SOURCE` `jupiter` \| `scope-only` (the latter logs a loud localnet-only warning and is refused on mainnet-beta), `SOLANA_EXPECTED_GENESIS_HASH` (optional; the keeper reads `getGenesisHash` at startup and refuses a cluster other than the one configured — mainnet-beta's pinned hash by default, 2026-11-22), the freshness/deviation/tolerance knobs, `KEEPER_MAX_SALE_USDC` (0 = never sells), `KEEPER_SALE_DISCOUNT_BPS`, `KEEPER_PLAN_MARGIN_BPS`, the poll/deadline/watchdog/notify timings, `NOTIFY_WEBHOOK_URL`. `runSolanaKeeper(env, opts)` wires it and runs the loop with the Base shutdown pattern; `npm run dev:solana -w @zyo/agent` | `solana/tests/keeper.spec.ts` runs it in-process with `maxTicks` |
 
@@ -276,7 +282,7 @@ tick fires nothing (warn stays fired under its 1.25 disarm level). With the idle
 price walked into the de-risk band (HF 1.07, midway between de-risk and emergency: ≈ $623, −38 %), de-risk fires;
 the keeper pays USDC in at fair Scope value, the program repays it and releases ZEC inside Kamino's 40 % cap
 (the cap, not the 1.11 disarm level, sizes the sale: ≈ 3.48 ZEC for ≈ 2,165 USDC, the position landing at HF ≈
-1.63), every USDC paid reduced the debt, the released ZEC equals the ZEC collected into the keeper's account,
+1.63), every USDC paid reduced the debt, the released ZEC equals the ZEC paid into the keeper's account,
 nothing stays delegated, and `sellZecSpent` equals it. The specs type none of these: each price is derived at
 run time from the obligation and the ladder's bands, each expected HF from the rung's disarm level.
 Observe-only on a fresh store records the next fall and refuses by name with nothing signed. Two departures from this section's original design are now fact: plan sizing is

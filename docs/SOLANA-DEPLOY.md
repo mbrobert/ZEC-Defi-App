@@ -175,6 +175,9 @@ Squads multisig (threshold m of n)" — and must still say that this multisig ca
   belongs to one cluster and one program). Observe-only, until a keeper key exists, also needs
   `SOLANA_SIM_PAYER` (a funded public key the read-only simulations name as fee payer). With a key,
   `KEEPER_SOLANA_KEYPAIR` replaces it and `KEEPER_MAX_SALE_USDC` stays 0 (never sells) until the founder sets it.
+  `keeper_protect` names the keeper's own USDC and ZEC token accounts on every call, a repay-only one too; the
+  agent creates either one, in its own transaction, the first time it is missing (RT-20261124-19), so the keeper
+  key needs a little SOL for that rent as well as its fees.
   `SOLANA_PRICE_SOURCE` defaults to `jupiter`, which runs on mainnet-beta only; a devnet run sets
   `SOLANA_EXPECTED_GENESIS_HASH`. `CCTP_LOOKUP_TABLE` is the table from §2b. The full list is
   `agent/src/solana/config.ts`; `solana/SETUP.md` has the worked example. The keeper's public key goes to the

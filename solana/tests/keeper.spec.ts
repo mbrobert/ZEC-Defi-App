@@ -3,7 +3,8 @@
 // price walked down by the Scope mock. What ladder.spec.ts proves about the PROGRAM this proves about the KEEPER:
 // discovery by program-account scan, valuation from one simulated refresh, the shared ladder firing, the plan
 // (repay-only from the Account's idle USDC, then a sale the keeper funds inside Kamino's 40 % cap), the signed
-// transaction landing, the delegated ZEC collected, the store's record of it all, and observe-only refusing by name.
+// transaction landing, the ZEC paid into the keeper's own account inside it (RT-20261124-19), the store's record of it
+// all, and observe-only refusing by name.
 //
 // Runs under `anchor test --skip-local-validator` with `bash scripts/localnet.sh` up and the agent built
 // (`npm run build -w @zyo/agent`). The keeper key is generated here and written under fixtures/ (gitignored):
@@ -186,8 +187,8 @@ describe("keeper agent (localnet, the real reader/dispatcher/monitor against the
       createAssociatedTokenAccountIdempotentInstruction(owner.publicKey, ownerZec, owner.publicKey, ZEC_MINT),
       createMintToInstruction(ZEC_MINT, ownerZec, zecAuthority.publicKey, 10n * ONE_ZEC),
       createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperUsdc, keeper.publicKey, USDC_MINT),
-      createMintToInstruction(USDC_MINT, keeperUsdc, usdcAuthority.publicKey, 10_000n * ONE_USDC),
-      createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperZec, keeper.publicKey, ZEC_MINT)
+      createMintToInstruction(USDC_MINT, keeperUsdc, usdcAuthority.publicKey, 10_000n * ONE_USDC)
+      // the keeper's ZEC account is NOT created here: the agent creates it before its first protect (RT-20261124-19)
     );
     await confirmed(await provider.sendAndConfirm(tx, [owner, keeper, zecAuthority, usdcAuthority]));
     await setZecPrice(1000);
@@ -276,7 +277,7 @@ describe("keeper agent (localnet, the real reader/dispatcher/monitor against the
     expect(mine(s.dispatches).length).to.equal(1);
   });
 
-  it("price into the de-risk band (HF midway between de-risk and emergency, ≈ −38 %) crosses de-risk with the idle USDC gone: the keeper pays USDC in at the Scope price, the program repays it and releases ZEC inside Kamino's 40 % cap, and the keeper collects exactly the ZEC delegated", async () => {
+  it("price into the de-risk band (HF midway between de-risk and emergency, ≈ −38 %) crosses de-risk with the idle USDC gone: the keeper pays USDC in at the Scope price, the program repays it and releases ZEC inside Kamino's 40 % cap, and the keeper receives exactly that ZEC in the same instruction (RT-20261124-19)", async () => {
     // the owner takes the idle USDC home first, so the Account has nothing of its own to repay with
     const idle = await balance(accountUsdc);
     await confirmed(
@@ -288,7 +289,7 @@ describe("keeper agent (localnet, the real reader/dispatcher/monitor against the
     );
     expect(await balance(accountUsdc)).to.equal(0n);
     const keeperUsdc0 = await balance(keeperUsdc);
-    const keeperZec0 = await balance(keeperZec);
+    const keeperZec0 = (await conn.getAccountInfo(keeperZec, "confirmed")) ? await balance(keeperZec) : 0n;
     // On this account's ladder: de-risk fires under 1.23, emergency under 1.06 → the band's middle is ≈ 1.145.
     const target = between(RUNGS.derisk, RUNGS.emergency);
     deriskPrice = await priceForHf(target);
@@ -299,7 +300,7 @@ describe("keeper agent (localnet, the real reader/dispatcher/monitor against the
     expect(outcome.hf).to.be.closeTo(target, 0.01);
     expect(outcome.fired).to.equal("derisk");
     expect(outcome.dispatch?.status, JSON.stringify(outcome.dispatch)).to.equal("CONFIRMED");
-    expect(outcome.dispatch!.note ?? "").to.match(/collected \d+ ZEC base units/);
+    expect(outcome.dispatch!.note ?? "").to.match(/paid into the keeper's own ZEC account/);
     const paid = keeperUsdc0 - (await balance(keeperUsdc));
     const collected = (await balance(keeperZec)) - keeperZec0;
     expect(paid > 0n, "the keeper paid USDC in").to.equal(true);

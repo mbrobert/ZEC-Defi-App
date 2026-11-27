@@ -10,8 +10,10 @@
  *   4. builds ONE transaction: compute budget · keeper_protect (which pulls the keeper's USDC itself); signs it, SIMULATES
  *      it (a program refusal is read by name and classified — permanent when only the user can clear it),
  *      persists the signature BEFORE broadcasting, sends, and waits for confirmation inside the deadline;
- *   5. after a sale, collects the delegated ZEC into the keeper's own token account in a second transaction —
- *      best-effort, never a reason to call the protection failed: the delegation is the keeper's to pull later.
+ *   5. nothing after: a sale's ZEC is paid into the keeper's own ZEC token account INSIDE keeper_protect. Until
+ *      2026-11-26 it was only delegated and pulled in a second transaction, and the owner's transfer_out took it
+ *      in between (RT-20261124-19); a sale confirmed on a later tick was never pulled at all (RT-20261126-4).
+ *      Both token accounts the instruction names are created first, in their own transaction, when missing.
  * Without a keeper key the observe-only dispatcher delivers `notify` rungs and REFUSES every action by name.
  */
 import { ComputeBudgetProgram, Connection, Keypair, PublicKey, Transaction, TransactionMessage, VersionedTransaction, sendAndConfirmRawTransaction, type AddressLookupTableAccount, type Commitment } from "@solana/web3.js";
@@ -22,7 +24,7 @@ import { eventNow, type Notifier } from "../notify/notifier.js";
 import { AbortedError, withDeadline } from "../services/deadline.js";
 import type { BridgeInfo, BurnResult } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
-import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixKeeperProtect, ixSplTransfer, obligationPda } from "./layouts.js";
+import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda } from "./layouts.js";
 import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js";
 import type { CircleAttestationClient } from "./attestation.js";
 import { CCTP, decodeFeeRecipient, deliveryCostToPayer, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda, type DeliveryTxView } from "./delivery.js";
@@ -285,6 +287,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       accountZec: ata(account, PK.zecMint),
       accountUsdc: ata(account, PK.usdcMint),
       keeperUsdc: ata(this.d.keeper.publicKey, PK.usdcMint),
+      keeperZec: ata(this.d.keeper.publicKey, PK.zecMint),
       farms,
     };
     const farmInit = { payer: this.d.keeper.publicKey, account, obligation };
@@ -318,6 +321,49 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
           return { status: "FAILED", error: `the obligation's farm user state could not be created first: ${errMsg(e)}` };
         }
         log.info("the farm user state(s) already exist (created by someone else) — going on", { error: errMsg(e) });
+      }
+    }
+    // keeper_protect names the keeper's own USDC and ZEC token accounts on EVERY call (a repay-only one too), so a
+    // missing one would refuse the rung by account check. Create what is missing first, in its own transaction —
+    // never inside the protect, which has under 100 bytes to spare with both farms on (RT-20261124-19).
+    const ownAtas = [
+      { mint: PK.usdcMint, address: keys.keeperUsdc },
+      { mint: PK.zecMint, address: keys.keeperZec },
+    ];
+    const missing = [];
+    for (const a of ownAtas) {
+      const info = await withDeadline("getAccountInfo keeper token account", this.d.confirmTimeoutMs, signal, () => this.d.connection.getAccountInfo(a.address, this.d.commitment ?? "confirmed")).catch((e) => {
+        if (e instanceof AbortedError) throw e;
+        return undefined; // unreadable: create idempotently anyway — a no-op when it exists
+      });
+      // Present only if it IS that token account: owned by the token program, SPL-sized, this mint, this keeper.
+      // Anyone can pre-fund an ATA address with lamports (a System-owned, empty account), and taking that for the
+      // account would skip the create and fail every protect for good; the ATA program's create handles a
+      // pre-funded address (review of the RT-20261124-19 fix).
+      const isTheTokenAccount =
+        !!info &&
+        info.owner.equals(PK.tokenProgram) &&
+        info.data.length >= 165 &&
+        new PublicKey(info.data.subarray(0, 32)).equals(a.mint) &&
+        new PublicKey(info.data.subarray(32, 64)).equals(this.d.keeper.publicKey);
+      if (!isTheTokenAccount) missing.push(a);
+    }
+    if (missing.length > 0) {
+      const atx = new Transaction().add(...missing.map((a) => ixCreateAtaIdempotent(this.d.keeper.publicKey, this.d.keeper.publicKey, a.mint)));
+      const ab = await withDeadline("getLatestBlockhash", this.d.confirmTimeoutMs, signal, () => this.d.connection.getLatestBlockhash(this.d.commitment ?? "confirmed"));
+      atx.recentBlockhash = ab.blockhash;
+      atx.feePayer = this.d.keeper.publicKey;
+      atx.sign(this.d.keeper);
+      const asig = atx.signatures[0]?.signature ? bs58(atx.signatures[0].signature) : null;
+      if (!asig) return { status: "FAILED", error: "could not sign the keeper's token-account creation" };
+      try {
+        await withDeadline("sendAndConfirm keeper token accounts", this.d.confirmTimeoutMs, signal, () =>
+          sendAndConfirmRawTransaction(this.d.connection, atx.serialize(), { signature: asig, blockhash: ab.blockhash, lastValidBlockHeight: ab.lastValidBlockHeight }, { commitment: this.d.commitment ?? "confirmed" })
+        );
+        log.info("created the keeper's own token account(s) the protect names", { signature: asig, mints: missing.map((a) => a.mint.toBase58()) });
+      } catch (e) {
+        if (e instanceof AbortedError) throw e;
+        return { status: "FAILED", error: `the keeper's own token account(s) could not be created first: ${errMsg(e)}` };
       }
     }
     // The program pulls the keeper's payment itself (AUDIT-2026-11-16 S-PA): no transfer instruction precedes it.
@@ -354,7 +400,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     }
     log.info("confirmed", { signature });
     let note: string | undefined;
-    if (plan.sellZec > 0n) note = await this.collect(account, log, signal);
+    if (plan.sellZec > 0n) note = `the ZEC this sale released was paid into the keeper's own ZEC account ${keys.keeperZec.toBase58()} in the same instruction`;
     if (baseRefusal) note = `${baseRefusal}; answered on Solana${note ? ` (${note})` : ""}`;
     return { status: "CONFIRMED", signature, note };
   }
@@ -621,31 +667,6 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     if (v.err) return { status: "FAILED", error: `transaction failed on chain: ${JSON.stringify(v.err)}` };
     if (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized") return { status: "CONFIRMED", signature };
     return { status: "SENT", signature };
-  }
-
-  /** Pull the ZEC a sale delegated to the keeper into the keeper's own token account. Best-effort. */
-  async collect(account: PublicKey, log: Logger, signal?: AbortSignal): Promise<string | undefined> {
-    try {
-      const info = await this.d.connection.getAccountInfo(ata(account, PK.zecMint), "confirmed");
-      if (!info || info.data.length < 165) return "collect: account ZEC token account unreadable";
-      const hasDelegate = info.data.readUInt32LE(72) === 1;
-      const delegate = hasDelegate ? new PublicKey(info.data.subarray(76, 108)) : null;
-      const delegated = info.data.readBigUInt64LE(121);
-      if (!delegate || !delegate.equals(this.d.keeper.publicKey) || delegated === 0n) return "collect: nothing delegated to this keeper";
-      const tx = new Transaction().add(ixSplTransfer(ata(account, PK.zecMint), ata(this.d.keeper.publicKey, PK.zecMint), this.d.keeper.publicKey, delegated));
-      const { blockhash, lastValidBlockHeight } = await this.d.connection.getLatestBlockhash("confirmed");
-      tx.recentBlockhash = blockhash;
-      tx.feePayer = this.d.keeper.publicKey;
-      tx.sign(this.d.keeper);
-      const sig = bs58(tx.signatures[0]!.signature!);
-      await withDeadline("collect", this.d.confirmTimeoutMs, signal, () => sendAndConfirmRawTransaction(this.d.connection, tx.serialize(), { signature: sig, blockhash, lastValidBlockHeight }, { commitment: "confirmed" }));
-      log.info("collected delegated ZEC", { amount: delegated.toString(), signature: sig });
-      return `collected ${delegated} ZEC base units (${sig})`;
-    } catch (e) {
-      if (e instanceof AbortedError) throw e;
-      log.warn("collect failed — the delegation persists and is pulled on a later tick", { error: errMsg(e) });
-      return `collect failed: ${errMsg(e)}`;
-    }
   }
 
   private async readUserAccount(account: PublicKey, signal?: AbortSignal) {

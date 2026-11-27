@@ -9,12 +9,12 @@
 import { describe, it } from "node:test";
 import type { KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import assert from "node:assert/strict";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { evmAddressToBytes32 } from "@zyo/shared";
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
-import { OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, ata, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { expectedRecipientOf, type PairReader, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot } from "../src/solana/valuation.js";
@@ -29,7 +29,7 @@ const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const SIG = B58[7]!.repeat(88);
 
 /** One position at the price given: 10 ZEC, a debt that puts it in the de-risk band, no idle USDC. */
-function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; allowedRungs?: number; keeperUsdc?: bigint } = {}) {
+function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; allowedRungs?: number; keeperUsdc?: bigint; keeperAtasExist?: boolean; keeperZecSystemOwned?: boolean } = {}) {
   const zecUsd = opts.zecUsd ?? 1000;
   const collateralZec = 10n * ONE_ZEC;
   const debtUsdc = opts.debtUsdc ?? 5_909n * ONE_USDC; // HF = 6,500 / 5,909 ≈ 1.10 — under the de-risk rung (1.11), above the emergency (1.07)
@@ -66,7 +66,22 @@ function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; al
       return SIG;
     },
     confirmTransaction: async () => ({ value: { err: null } }),
-    getAccountInfo: async () => null,
+    // RT-20261124-19: the keeper's own USDC and ZEC token accounts exist unless a case says otherwise; every other
+    // single-account read answers nothing, as before.
+    getAccountInfo: async (key: PublicKey) => {
+      // Review of bb14771: anyone can pre-fund an ATA address with lamports, leaving a System-owned, empty account
+      // there — it exists, but it is not the token account the program requires.
+      if (opts.keeperZecSystemOwned && key.equals(ata(keeper.publicKey, PK.zecMint))) return { data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 890_880, executable: false };
+      if (!(opts.keeperAtasExist ?? true)) return null;
+      for (const mint of [PK.usdcMint, PK.zecMint]) {
+        if (!key.equals(ata(keeper.publicKey, mint))) continue;
+        const data = Buffer.alloc(165); // an SPL token account: mint at 0..32, owner at 32..64
+        mint.toBuffer().copy(data, 0);
+        keeper.publicKey.toBuffer().copy(data, 32);
+        return { data, owner: PK.tokenProgram, lamports: 2_039_280, executable: false };
+      }
+      return null;
+    },
     // RT-20261124-27: the dispatcher reads both reserves' farm fields fresh; neither has a farm (mainnet today)
     getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map(() => ({ owner: PK.klend, data: new Uint8Array(RESERVE_LEN) })),
   } as never;
@@ -157,6 +172,44 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal(out2.status, "CONFIRMED", JSON.stringify(out2));
     if (out2.status === "CONFIRMED") assert.match(out2.note ?? "", /^Base leg refused: cannot read LP state/);
     assert.equal(r2.events.filter((e) => e.kind === "grant-misconfigured").length, 0, "a transient refusal is not the owner's to fix");
+  });
+
+  it("RT-20261124-19: a sale is ONE transaction — the ZEC is paid to the keeper inside keeper_protect, nothing is collected after", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 1, "the protect alone: no second (collect) transaction");
+    const tx = Transaction.from(w.sent[0]!);
+    const protect = tx.instructions.find((i) => !i.programId.equals(new PublicKey("ComputeBudget111111111111111111111111111111")))!;
+    assert.ok(protect.keys[7]!.pubkey.equals(ata(w.keeper.publicKey, PK.zecMint)), "keeper_zec, the keeper's own ZEC token account, at the IDL's index 7");
+    assert.equal(protect.keys[7]!.isWritable, true);
+    if (out.status === "CONFIRMED") assert.match(out.note ?? "", /paid into the keeper's own ZEC account/);
+    assert.ok(!r.lines.some((l) => /collect/i.test(l)), "no collect step is logged");
+  });
+
+  it("RT-20261124-19: a missing keeper token account is created first, in its own transaction, then the protect goes out", async () => {
+    const w = world({ keeperAtasExist: false });
+    const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 2, "the token-account creation, then the protect");
+    const create = Transaction.from(w.sent[0]!);
+    assert.ok(create.instructions.every((i) => i.programId.equals(PK.associatedToken)), "the first transaction only creates associated token accounts");
+    const created = create.instructions.map((i) => i.keys[1]!.pubkey.toBase58()).sort();
+    assert.deepEqual(created, [ata(w.keeper.publicKey, PK.usdcMint).toBase58(), ata(w.keeper.publicKey, PK.zecMint).toBase58()].sort());
+    assert.ok(create.instructions.every((i) => i.keys[2]!.pubkey.equals(w.keeper.publicKey)), "owned by the keeper itself");
+    assert.ok(r.lines.some((l) => /created the keeper's own token account/.test(l)), r.lines.join("\n"));
+  });
+
+  it("review of bb14771: a keeper ZEC address someone pre-funded with lamports (System-owned, empty) is not taken for the token account — it is created first", async () => {
+    const w = world({ keeperZecSystemOwned: true });
+    const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 2, "the creation first (the ATA program's create handles a pre-funded address), then the protect");
+    const create = Transaction.from(w.sent[0]!);
+    assert.deepEqual(create.instructions.map((i) => i.keys[1]!.pubkey.toBase58()), [ata(w.keeper.publicKey, PK.zecMint).toBase58()], "only the ZEC account is (re)created; the real USDC token account is left alone");
   });
 
   it("CC-2: when the Solana path cannot act either, the refusal names both legs, in order", async () => {

@@ -2638,6 +2638,15 @@
           "writable": true
         },
         {
+          "name": "keeper_zec",
+          "docs": [
+            "The keeper's own ZEC, which a sale's ZEC is paid into in this same instruction (RT-20261124-19). Any ZEC",
+            "token account whose SPL owner is the keeper signer: never the Account's, never the owner's (a grant",
+            "cannot name the owner as keeper), and a delegate is not an owner."
+          ],
+          "writable": true
+        },
+        {
           "name": "kamino",
           "accounts": [
             {

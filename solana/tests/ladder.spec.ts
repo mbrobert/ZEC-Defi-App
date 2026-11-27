@@ -1,7 +1,8 @@
 // The ladder on localnet: a position at Kamino's 40 % cap, the ZEC price walked down by the Scope mock into each
 // band of the 1.25 floor's ladder (prices derived from the bands at run time, never typed), and
 // keeper_protect exercised at every rung — refusals by name first, then the repay-only path from idle USDC,
-// then the sale path (keeper pays USDC in, the program repays, releases ZEC at the Scope floor, delegates it),
+// then the sale path (keeper pays USDC in, the program repays, releases ZEC at the Scope floor and pays it into
+// the keeper's own ZEC account in the same instruction — RT-20261124-19),
 // then revocation. Every threshold from the generated ladder; every address from @zyo/shared.
 import * as anchor from "@anchor-lang/core";
 import { BN, Program } from "@anchor-lang/core";
@@ -138,10 +139,10 @@ describe("ladder (localnet, Scope mock walks the ZEC price)", () => {
     }
   };
   /** `keeperUsdcIn` is what the instruction itself pulls from the keeper's USDC account (AUDIT-2026-11-16 S-PA). */
-  const protect = (rung: number, repayUsdc: bigint, sellZec: bigint, keeperUsdcIn: bigint = 0n) =>
+  const protect = (rung: number, repayUsdc: bigint, sellZec: bigint, keeperUsdcIn: bigint = 0n, o: Record<string, unknown> = {}) =>
     program.methods
       .keeperProtect(rung, new BN(repayUsdc.toString()), new BN(sellZec.toString()), new BN(keeperUsdcIn.toString()))
-      .accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any)
+      .accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc, keeperZec, kamino, tokenProgram: TOKEN_PROGRAM_ID, ...o } as any)
       .preInstructions([...cu])
       .signers([keeper])
       .rpc();
@@ -207,7 +208,7 @@ describe("ladder (localnet, Scope mock walks the ZEC price)", () => {
     await conn.confirmTransaction(sig, "confirmed");
     const [strangerGrant] = PublicKey.findProgramAddressSync([Buffer.from("grant"), account.toBuffer(), stranger.publicKey.toBuffer()], program.programId);
     const code = await errCode(
-      program.methods.keeperProtect(RUNG.repay, new BN(1), new BN(0), new BN(0)).accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, keeper: stranger.publicKey, account, grant: strangerGrant, obligation, accountZec, accountUsdc, keeperUsdc, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([stranger]).rpc()
+      program.methods.keeperProtect(RUNG.repay, new BN(1), new BN(0), new BN(0)).accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, keeper: stranger.publicKey, account, grant: strangerGrant, obligation, accountZec, accountUsdc, keeperUsdc, keeperZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any).preInstructions(cu).signers([stranger]).rpc()
     );
     expect(code).to.not.equal("OK");
   });
@@ -238,7 +239,7 @@ describe("ladder (localnet, Scope mock walks the ZEC price)", () => {
     expect(g.repayUsdcSpent.toString()).to.equal(repaid.toString());
   });
 
-  it("price into the de-risk band (HF midway between de-risk and emergency, ≈ −39 %) crosses de-risk: naming repay is refused as understated; a sale below the Scope floor is refused by name; the keeper pays USDC in, the program repays, releases 1 ZEC and delegates exactly that", async () => {
+  it("price into the de-risk band (HF midway between de-risk and emergency, ≈ −39 %) crosses de-risk: naming repay is refused as understated; a sale below the Scope floor is refused by name; the keeper pays USDC in, the program repays, releases 1 ZEC and pays exactly that into the keeper's own ZEC account (RT-20261124-19)", async () => {
     // On this account's ladder: de-risk fires under 1.23, emergency under 1.06 → the band's middle is ≈ 1.145.
     const target = between(RUNGS.derisk, RUNGS.emergency);
     deriskPrice = await priceForHf(target);
@@ -291,25 +292,33 @@ describe("ladder (localnet, Scope mock walks the ZEC price)", () => {
     expect(await errCode(protect(RUNG.derisk, salePayment, 1n * ONE_ZEC, salePayment + 1n))).to.equal("KeeperPaymentMisused");
     expect((await getAccount(conn, accountUsdc)).amount, "none of the refusals moved the owner's USDC").to.equal(idleBefore);
 
+    // RT-20261124-19: the sale's ZEC goes to a ZEC account the KEEPER owns — never the owner's, never the Account's.
+    await stamp();
+    expect(await errCode(protect(RUNG.derisk, salePayment, 1n * ONE_ZEC, salePayment, { keeperZec: ownerZec })), "keeper_zec = the owner's ZEC account").to.equal("ConstraintTokenOwner");
+    await stamp();
+    expect(await errCode(protect(RUNG.derisk, salePayment, 1n * ONE_ZEC, salePayment, { keeperZec: accountZec })), "keeper_zec = the Account's own ZEC account (Anchor sees it passed twice as writable first)").to.be.oneOf(["ConstraintDuplicateMutableAccount", "ConstraintTokenOwner"]);
     await stamp();
     const zecBefore = (await getAccount(conn, accountZec)).amount;
+    const keeperZecBefore = (await getAccount(conn, keeperZec)).amount;
     const keeperUsdcBefore = (await getAccount(conn, keeperUsdc)).amount;
+    const deposited0 = (await readObligation()).deposited;
     await protect(RUNG.derisk, salePayment, 1n * ONE_ZEC, salePayment);
     expect(keeperUsdcBefore - (await getAccount(conn, keeperUsdc)).amount, "the keeper paid exactly what it named").to.equal(salePayment);
     const after = await readObligation();
     expect(after.hf).to.be.greaterThanOrEqual(RUNGS.derisk.disarmHf);
     expect(after.ltv, "released inside Kamino's cap").to.be.lessThanOrEqual(KAMINO_LTV_CAP + 1e-4);
     const acct = await getAccount(conn, accountZec);
-    expect(Number(acct.amount - zecBefore)).to.be.closeTo(Number(ONE_ZEC), 1000);
-    expect(acct.delegate?.equals(keeper.publicKey), "the keeper is the delegate").to.equal(true);
-    expect(Number(acct.delegatedAmount)).to.be.closeTo(Number(ONE_ZEC), 1000);
+    const released = deposited0 - after.deposited;
+    const paidToKeeper = (await getAccount(conn, keeperZec)).amount - keeperZecBefore;
+    expect(Number(paidToKeeper)).to.be.closeTo(Number(ONE_ZEC), 1000);
+    expect(paidToKeeper, "the keeper received exactly the ZEC the sale released, in the same instruction").to.equal(released);
+    expect(acct.amount, "none of it stays in the Account for the owner's transfer_out to take").to.equal(zecBefore);
+    expect(acct.delegate, "nothing is delegated").to.equal(null);
+    expect(acct.delegatedAmount).to.equal(0n);
     const g = await program.account.grant.fetch(grantPda);
     expect(g.sellZecSpent.toString()).to.equal((1n * ONE_ZEC).toString());
     expect(g.repayUsdcSpent.toString()).to.equal((repaid + salePayment).toString());
-    // The keeper pulls what it earned — and not one unit more.
-    const pull = new Transaction().add(createTransferInstruction(accountZec, keeperZec, keeper.publicKey, acct.delegatedAmount));
-    await provider.sendAndConfirm(pull, [keeper]);
-    expect((await getAccount(conn, keeperZec)).amount).to.equal(acct.delegatedAmount);
+    // …and the keeper cannot pull one unit more out of the Account afterwards.
     const extra = new Transaction().add(createTransferInstruction(accountZec, keeperZec, keeper.publicKey, 1n));
     let pulledMore = false;
     try { await provider.sendAndConfirm(extra, [keeper]); pulledMore = true; } catch {}

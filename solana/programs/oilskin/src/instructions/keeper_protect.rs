@@ -5,22 +5,26 @@
 //! repay" is impossible on this venue. The order is therefore **repay first, then withdraw what the repayment
 //! earned**: this instruction itself moves `keeper_usdc_in` from the keeper's own USDC token account into the
 //! Account's (the keeper's capital or a flash loan), repays `repay_usdc` to Kamino, withdraws `sell_zec` of
-//! collateral into the Account's ZEC token account, and approves the keeper as SPL delegate for exactly what
-//! was withdrawn — never more — provided **the keeper's own payment** covers that ZEC at the Scope price less
-//! the grant's slippage allowance. The payment is pulled here, not trusted to an earlier instruction, because
+//! collateral into the Account's ZEC token account, and transfers exactly what was withdrawn — never more —
+//! on into the keeper's own ZEC token account, provided **the keeper's own payment** covers that ZEC at the
+//! Scope price less the grant's slippage allowance. The payment is pulled here, not trusted to an earlier instruction, because
 //! a balance cannot say whose money it is: until 2026-11-16 the floor was checked against `repay_usdc`, and a
 //! keeper could repay with the owner's idle USDC and be handed collateral for it (AUDIT-2026-11-16 S-PA).
 //! `repay_usdc` may exceed `keeper_usdc_in` — the rest comes from the Account's idle USDC and earns the keeper
-//! nothing. The keeper pulls the ZEC with a later instruction and sells it wherever it likes; the program
-//! never swaps and never touches a venue it has not been built against. With `sell_zec = 0` the same
+//! nothing. The ZEC reaches the keeper inside this same instruction: until 2026-11-26 it was only approved
+//! to the keeper as SPL delegate and pulled in a second transaction, and the owner's `transfer_out` took it
+//! first — the keeper's USDC repaid the debt and the owner kept the ZEC (RT-20261124-19, RT-20261126-4). The
+//! keeper sells it wherever it likes; the program never swaps and never touches a venue it has not been
+//! built against. With `sell_zec = 0` the same
 //! instruction is a plain repay from the Account's idle USDC and takes no payment.
 //!
 //! What the chain checks that Base decides off-chain: the grant is live and the rung is allowed; the budgets
 //! are charged from the ARGUMENTS before any CPI; the refreshed health factor is actually below the named
 //! rung, and the named rung is the most severe crossed rung the grant allows; and afterwards the health
 //! factor reached the rung's disarm level or a budget is exhausted — an action that changed nothing cannot
-//! succeed. Collateral leaves Kamino only into the Account's own token account, and leaves that account only
-//! under a delegation sized by a payment this instruction itself received from the keeper.
+//! succeed. Collateral leaves Kamino only into the Account's own token account, and leaves that account for
+//! the keeper's only in the amount Kamino released, paid for by money this instruction itself received from
+//! the keeper. Nothing is ever left delegated.
 
 use crate::errors::OilskinError;
 use crate::events::KeeperProtected;
@@ -30,7 +34,7 @@ use crate::instructions::kamino_ctx::*;
 use crate::kamino;
 use crate::state::{Grant, UserAccount, ACCOUNT_SEED, GRANT_SEED};
 use anchor_lang::prelude::*;
-use anchor_spl::token::{self, Approve, Token, TokenAccount, Transfer};
+use anchor_spl::token::{self, Token, TokenAccount, Transfer};
 
 #[derive(Accounts)]
 pub struct KeeperProtect<'info> {
@@ -56,6 +60,11 @@ pub struct KeeperProtect<'info> {
     /// The keeper's own USDC, which a sale is paid from. Any token account the keeper signer is the authority of.
     #[account(mut, token::mint = kamino::USDC_MINT, token::authority = keeper)]
     pub keeper_usdc: Account<'info, TokenAccount>,
+    /// The keeper's own ZEC, which a sale's ZEC is paid into in this same instruction (RT-20261124-19). Any ZEC
+    /// token account whose SPL owner is the keeper signer: never the Account's, never the owner's (a grant
+    /// cannot name the owner as keeper), and a delegate is not an owner.
+    #[account(mut, token::mint = kamino::ZEC_MINT, token::authority = keeper)]
+    pub keeper_zec: Account<'info, TokenAccount>,
     pub kamino: KaminoCtx<'info>,
     pub token_program: Program<'info, Token>,
     pub zec_farm: FarmPair<'info>,
@@ -238,11 +247,11 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     }
     let repay_exhausted = grant.repay_usdc_spent >= grant.repay_usdc_per_period;
 
-    // 5. Then withdraw what that payment earned, and delegate exactly that to the keeper.
+    // 5. Then withdraw what that payment earned, and pay exactly that to the keeper's own ZEC account.
     let mut sold_zec = 0u64;
     if sell_zec > 0 {
         // Collateral is denominated in cTokens; convert at the reserve's exchange rate, rounding DOWN so the
-        // ZEC released — and the keeper's delegation, sized by what actually arrived — never exceeds the
+        // ZEC released — and the keeper's transfer, sized by what actually arrived — never exceeds the
         // budget it was charged (RS-2). A sale too small to redeem one cToken is refused by name here rather
         // than sent to klend as a withdrawal of nothing.
         let ctokens = ctokens_for(sell_zec, zec_reserve.liquidity_available, zec_reserve.liquidity_borrowed_sf, zec_reserve.collateral_total_supply)?;
@@ -259,12 +268,14 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
         let floor = sale_floor_usdc(sold_zec, value, exp, grant.max_sell_slippage_bps)?;
         require!(keeper_usdc_in >= floor, OilskinError::SaleBelowFloor);
 
-        token::approve(
+        // Paid here, in the same instruction, not delegated for a later pull: between two transactions the
+        // owner's `transfer_out` took the ZEC the keeper had just paid for (RT-20261124-19).
+        token::transfer(
             CpiContext::new_with_signer(
                 ctx.accounts.token_program.key(),
-                Approve {
-                    to: ctx.accounts.account_zec.to_account_info(),
-                    delegate: ctx.accounts.keeper.to_account_info(),
+                Transfer {
+                    from: ctx.accounts.account_zec.to_account_info(),
+                    to: ctx.accounts.keeper_zec.to_account_info(),
                     authority: account_info.clone(),
                 },
                 &[seeds],

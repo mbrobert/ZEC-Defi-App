@@ -41,7 +41,7 @@ check("keeper_protect account order", JSON.stringify(order) === JSON.stringify([
 const { PublicKey } = await import("@solana/web3.js");
 const k = new PublicKey("11111111111111111111111111111112");
 // RT-20261124-27: no farm on either reserve — Anchor's None (the program's id, read-only) in each FarmPair slot
-const built = L.ixKeeperProtect({ program: k, keeper: k, account: k, grant: k, obligation: k, accountZec: k, accountUsdc: k, keeperUsdc: k, farms: { zec: { farm: null }, usdc: { farm: null } } }, 1, 1n, 0n, 0n);
+const built = L.ixKeeperProtect({ program: k, keeper: k, account: k, grant: k, obligation: k, accountZec: k, accountUsdc: k, keeperUsdc: k, keeperZec: k, farms: { zec: { farm: null }, usdc: { farm: null } } }, 1, 1n, 0n, 0n);
 const idlAccs = flat(ix("keeper_protect").accounts.map((a) => a)).map((n) => n);
 const flagsOf = (accs, p = "") => accs.flatMap((a) => (a.accounts ? flagsOf(a.accounts, p + a.name + ".") : [{ name: p + a.name, writable: !!a.writable, signer: !!a.signer, optional: !!a.optional }]));
 const idlFlags = flagsOf(ix("keeper_protect").accounts);
@@ -58,11 +58,11 @@ idlFlags.forEach((f, i) => {
 // and the farm slots carry the farm and THIS obligation's user state, writable.
 {
   const F = await import(join(here, "..", "dist", "src", "solana", "farms.js"));
-  const distinct = Object.fromEntries(["program", "keeper", "account", "grant", "obligation", "accountZec", "accountUsdc", "keeperUsdc", "cf", "df"].map((n) => [n, PublicKey.unique()]));
+  const distinct = Object.fromEntries(["program", "keeper", "account", "grant", "obligation", "accountZec", "accountUsdc", "keeperUsdc", "keeperZec", "cf", "df"].map((n) => [n, PublicKey.unique()]));
   const zec = { farm: distinct.cf, userState: F.farmUserStatePda(distinct.cf, distinct.obligation), userExists: true };
   const usdc = { farm: distinct.df, userState: F.farmUserStatePda(distinct.df, distinct.obligation), userExists: true };
   const b = L.ixKeeperProtect({ ...distinct, farms: { zec, usdc } }, 1, 1n, 0n, 0n);
-  const want = { keeper: distinct.keeper, account: distinct.account, grant: distinct.grant, obligation: distinct.obligation, account_zec: distinct.accountZec, account_usdc: distinct.accountUsdc, keeper_usdc: distinct.keeperUsdc, "zec_farm.farm_state": zec.farm, "zec_farm.user_state": zec.userState, "usdc_farm.farm_state": usdc.farm, "usdc_farm.user_state": usdc.userState };
+  const want = { keeper: distinct.keeper, account: distinct.account, grant: distinct.grant, obligation: distinct.obligation, account_zec: distinct.accountZec, account_usdc: distinct.accountUsdc, keeper_usdc: distinct.keeperUsdc, keeper_zec: distinct.keeperZec, "zec_farm.farm_state": zec.farm, "zec_farm.user_state": zec.userState, "usdc_farm.farm_state": usdc.farm, "usdc_farm.user_state": usdc.userState };
   check("keeper_protect (farms on) key count", b.keys.length === idlFlags.length, `${b.keys.length} vs ${idlFlags.length}`);
   for (const [name, key] of Object.entries(want)) {
     const i = idlFlags.findIndex((f) => f.name === name);

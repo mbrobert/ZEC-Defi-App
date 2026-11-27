@@ -32,6 +32,7 @@ import {
   TOKEN_PROGRAM_ID,
   createApproveInstruction,
   createAssociatedTokenAccountIdempotentInstruction,
+  createInitializeAccount3Instruction,
   createMintToInstruction,
   createTransferInstruction,
   getAccount,
@@ -106,9 +107,14 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
   const [lma] = PublicKey.findProgramAddressSync([Buffer.from("lma"), MARKET.toBuffer()], KLEND);
   const ownerZec = getAssociatedTokenAddressSync(ZEC_MINT, owner.publicKey);
   const keeperZec = getAssociatedTokenAddressSync(ZEC_MINT, keeper.publicKey);
+  // RT-20261124-19: keeper_protect names the ZEC account a sale pays the keeper into. A SECOND keeper-owned ZEC token
+  // account (not the ATA), so the cases that substitute `keeperZec` into another slot meet the constraint they test,
+  // not Anchor's duplicate-mutable-account check.
+  const keeperZecSink = Keypair.generate();
   const keeperUsdc = getAssociatedTokenAddressSync(USDC_MINT, keeper.publicKey);
   /** keeper_protect names the SIGNING keeper's own USDC account, so the second keeper needs one of its own. */
   const keeper2Usdc = getAssociatedTokenAddressSync(USDC_MINT, keeper2.publicKey);
+  const keeper2Zec = getAssociatedTokenAddressSync(ZEC_MINT, keeper2.publicKey);
   const thirdPartyUsdc = getAssociatedTokenAddressSync(USDC_MINT, thirdParty.publicKey);
   const accountZec = getAssociatedTokenAddressSync(ZEC_MINT, account, true);
   const accountUsdc = getAssociatedTokenAddressSync(USDC_MINT, account, true);
@@ -170,7 +176,7 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
 
   /** The canonical keeper_protect account set; each attack overrides one or two entries. */
   const protectAccounts = (o: Record<string, unknown> = {}, k: Record<string, unknown> = {}) => ({
-    keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc,
+    keeper: keeper.publicKey, account, grant: grantPda, obligation, accountZec, accountUsdc, keeperUsdc, keeperZec: keeperZecSink.publicKey,
     kamino: { ...kamino, ...k }, tokenProgram: TOKEN_PROGRAM_ID, zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, ...o,
   });
   const protect = (rung: number, repay: bigint, sell: bigint, pay: bigint, o: Record<string, unknown> = {}, k: Record<string, unknown> = {}, signer: Keypair = keeper, pre: anchor.web3.TransactionInstruction[] = []) =>
@@ -251,6 +257,7 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
       createMintToInstruction(ZEC_MINT, ownerZec, zecAuthority.publicKey, 11n * ONE_ZEC),
       createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperUsdc, keeper.publicKey, USDC_MINT),
       createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeper2Usdc, keeper2.publicKey, USDC_MINT),
+      createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeper2Zec, keeper2.publicKey, ZEC_MINT),
       createMintToInstruction(USDC_MINT, keeperUsdc, usdcAuthority.publicKey, 10_000n * ONE_USDC),
       createAssociatedTokenAccountIdempotentInstruction(keeper.publicKey, keeperZec, keeper.publicKey, ZEC_MINT),
       createAssociatedTokenAccountIdempotentInstruction(thirdParty.publicKey, thirdPartyUsdc, thirdParty.publicKey, USDC_MINT),
@@ -259,6 +266,13 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
       createApproveInstruction(thirdPartyUsdc, keeper.publicKey, thirdParty.publicKey, 10_000n * ONE_USDC)
     );
     await provider.sendAndConfirm(tx, [owner, keeper, thirdParty, zecAuthority, usdcAuthority]);
+    await provider.sendAndConfirm(
+      new Transaction().add(
+        SystemProgram.createAccount({ fromPubkey: keeper.publicKey, newAccountPubkey: keeperZecSink.publicKey, lamports: await conn.getMinimumBalanceForRentExemption(165), space: 165, programId: TOKEN_PROGRAM_ID }),
+        createInitializeAccount3Instruction(keeperZecSink.publicKey, ZEC_MINT, keeper.publicKey)
+      ),
+      [keeper, keeperZecSink]
+    );
     await setZecPrice(1000);
     await initAccountTx(owner, account);
     await initAccountTx(attacker, attackerAccount);
@@ -360,7 +374,7 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
     expect(await errCode(protect(RUNG.derisk, 10n, ONE_ZEC, 11n)), "a payment larger than the repay").to.equal("KeeperPaymentMisused");
     expect(await errCode(protect(RUNG.derisk, 0n, 6n * ONE_ZEC, 0n)), "6 ZEC against a 5 ZEC period").to.equal("SellBudgetExceeded");
     expect(await errCode(protect(RUNG.derisk, 5_000n * ONE_USDC + 1n, 0n, 0n))).to.equal("RepayBudgetExceeded");
-    expect(await errCode(protect(RUNG.derisk, 1n, 0n, 0n, { grant: grant2Pda, keeperUsdc: keeper2Usdc }, {}, keeper2)), "keeper2 is granted repay only").to.equal("RungNotAllowed");
+    expect(await errCode(protect(RUNG.derisk, 1n, 0n, 0n, { grant: grant2Pda, keeperUsdc: keeper2Usdc, keeperZec: keeper2Zec }, {}, keeper2)), "keeper2 is granted repay only").to.equal("RungNotAllowed");
   });
 
   it("the keeper cannot pull the Account's ZEC with a plain SPL transfer: it holds no delegation until a paid sale", async () => {
@@ -499,6 +513,6 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
   it("after revoke_all, keeper2's grant (a different PDA, never revoked singly) is dead too", async () => {
     await program.methods.revokeAll().accountsStrict({ owner: owner.publicKey, account } as any).signers([owner]).rpc();
     await setZecPrice(500);
-    expect(await errCode(protect(RUNG.repay, ONE_USDC, 0n, 0n, { grant: grant2Pda, keeperUsdc: keeper2Usdc }, {}, keeper2))).to.equal("GrantNotLive");
+    expect(await errCode(protect(RUNG.repay, ONE_USDC, 0n, 0n, { grant: grant2Pda, keeperUsdc: keeper2Usdc, keeperZec: keeper2Zec }, {}, keeper2))).to.equal("GrantNotLive");
   });
 });
