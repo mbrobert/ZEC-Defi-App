@@ -225,7 +225,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 2. [x] 2316a68 **The Base keeper reads the cbZEC guard as a second price check** (D22, unblocked 2026-11-26): when
    valuing a cbZEC Morpho position it reads `checkEntry`, and when the guard would refuse it tells the owner.
    No new action; never blocks a protective step. touches: `agent/src`, `agent/test`.
-3. [~ 2026-11-26 builder] **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
+3. [x] 60b5fd2 **Stale cbZEC wording** (`base.ts` ~146–156, `collateral.ts` 79–101, `zecForms.ts` ~165,
    `chains.ts`) and the prototype mirror, which pins some of it verbatim; do not flip `enabled`.
    touches: `packages/shared`, `prototype`.
 4. [x] 13f7d90 **Scope bridge-out** (reading only, 2026-11-26). What Door 1 is today, and why it cannot
