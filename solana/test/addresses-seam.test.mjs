@@ -21,7 +21,8 @@ test("programs, market, reserves, vaults and mints are shared's, nothing retyped
   assert.equal(key("SCOPE_PROGRAM"), SOLANA_PROGRAMS.scope);
   assert.equal(key("FARMS_PROGRAM"), SOLANA_PROGRAMS.farms);
   assert.equal(key("ZCASH_LENDING_MARKET"), KAMINO_ZCASH_MARKET.lendingMarket);
-  assert.equal(key("SCOPE_ORACLE_PRICES"), KAMINO_ZCASH_MARKET.scopeOraclePrices);
+  // RT-20261127-2: no oracle account or price index is pinned in the program; each reserve's own config is read.
+  assert.doesNotMatch(rs, /SCOPE_ORACLE_PRICES|SCOPE_PRICE_INDEX/);
   const r = KAMINO_ZCASH_MARKET.reserves;
   assert.equal(key("ZEC_MINT"), SOLANA_TOKENS.ZEC.mint);
   assert.equal(key("ZEC_RESERVE"), r.ZEC.address);
@@ -32,7 +33,6 @@ test("programs, market, reserves, vaults and mints are shared's, nothing retyped
   assert.equal(key("USDC_RESERVE"), r.USDC.address);
   assert.equal(key("USDC_LIQUIDITY_SUPPLY"), r.USDC.liquiditySupplyVault);
   assert.equal(key("USDC_FEE_VAULT"), r.USDC.liquidityFeeVault);
-  assert.match(rs, new RegExp(`ZEC_SCOPE_PRICE_INDEX: u16 = ${r.ZEC.scopePriceChain[0]};`));
   assert.match(rs, /ZEC_DECIMALS: u8 = 8;/);
   assert.match(rs, /USDC_DECIMALS: u8 = 6;/);
 });

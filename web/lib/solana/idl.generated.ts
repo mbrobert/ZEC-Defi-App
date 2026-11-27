@@ -2,7 +2,7 @@
 // The web's Solana encoders read this and nothing else; test/solana-idl.test.ts fails on drift from the committed IDL.
 export const OILSKIN_SOLANA_IDL = {
   "address": "Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog",
-  "sha256": "e9c3e2ed79883435f6a68ec50953ece5767549668cbc2f3cefa1b0fe0fc43ab0",
+  "sha256": "3274608f1d6ca95bda3874f829b747c39735938a2ea51af5f60bee81311b3e3f",
   "instructions": {
     "borrow": {
       "discriminator": [
@@ -132,7 +132,7 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "address": null,
           "optional": false
         },
         {
@@ -313,7 +313,7 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "address": null,
           "optional": false
         },
         {
@@ -524,7 +524,7 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "address": null,
           "optional": false
         },
         {
@@ -705,7 +705,7 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "address": null,
           "optional": false
         },
         {
@@ -1157,7 +1157,7 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "address": null,
           "optional": false
         },
         {
@@ -1364,7 +1364,7 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "address": null,
           "optional": false
         },
         {
@@ -1718,7 +1718,7 @@ export const OILSKIN_SOLANA_IDL = {
           "name": "kamino.scope_prices",
           "writable": false,
           "signer": false,
-          "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH",
+          "address": null,
           "optional": false
         },
         {
@@ -2095,6 +2095,16 @@ export const OILSKIN_SOLANA_IDL = {
       "code": 6035,
       "name": "FarmUserStateMissing",
       "msg": "The reserve has a Kamino farm but this obligation's farm user state has not been created"
+    },
+    {
+      "code": 6036,
+      "name": "OracleAccountMissing",
+      "msg": "A Kamino reserve names an oracle account (Scope, Pyth or Switchboard) the instruction did not pass"
+    },
+    {
+      "code": 6037,
+      "name": "SaleOracleNotScopeOnly",
+      "msg": "The ZEC reserve is priced by an oracle besides its Scope feed (Pyth or Switchboard); the keeper's sale floor reads only Scope"
     }
   ]
 } as const;

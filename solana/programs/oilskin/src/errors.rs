@@ -74,4 +74,8 @@ pub enum OilskinError {
     FarmAccountMismatch,
     #[msg("The reserve has a Kamino farm but this obligation's farm user state has not been created")]
     FarmUserStateMissing,
+    #[msg("A Kamino reserve names an oracle account (Scope, Pyth or Switchboard) the instruction did not pass")]
+    OracleAccountMissing,
+    #[msg("The ZEC reserve is priced by an oracle besides its Scope feed (Pyth or Switchboard); the keeper's sale floor reads only Scope")]
+    SaleOracleNotScopeOnly,
 }

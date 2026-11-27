@@ -25,7 +25,7 @@ pub struct Withdraw<'info> {
     pub zec_farm: FarmPair<'info>,
 }
 
-pub fn handler(ctx: Context<Withdraw>, collateral_amount: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, Withdraw<'info>>, collateral_amount: u64) -> Result<()> {
     require!(collateral_amount > 0, OilskinError::ZeroAmount);
     let owner_key = ctx.accounts.owner.key();
     let bump = [ctx.accounts.account.bump];
@@ -34,10 +34,10 @@ pub fn handler(ctx: Context<Withdraw>, collateral_amount: u64) -> Result<()> {
     // RT-20261124-27: the farm accounts are checked against the reserves' own fields first, before any klend CPI.
     let zec_farm = kamino::farm_metas(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
 
-    kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
+    kamino::refresh_all(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     kamino::withdraw(k, &ctx.accounts.zec_farm, zec_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), collateral_amount, seeds)?;
     // klend closes an obligation that a full withdraw empties: nothing is left, so nothing to check.
-    let hf = if kamino::refresh_after(k, &ctx.accounts.obligation)? {
+    let hf = if kamino::refresh_after(k, &ctx.accounts.obligation, ctx.remaining_accounts)? {
         let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;
         if health::debt_is_dust(&view) {
             health::HF_NO_DEBT

@@ -33,7 +33,7 @@ pub struct Deposit<'info> {
     pub zec_farm: FarmPair<'info>,
 }
 
-pub fn handler(ctx: Context<Deposit>, amount_zec: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, Deposit<'info>>, amount_zec: u64) -> Result<()> {
     require!(amount_zec > 0, OilskinError::ZeroAmount);
 
     // wallet → account ATA (owner signs)
@@ -89,7 +89,7 @@ pub fn handler(ctx: Context<Deposit>, amount_zec: u64) -> Result<()> {
         )?;
     }
     let zec_farm = kamino::farm_metas(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
-    kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
+    kamino::refresh_all(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     kamino::deposit(k, &ctx.accounts.zec_farm, zec_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), amount_zec, seeds)?;
 
     emit!(Deposited { account: ctx.accounts.account.key(), amount_zec });

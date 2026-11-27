@@ -40,7 +40,8 @@ c("SPL_TOKEN_PROGRAM", "SPL Token (ZEC and USDC are both classic SPL Token mints
 c("ASSOCIATED_TOKEN_PROGRAM", "Associated Token Account program.", SOLANA_PROGRAMS.associatedToken);
 L.push("");
 c("ZCASH_LENDING_MARKET", "Kamino's ZCASH market (LendingMarket).", KAMINO_ZCASH_MARKET.lendingMarket);
-c("SCOPE_ORACLE_PRICES", "The Scope OraclePrices account both reserves read (klend feed, NOT the Hubble feed).", KAMINO_ZCASH_MARKET.scopeOraclePrices);
+// No Scope OraclePrices account and no price-chain index here (RT-20261127-2): Kamino's market owner can move
+// either, so the program reads both from each reserve's own config (kamino::oracle_keys, keeper_protect).
 L.push("");
 const r = KAMINO_ZCASH_MARKET.reserves;
 c("ZEC_MINT", "Bridged ZEC mint (8 decimals; no freeze authority).", SOLANA_TOKENS.ZEC.mint);
@@ -55,9 +56,6 @@ c("USDC_RESERVE", "USDC reserve (the debt side).", r.USDC.address);
 c("USDC_LIQUIDITY_SUPPLY", "USDC reserve liquidity supply vault (borrow source / repay destination).", r.USDC.liquiditySupplyVault);
 c("USDC_FEE_VAULT", "USDC reserve fee vault (borrow fee receiver).", r.USDC.liquidityFeeVault);
 L.push("");
-L.push(`/// Scope price-chain index the ZEC reserve points at (re-read from the reserve and asserted).`);
-L.push(`pub const ZEC_SCOPE_PRICE_INDEX: u16 = ${r.ZEC.scopePriceChain[0]};`);
-L.push(`pub const USDC_SCOPE_PRICE_INDEX: u16 = ${r.USDC.scopePriceChain[0]};`);
 L.push(`pub const ZEC_DECIMALS: u8 = ${SOLANA_TOKENS.ZEC.decimals};`);
 L.push(`pub const USDC_DECIMALS: u8 = ${SOLANA_TOKENS.USDC.decimals};`);
 L.push("");

@@ -104,28 +104,49 @@ fn sale_floor_usdc(zec_amount: u64, price_value: u64, price_exp: u64, slippage_b
 /// An unused slot in a Scope price chain (klend's `[u16; 4]`, docs/VERIFIED-SOLANA-FACTS.md: ZEC is [430, 65535…]).
 const SCOPE_CHAIN_UNUSED: u16 = u16::MAX;
 
+/// The one Scope index the sale floor reads: the reserve's own price chain, which must be a single index
+/// `[i, unused, unused, unused]` (a multi-link chain is a product of prices the floor does not compute — refused by
+/// name; the keeper is refused, the owner is not affected). Before RT-20261127-2's fix the index was pinned to 430,
+/// so a chain Kamino moved stopped every keeper sale.
+fn sale_price_index(chain: [u16; 4]) -> Result<u16> {
+    require!(
+        chain[0] != SCOPE_CHAIN_UNUSED && chain[1..] == [SCOPE_CHAIN_UNUSED; 3],
+        OilskinError::ScopeChainMismatch
+    );
+    Ok(chain[0])
+}
+
+/// The sale floor reads Scope only, so a sale is allowed only while Scope is the ZEC reserve's ONLY oracle. Once the
+/// program forwards a configured Pyth or Switchboard feed (RT-20261127-2), klend may price ZEC from it, and the
+/// price-status bits then describe that price, not the Scope entry the floor reads (review of 83fcf3b). Refuses the
+/// keeper's sale only; repays and the owner's exits do not price anything here.
+fn require_scope_only(pyth: &Pubkey, switchboard_price: &Pubkey, switchboard_twap: &Pubkey) -> Result<()> {
+    require!(
+        kamino::oracle_is_none(pyth) && kamino::oracle_is_none(switchboard_price) && kamino::oracle_is_none(switchboard_twap),
+        OilskinError::SaleOracleNotScopeOnly
+    );
+    Ok(())
+}
+
 /// Whether the Scope price the sale floor reads is the one Kamino itself prices the ZEC reserve with, and fresh
 /// by the reserve's own rule. Pure, so the rule can be tested.
 ///
-/// - the reserve's `scope_price_feed` must be the Scope account passed (`passed_feed`);
-/// - its price chain must be exactly `[ZEC_SCOPE_PRICE_INDEX, unused, unused, unused]` — the floor reads one raw
-///   index, which is Kamino's price only while the chain is that single index (a multi-link chain is a product of
-///   prices, and a moved index would price ZEC from someone else's slot);
+/// - the Scope account read must be the one the reserve's `scope_price_feed` names (`read_feed`), and the reserve
+///   must name one (a reserve priced without Scope cannot floor a sale here);
+/// - its price chain must be a single index (`sale_price_index`);
 /// - the dated price must not be in the future and must be no older than `max_age_price_seconds` at `now`.
-/// Before 2026-11-22 the floor read index 430 raw with none of these (AUDIT-2026-11-22, hardening).
+/// Before 2026-11-22 the floor read index 430 raw with none of these (AUDIT-2026-11-22, hardening); until
+/// RT-20261127-2's fix the feed and the index were pinned too.
 fn check_sale_price(
     reserve_feed: &Pubkey,
-    passed_feed: &Pubkey,
+    read_feed: &Pubkey,
     chain: [u16; 4],
     max_age_price_seconds: u64,
     price_unix_timestamp: u64,
     now: i64,
 ) -> Result<()> {
-    require!(reserve_feed == passed_feed, OilskinError::ScopeFeedMismatch);
-    require!(
-        chain == [kamino::ZEC_SCOPE_PRICE_INDEX, SCOPE_CHAIN_UNUSED, SCOPE_CHAIN_UNUSED, SCOPE_CHAIN_UNUSED],
-        OilskinError::ScopeChainMismatch
-    );
+    require!(!kamino::oracle_is_none(reserve_feed) && reserve_feed == read_feed, OilskinError::ScopeFeedMismatch);
+    sale_price_index(chain)?;
     let now = u64::try_from(now).map_err(|_| OilskinError::ScopePriceStale)?;
     require!(price_unix_timestamp <= now, OilskinError::ScopePriceStale);
     require!(now - price_unix_timestamp <= max_age_price_seconds, OilskinError::ScopePriceStale);
@@ -153,7 +174,7 @@ fn ctokens_for(sell_zec: u64, liquidity_available: u64, liquidity_borrowed_sf: u
     u64::try_from(n / liquidity_total).map_err(|_| OilskinError::HealthOverflow.into())
 }
 
-pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
     let account = &ctx.accounts.account;
@@ -189,18 +210,23 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
     // RT-20261124-27: the farm accounts are checked against the reserves' own fields first, before any klend CPI.
     let zec_farm = kamino::farm_metas(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
     let usdc_farm = kamino::farm_metas(&k.usdc_reserve, kamino::FarmKind::Debt, &ctx.accounts.obligation.key(), &ctx.accounts.usdc_farm)?;
-    kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
+    kamino::refresh_all(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     let zec_reserve = kamino::read_reserve(&k.zec_reserve)?;
     require!(
         zec_reserve.price_status & kamino::PRICE_STATUS_ALL_CHECKS == kamino::PRICE_STATUS_ALL_CHECKS,
         OilskinError::PriceNotChecked
     );
     // A sale is floored at Scope's ZEC price: before any money moves, that price must be the one Kamino itself
-    // uses for this reserve (same feed, chain exactly [430]) and fresh by the reserve's own max age. A plain
-    // repay (`sell_zec = 0`) prices nothing and is not held up by it.
+    // uses for this reserve (the feed the reserve names, at its own single-index chain) and fresh by the
+    // reserve's own max age. A plain repay (`sell_zec = 0`) prices nothing and is not held up by it.
     let sale_price = if sell_zec > 0 {
-        let (value, exp, _slot, ts) = kamino::read_scope_price(&k.scope_prices, kamino::ZEC_SCOPE_PRICE_INDEX)?;
-        check_sale_price(&zec_reserve.scope_price_feed, &k.scope_prices.key(), zec_reserve.scope_price_chain, zec_reserve.max_age_price_seconds, ts, now)?;
+        let candidates = kamino::oracle_candidates(k, ctx.remaining_accounts);
+        require!(!kamino::oracle_is_none(&zec_reserve.scope_price_feed), OilskinError::ScopeFeedMismatch);
+        require_scope_only(&zec_reserve.pyth_price, &zec_reserve.switchboard_price, &zec_reserve.switchboard_twap)?;
+        let feed = kamino::find_oracle(&candidates, &zec_reserve.scope_price_feed)?;
+        let index = sale_price_index(zec_reserve.scope_price_chain)?;
+        let (value, exp, _slot, ts) = kamino::read_scope_price(feed, index)?;
+        check_sale_price(&zec_reserve.scope_price_feed, &feed.key(), zec_reserve.scope_price_chain, zec_reserve.max_age_price_seconds, ts, now)?;
         Some((value, exp))
     } else {
         None
@@ -243,7 +269,7 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
         // (AUDIT-2026-11-22, hardening). Never more than was charged, never below zero.
         let repaid = usdc_before.saturating_sub(ctx.accounts.account_usdc.amount);
         grant.repay_usdc_spent = grant.repay_usdc_spent.saturating_sub(unused_repay(repay_usdc, repaid));
-        kamino::refresh_after(k, &ctx.accounts.obligation)?;
+        kamino::refresh_after(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     }
     let repay_exhausted = grant.repay_usdc_spent >= grant.repay_usdc_per_period;
 
@@ -282,7 +308,7 @@ pub fn handler(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_z
             ),
             sold_zec,
         )?;
-        kamino::refresh_after(k, &ctx.accounts.obligation)?;
+        kamino::refresh_after(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     }
 
     // 6. The action must have worked: disarm level reached, or a budget exhausted, or nothing left to protect.
@@ -460,8 +486,9 @@ mod tests {
 
     // ---------------------------------------------------------------- the sale price (AUDIT-2026-11-22 hardening)
 
-    const FEED: Pubkey = kamino::SCOPE_ORACLE_PRICES;
-    const CHAIN: [u16; 4] = [kamino::ZEC_SCOPE_PRICE_INDEX, u16::MAX, u16::MAX, u16::MAX];
+    /// Mainnet's Scope feed today (VERIFIED-SOLANA-FACTS Addendum 10) — any feed the reserve names works the same.
+    const FEED: Pubkey = pubkey!("3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH");
+    const CHAIN: [u16; 4] = [430, u16::MAX, u16::MAX, u16::MAX];
 
     fn code(r: Result<()>) -> u32 {
         match r.unwrap_err() {
@@ -475,10 +502,37 @@ mod tests {
         assert!(check_sale_price(&FEED, &FEED, CHAIN, 60, 1_000, 1_000).is_ok());
         let other = Pubkey::new_unique();
         assert_eq!(code(check_sale_price(&other, &FEED, CHAIN, 60, 1_000, 1_000)), OilskinError::ScopeFeedMismatch as u32 + 6000);
-        // a moved index, a second link (a product of two prices), a chain with the index in a later slot: all refused
-        for chain in [[13, u16::MAX, u16::MAX, u16::MAX], [430, 13, u16::MAX, u16::MAX], [u16::MAX, 430, u16::MAX, u16::MAX], [430, u16::MAX, u16::MAX, 0], [0; 4]] {
+        // RT-20261127-2: a feed the reserve moved to is followed, not refused
+        assert!(check_sale_price(&other, &other, CHAIN, 60, 1_000, 1_000).is_ok());
+        // a reserve that names no Scope feed cannot floor a sale (Kamino's sentinel or the zero key)
+        for none in [kamino::NULL_ORACLE, Pubkey::default()] {
+            assert_eq!(code(check_sale_price(&none, &none, CHAIN, 60, 1_000, 1_000)), OilskinError::ScopeFeedMismatch as u32 + 6000);
+        }
+        // a second link (a product of two prices), a chain with the index in a later slot, an empty chain: refused
+        for chain in [[430, 13, u16::MAX, u16::MAX], [u16::MAX, 430, u16::MAX, u16::MAX], [430, u16::MAX, u16::MAX, 0], [0; 4], [u16::MAX; 4]] {
             assert_eq!(code(check_sale_price(&FEED, &FEED, chain, 60, 1_000, 1_000)), OilskinError::ScopeChainMismatch as u32 + 6000, "{chain:?}");
         }
+    }
+
+    #[test]
+    fn rt20261127_2_review_a_sale_needs_scope_to_be_the_zec_reserves_only_oracle() {
+        let n = kamino::NULL_ORACLE;
+        assert!(require_scope_only(&n, &n, &n).is_ok(), "today's shape");
+        assert!(require_scope_only(&Pubkey::default(), &n, &Pubkey::default()).is_ok(), "the zero key is none too");
+        let not_scope_only = OilskinError::SaleOracleNotScopeOnly as u32 + 6000;
+        let other = Pubkey::new_unique();
+        assert_eq!(code(require_scope_only(&other, &n, &n)), not_scope_only, "a Pyth feed");
+        assert_eq!(code(require_scope_only(&n, &other, &n)), not_scope_only, "a Switchboard price aggregator");
+        assert_eq!(code(require_scope_only(&n, &n, &other)), not_scope_only, "a Switchboard TWAP aggregator");
+    }
+
+    #[test]
+    fn rt20261127_2_the_sale_reads_the_reserves_own_single_index_wherever_kamino_moves_it() {
+        assert_eq!(sale_price_index(CHAIN).unwrap(), 430);
+        // until the fix a moved index (here 13) stopped every keeper sale with ScopeChainMismatch
+        assert_eq!(sale_price_index([13, u16::MAX, u16::MAX, u16::MAX]).unwrap(), 13);
+        assert!(check_sale_price(&FEED, &FEED, [13, u16::MAX, u16::MAX, u16::MAX], 60, 1_000, 1_000).is_ok());
+        assert_eq!(code(sale_price_index([u16::MAX; 4]).map(|_| ())), OilskinError::ScopeChainMismatch as u32 + 6000);
     }
 
     #[test]

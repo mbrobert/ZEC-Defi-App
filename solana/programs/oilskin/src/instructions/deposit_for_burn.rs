@@ -78,7 +78,7 @@ pub struct DepositForBurn<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn handler(ctx: Context<DepositForBurn>, amount: u64, max_fee: u64, min_finality_threshold: u32) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, DepositForBurn<'info>>, amount: u64, max_fee: u64, min_finality_threshold: u32) -> Result<()> {
     require!(amount > 0, OilskinError::ZeroAmount);
     let account_key = ctx.accounts.account.key();
     let base_account = ctx.accounts.account.base_account;
@@ -94,7 +94,7 @@ pub fn handler(ctx: Context<DepositForBurn>, amount: u64, max_fee: u64, min_fina
     let mut reserve_required = 0u64;
     if kamino::obligation_is_open(&ctx.accounts.obligation)? {
         let k = &ctx.accounts.kamino;
-        kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
+        kamino::refresh_all(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
         let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;
         if !health::debt_is_dust(&view) {
             let debt_units = u64::try_from((view.usdc_borrowed_amount_sf + health::SF_ONE - 1) / health::SF_ONE)

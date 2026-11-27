@@ -99,6 +99,15 @@ const RS_CFG_BORROW_FACTOR_PCT: usize = 5008;
 const RS_TI_MAX_AGE_PRICE_S: usize = 5096;
 const RS_SCOPE_PRICE_FEED: usize = 5112;
 const RS_SCOPE_PRICE_CHAIN: usize = 5144;
+/// The reserve's other oracle slots (VERIFIED-SOLANA-FACTS Addendum 10): Switchboard price and TWAP aggregators,
+/// and the Pyth price account. Kamino's market owner sets all four with `update_reserve_config` (RT-20261127-2).
+const RS_SWITCHBOARD_PRICE: usize = 5160;
+const RS_SWITCHBOARD_TWAP: usize = 5192;
+const RS_PYTH_PRICE: usize = 5224;
+
+/// Kamino's "no oracle configured" value in a reserve's oracle fields (klend-sdk 12.0.0 `utils/pubkey.js`
+/// `NULL_PUBKEY`; Addendum 10). The all-zero key means the same.
+pub const NULL_ORACLE: Pubkey = pubkey!("nu11111111111111111111111111111111111111111");
 
 // ---------------------------------------------------------------- Scope OraclePrices layout (byte-verified 2026-09-12)
 
@@ -250,6 +259,10 @@ pub struct ReserveView {
     pub scope_price_feed: Pubkey,
     /// The reserve's Scope price chain, all four slots (`u16::MAX` = unused; facts §ZCASH reserves: [430, 65535…]).
     pub scope_price_chain: [u16; 4],
+    /// The reserve's Pyth and Switchboard oracles (`NULL_ORACLE` or the zero key = none; Addendum 10).
+    pub pyth_price: Pubkey,
+    pub switchboard_price: Pubkey,
+    pub switchboard_twap: Pubkey,
     /// The reserve's collateral farm (default key = none) and debt farm (RT-20261124-27).
     pub farm_collateral: Pubkey,
     pub farm_debt: Pubkey,
@@ -283,6 +296,9 @@ pub fn read_reserve(info: &AccountInfo) -> Result<ReserveView> {
             let o = RS_SCOPE_PRICE_CHAIN + 2 * i;
             u16::from_le_bytes([d[o], d[o + 1]])
         }),
+        pyth_price: pubkey_at(&d, RS_PYTH_PRICE),
+        switchboard_price: pubkey_at(&d, RS_SWITCHBOARD_PRICE),
+        switchboard_twap: pubkey_at(&d, RS_SWITCHBOARD_TWAP),
         farm_collateral: pubkey_at(&d, RS_FARM_COLLATERAL),
         farm_debt: pubkey_at(&d, RS_FARM_DEBT),
     })
@@ -447,6 +463,52 @@ pub fn farm_metas(reserve: &AccountInfo, kind: FarmKind, obligation: &Pubkey, fa
     })
 }
 
+// ---------------------------------------------------------------- oracles (RT-20261127-2)
+
+/// Whether a reserve oracle field means "none configured": Kamino's `NULL_ORACLE` or the all-zero key, the two
+/// values klend-sdk's `isNotNullPubkey` treats as unset (Addendum 10).
+pub fn oracle_is_none(field: &Pubkey) -> bool {
+    *field == NULL_ORACLE || *field == Pubkey::default()
+}
+
+/// A reserve's four oracle fields in `refresh_reserve`'s slot order: Pyth price, Switchboard price, Switchboard
+/// TWAP, Scope prices (klend-sdk 12.0.0 codegen `refreshReserve`, Addendum 10).
+pub fn oracle_fields(v: &ReserveView) -> [Pubkey; 4] {
+    [v.pyth_price, v.switchboard_price, v.switchboard_twap, v.scope_price_feed]
+}
+
+/// The rule (RT-20261127-2). The RESERVE says which oracle accounts its refresh needs; the CLIENT passes them
+/// (`candidates`: `KaminoCtx::scope_prices` plus the instruction's remaining accounts). A field that means
+/// "none" gives klend's "none" (`None` here); a configured field must be found among the candidates by key, or
+/// the call is refused by name. A candidate no slot needs is ignored, so a client one read behind after Kamino
+/// REMOVES a feed is not locked out. Before this fix the program passed one pinned Scope account and "none" for
+/// the rest, so one `update_reserve_config` by Kamino's market owner locked every exit. Passing the reserve's
+/// own configured account adds no trust: klend checks every passed oracle against this same config.
+pub fn oracle_keys(fields: [Pubkey; 4], candidates: &[Pubkey]) -> Result<[Option<Pubkey>; 4]> {
+    let mut out = [None; 4];
+    for (slot, field) in fields.iter().enumerate() {
+        if oracle_is_none(field) {
+            continue;
+        }
+        require!(candidates.contains(field), OilskinError::OracleAccountMissing);
+        out[slot] = Some(*field);
+    }
+    Ok(out)
+}
+
+/// The candidate oracle accounts of an instruction: `scope_prices`, then its remaining accounts.
+pub fn oracle_candidates<'info>(k: &KaminoCtx<'info>, remaining: &[AccountInfo<'info>]) -> Vec<AccountInfo<'info>> {
+    let mut c = Vec::with_capacity(1 + remaining.len());
+    c.push(k.scope_prices.to_account_info());
+    c.extend(remaining.iter().cloned());
+    c
+}
+
+/// The candidate with exactly `key`, or a named refusal.
+pub fn find_oracle<'a, 'info>(candidates: &'a [AccountInfo<'info>], key: &Pubkey) -> Result<&'a AccountInfo<'info>> {
+    candidates.iter().find(|a| a.key == key).ok_or_else(|| error!(OilskinError::OracleAccountMissing))
+}
+
 /// A Scope `DatedPrice` at `index`: (value, exp, last_updated_slot, unix_timestamp). USD = value / 10^exp.
 pub fn read_scope_price(scope_prices: &AccountInfo, index: u16) -> Result<(u64, u64, u64, u64)> {
     let d = scope_prices.try_borrow_data()?;
@@ -513,12 +575,11 @@ pub fn ix_init_obligation(owner: &Pubkey, fee_payer: &Pubkey, obligation: &Pubke
     }
 }
 
-pub fn ix_refresh_reserve(reserve: &Pubkey) -> Instruction {
-    Instruction {
-        program_id: KLEND_PROGRAM,
-        accounts: vec![w(*reserve), ro(ZCASH_LENDING_MARKET), none(), none(), none(), ro(SCOPE_ORACLE_PRICES)],
-        data: data(DISC_REFRESH_RESERVE, &[]),
-    }
+/// `refresh_reserve` with the reserve's own oracle accounts (`oracle_keys`; `None` = klend's "none").
+pub fn ix_refresh_reserve(reserve: &Pubkey, oracles: [Option<Pubkey>; 4]) -> Instruction {
+    let mut accounts = vec![w(*reserve), ro(ZCASH_LENDING_MARKET)];
+    accounts.extend(oracles.iter().map(|o| o.map_or_else(none, ro)));
+    Instruction { program_id: KLEND_PROGRAM, accounts, data: data(DISC_REFRESH_RESERVE, &[]) }
 }
 
 pub fn ix_refresh_obligation(obligation: &Pubkey, reserves: &[Pubkey]) -> Instruction {
@@ -645,19 +706,19 @@ pub fn ix_initiate_ownership_transfer(owner: &Pubkey, obligation: &Pubkey, new_o
 
 // ---------------------------------------------------------------- CPI helpers
 
-/// Refresh both reserves, then the obligation with exactly the reserves it references (klend requires
-/// `deposit_count + borrow_count` remaining accounts, deposits first).
-pub fn refresh_all<'info>(k: &KaminoCtx<'info>, obligation: &AccountInfo<'info>, _seeds: &[&[u8]]) -> Result<()> {
+/// Refresh both reserves, each with the oracle accounts its OWN config names (RT-20261127-2: `oracle_keys`,
+/// found among `scope_prices` and the instruction's `remaining` accounts), then the obligation with exactly the
+/// reserves it references (klend requires `deposit_count + borrow_count` remaining accounts, deposits first).
+pub fn refresh_all<'info>(k: &KaminoCtx<'info>, obligation: &AccountInfo<'info>, remaining: &[AccountInfo<'info>]) -> Result<()> {
+    let candidates = oracle_candidates(k, remaining);
+    let keys: Vec<Pubkey> = candidates.iter().map(|a| a.key()).collect();
     for reserve in [&k.zec_reserve, &k.usdc_reserve] {
-        invoke(
-            &ix_refresh_reserve(&reserve.key()),
-            &[
-                reserve.to_account_info(),
-                k.lending_market.to_account_info(),
-                k.klend_program.to_account_info(),
-                k.scope_prices.to_account_info(),
-            ],
-        )?;
+        let oracles = oracle_keys(oracle_fields(&read_reserve(reserve)?), &keys)?;
+        let mut infos = vec![reserve.to_account_info(), k.lending_market.to_account_info(), k.klend_program.to_account_info()];
+        for key in oracles.iter().flatten() {
+            infos.push(find_oracle(&candidates, key)?.clone());
+        }
+        invoke(&ix_refresh_reserve(&reserve.key(), oracles), &infos)?;
     }
     refresh_obligation_only(k, obligation)
 }
@@ -665,11 +726,11 @@ pub fn refresh_all<'info>(k: &KaminoCtx<'info>, obligation: &AccountInfo<'info>,
 /// After a state-changing klend operation (deposit, borrow, repay, withdraw) klend marks the touched reserve
 /// stale again, so a post-action view needs the reserves refreshed once more before the obligation is.
 /// Returns Ok(false) without touching anything when klend has closed the obligation (an emptied one).
-pub fn refresh_after<'info>(k: &KaminoCtx<'info>, obligation: &AccountInfo<'info>) -> Result<bool> {
+pub fn refresh_after<'info>(k: &KaminoCtx<'info>, obligation: &AccountInfo<'info>, remaining: &[AccountInfo<'info>]) -> Result<bool> {
     if !obligation_is_open(obligation)? {
         return Ok(false);
     }
-    refresh_all(k, obligation, &[])?;
+    refresh_all(k, obligation, remaining)?;
     Ok(true)
 }
 
@@ -844,5 +905,85 @@ mod farm_tests {
         let (want, _) = Pubkey::find_program_address(&[b"user", f.as_ref(), ob.as_ref()], &FARMS_PROGRAM);
         assert_eq!(farm_user_state(&f, &ob), want);
         assert_ne!(farm_user_state(&f, &ob), farm_user_state(&ob, &f), "argument order matters");
+    }
+}
+
+#[cfg(test)]
+mod oracle_tests {
+    //! RT-20261127-2: the oracle rule. The reserve's own fields decide which accounts its refresh needs.
+    use super::*;
+
+    fn code(r: Result<[Option<Pubkey>; 4]>) -> u32 {
+        match r {
+            Err(anchor_lang::error::Error::AnchorError(e)) => e.error_code_number,
+            other => panic!("expected a named refusal, got {other:?}"),
+        }
+    }
+    fn missing() -> u32 {
+        anchor_lang::error::ERROR_CODE_OFFSET + OilskinError::OracleAccountMissing as u32
+    }
+    /// Today's mainnet shape (Addendum 10): Pyth and both Switchboard slots unset, one Scope feed.
+    fn today(scope: Pubkey) -> [Pubkey; 4] {
+        [NULL_ORACLE, NULL_ORACLE, NULL_ORACLE, scope]
+    }
+
+    #[test]
+    fn the_null_sentinel_and_the_zero_key_are_none() {
+        assert!(oracle_is_none(&NULL_ORACLE));
+        assert!(oracle_is_none(&Pubkey::default()));
+        assert!(!oracle_is_none(&Pubkey::new_unique()));
+        // the sentinel's bytes as Addendum 10 recorded them
+        assert_eq!(hex_of(&NULL_ORACLE), "0bc1eed8d074f1c337d44c164bca28d84cce1ba98a40b11c135a9c0000000000");
+    }
+
+    #[test]
+    fn todays_shape_passes_the_scope_feed_and_none_elsewhere() {
+        let feed = Pubkey::new_unique();
+        assert_eq!(oracle_keys(today(feed), &[feed]).unwrap(), [None, None, None, Some(feed)]);
+        // a zero-key field is "none" too
+        assert_eq!(oracle_keys([Pubkey::default(), Pubkey::default(), Pubkey::default(), feed], &[feed]).unwrap(), [None, None, None, Some(feed)]);
+    }
+
+    #[test]
+    fn a_moved_scope_feed_is_followed_when_passed_and_refused_by_name_when_not() {
+        let (old, moved) = (Pubkey::new_unique(), Pubkey::new_unique());
+        // the reserve now names `moved`: the client passes it, among others, and it is used
+        assert_eq!(oracle_keys(today(moved), &[old, moved]).unwrap(), [None, None, None, Some(moved)]);
+        // the client passes only the old feed: refused by the program, by name, before klend is called
+        assert_eq!(code(oracle_keys(today(moved), &[old])), missing());
+        assert_eq!(code(oracle_keys(today(moved), &[])), missing());
+    }
+
+    #[test]
+    fn a_configured_pyth_or_switchboard_account_is_carried_in_its_own_slot() {
+        let (scope, pyth, sb, twap) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let fields = [pyth, sb, twap, scope];
+        assert_eq!(oracle_keys(fields, &[twap, scope, pyth, sb]).unwrap(), [Some(pyth), Some(sb), Some(twap), Some(scope)]);
+        assert_eq!(code(oracle_keys(fields, &[scope, pyth, sb])), missing(), "the TWAP aggregator was not passed");
+        // a Pyth-only reserve (no Scope)
+        assert_eq!(oracle_keys([pyth, NULL_ORACLE, NULL_ORACLE, Pubkey::default()], &[pyth]).unwrap(), [Some(pyth), None, None, None]);
+    }
+
+    #[test]
+    fn extra_candidates_are_ignored_and_two_reserves_may_name_different_feeds() {
+        let (zec_feed, usdc_feed, stale) = (Pubkey::new_unique(), Pubkey::new_unique(), Pubkey::new_unique());
+        let candidates = [zec_feed, usdc_feed, stale];
+        assert_eq!(oracle_keys(today(zec_feed), &candidates).unwrap(), [None, None, None, Some(zec_feed)]);
+        assert_eq!(oracle_keys(today(usdc_feed), &candidates).unwrap(), [None, None, None, Some(usdc_feed)]);
+        // a reserve with no oracle at all needs nothing and refuses nothing
+        assert_eq!(oracle_keys([NULL_ORACLE; 4], &[]).unwrap(), [None; 4]);
+    }
+
+    #[test]
+    fn the_refresh_instruction_carries_klends_none_for_an_empty_slot() {
+        let (reserve, feed) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let ix = ix_refresh_reserve(&reserve, [None, None, None, Some(feed)]);
+        let keys: Vec<Pubkey> = ix.accounts.iter().map(|a| a.pubkey).collect();
+        assert_eq!(keys, vec![reserve, ZCASH_LENDING_MARKET, KLEND_PROGRAM, KLEND_PROGRAM, KLEND_PROGRAM, feed]);
+        assert!(ix.accounts[0].is_writable && ix.accounts[2..].iter().all(|a| !a.is_writable && !a.is_signer));
+    }
+
+    fn hex_of(k: &Pubkey) -> String {
+        k.to_bytes().iter().map(|b| format!("{b:02x}")).collect()
     }
 }

@@ -326,7 +326,12 @@
             },
             {
               "name": "scope_prices",
-              "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+              "docs": [
+                "can move a reserve to another price account at any time, and a pin locked every exit when it did. Each",
+                "reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the",
+                "instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A",
+                "client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account."
+              ]
             },
             {
               "name": "farms_program",
@@ -807,7 +812,12 @@
             },
             {
               "name": "scope_prices",
-              "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+              "docs": [
+                "can move a reserve to another price account at any time, and a pin locked every exit when it did. Each",
+                "reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the",
+                "instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A",
+                "client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account."
+              ]
             },
             {
               "name": "farms_program",
@@ -1253,7 +1263,12 @@
             },
             {
               "name": "scope_prices",
-              "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+              "docs": [
+                "can move a reserve to another price account at any time, and a pin locked every exit when it did. Each",
+                "reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the",
+                "instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A",
+                "client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account."
+              ]
             },
             {
               "name": "farms_program",
@@ -1623,7 +1638,12 @@
             },
             {
               "name": "scope_prices",
-              "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+              "docs": [
+                "can move a reserve to another price account at any time, and a pin locked every exit when it did. Each",
+                "reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the",
+                "instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A",
+                "client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account."
+              ]
             },
             {
               "name": "farms_program",
@@ -2791,7 +2811,12 @@
             },
             {
               "name": "scope_prices",
-              "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+              "docs": [
+                "can move a reserve to another price account at any time, and a pin locked every exit when it did. Each",
+                "reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the",
+                "instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A",
+                "client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account."
+              ]
             },
             {
               "name": "farms_program",
@@ -3180,7 +3205,12 @@
             },
             {
               "name": "scope_prices",
-              "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+              "docs": [
+                "can move a reserve to another price account at any time, and a pin locked every exit when it did. Each",
+                "reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the",
+                "instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A",
+                "client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account."
+              ]
             },
             {
               "name": "farms_program",
@@ -3978,7 +4008,12 @@
             },
             {
               "name": "scope_prices",
-              "address": "3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH"
+              "docs": [
+                "can move a reserve to another price account at any time, and a pin locked every exit when it did. Each",
+                "reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the",
+                "instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A",
+                "client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account."
+              ]
             },
             {
               "name": "farms_program",
@@ -4410,6 +4445,16 @@
       "code": 6035,
       "name": "FarmUserStateMissing",
       "msg": "The reserve has a Kamino farm but this obligation's farm user state has not been created"
+    },
+    {
+      "code": 6036,
+      "name": "OracleAccountMissing",
+      "msg": "A Kamino reserve names an oracle account (Scope, Pyth or Switchboard) the instruction did not pass"
+    },
+    {
+      "code": 6037,
+      "name": "SaleOracleNotScopeOnly",
+      "msg": "The ZEC reserve is priced by an oracle besides its Scope feed (Pyth or Switchboard); the keeper's sale floor reads only Scope"
     }
   ],
   "types": [

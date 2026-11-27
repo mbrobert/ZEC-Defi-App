@@ -15,6 +15,10 @@
 #   built program at its id and funds a throwaway wallet, so its specs run with
 #   ANCHOR_PROVIDER_URL=http://127.0.0.1:9300 ANCHOR_WALLET=fixtures-farm/local-wallet.json OILSKIN_FIXTURES=fixtures-farm
 #   npx ts-mocha -p ./tsconfig.json -t 1000000 --exit tests/<spec>.spec.ts  — no deploy, no real key.)
+#   ORACLE_MOVE_FIXTURE=1 MARKET_OWNER_FIXTURE=1 …          # with the farm localnet's settings
+#   (RT-20261127-2: also clones klend's global config BEe6HX… — `update_reserve_config` reads it — and the second
+#   Scope OraclePrices account 3NJYft… (VERIFIED-SOLANA-FACTS Addendum 10), so tests/redteam-oracle-config.spec.ts
+#   can move a reserve's price feed as the market owner. Read-only clones; the spec skips itself without them.)
 #
 # Then:  cd solana && anchor test --skip-local-validator [--provider.cluster http://127.0.0.1:8999]
 #
@@ -95,6 +99,9 @@ ACCOUNTS=(
 
 ARGS=(--reset --url "$RPC" --ledger "$LEDGER" --bind-address 127.0.0.1 --rpc-port "$RPC_PORT" --faucet-port "$FAUCET_PORT" --gossip-port "$GOSSIP_PORT" --dynamic-port-range "${PORT_RANGE:-8000-10000}" --warp-slot "$WARP_SLOT")
 for p in "${PROGRAMS[@]}"; do ARGS+=(--clone-upgradeable-program "$p"); done
+if [ "${ORACLE_MOVE_FIXTURE:-0}" = "1" ]; then
+  ACCOUNTS+=(BEe6HXZf6cByeb8iCxukjB8k74kJN3cVbBAGi49Hfi6W 3NJYftD5sjVfxSnUdZ1wVML8f3aC6mp1CXCL6L7TnU8C)   # klend global config, the second Scope feed (Addendum 10)
+fi
 for a in "${ACCOUNTS[@]}"; do ARGS+=(--clone "$a"); done
 ARGS+=("${MARKET_ARGS[@]}")   # the ZCASH lending market: cloned, or the farm localnet's patched copy
 ARGS+=(--bpf-program HFn8GnPADiny6XqUoWE8uRPPxb29ikn4yTuPa9MF2fWJ target/deploy/mock_scope.so)   # the Scope mock, at Scope's id

@@ -34,22 +34,22 @@ pub mod oilskin {
     }
 
     /// Wallet ZEC → Account → Kamino collateral.
-    pub fn deposit(ctx: Context<Deposit>, amount_zec: u64) -> Result<()> {
+    pub fn deposit<'info>(ctx: Context<'info, Deposit<'info>>, amount_zec: u64) -> Result<()> {
         instructions::deposit::handler(ctx, amount_zec)
     }
 
     /// Borrow USDC into the Account; refused unless HF ≥ the entry floor and LTV ≤ the offer afterwards.
-    pub fn borrow(ctx: Context<Borrow>, amount_usdc: u64) -> Result<()> {
+    pub fn borrow<'info>(ctx: Context<'info, Borrow<'info>>, amount_usdc: u64) -> Result<()> {
         instructions::borrow::handler(ctx, amount_usdc)
     }
 
     /// Repay USDC from the Account (`u64::MAX` = all).
-    pub fn repay(ctx: Context<Repay>, amount_usdc: u64) -> Result<()> {
+    pub fn repay<'info>(ctx: Context<'info, Repay<'info>>, amount_usdc: u64) -> Result<()> {
         instructions::repay::handler(ctx, amount_usdc)
     }
 
     /// Withdraw collateral (cToken units; `u64::MAX` = all) to the Account; refused below the exit floor unless the debt is dust.
-    pub fn withdraw(ctx: Context<Withdraw>, collateral_amount: u64) -> Result<()> {
+    pub fn withdraw<'info>(ctx: Context<'info, Withdraw<'info>>, collateral_amount: u64) -> Result<()> {
         instructions::withdraw::handler(ctx, collateral_amount)
     }
 
@@ -65,12 +65,12 @@ pub mod oilskin {
 
     /// Burn USDC from the Account through Circle's CCTP V2 for a mint to the recorded Base account (D6, §14.4);
     /// refused when the Account's USDC after the burn would be under the reserve the debt requires.
-    pub fn deposit_for_burn(ctx: Context<DepositForBurn>, amount: u64, max_fee: u64, min_finality_threshold: u32) -> Result<()> {
+    pub fn deposit_for_burn<'info>(ctx: Context<'info, DepositForBurn<'info>>, amount: u64, max_fee: u64, min_finality_threshold: u32) -> Result<()> {
         instructions::deposit_for_burn::handler(ctx, amount, max_fee, min_finality_threshold)
     }
 
     /// Repay everything then withdraw everything.
-    pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
+    pub fn close_position<'info>(ctx: Context<'info, ClosePosition<'info>>) -> Result<()> {
         instructions::close_position::handler(ctx)
     }
 
@@ -91,7 +91,7 @@ pub mod oilskin {
 
     /// The keeper's one instruction: inside a live grant, at a crossed rung, repay from the Account's USDC and
     /// release collateral to the keeper only against a Scope-priced payment the instruction pulls from the keeper itself.
-    pub fn keeper_protect(ctx: Context<KeeperProtect>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
+    pub fn keeper_protect<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
         instructions::keeper_protect::handler(ctx, rung_id, repay_usdc, sell_zec, keeper_usdc_in)
     }
 }

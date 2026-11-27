@@ -28,7 +28,7 @@ pub struct ClosePosition<'info> {
     pub usdc_farm: FarmPair<'info>,
 }
 
-pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, ClosePosition<'info>>) -> Result<()> {
     let owner_key = ctx.accounts.owner.key();
     let bump = [ctx.accounts.account.bump];
     let seeds: &[&[u8]] = &[ACCOUNT_SEED, owner_key.as_ref(), &bump];
@@ -46,7 +46,7 @@ pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
     // closed-obligation return above, which makes none — so a closed position can always clear its stale entry).
     let zec_farm = kamino::farm_metas(&k.zec_reserve, kamino::FarmKind::Collateral, &ctx.accounts.obligation.key(), &ctx.accounts.zec_farm)?;
     let usdc_farm = kamino::farm_metas(&k.usdc_reserve, kamino::FarmKind::Debt, &ctx.accounts.obligation.key(), &ctx.accounts.usdc_farm)?;
-    kamino::refresh_all(k, &ctx.accounts.obligation, seeds)?;
+    kamino::refresh_all(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;
     // Anything owed is repaid — dust included (S-PB): klend will not release all the collateral against a
     // debt of even one unit, so skipping the repay for dust made the withdraw below fail instead.
@@ -54,7 +54,7 @@ pub fn handler(ctx: Context<ClosePosition>) -> Result<()> {
         // Debt in base units, rounded up: the account must hold at least this much USDC.
         require!((ctx.accounts.account_usdc.amount as u128) >= owed, OilskinError::InsufficientUsdcToClose);
         kamino::repay(k, &ctx.accounts.usdc_farm, usdc_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_usdc.to_account_info(), u64::MAX, seeds)?;
-        kamino::refresh_after(k, &ctx.accounts.obligation)?;
+        kamino::refresh_after(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     }
     if view.has_zec_deposit {
         kamino::withdraw(k, &ctx.accounts.zec_farm, zec_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), u64::MAX, seeds)?;

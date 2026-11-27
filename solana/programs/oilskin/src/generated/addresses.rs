@@ -17,8 +17,6 @@ pub const ASSOCIATED_TOKEN_PROGRAM: Pubkey = pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW
 
 /// Kamino's ZCASH market (LendingMarket).
 pub const ZCASH_LENDING_MARKET: Pubkey = pubkey!("GBJ3bzUiMfwC9ugaF3MM68EXMDyTUb5UryRRAcVjEowd");
-/// The Scope OraclePrices account both reserves read (klend feed, NOT the Hubble feed).
-pub const SCOPE_ORACLE_PRICES: Pubkey = pubkey!("3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH");
 
 /// Bridged ZEC mint (8 decimals; no freeze authority).
 pub const ZEC_MINT: Pubkey = pubkey!("A7bdiYdS5GjqGFtxf17ppRHtDKPkkRqbKtR27dxvQXaS");
@@ -42,9 +40,6 @@ pub const USDC_LIQUIDITY_SUPPLY: Pubkey = pubkey!("C7ipQ9XPEncrVhCLXfHE4aCXPSk1H
 /// USDC reserve fee vault (borrow fee receiver).
 pub const USDC_FEE_VAULT: Pubkey = pubkey!("HwgFUiBaEHv2QnrpgVxPmWuUC5nqt7iGSna99ZQL8oTB");
 
-/// Scope price-chain index the ZEC reserve points at (re-read from the reserve and asserted).
-pub const ZEC_SCOPE_PRICE_INDEX: u16 = 430;
-pub const USDC_SCOPE_PRICE_INDEX: u16 = 13;
 pub const ZEC_DECIMALS: u8 = 8;
 pub const USDC_DECIMALS: u8 = 6;
 

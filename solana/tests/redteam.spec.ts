@@ -355,7 +355,9 @@ describe("red team (localnet): account substitution, authority, budgets, the S-P
 
   it("oracle, reserve, vault and sysvar spoofing is refused by address", async () => {
     const fakeScope = Keypair.generate().publicKey;
-    expect(await errCode(protect(RUNG.repay, 1n, 0n, 0n, {}, { scopePrices: fakeScope }))).to.equal("ConstraintAddress");
+    // RT-20261127-2 (founder-approved 2026-11-27): the Scope slot is no longer address-pinned — the reserves name
+    // their oracles — so a fake feed is refused by the program's own rule, by name, instead of Anchor's pin.
+    expect(await errCode(protect(RUNG.repay, 1n, 0n, 0n, {}, { scopePrices: fakeScope }))).to.equal("OracleAccountMissing");
     expect(await errCode(protect(RUNG.repay, 1n, 0n, 0n, {}, { zecReserve: pk(R.USDC.address) }))).to.equal("ConstraintAddress");
     expect(await errCode(protect(RUNG.repay, 1n, 0n, 0n, {}, { zecLiquiditySupply: keeperZec }))).to.equal("ConstraintAddress");
     expect(await errCode(protect(RUNG.repay, 1n, 0n, 0n, {}, { usdcLiquiditySupply: keeperUsdc }))).to.equal("ConstraintAddress");

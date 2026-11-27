@@ -49,8 +49,11 @@ pub struct KaminoCtx<'info> {
     /// CHECK: by address.
     #[account(mut, address = USDC_FEE_VAULT)]
     pub usdc_fee_vault: UncheckedAccount<'info>,
-    /// CHECK: the Scope feed both reserves read, by address.
-    #[account(address = SCOPE_ORACLE_PRICES)]
+    /// CHECK: the Scope `OraclePrices` account the reserves name — NOT pinned (RT-20261127-2). Kamino's market owner
+    /// can move a reserve to another price account at any time, and a pin locked every exit when it did. Each
+    /// reserve's refresh takes the oracle accounts its OWN config names, found by key among this account and the
+    /// instruction's remaining accounts (`kamino::oracle_keys`); klend checks each against the same config. A
+    /// client passes the ZEC reserve's Scope feed here and any other configured oracle as a remaining account.
     pub scope_prices: UncheckedAccount<'info>,
     /// CHECK: Kamino Farms, by address (in every klend V2 account list).
     #[account(address = FARMS_PROGRAM, executable)]
