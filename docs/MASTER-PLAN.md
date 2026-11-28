@@ -1257,11 +1257,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    is shown exactly when the page has stopped trusting the chain's answers. Say only what the page knows (nothing was
    signed from it). Copy only, not a money path.
    touches: `web/lib/signingOff.ts`, `web/test`.
-92. [ ] **RT-20261128-1: a persisted perps nonce above the node's pending nonce wedges the account** (Medium, red team
+92. [~ 2026-11-28 red team RT-20261128-1] **RT-20261128-1: a persisted perps nonce above the node's pending nonce wedges the account** (Medium, red team
    2026-11-28; proof `redteam/RT-20261128-1` @ e63876a): split the send-time pin check by direction (`nonce < pinTo`
    is not "taken") and keep `otherInFlight` from holding the last-resort rung behind such a record. The red team fixes
    it; money path, plan first. touches: `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`, `agent/test`.
-93. [ ] **RT-20261128-2: a Solana send that threw after broadcasting is called harmless and signed again** (Medium, red
+93. [~ 2026-11-28 red team RT-20261128-2] **RT-20261128-2: a Solana send that threw after broadcasting is called harmless and signed again** (Medium, red
    team 2026-11-28; proof `redteam/RT-20261128-2` @ 6bc3883): record the signed transaction's signature before it is
    sent; never "Nothing moved" for a send error that is not a wallet refusal. The red team fixes it; money path, plan
    first. touches: `web/lib/solana/execute.ts`, `web/lib/solana/copy.ts`, `web/components/solana/wizard`, `web/test`.
