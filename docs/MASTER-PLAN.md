@@ -1252,7 +1252,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    pending registration out of `_assets` until it activates. Gas per entry not measured (reviewer's estimate 7-9k):
    measure on a fork first (rule 3); the cap is the founder's number. Money path, plan mode.
    touches: `contracts/src/registry`, `contracts/test`, maybe `contracts/script`.
-91. [~ 2026-11-28 red team RT-20261128-12] **The signing-off copy says "Nothing has moved" when it cannot know** (Low, red
+91. [x] 0cd1b6d **The signing-off copy says "Nothing has moved" when it cannot know** (Low, red
    team 2026-11-28, rule 9; proof `redteam/RT-20261128-12` @ 74c6056): the pin-mismatch reason in `web/lib/signingOff.ts`
    is shown exactly when the page has stopped trusting the chain's answers. Say only what the page knows (nothing was
    signed from it). Copy only, not a money path.
