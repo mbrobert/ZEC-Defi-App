@@ -1,0 +1,112 @@
+# Red team — 2026-11-28
+
+## Ninth pass — the cursor owner
+
+Range `80373b4..fa1d74f` (40 commits). Every commit was read. The seventeen code commits were split into seven
+surfaces, each attacked by one hostile reviewer and its candidates refuted along three lenses (the code path, the
+threat model, and whether a test can show it): the bridge-out's shared readers (`359a48b`, `0a56412`), its web and
+yield halves (`116332a`, `6ce746c`, `4215668`, `fff77af`), the cbZEC wizard's pins (`a7f8bf4`, `d59ecfa`, `a7f84df`)
+and the signing-off copy (`6424b86`), the cbZEC lane read and sizing (`1cabcc9`, `b0a2993`), the keeper's cheap-token
+quote (`a0516f4`), the perps send-tracking races (`3d92da8`), and the Solana open's resume, whole-loan review and
+Resize choice (`425efe3`, `afca338`, `9d827bb`). `33a8711` was verified on 2026-11-27 (below that date's eighth pass)
+and `5717d0e` by the second session (`3c88bef`). Every `[skip ci]` commit touched only `docs/` except `a7f84df`, which
+also pins the cbZEC lane `none` in the Sepolia example env, `SETUP.md` and the Sepolia end-to-end config (nothing
+reachable). The repository is private, so every row is written in full; exploit branches stay local.
+
+Abbreviations: HF = health factor; LTV = loan-to-value; TWAP = time-weighted average price; RPC = the node a page or
+keeper reads the chain through; 1Click = NEAR Intents' quote-and-deposit API; ATA = associated token account.
+
+**Fix verified this pass:** RT-20261126-8 Closed (`6ce746c`). Its proof (`c6b5c70`) cannot run unchanged: it calls
+`fetchExitQuote`, which item 20 deleted along with the `/v1/exit-quote` proxy it attacked. Each class it named was
+re-checked against the reader that replaced it (`requestExitQuote` → `readExitQuote`, `packages/shared/src/nearIntentsExit.ts:171-252`)
+on all three origins (Base USDC, Solana ZEC, Solana USDC), preview and live, by an independent probe: an expired
+deadline (1970, and one second ago), a zero, negative or non-numeric ZEC payout, a withdraw fee above the payout, a
+refund fee at or above the input, a non-numeric fee and a differently echoed amount are all refused, and a preview can
+never be sent (`exitSendRefusal`, `runBaseExit`, `runSolanaExit`). The builder's `web/test/exit-quote-reader-classes.test.ts`
+covers only Base USDC live quotes and never a withdraw fee; worth widening, not a reopen.
+
+**Fix verified this pass:** RT-20261127-23 Closed (`e118e0d`, landed during the pass). The original proof
+(`redteam/RT-20261127-23` @ 85f2c76, `git show` into a worktree at `e118e0d`) passes 2/2; the builder's copy differs
+only in its import path. `_requireNoBaseDebt` now reads `REGISTRY.venueOf`, which is zero while a registration waits
+out its delay (`CollateralRegistry.sol:367-369`), and venues enter `previousVenues` only through the timelocked
+`acceptVenue`, so no instant switch-off is left. The residual is gas: the loop still walks every registered asset,
+pending ones included, so mass junk registrations can price the check out — the builder queued that as item 90.
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261128-1 | Medium | Open | `3d92da8` pins a perps replay to the persisted nonce whenever the node's pending nonce is not above it — including `pending < sent` (`agent/src/perps/dispatcher.ts:415-419` `return { pinTo: sent }`). The send-time check then refuses every other pending nonce as a WAITING failure (`:329-330` "the persisted nonce … was taken"), a waiting result is never counted (`agent/src/perps/monitor.ts:750`), so the record is never abandoned, and while it carries a `sentNonce` `otherInFlight` (`monitor.ts:678`) holds every other rung for the account behind it, the emergency rung included · ONE inflated `getTransactionCount(pending)` answer at allocation (a lying or load-balanced HyperEVM RPC) whose send the node refuses ("nonce too high"); or, honestly, two keeper sends under N and N+1 both dropped with N's record then superseded · the account's perps protection stops for good while the keeper reports it is waiting; the short can be liquidated. Before `3d92da8`, `pending <= sent` re-planned under the fresh nonce and protection came back | local `redteam/RT-20261128-1` @ e63876a276af22ae179de202f75616366eeb076e, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-perps-pin-gap-wedge.test.ts` (from `agent/`; 0 pass, 1 fail; passes on `3d92da8^`) | — |
+| RT-20261128-2 | Medium | Open | A Solana step whose transaction was broadcast but whose `sendTransaction` call threw is recorded as never sent and called harmless. `sendStep` (`web/lib/solana/execute.ts:61-67`) emits `failed` with no signature for any send error, with "The transaction failed. Nothing moved." for a non-rejection (`web/lib/solana/copy.ts:130-131`); `SolanaSignStep`'s `progressOf` keeps it as failed-without-signature, and `settleOpenProgress` (`execute.ts:109-118`) counts only `submitted` steps as possibly landed, so "Continue from step 3" signs the borrow again; the bridge-out's `runSolanaExit` re-enables Send the same way (`web/components/ZecExitStep.tsx:229-237`, the latch is set only on `submitted`) · the page's RPC under wallet-adapter's sign-then-`sendRawTransaction` path (relays the signed borrow, answers 5xx or times out), or a wallet whose own send times out after broadcasting · a second borrow of the reviewed size signed by the owner (the program's 1.25 floor and 40 % LTV cap let it through for a reviewed HF of about 3.26 or more; the grant is sized for one); a second full transfer to a single-use 1Click deposit address | local `redteam/RT-20261128-2` @ 6bc388331f7442c23db0cee45f4e219fd9d348a5, `… --test test/redteam-solana-send-threw.test.ts` (from `web/`; 1 pass, 2 fail: two borrows handed to the wallet, "Nothing moved" said) | — |
+| RT-20261128-3 | Low | Open | One unreadable status read re-opens the bridge-out's Send: `exitSendRefusal` (`web/lib/exit.ts:187-192`) refuses `null`, `not-found` and `mismatch` but returns null for `unreadable`, and `ZecExitStep` overwrites `status` on every poll with no latch, so a 404 ("Do not send … to it") followed by a timeout, or an unreadable first answer, enables Send; the screen then says the bridge "answered about this address before" even when it never did (`ZecExitStep.tsx:415-418`). The exit's twin of RT-20261124-2 · a misbehaving 1Click, or anyone who can drop the status request · the user's whole amount sent to an address the bridge disowned or never confirmed. Latent: the exit is switched off | local `redteam/RT-20261128-3` @ cae7d6e901038686342060ff48045a9a8f86433f, `… --test test/redteam-exit-status-gate.test.ts` (from `web/`; 2 pass, 2 fail) | — |
+| RT-20261128-4 | Low | Open | The bridge-out's send gate measures the deposit deadline on the page clock only. The reader checks the window against both the page clock and the bridge's timestamp (`packages/shared/src/nearIntentsExit.ts:218`) but keeps no offset, and `exitDeadlineRefusal` (`web/lib/exit.ts:173-179`) uses `nowMs` alone, so with the device clock 60 minutes behind a send is allowed 25 minutes after the bridge's deadline · no attacker (a wrong device clock) · coin sent to an address 1Click no longer watches ("funds may be lost", its spec). Latent | local `redteam/RT-20261128-4` @ b657b017637ba13846dbfa5b4917b35548bc5c71, `… --test test/redteam-exit-clock-skew.test.ts` (from `web/`; 2 pass, 1 fail) | — |
+| RT-20261128-5 | Low | Open | `readExitStatus` (`packages/shared/src/nearIntentsExit.ts:314-323`) says the stored record must match "field by field" but compares only recipient, refund address, amount and the two assets: a record with `recipientType`/`refundType` INTENTS, `swapType` FLEX_INPUT, `slippageTolerance` 10000, another `depositType`, `dry: true` or `quote.minAmountOut` "1" reads as a good status, and Send goes ahead on PENDING_DEPOSIT · a buggy or inconsistent 1Click whose stored record differs from the echo it answered (the case this read exists for) · ZEC credited inside NEAR Intents instead of on Zcash, or a floor near zero. Latent | local `redteam/RT-20261128-5` @ bf083105946022115775377b173d73e6e6a97fa3, `node --test test/redteam-exit-status-fields.test.ts` (from `packages/shared`; 1 pass, 7 fail) | — |
+| RT-20261128-6 | Low | Open | A Solana-ZEC → ZEC exit has no floor on what arrives: `readExitQuote` bounds only `out > inn` (`nearIntentsExit.ts:194`), so 1 ZEC in for 1,000 zatoshi out (floor 990) reads as a quote; the preview and the live quote can come from the same low quote, so `exitQuoteWorseThan` does not fire, and no `quoteWaitingTimeMs` is sent (1Click's default takes the fastest quote). Not item 87(a), which is USDC-only and needs a price source; ZEC → ZEC needs none (the 2026-11-23 read showed `out = in − withdrawFee`) · a solver that wins 1Click's race with a lowball · almost all of the holder's ZEC if they confirm without reading the number. Latent | local `redteam/RT-20261128-6` @ c0be91cd6c02bf31e71803220894a8df1f9073df, `node --test test/redteam-exit-zec-floor.test.ts` (from `packages/shared`; 1 pass, 2 fail) | — |
+| RT-20261128-7 | Low | Open | `runBaseExit` (`web/lib/exit.ts:233-251`) checks the deposit deadline once, before the sweep (step 1), waits on the sweep's wallet prompt and receipt without limit, then sends the USDC transfer (step 2) with no second check · timing (a sweep prompt left open, a slow receipt) · USDC sent to an address past its deadline. Latent | local `redteam/RT-20261128-7` @ de27f634f8dd928fb333ba5687d6932262c5bc5c, `… --test test/redteam-exit-deadline-after-sweep.test.ts` (from `web/`; 1 pass, 1 fail) | — |
+| RT-20261128-8 | Low | Open | The cbZEC lane checks only part of its price guard: `readCbZecLane` (`web/lib/cbzec.ts:114-120`) reads the guard's `FEED`, `POOL` and `maxAge`, never `maxDeviationBps` (D21: 300), `twapWindow` (1800), `gracePeriod` (3600) or `SEQUENCER_FEED` (Chainlink's Base L2 sequencer uptime feed, VERIFIED-BASE-FACTS Addendum 22); the deploy only range-checks them (`contracts/script/Deploy.s.sol:514-519`) and the adapter makes them immutable · a mis-set or poisoned deploy env (`CBZEC_GUARD_PEG_BPS=9999`, a 1-second window, a stand-in sequencer feed) · a lane that opens while the copy promises entries "behind a price check that refuses … when cbZEC has drifted too far" (`packages/shared/src/zecForms.ts:173`); entries at ZEC's price during a cbZEC depeg. Not RT-20261124-4 (that is the market and addresses). `SEQUENCER_FEED` is not in the web's generated ABI yet (`web/scripts/sync-abi.mjs:53`) | local `redteam/RT-20261128-8` @ 0b679acba1593c5df14e0795b519242b01548b48, `… --test test/redteam-cbzec-guard-params.test.ts` (from `web/`; 1 pass, 4 fail) | — |
+| RT-20261128-9 | Low | Open | An existing cbZEC loan's keeper grant cannot be renewed while a venue change is pending, or after the venue moved: `cbZecGrantPriceUsd` (`web/lib/execute.ts`) prices the re-grant through `readCbZecLane(… account: null)` and returns an Error unless the lane is open (`web/lib/cbzec.ts:79-86` shut on a pending venue or a venue other than the pin), and the dashboard re-grant throws for cbZEC · the registry owner's timelocked `proposeVenue` (or an honest migration), or any read failure · a 30-day grant lapses on an open loan exactly when the venue-change warning tells users to watch it; the founder's answer was that a pin mismatch "closes only the cbZEC lane" (new opens) | local `redteam/RT-20261128-9` @ 9caef6509b6ea3493313ece15b2f5b6177dc159a, `… --test test/redteam-cbzec-regrant-pending-venue.test.ts` (from `web/`; 2 pass, 2 fail) | — |
+| RT-20261128-10 | Low | Open | The Solana dashboard reads its clock once, on connect (`web/app/solana/page.tsx:35-43`), and feeds it to both the Resize offer and `resizeExisting` (`:83-84`), while the click compares `resizeExisting` with a fresh read at chain time `t` (`:137-141`). A grant that expires with the tab open is still shown live ("Keeper live", Revoke), so Resize is not offered; after a grant period rolls, an unchanged position reads as moved and every click refuses until a reload · no attacker (time) · the loan has no keeper protection while the screen says it has, and the repair is hidden or refused | local `redteam/RT-20261128-10` @ 8178a78bc6e1cec07da9a894f6595a4e8bb02e85, `… --test test/redteam-solana-resize-clock.test.ts` (from `web/`; 2 pass, 2 fail) | — |
+| RT-20261128-11 | Low | Open | `9d827bb`'s one rule gets two different "earlier no" inputs: the open wizard counts a live grant only (`web/app/solana/new/page.tsx:54` `existing?.liveGrant?.sellZecPerPeriod === 0n`), the dashboard any grant record (`web/app/solana/page.tsx:71`); so after an owner's "no selling" grant lapses or is revoked, a Simple-mode top-up signs a grant that lets the keeper sell while Resize for the same owner would not, and the sentence never says the earlier "no" is dropped · no attacker (a policy break) · the keeper may sell collateral against the owner's earlier explicit choice | local `redteam/RT-20261128-11` @ ee356d09bca9bd5d8198690186d0ee6f5d33bda6, `… --test test/redteam-solana-prior-no-sell.test.ts` (from `web/`; 2 pass, 2 fail) | — |
+| RT-20261128-12 | Low | Open | Honest copy (CLAUDE.md rule 9): the pin-mismatch reason (`web/lib/signingOff.ts:37`) ends "Nothing has moved; tell the Oilskin team." and since `6424b86` shows on the dashboard beside an open position, exactly when the page has decided it cannot trust the chain's answers (a lying RPC, a mis-set pin), so it cannot know nothing moved · a lying RPC · the owner is reassured and does not check elsewhere | local `redteam/RT-20261128-12` @ 74c60562a4dbe15d913a032359f2ecb792ff87a1, `… --test test/redteam-signing-off-copy.test.ts` (from `web/`; 2 pass, 1 fail) | — |
+| RT-20261128-13 | Low | Open | Two money-path commits carry no `Money-path: yes` line, so they did not get the money-path review the line triggers: `a7f8bf4` (points cbZEC at Morpho Blue in the shared venue map the web signs through; gated off until P4) and `afca338` (what the Solana review shows and refuses before a borrow is signed). Same class as RT-20261127-13 · process | the two commit messages | — |
+| RT-20261128-14 | Suspected | Open | The exit reader allows `confidentiality`, `insured` and `quoteWaitingTimeMs` in the 1Click echo without checking their values (`nearIntentsExit.ts:127`; `depositMode` and `appFees` are pinned): `confidentiality` BASIC/ADVANCED and `insured: true` (2 bps "on top of any other fees", 1Click spec) all read as a quote · a hostile 1Click | what would prove it: read what Confidential Intents handling does to delivery (1Click docs, dated) and show a quote whose `confidentiality` changes where or how the ZEC arrives | — |
+| RT-20261128-15 | Suspected | Open | Since `a0516f4` a curated pool pushed to a raw price ratio of 2^64 makes the keeper's quote throw "the router would refuse this quote" (`agent/src/dispatch/quote.ts:116`, `:157-158`) before the venue's TWAP guard is reached; the planner then REFUSES (`policy.ts:458-462`), the refusal is counted and a non-last-resort rung is ABANDONED after 5 ticks, where `SpotFarFromTwap` would have been an uncounted wait (before `a0516f4` the counted throw needed about 2^106) · capital against a thin USDC-token0 pool · one protective rung given up early | what would prove it: a curated pool with no liquidity across about 450,000 ticks (any full-range position makes the push cost astronomical: about 7e9 cbBTC against a $10k full-range position, estimated) | — |
+| RT-20261128-16 | Suspected | Open | `settleOpenProgress` (`web/lib/solana/execute.ts:123-124`) reads signature statuses before the block height and pins neither with `minContextSlot`, so behind a load-balanced RPC a lagging node can answer "not found" while a leading one answers a height past `lastValidBlockHeight`: a landed borrow reads as "can never land", and `readSolanaPosition` can hit the lagging node too, so the resume signs it again · a load-balanced RPC · a second borrow (as RT-20261128-2) | what would prove it: a two-backend fake RPC in `solana-open-resume.test.ts`'s rig answering status and height from different slots; a variant of the residual `425efe3` states ("an RPC without signature history") | — |
+
+## RT-20261128-1 — one wrong nonce read stops an account's perps protection (Medium)
+
+**Attacker:** a HyperEVM RPC that answers one `getTransactionCount(pending)` too high (a load-balanced endpoint whose
+backends disagree does this honestly), at the moment the keeper allocates a protect's nonce. Every later answer may be
+honest.
+
+**Steps:** the account crosses the repay rung; the keeper reads pending 5 (the truth is 0), `persistBeforeSend`
+writes `sentNonce = 5`, the node refuses the send. Every later tick: latest 0, pending 0, sent 5 → `{ pinTo: 5 }` →
+the send-time read is 0 ≠ 5 → `FAILED waiting`, not counted. The account falls past the emergency rung; that record
+is held by `otherInFlight` behind the repay record with 0 attempts. The proof runs 12 ticks: nothing is sent.
+
+**Prize:** the short loses its keeper for good while the record reads "waiting"; a person is told only every
+`waitingEscalateS`, in words that say the nonce "was taken".
+
+**Smallest fix:** split the send-time check by direction. `nonce > pinTo` (the pin was taken): wait, as today.
+`nonce < pinTo` (the node holds nothing at or below the pin, and only this keeper can fill the gap): send under the
+node's pending nonce (re-persisting it) or return a counted failure, and do not let `otherInFlight` hold the last-resort
+rung behind such a record. Mirror the split in `replayGuard` (`pending < sent` is not "never reached the node").
+**A fix from a bypass:** the proof passes; `perps-send-races.test.ts` still passes (a late first send under the pinned
+nonce is still never doubled).
+
+## RT-20261128-2 — a send that threw after broadcasting is signed again (Medium)
+
+**Attacker:** the page's Solana RPC. Wallet-adapter's signer path signs in the wallet and then calls
+`connection.sendRawTransaction` through the page's own connection; that RPC can relay the transaction and answer an
+error. A wallet whose own send times out after broadcasting does the same with no attacker.
+
+**Steps:** an open's init and deposit land; the borrow is relayed but `sendTransaction` throws; the step says "The
+transaction failed. Nothing moved." and offers "Continue from step 3"; the resume reads the borrow as never sent, the
+fresh position does not show it yet, so the wallet is asked for a second borrow; both land.
+
+**Prize:** twice the reviewed debt, signed by the owner, on a grant sized for one. The program refuses the second
+borrow when it would take the account under the 1.25 floor or over the 40 % LTV cap, so it lands only for a reviewed
+HF of about 3.26 or more; at the 1.629 default it is refused. The bridge-out's Solana send has the same shape and can
+send a second full amount to a single-use deposit address. What the proof cannot show: that a given real wallet
+broadcasts before throwing; it models the adapter's documented sign-then-send path.
+
+**Smallest fix:** never say "Nothing moved" for a send error that is not a recognised wallet refusal (match the
+adapter's error class, not message text); record the signed transaction's signature and `lastValidBlockHeight` before
+sending (sign, record as `submitted`, then `sendRawTransaction`) so the resume refuses it until its blockhash has
+expired. Program-side, a `borrow` that takes the most debt the owner expects after it would hold against a lying RPC.
+**A fix from a bypass:** the proof's resume hands the wallet one borrow, and no failed event for a non-rejection says
+"Nothing moved".
+
+## Notes (not filed as rows)
+
+- RT-20261124-24 (the Solana grant's expiry from the RPC's clock) now has a second caller: the grant-only Resize path
+  (`web/app/solana/page.tsx:137-142`) takes `t` from the same `getBlockTime`. One fix should cover both.
+- `afca338`'s whole-loan arithmetic matches Kamino's (collateral × price × liquidation threshold ÷ debt) and the
+  program's `borrow` stays the final gate: with a 65 % threshold and a 40 % LTV cap, any accepted whole loan has HF
+  ≥ 1.625, so the web cannot produce a borrow under 1.25.
+- `b0a2993`'s sizing was checked line by line against `MorphoBlueVenue.sol:188-195`, `:354-398` and Morpho's share
+  rounding: no borrow the venue accepts lands under the floor; an undercounted interest accrual on a top-up can only
+  make the venue revert.
+- `a0516f4`'s copy of the router's three quote checks matches `_requireQuoteInBand` and `_requireKeeperQuoteBound`
+  exactly, rounding included; the 120 s cap never gates a send, only whether a refusal is counted, and is kept per
+  dispatch record across restarts.
+
+Red team reviewed through: `fa1d74fc784148f476727fb8acfa89aab764bfb6`
