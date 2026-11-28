@@ -2027,3 +2027,34 @@ below HF 1. Oilskin's floor (1.25) and its four rungs (at the floor 1.23 / 1.16 
 protocols leave to the user or to third parties. On Base the keeper closes LP and repays; it never sells collateral,
 so a hold-only position's rungs on Base can only notify. On Solana Kamino's own LTV cap (40 % against LT 65 %,
 VERIFIED-SOLANA-FACTS, read 2026-09-12, due a re-read) already keeps entries at HF ≥ 1.625.
+
+## Addendum 32 — 2026-11-28: the ZEC/USD feed's whole history, and how far ZEC fell inside short windows
+
+Read for MASTER-PLAN Next up 89 (lowering the floor and the rungs) before its tests and copy depend on it (rule 3).
+Every round of the Chainlink ZEC/USD proxy `0x69e5BC4988a9AF30Ec827C5609c0D41028446ec0` (phase 1, aggregator
+`0xb00e68fb3754EE8CC7B5F61348a2f09d53fB2e0e`, 18 decimals): rounds 1–8,517, none missing, read with
+`getRoundData((1 << 64) | n)` pinned to **block 63,410,836** (2026-11-28 13:29:02 UTC) on `https://mainnet.base.org`.
+Rounds 6108, 6111 and 8517 were re-read by hand at the same block and matched to the wei. Stored as
+`services/yield/samples/zec-usd-chainlink-base-rounds-2026-11-28.csv` (round, roundId, raw answer, updatedAt).
+
+Sample: 2026-09-02 19:41:51Z → 2026-11-28 12:26:39Z, 86.70 days; first $807.47, high $1,679.97 (2026-09-26), low
+$669.10 (2026-11-26), last $718.86. One regime: a strong rise, then a fall of about 60 %; no outage or depeg.
+
+Publications: all but 6 of 8,516 moves are ≥ 0.5 % (none of the 6 is a heartbeat); one-step |move| p50 0.563 %,
+p90 0.758 %, p99 1.264 %, max 3.899 %; largest single fall −2.66 % (round 3145).
+
+Worst fall from a window's start reading (starts every 60 s; the feed held as a step function):
+
+| Window | p50 | p90 | p99 | p99.9 | max | non-overlapping windows |
+|---|---|---|---|---|---|---|
+| 5 min | 0.00 % | 0.53 % | 1.14 % | 2.22 % | 4.88 % | 24,968 |
+| 30 min | 0.00 % | 1.17 % | 2.84 % | 5.12 % | 8.78 % | 4,161 |
+| 1 h | 0.52 % | 1.77 % | 4.23 % | 7.29 % | 10.75 % | 2,080 |
+| 4 h | 1.15 % | 3.95 % | 7.72 % | 13.43 % | 16.58 % | 520 |
+| 24 h | 3.93 % | 10.26 % | 17.07 % | 20.45 % | 21.57 % | 86 |
+
+The worst 5-minute to 4-hour windows all sit in one event, 2026-11-10 ~13:00–17:00 UTC (≈ $1,196 → $997.71). Within
+it, a position entered at HF 1.25 crossed the 1.05 emergency rung at round 6108 (16:33:30Z, $1,045.24) and HF 1.0
+at round 6111 (16:35:59Z, $1,005.72): **149 s**. Tails above p99 rest on few independent windows and are not a
+stress bound. This is ZEC only; BTC/USD and ETH/USD (Aave's cbBTC/WETH triggers), Morpho's own oracle proxy and
+Kamino's Scope price were not measured.
