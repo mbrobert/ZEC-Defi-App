@@ -34,7 +34,7 @@ export function signingOffReason(d: { configured: boolean; error: string | null;
     return {
       kind: "pin-mismatch",
       sentence:
-        "Signing is off: a contract the chain names does not match the address this site has on record, so nothing is signed against an address the chain chose. Nothing has moved; tell the Oilskin team.",
+        "Signing is off: a contract the chain names does not match the address this site has on record, so nothing is signed against an address the chain chose. Nothing was signed from this page; tell the Oilskin team.",
       detail: e,
     };
   }
