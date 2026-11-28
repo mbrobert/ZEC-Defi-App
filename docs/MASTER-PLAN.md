@@ -255,7 +255,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    The review's findings and fixes are in `b0a2993`'s message. One is a question for the founder (§6, the 0.5 %
    margin). Not covered here: the router still lets a crafted call open an LP with cbZEC (the web refuses it), and
    the dashboard's unwind of a cbZEC position is 1b.
-1b. [~ 2026-11-28 builder] **Close a cbZEC position on Base** — the dashboard's unwind plan (`plan.ts`
+1b. [x] 3b2b89c **Close a cbZEC position on Base** — the dashboard's unwind plan (`plan.ts`
    `buildUnwindPlan`, "repays your Aave loan") and its price cross-check ("Aave has no price for cbZEC") assume Aave.
    This item MUST land before the founder runs `setEnabled(cbZEC)` (founder, 2026-11-27). Money path. touches:
    `web/lib`, `web/app/dashboard`, `web/test`.
@@ -1285,6 +1285,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    are unpinned (-14). Any number the fix needs goes into item 87's question. The red team fixes it; money path, plan
    first. touches: `packages/shared/src/nearIntentsExit.ts`, `packages/shared/src/nearIntents.ts`, `web/lib/exit.ts`,
    `web/components/ZecExitStep.tsx`, `web/components/ZecBridgeIn.tsx`, `packages/shared/test`, `web/test`.
+97. [ ] **A standalone "move to my wallet" for coins idle in the account** (review of 1b, M1): after a borrow-only close
+   whose sweep failed and the page was reloaded, the collateral sits in the `OilskinAccount`, which the account read
+   does not count as a holding, so no Close card offers to move it (the retry works only while the panel stays open).
+   Read the account's idle balances of the collateral tokens and offer `sweep` on its own. touches: `web/lib/reads.ts`,
+   `web/app/dashboard`, `web/test`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
