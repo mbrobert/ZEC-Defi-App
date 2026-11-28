@@ -374,7 +374,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 17. [x] 182ddc6 approved 2026-11-26 — the builder skill's step-1 grep used `\s`, which
    `git grep -E` does not match, so on 2026-11-24 it listed no open Critical/High while RT-6 and RT-8 were
    open; `[[:space:]]` works. touches: `.claude/skills/builder/SKILL.md`.
-18. [ ] **A failed Solana open's retry replays steps that landed** (fresh-eyes review of `c5e44f5`,
+18. [~ 2026-11-27 builder] **A failed Solana open's retry replays steps that landed** (fresh-eyes review of `c5e44f5`,
    Medium, older than it): `SolanaSignStep` re-enables Sign after a failure and `runSolanaOpen` sends every
    step again, so a grant rejected after the deposit and borrow re-borrows on "try again", and a fresh
    account's retry fails at init with the loan and no grant. Re-read the position after any run, skip steps
