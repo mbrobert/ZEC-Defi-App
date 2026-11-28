@@ -385,7 +385,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    open never landed its grant (no record) is offered a grant that lets the keeper sell — stated in the sentence, with
    no way to choose. Add the Advanced-mode sell choice beside the button. touches: `web/app/solana/page.tsx`,
    `web/components/solana`.
-19. [~ 2026-11-27 builder] **Solana review shows the new slice's health, not the account's** (review of `c5e44f5`, Medium):
+19. [x] afca338 **Solana review shows the new slice's health, not the account's** (review of `c5e44f5`, Medium):
    on a returning account the borrow step's "at a health factor of …" and `liquidationRisk`'s drop describe
    only this open, while Kamino and `borrow.rs` (`entry_hf_bps`) use the combined obligation. touches:
    `web/lib/solana/plan.ts`, `web/components/solana/wizard`.
