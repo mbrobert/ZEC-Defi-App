@@ -1268,7 +1268,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    team 2026-11-28; proof `redteam/RT-20261128-2` @ 6bc3883): record the signed transaction's signature before it is
    sent; never "Nothing moved" for a send error that is not a wallet refusal. The red team fixes it; money path, plan
    first. touches: `web/lib/solana/execute.ts`, `web/lib/solana/copy.ts`, `web/components/solana/wizard`, `web/test`.
-94. [ ] **RT-20261128-8 and -9: the cbZEC lane's guard numbers, and re-granting an existing cbZEC loan** (Low ×2, red team
+94. [~ 2026-11-28 red team RT-20261128-8 -9] **RT-20261128-8 and -9: the cbZEC lane's guard numbers, and re-granting an existing cbZEC loan** (Low ×2, red team
    2026-11-28; proofs @ 0b679ac, 9caef65): read and compare the guard's peg bound, TWAP window, grace period and
    sequencer feed; price a re-grant without the open-only gates. The red team fixes them; money path, plan first.
    touches: `web/lib/cbzec.ts`, `web/lib/execute.ts`, `web/scripts/sync-abi.mjs`, the generated ABI, `web/test`.
