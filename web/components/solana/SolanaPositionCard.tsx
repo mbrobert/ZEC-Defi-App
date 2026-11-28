@@ -18,7 +18,7 @@ import Chip from "@/components/Chip";
  * that is not live (the demo snapshot, an unavailable read) prices nothing: this card only ever shows a real loan,
  * so its health factor reads "unreadable" rather than a number from another day (RT-20261127-50).
  */
-export default function SolanaPositionCard({ position, view, nowS, onClose, onRevoke, busy }: { position: SolanaPosition; view: SolanaBorrowView; nowS: number; onClose: () => void; onRevoke: () => void; busy: boolean }) {
+export default function SolanaPositionCard({ position, view, nowS, onClose, onRevoke, busy, resize }: { position: SolanaPosition; view: SolanaBorrowView; nowS: number; onClose: () => void; onRevoke: () => void; busy: boolean; resize?: { sentence: string; onResize: () => void } | null }) {
   const p = position;
   const collateralZec = fromUnits(p.collateralZecUnits, 8);
   const debtUsdc = fromUnits(p.debtUsdcUnits, 6);
@@ -84,10 +84,21 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
           </ol>
         </details>
       </div>
+      {resize && (
+        <div className="text-[13.5px]" data-testid="sol-resize-note">
+          <p className="font-semibold">The keeper&rsquo;s permission does not cover your whole loan.</p>
+          <p className="mt-1 text-oil-ink2">{resize.sentence}</p>
+        </div>
+      )}
       <div className="flex flex-wrap gap-3">
         <button type="button" className="btn btn-brass" onClick={onClose} disabled={busy || (debtUsdc === 0 && collateralZec === 0 && p.accountZec.amount === 0n && p.accountUsdc.amount === 0n)} data-testid="sol-close">
           Repay everything and take my ZEC home
         </button>
+        {resize && (
+          <button type="button" className="btn btn-ghost" onClick={resize.onResize} disabled={busy} data-testid="sol-resize">
+            Resize protection
+          </button>
+        )}
         {grant?.live && (
           <button type="button" className="btn btn-ghost" onClick={onRevoke} disabled={busy} data-testid="sol-revoke">
             Revoke the keeper&rsquo;s permission

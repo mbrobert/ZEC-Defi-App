@@ -179,6 +179,39 @@ export function existingFromPosition(
       : null,
   };
 }
+/**
+ * How far below the loan a live grant's repay budget may sit before the dashboard offers to re-size it: debt grows by
+ * its interest every second, so a grant sized at the open falls a little short at once; the tolerance keeps ordinary
+ * interest growth from prompting a new signature, and a real shortfall (a top-up without a grant, a lost grant step)
+ * from going unsaid. A UI threshold, not a market fact: the program checks every keeper action against the signed
+ * budgets whatever this says.
+ */
+export const GRANT_SHORT_TOLERANCE_BPS = 100n;
+/**
+ * Whether the keeper's permission falls short of the whole position (Next up 18, the dashboard's "Resize protection"):
+ * a loan with no live grant, or a live grant whose per-period repay budget is under the loan by more than the
+ * tolerance, or (when it may sell) whose sell budget is under the collateral by more than it.
+ */
+export function protectionShort(p: Pick<SolanaPosition, "exists" | "user" | "grant" | "debtUsdcAccruedUnits" | "collateralZecUnits">, nowS: number): boolean {
+  if (!p.exists || p.debtUsdcAccruedUnits === 0n) return false;
+  // A grant the owner revoked with revoke-all (its epoch is behind the account's) is their decision, not a shortfall.
+  if (p.grant && p.user && p.grant.version !== 0 && p.grant.epoch < p.user.grantEpoch) return false;
+  if (!existingFromPosition(p, nowS)?.liveGrant) return true;
+  const g = p.grant!;
+  const under = (budget: bigint, whole: bigint) => budget * 10_000n < whole * (10_000n - GRANT_SHORT_TOLERANCE_BPS);
+  return under(g.repayUsdcPerPeriod, p.debtUsdcAccruedUnits) || (g.sellZecPerPeriod > 0n && under(g.sellZecPerPeriod, p.collateralZecUnits));
+}
+/**
+ * A refusal before anything of the open was sent, after which the owner must look at the numbers again (second
+ * review of Next up 18): the page clears the open and returns to the review with this message, rather than leaving the
+ * owner on the sign step with no way back.
+ */
+export class SolanaReviewAgainError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SolanaReviewAgainError";
+  }
+}
 /** A returning account's open would sign a grant, but the position it already holds was not read. */
 export class SolanaGrantUnsizedError extends Error {
   constructor() {
@@ -188,8 +221,60 @@ export class SolanaGrantUnsizedError extends Error {
 }
 const GRANT_UNSIZED_WORDS =
   "Oilskin could not read your current position, so it cannot size the keeper's permission for the whole loan, and a permission sized for this deposit alone would replace the one protecting what you already hold. Nothing was signed. Try again in a minute.";
+/** What an open still adds to the position: the plan's two amounts, or what is left of them on a resume. */
+export type OpenAmounts = Pick<SolanaOpenPlan, "collateralUnits" | "borrowUnits">;
+/** Nothing added: the grant-only action sizes the keeper's permission from the position as it stands. */
+export const NOTHING_ADDED: OpenAmounts = { collateralUnits: 0n, borrowUnits: 0n };
+/**
+ * What is left of an open once some of its steps landed (Next up 18): a landed deposit adds no more collateral, a
+ * landed borrow no more debt. With the position read AFTER those steps as `existing`, `grantParamsFor` then sizes the
+ * grant for the whole position, and never counts a landed step twice.
+ */
+export function remainingPlan(plan: OpenAmounts, landed: ReadonlySet<OpenStepId>): OpenAmounts {
+  return { collateralUnits: landed.has("deposit") ? 0n : plan.collateralUnits, borrowUnits: landed.has("borrow") ? 0n : plan.borrowUnits };
+}
+/**
+ * The position a resume expects to find: what the review was sized from, plus what this open's landed steps added
+ * (Next up 18). The page compares the fresh read with this — not with a re-read the last refusal left behind — so a
+ * position that moved some other way (a keeper action, another tab) is still refused before any prompt.
+ */
+export function expectedAfterLanded(baseline: SolanaExistingPosition | undefined, plan: OpenAmounts, landed: ReadonlySet<OpenStepId>): SolanaExistingPosition | undefined {
+  if (landed.size === 0) return baseline;
+  return {
+    debtUsdcUnits: (baseline?.debtUsdcUnits ?? 0n) + (landed.has("borrow") ? plan.borrowUnits : 0n),
+    collateralZecUnits: (baseline?.collateralZecUnits ?? 0n) + (landed.has("deposit") ? plan.collateralUnits : 0n),
+    liveGrant: baseline?.liveGrant ?? null,
+  };
+}
+/**
+ * True when the position read at signing differs from the one the review showed in a way that changes the grant: the
+ * account appearing or going, collateral or a live grant changing, the carried spend changing, or the debt moving by
+ * more than 0.1 % (accrued interest alone moves it a little every slot).
+ */
+export function positionMoved(shown: SolanaExistingPosition | undefined, now: SolanaExistingPosition | undefined): boolean {
+  if (!shown || !now) return !!shown !== !!now;
+  if (shown.collateralZecUnits !== now.collateralZecUnits) return true;
+  const a = shown.liveGrant ?? null;
+  const b = now.liveGrant ?? null;
+  if (!a !== !b) return true;
+  if (a && b && (a.repaySpentUnits !== b.repaySpentUnits || a.sellSpentUnits !== b.sellSpentUnits || a.sellZecPerPeriod !== b.sellZecPerPeriod)) return true;
+  const d = shown.debtUsdcUnits > now.debtUsdcUnits ? shown.debtUsdcUnits - now.debtUsdcUnits : now.debtUsdcUnits - shown.debtUsdcUnits;
+  return d * 1000n > (shown.debtUsdcUnits > 0n ? shown.debtUsdcUnits : 1n);
+}
+/**
+ * Whether a resumed open may still send its borrow (fresh-eyes review of Next up 18): the borrow was sized at the
+ * review's price, so if ZEC fell since, the same borrow opens below the health factor the owner chose. The plan for
+ * the same deposit and health factor at today's price must borrow at least what was reviewed; otherwise nothing more
+ * is signed. `current` null = today's price cannot be read.
+ */
+export function resumeBorrowProblem(reviewed: Pick<SolanaOpenPlan, "borrowUnits">, current: Pick<SolanaOpenPlan, "borrowUnits"> | null): string | null {
+  if (current === null) return "Oilskin cannot read ZEC's price right now, so it cannot check the borrow you reviewed is still at the health factor you chose. Nothing more was signed. Try again in a minute.";
+  if (current.borrowUnits < reviewed.borrowUnits)
+    return "ZEC's price fell since you reviewed this open, so the borrow you reviewed would now open below the health factor you chose. Nothing more was signed; what already went through stays as it is. Check your position on the Solana page before borrowing.";
+  return null;
+}
 /** The whole position after the open: what the grant's budgets cover. `existing` absent = a first open. */
-function afterOpen(plan: SolanaOpenPlan, existing?: SolanaExistingPosition): { debtUnits: bigint; collateralUnits: bigint; repaySpent: bigint; sellSpent: bigint } {
+function afterOpen(plan: OpenAmounts, existing?: SolanaExistingPosition): { debtUnits: bigint; collateralUnits: bigint; repaySpent: bigint; sellSpent: bigint } {
   return {
     debtUnits: (existing?.debtUsdcUnits ?? 0n) + plan.borrowUnits,
     collateralUnits: (existing?.collateralZecUnits ?? 0n) + plan.collateralUnits,
@@ -198,7 +283,7 @@ function afterOpen(plan: SolanaOpenPlan, existing?: SolanaExistingPosition): { d
   };
 }
 export function grantParamsFor(
-  plan: SolanaOpenPlan,
+  plan: OpenAmounts,
   nowS: number,
   choice: SolanaGrantChoice = DEFAULT_GRANT_CHOICE,
   existing?: SolanaExistingPosition
@@ -221,6 +306,34 @@ export interface OpenStep {
   title: string;
   sentence: string;
 }
+/**
+ * The grant step's title and sentence (Next up 18: shared by the open, its resume and the dashboard's grant-only
+ * action, so all three say the limits the same way). `plan` is what the open still adds (`NOTHING_ADDED` for the
+ * grant-only action, which says "as they stand now").
+ */
+export function grantStep(plan: OpenAmounts, o: { accountExists: boolean; existing?: SolanaExistingPosition; keeperMaySell: boolean; now?: boolean }): OpenStep {
+  const after = afterOpen(plan, o.existing);
+  const repay = fromUnits(after.debtUnits, 6).toFixed(2);
+  const sell = fromUnits(after.collateralUnits, 8);
+  const live = o.existing?.liveGrant ?? null;
+  const used = after.repaySpent > 0n || after.sellSpent > 0n
+    ? ` What the keeper already used today (${fromUnits(after.repaySpent, 6).toFixed(2)} USDC, ${fromUnits(after.sellSpent, 8)} ZEC) stays counted until today's period ends, so the signed daily limit is that much higher and the room left is the whole position.`
+    : "";
+  const replaces = live
+    ? ` This replaces your current keeper permission: its budgets cover your whole loan and collateral ${o.now ? "as they stand now" : "after this deposit, not this deposit alone"}.${used}`
+    : o.accountExists
+      ? ` You have no keeper permission in force now; this creates one for your whole loan and collateral ${o.now ? "as they stand now" : "after this deposit"}.`
+      : "";
+  const sellTurnsOn = live && live.sellZecPerPeriod === 0n && o.keeperMaySell ? " Your current permission does not let the keeper sell your ZEC; this one does." : "";
+  return {
+    id: "grant",
+    title: "Allow the keeper to protect this position",
+    sentence: o.keeperMaySell
+      ? `Lets the Oilskin keeper repay up to ${repay} USDC and, if liquidation threatens, sell up to ${sell} ZEC per day at no worse than 2 % under Kamino's oracle price, for 30 days. You can revoke it at any time; the program checks every action against these limits.${replaces}${sellTurnsOn}`
+      : `Lets the Oilskin keeper repay up to ${repay} USDC per day from your account's idle USDC, for 30 days, and nothing else: its sell budget is zero, so it may not sell your ZEC and the program refuses any sale. A fall that idle USDC cannot answer is yours to answer. You can revoke or change it at any time.${replaces}`,
+  };
+}
+
 /** One wallet prompt per step; each introduced by one plain sentence. Separate transactions: together they exceed Solana's size limit. */
 export function openSteps(
   plan: SolanaOpenPlan,
@@ -238,26 +351,7 @@ export function openSteps(
       steps.push({ id: "grant", title: "Allow the keeper to protect this position", sentence: GRANT_UNSIZED_WORDS });
       return steps;
     }
-    const after = afterOpen(plan, o.existing);
-    const repay = fromUnits(after.debtUnits, 6).toFixed(2);
-    const sell = fromUnits(after.collateralUnits, 8);
-    const live = o.existing?.liveGrant ?? null;
-    const used = after.repaySpent > 0n || after.sellSpent > 0n
-      ? ` What the keeper already used today (${fromUnits(after.repaySpent, 6).toFixed(2)} USDC, ${fromUnits(after.sellSpent, 8)} ZEC) stays counted until today's period ends, so the signed daily limit is that much higher and the room left is the whole position.`
-      : "";
-    const replaces = live
-      ? ` This replaces your current keeper permission: its budgets cover your whole loan and collateral after this deposit, not this deposit alone.${used}`
-      : o.accountExists
-        ? " You have no keeper permission in force now; this creates one for your whole loan and collateral after this deposit."
-        : "";
-    const sellTurnsOn = live && live.sellZecPerPeriod === 0n && maySell ? " Your current permission does not let the keeper sell your ZEC; this one does." : "";
-    steps.push({
-      id: "grant",
-      title: "Allow the keeper to protect this position",
-      sentence: maySell
-        ? `Lets the Oilskin keeper repay up to ${repay} USDC and, if liquidation threatens, sell up to ${sell} ZEC per day at no worse than 2 % under Kamino's oracle price, for 30 days. You can revoke it at any time; the program checks every action against these limits.${replaces}${sellTurnsOn}`
-        : `Lets the Oilskin keeper repay up to ${repay} USDC per day from your account's idle USDC, for 30 days, and nothing else: its sell budget is zero, so it may not sell your ZEC and the program refuses any sale. A fall that idle USDC cannot answer is yours to answer. You can revoke or change it at any time.${replaces}`,
-    });
+    steps.push(grantStep(plan, { accountExists: o.accountExists, existing: o.existing, keeperMaySell: maySell }));
   }
   return steps;
 }

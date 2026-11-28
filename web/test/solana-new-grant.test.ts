@@ -20,7 +20,9 @@ test("the page sizes from the position it read (existing debt, collateral and a 
 test("at Sign the position is read again and the open is sized from that read; a position that moved is refused before any prompt", () => {
   assert.match(PAGE, /const fresh = await readSolanaPosition\(/);
   assert.match(PAGE, /existingFromPosition\(fresh, nowS\)/);
-  assert.match(PAGE, /if \(positionMoved\(existing, freshExisting\)\)/);
+  // Next up 18: checked against the review's position (captured at the first Sign) plus what a previous attempt landed
+  assert.match(PAGE, /if \(positionMoved\(expectedAfterLanded\(b\.existing, b\.plan, landed\), freshExisting\)\)/);
+  assert.match(PAGE, /baseline\.current \?\?= \{ owner: s\.publicKey\.toBase58\(\), existing, plan, steps, keeperMaySell \};/, "the first attempt captures the position the review showed, and keeps it");
   assert.match(PAGE, /accountExists: fresh\.exists,\s*existing: freshExisting,/);
 });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import Steps from "@/components/Steps";
@@ -13,10 +13,11 @@ import { useLoopForecast } from "@/lib/solana/hooks";
 import { crossingSteps, DEFAULT_LOOP_CHOICE, planLoop, type LoopChoice } from "@/lib/solana/loop";
 import SolanaSignStep from "@/components/solana/wizard/SolanaSignStep";
 import { SOLANA_ENV } from "@/lib/solana/env";
-import { runSolanaOpen, type SolanaEmit } from "@/lib/solana/execute";
+import { runSolanaOpen, settleOpenProgress, type OpenProgress, type SolanaEmit } from "@/lib/solana/execute";
+import { EMPTY_SIGN, type SignState } from "@/components/solana/wizard/SolanaSignStep";
 import { useMode } from "@/lib/mode";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
-import { clampSolanaHf, existingFromPosition, fromUnits, openSteps, planSolanaOpen, SOLANA_WIZARD_STEPS, solanaHfBounds, type SolanaExistingPosition } from "@/lib/solana/plan";
+import { clampSolanaHf, existingFromPosition, expectedAfterLanded, fromUnits, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { readObligationFarms } from "@/lib/solana/farms";
 import { readReserveOracles } from "@/lib/solana/oracles";
@@ -33,21 +34,6 @@ export default function SolanaNewPositionPage() {
   );
 }
 
-/**
- * True when the position read at signing differs from the one the review showed in a way that changes the grant: the
- * account appearing or going, collateral or a live grant changing, the carried spend changing, or the debt moving by
- * more than 0.1 % (accrued interest alone moves it a little every slot).
- */
-function positionMoved(shown: SolanaExistingPosition | undefined, now: SolanaExistingPosition | undefined): boolean {
-  if (!shown || !now) return !!shown !== !!now;
-  if (shown.collateralZecUnits !== now.collateralZecUnits) return true;
-  const a = shown.liveGrant ?? null;
-  const b = now.liveGrant ?? null;
-  if (!a !== !b) return true;
-  if (a && b && (a.repaySpentUnits !== b.repaySpentUnits || a.sellSpentUnits !== b.sellSpentUnits || a.sellZecPerPeriod !== b.sellZecPerPeriod)) return true;
-  const d = shown.debtUsdcUnits > now.debtUsdcUnits ? shown.debtUsdcUnits - now.debtUsdcUnits : now.debtUsdcUnits - shown.debtUsdcUnits;
-  return d * 1000n > (shown.debtUsdcUnits > 0n ? shown.debtUsdcUnits : 1n);
-}
 
 function SolanaWizard() {
   const s = useSolanaSession();
@@ -73,6 +59,8 @@ function SolanaWizard() {
   const [hfTouched, setHfTouched] = useState(false);
   const [ackHf, setAckHf] = useState(false);
   const [ackReview, setAckReview] = useState(false);
+  // Why the owner was sent back from the sign step to the review (a refusal before anything was sent).
+  const [reviewNote, setReviewNote] = useState<string | null>(null);
   // where the borrowed USDC goes (the cross-chain loop, D6); the default is to keep it on Solana
   const [loop, setLoop] = useState<LoopChoice>(DEFAULT_LOOP_CHOICE);
   const [ackLoop, setAckLoop] = useState(false);
@@ -122,10 +110,50 @@ function SolanaWizard() {
     : step === 4 ? ackReview && view.allowed && viewOk && positionProblem === null
     : false;
 
-  const run = async (emit: SolanaEmit): Promise<string[]> => {
-    if (!plan || !s.publicKey || !wallet.sendTransaction) throw new Error("no wallet");
-    if (!viewOk) throw new Error(SOLANA_STALE_VIEW_WORDS);
-    if (positionProblem !== null) throw new Error(positionProblem);
+  // What the open was reviewed and first signed against (Next up 18): a resume continues THAT open — its plan, its
+  // shown steps, its sell choice — and checks the position against it plus what landed, never against a re-read.
+  // Captured at the first Sign and kept for every later attempt on this page — sent or not — so a position re-read
+  // between attempts never becomes the thing a retry is checked against (fresh-eyes review of Next up 18, M4).
+  const baseline = useRef<{ owner: string; existing?: SolanaExistingPosition; plan: SolanaOpenPlan; steps: OpenStep[]; keeperMaySell: boolean } | null>(null);
+  // The sign step's progress lives here, not in the step: the step mounts only while there is a plan to show, and
+  // what landed must survive it mounting again (fresh-eyes review of Next up 18, H-1).
+  const [sign, setSign] = useState<SignState>(EMPTY_SIGN);
+  const run = async (emit: SolanaEmit, progress: OpenProgress): Promise<string[]> => {
+    if (!s.publicKey || !wallet.sendTransaction) throw new Error("no wallet");
+    // A resume only once something was sent; an attempt that sent nothing is a fresh start, checked as one.
+    const resume = Object.values(progress).some((p) => p && (p.state === "done" || !!p.signature));
+    if (resume && baseline.current === null) throw new Error("Oilskin lost track of this open. Nothing more was signed. Check your position on the Solana page before signing anything.");
+    if (!resume) {
+      if (!plan) throw new Error("no wallet");
+      if (!viewOk) throw new Error(SOLANA_STALE_VIEW_WORDS);
+      if (positionProblem !== null) throw new Error(positionProblem);
+      baseline.current ??= { owner: s.publicKey.toBase58(), existing, plan, steps, keeperMaySell };
+    }
+    const b = baseline.current;
+    if (!b) throw new Error("Oilskin lost track of this open. Nothing was signed. Check your position on the Solana page before signing anything.");
+    if (b.owner !== s.publicKey.toBase58()) throw new Error("This open was started from another wallet. Nothing was signed. Reconnect that wallet, or reload the page to start again.");
+    // Each sent step's own fate, from its signature: a step that may still land refuses here, before any prompt.
+    const landed: Set<OpenStepId> = resume ? await settleOpenProgress(connection, progress) : new Set();
+    // A step the chain shows landed is shown done, with its signature, whatever the last attempt saw of it.
+    b.steps.forEach((x, i) => {
+      const p = progress[x.id];
+      if (landed.has(x.id) && p?.state !== "done" && p?.signature) emit({ type: "done", step: i, signature: p.signature });
+    });
+    const left = b.steps.filter((x) => !landed.has(x.id)).map((x) => x.id);
+    // Every step landed (a grant whose confirmation was lost, settled now): the open is done; nothing to sign.
+    if (left.length === 0) return [];
+    // A resume that still deposits or borrows is held to the same checks as the first attempt: a fresh, readable
+    // market view and its price check, and a borrow that is still at the health factor the owner chose (M3).
+    if (left.includes("deposit") || left.includes("borrow")) {
+      if (!viewOk) throw new Error(priceProblem ?? SOLANA_STALE_VIEW_WORDS);
+    }
+    // Every attempt that still borrows — a resume, or a retry after a declined prompt an hour later — borrows the
+    // reviewed amount only while today's price still puts it at the health factor the owner chose (second review, M2).
+    if (left.includes("borrow")) {
+      const today = planSolanaOpen({ collateralZec: b.plan.collateralZec, entryHf: b.plan.entryHf, view: poolView });
+      const p = resumeBorrowProblem(b.plan, today);
+      if (p) throw new Error(p);
+    }
     const programId = new PublicKey(SOLANA_ENV.programId);
     const slot = await connection.getSlot("confirmed");
     const nowS = (await connection.getBlockTime(slot)) ?? Math.floor(Date.now() / 1000);
@@ -137,9 +165,20 @@ function SolanaWizard() {
     const farms = await readObligationFarms(connection, obligationPda(accountPda(programId, s.publicKey)));
     // RT-20261127-2: both reserves' price oracles, read at signing (a feed Kamino moved is followed, never pinned).
     const oracles = await readReserveOracles(connection);
-    if (positionMoved(existing, freshExisting)) {
+    if (positionMoved(expectedAfterLanded(b.existing, b.plan, landed), freshExisting)) {
       refetchPosition();
-      throw new Error("Your position on Solana changed since this page read it, so the keeper's permission shown here is out of date. Nothing was signed. Review it again.");
+      if (!resume) {
+        // Nothing of this open was sent: clear it and go back to the review, which shows the numbers as they are now
+        // (second review, M1 — the sign step has no Back, and a kept baseline would refuse every later click).
+        const msg = "Your position on Solana changed since this page read it, so the keeper's permission shown was out of date. Nothing was signed. Here are the numbers as they are now.";
+        baseline.current = null;
+        setSign(EMPTY_SIGN);
+        setAckReview(false);
+        setReviewNote(msg);
+        setStep(4);
+        throw new SolanaReviewAgainError(msg);
+      }
+      throw new Error("Your position on Solana is not what this open plus the steps that went through would leave — the keeper acted, another tab signed, or the keeper's permission rolled over or ran out. Nothing more was signed. Check your position on the Solana page; if the keeper's permission falls short there, Resize protection signs it on its own.");
     }
     return runSolanaOpen({
       conn: connection,
@@ -147,13 +186,15 @@ function SolanaWizard() {
       programId,
       account: accountPda(programId, s.publicKey),
       keeper: s.keeperConfigured ? new PublicKey(SOLANA_ENV.keeper) : null,
-      plan,
+      plan: b.plan,
       accountExists: fresh.exists,
       existing: freshExisting,
       farms,
       oracles,
       nowS,
-      grantChoice: { keeperMaySell },
+      grantChoice: { keeperMaySell: b.keeperMaySell },
+      landed,
+      shownOrder: b.steps.map((x) => x.id),
       emit,
     });
   };
@@ -172,8 +213,11 @@ function SolanaWizard() {
         {step === 1 && <AmountStep amount={amount} onAmount={setAmount} view={view} walletZec={walletZec} mode={s.mode} />}
         {step === 2 && plan && bounds && <HfStep plan={plan} bounds={bounds} view={view} entryHf={hf} onChange={onHf} acknowledged={ackHf} onAcknowledge={setAckHf} keeperProtection={s.keeperConfigured} />}
         {step === 3 && plan && loopPlan && <DeployStep plan={plan} forecast={loopForecast} loading={loopLoading} choice={loop} loop={loopPlan} onChoice={onLoop} acknowledged={ackLoop} onAcknowledge={setAckLoop} />}
-        {step === 4 && plan && <SolanaReviewStep plan={plan} view={view} steps={steps} loop={loopPlan} acknowledged={ackReview} onAcknowledge={setAckReview} mode={s.mode} productMode={productMode} keeperMaySell={keeperMaySell} onKeeperMaySell={setKeeperMaySell} />}
-        {step === 5 && plan && <SolanaSignStep riskLine={liquidationRisk(plan)} steps={steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} />}
+        {step === 4 && reviewNote && <p className="mb-3 text-[13px] text-oil-crit" data-testid="sol-review-again">{reviewNote}</p>}
+        {step === 4 && plan && <SolanaReviewStep plan={plan} view={view} steps={steps} loop={loopPlan} acknowledged={ackReview} onAcknowledge={(v: boolean) => { setAckReview(v); if (v) setReviewNote(null); }} mode={s.mode} productMode={productMode} keeperMaySell={keeperMaySell} onKeeperMaySell={setKeeperMaySell} />}
+        {/* Once the open began, it is shown as it was signed, whatever the live plan does meanwhile (a view refresh can
+            leave no plan for a moment; the step must not unmount and forget what landed). */}
+        {step === 5 && (baseline.current || plan) && <SolanaSignStep riskLine={liquidationRisk(baseline.current?.plan ?? plan!)} steps={baseline.current?.steps ?? steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} onSettled={refetchPosition} sign={sign} onSign={setSign} />}
         </BlurFade>
         {positionProblem !== null && step >= 4 && (
           <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-position-unread">

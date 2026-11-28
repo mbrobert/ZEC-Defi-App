@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import SolanaPositionCard from "@/components/solana/SolanaPositionCard";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
 import { SOLANA_ENV } from "@/lib/solana/env";
-import { closeSteps, runSolanaClose, runSolanaRevokeAll, type SolanaStepEvent } from "@/lib/solana/execute";
+import { closeSteps, runSolanaClose, runSolanaGrantOnly, runSolanaRevokeAll, type SolanaStepEvent } from "@/lib/solana/execute";
+import { existingFromPosition, grantStep, NOTHING_ADDED, positionMoved, protectionShort } from "@/lib/solana/plan";
+import { readSolanaPosition } from "@/lib/solana/reads";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/solana/hooks";
 import { BlurFade } from "@/components/magicui/BlurFade";
 import Chip from "@/components/Chip";
@@ -21,6 +23,8 @@ export default function SolanaPage() {
   const { view } = useSolanaBorrowView({});
   const [events, setEvents] = useState<SolanaStepEvent[]>([]);
   const [busy, setBusy] = useState(false);
+  // A refusal before any wallet prompt has no step event to say it: it is said here.
+  const [problem, setProblem] = useState<string | null>(null);
   const [nowS, setNowS] = useState(Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (!s.connected) return;
@@ -34,17 +38,35 @@ export default function SolanaPage() {
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setEvents([]);
+    setProblem(null);
+    eventCount.current = 0;
     try {
       await fn();
-    } catch {
-      /* the last event says why */
+    } catch (e) {
+      // a step that failed already says why in its event; one refused before any prompt is said here
+      if (eventCount.current === 0) setProblem(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
       refetch();
     }
   };
-  const emit = (e: SolanaStepEvent) => setEvents((xs) => [...xs, e]);
+  const eventCount = useRef(0);
+  const emit = (e: SolanaStepEvent) => {
+    eventCount.current++;
+    setEvents((xs) => [...xs, e]);
+  };
   const programId = s.configured ? new PublicKey(SOLANA_ENV.programId) : null;
+  // Next up 18: a loan whose keeper permission falls short of it — a grant step that never landed, a top-up that
+  // signed none — can be re-sized on its own. The sentence is the same one the open shows for its grant step; the
+  // signed size comes from a fresh read at the click, never from what this page last showed.
+  const keeperKey = s.keeperConfigured ? new PublicKey(SOLANA_ENV.keeper) : null;
+  // The owner's last "no selling" holds even after that grant lapsed: a resize never turns selling on by itself.
+  const priorNoSell = position?.grant?.version !== undefined && position.grant.version !== 0 && position.grant.sellZecPerPeriod === 0n;
+  const resizeExisting = position && position.exists ? existingFromPosition(position, nowS) : undefined;
+  const resize =
+    keeperKey && position && resizeExisting && protectionShort(position, nowS)
+      ? { sentence: grantStep(NOTHING_ADDED, { accountExists: true, existing: resizeExisting, keeperMaySell: !priorNoSell, now: true }).sentence }
+      : null;
   const walletLike = s.publicKey && wallet.sendTransaction ? { publicKey: s.publicKey, sendTransaction: (tx: Parameters<typeof wallet.sendTransaction>[0], c: Parameters<typeof wallet.sendTransaction>[1]) => wallet.sendTransaction(tx, c) } : null;
 
   return (
@@ -79,13 +101,31 @@ export default function SolanaPage() {
         </div>
       )}
       {s.connected && position && position.exists && programId && walletLike && (
-        <SolanaPositionCard position={position} view={view} nowS={nowS} busy={busy} onClose={() => act(() => runSolanaClose({ conn: connection, wallet: walletLike, programId, position, emit }))} onRevoke={() => act(() => runSolanaRevokeAll(connection, walletLike, programId, position.account, emit))} />
+        <SolanaPositionCard position={position} view={view} nowS={nowS} busy={busy} onClose={() => act(() => runSolanaClose({ conn: connection, wallet: walletLike, programId, position, emit }))} onRevoke={() => act(() => runSolanaRevokeAll(connection, walletLike, programId, position.account, emit))}
+          resize={
+            resize && keeperKey
+              ? {
+                  sentence: resize.sentence,
+                  onResize: () =>
+                    act(async () => {
+                      const slot = await connection.getSlot("confirmed");
+                      const t = (await connection.getBlockTime(slot)) ?? Math.floor(Date.now() / 1000);
+                      const fresh = await readSolanaPosition(connection, programId, walletLike.publicKey, keeperKey);
+                      // The size signed is the size shown: if the position moved between them, refuse and re-read.
+                      if (positionMoved(resizeExisting, existingFromPosition(fresh, t))) throw new Error("Your position changed since this page read it, so the size shown is out of date. Nothing was signed. Look at the new size and resize again.");
+                      return runSolanaGrantOnly({ conn: connection, wallet: walletLike, programId, account: fresh.account, keeper: keeperKey, existing: existingFromPosition(fresh, t), nowS: t, grantChoice: { keeperMaySell: !priorNoSell }, emit });
+                    }),
+                }
+              : null
+          }
+        />
       )}
       {position && position.exists && events.length === 0 && !busy && (
         <div className="card p-4 text-[12.5px] text-oil-ink3">
           Closing signs {closeSteps(position).length} transaction{closeSteps(position).length === 1 ? "" : "s"}.
         </div>
       )}
+      {problem && <div className="card p-4 text-[13px] text-oil-crit" data-testid="sol-problem">{problem}</div>}
       {events.length > 0 && (
         <ol className="card p-4 space-y-1 text-[13px]" data-testid="sol-events">
           {events.map((e, i) => (

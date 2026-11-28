@@ -8,7 +8,7 @@ import { grantPda, obligationPda, PK } from "./addresses";
 import { FARM_MODE, initFarmIxs, NO_FARMS, readObligationFarms, type ObligationFarms } from "./farms";
 import { readReserveOracles, type ReserveOracles } from "./oracles";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
-import { DEFAULT_GRANT_CHOICE, grantParamsFor, openSteps, SolanaGrantUnsizedError, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
+import { DEFAULT_GRANT_CHOICE, grantParamsFor, NOTHING_ADDED, openSteps, remainingPlan, SolanaGrantUnsizedError, type OpenStepId, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
 import { solanaErrorPlain } from "./copy";
 
@@ -21,7 +21,7 @@ export interface SolanaWalletLike {
 }
 export type SolanaStepEvent =
   | { type: "signing"; step: number }
-  | { type: "submitted"; step: number; signature: string }
+  | { type: "submitted"; step: number; signature: string; lastValidBlockHeight?: number }
   | { type: "done"; step: number; signature: string }
   | { type: "failed"; step: number; error: string; errorName: string | null };
 export type SolanaEmit = (e: SolanaStepEvent) => void;
@@ -66,7 +66,7 @@ export async function sendStep(conn: Connection, wallet: SolanaWalletLike, ixs: 
     emit({ type: "failed", step, error: msg, errorName: name });
     throw new SolanaStepError(step, name, msg);
   }
-  emit({ type: "submitted", step, signature });
+  emit({ type: "submitted", step, signature, lastValidBlockHeight });
   const conf = await conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
   if (conf.value.err) {
     let name: string | null = null;
@@ -82,6 +82,61 @@ export async function sendStep(conn: Connection, wallet: SolanaWalletLike, ixs: 
   }
   emit({ type: "done", step, signature });
   return signature;
+}
+
+/**
+ * What one attempt at the open left behind, by step (Next up 18): `done` landed; `submitted` was sent and its fate is
+ * unknown (the confirmation was lost); `failed` was refused by the wallet or the program. A resume is decided from
+ * this, never from the position: collateral and debt are cumulative, so a landed deposit cannot be told from one that
+ * was already there.
+ */
+export type OpenProgress = Partial<Record<OpenStepId, { state: "done" | "submitted" | "failed"; signature?: string; lastValidBlockHeight?: number }>>;
+
+export class SolanaStepPendingError extends Error {
+  constructor(detail: string) {
+    super(`A transaction from your last attempt is still on its way, or its result could not be read (${detail}). Nothing was signed. Try again in a minute.`);
+    this.name = "SolanaStepPendingError";
+  }
+}
+
+/**
+ * The steps that landed, from each step's own signature status (searching history). A step left `submitted` is
+ * landed when the chain shows it confirmed without error, not landed when it failed or when it is not found and its
+ * blockhash has expired by block height (it can never land). Not found while its blockhash is still valid, only
+ * processed, or a status that cannot be read: it may still land, so the resume refuses (fail closed) rather than
+ * send that step a second time.
+ */
+export async function settleOpenProgress(conn: Connection, progress: OpenProgress): Promise<Set<OpenStepId>> {
+  const landed = new Set<OpenStepId>();
+  const unknown: { id: OpenStepId; signature: string; lastValidBlockHeight?: number }[] = [];
+  for (const [id, p] of Object.entries(progress) as [OpenStepId, NonNullable<OpenProgress[OpenStepId]>][]) {
+    if (p.state === "done") landed.add(id);
+    else if (p.state === "submitted") {
+      if (!p.signature) throw new SolanaStepPendingError(`step "${id}" was sent with no signature recorded`);
+      unknown.push({ id, signature: p.signature, lastValidBlockHeight: p.lastValidBlockHeight });
+    }
+  }
+  if (unknown.length === 0) return landed;
+  let statuses: ({ err: unknown; confirmationStatus?: string | null } | null)[];
+  let height: number;
+  try {
+    statuses = (await conn.getSignatureStatuses(unknown.map((u) => u.signature), { searchTransactionHistory: true })).value;
+    height = await conn.getBlockHeight("confirmed");
+  } catch (e) {
+    throw new SolanaStepPendingError(`the status read failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  unknown.forEach((u, i) => {
+    const st = statuses[i] ?? null;
+    if (st && st.err) return; // it failed on chain: not landed
+    if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) {
+      landed.add(u.id);
+      return;
+    }
+    const expired = u.lastValidBlockHeight !== undefined && height > u.lastValidBlockHeight;
+    if (!st && expired) return; // never seen, and it can no longer land
+    throw new SolanaStepPendingError(`step "${u.id}" ${st ? "is only processed" : "is not found yet"}`);
+  });
+  return landed;
 }
 
 export interface OpenRun {
@@ -114,6 +169,13 @@ export interface OpenRun {
    */
   oracles: ReserveOracles;
   emit: SolanaEmit;
+  /**
+   * Steps a previous attempt landed (`settleOpenProgress`): skipped, and the grant is sized from what is LEFT of the
+   * plan plus `existing` read after them — the whole position, never a landed step counted twice (Next up 18).
+   */
+  landed?: ReadonlySet<OpenStepId>;
+  /** The order the page shows the steps in (frozen at the first Sign), so each event names the step shown. */
+  shownOrder?: readonly OpenStepId[];
 }
 /**
  * Creates this obligation's missing Kamino farm user state(s) — klend's permissionless init — in their OWN
@@ -123,8 +185,15 @@ export interface OpenRun {
  */
 async function createFarmStatesFirst(conn: Connection, wallet: SolanaWalletLike, inits: TransactionInstruction[], obligation: PublicKey, step: number, emit: SolanaEmit): Promise<void> {
   if (inits.length === 0) return;
+  // This transaction is sent on the step it precedes, but it is NOT that step: its "submitted" and "done" are never
+  // reported there, or a landed init would read as a landed borrow on a resume (fresh-eyes review of Next up 18).
+  // Its prompt and its refusal are shown on the step, with no signature.
+  const quiet: SolanaEmit = (e) => {
+    if (e.type === "signing") emit(e);
+    else if (e.type === "failed") emit(e);
+  };
   try {
-    await sendStep(conn, wallet, inits, step, emit);
+    await sendStep(conn, wallet, inits, step, quiet);
   } catch (e) {
     const again = await readObligationFarms(conn, obligation).catch(() => null);
     const ready = (s: ObligationFarms["zec"]) => s.farm === null || s.userExists;
@@ -137,7 +206,9 @@ async function createFarmStatesFirst(conn: Connection, wallet: SolanaWalletLike,
 export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   const k: AccountKeys = { program: r.programId, owner: r.wallet.publicKey, account: r.account };
   const choice = r.grantChoice ?? DEFAULT_GRANT_CHOICE;
-  const steps = openSteps(r.plan, { accountExists: r.accountExists, keeperConfigured: r.keeper !== null, keeperMaySell: choice.keeperMaySell, existing: r.existing });
+  const landed = r.landed ?? new Set<OpenStepId>();
+  const steps = openSteps(r.plan, { accountExists: r.accountExists, keeperConfigured: r.keeper !== null, keeperMaySell: choice.keeperMaySell, existing: r.existing }).filter((s) => !landed.has(s.id));
+  const left = remainingPlan(r.plan, landed);
   // A returning account's grant cannot be sized without the position it already holds: refuse before the first prompt,
   // never after a deposit and a borrow have been signed (RT-20261124-21).
   if (r.accountExists && !r.existing && steps.some((s) => s.id === "grant")) throw new SolanaGrantUnsizedError();
@@ -153,16 +224,44 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
     // read again right before it (as the close does); if that read fails, the read at signing is used — a stale one
     // is refused by the program by name (OracleAccountMissing), never a lock. The deposit uses the read at signing.
     if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, f.usdc, await readReserveOracles(r.conn).catch(() => r.oracles))];
-    return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(r.plan, r.nowS, choice, r.existing))];
+    return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(left, r.nowS, choice, r.existing))];
   };
-  for (let i = 0; i < steps.length; i++) {
-    const id = steps[i]!.id;
+  // A step the page does not show has nowhere honest to go: refuse before any prompt.
+  const unshown = r.shownOrder ? steps.find((x) => !r.shownOrder!.includes(x.id)) : undefined;
+  if (unshown) throw new Error(`The open would sign a step this page did not show you ("${unshown.id}"). Nothing was signed. Check your position on the Solana page.`);
+  for (let n = 0; n < steps.length; n++) {
+    const id = steps[n]!.id;
+    // Events name the step as the page shows it (checked for every step before the first prompt, below).
+    const i = r.shownOrder ? r.shownOrder.indexOf(id) : n;
     // The deposit sends no init of its own: the program creates the collateral farm's user state itself when it is
     // missing (a position closed before the farm was switched on has no obligation yet for a client-side init).
     if (id === "borrow") await createFarmStatesFirst(r.conn, r.wallet, initFarmIxs(f.usdc, { ...farmInit, reserve: PK.usdcReserve, mode: FARM_MODE.debt }), obligation, i, r.emit);
     sigs.push(await sendStep(r.conn, r.wallet, await ixsFor(id), i, r.emit));
   }
   return sigs;
+}
+
+/**
+ * The keeper's permission alone, re-sized to the whole position as it stands (Next up 18): the repair for an open whose
+ * grant step never landed, and for a position that outgrew its grant. Like the open, it refuses before any prompt
+ * without the position read — a grant replaces the keeper's budgets, so a guessed size would cut what protects the
+ * loan (RT-20261124-21).
+ */
+export async function runSolanaGrantOnly(r: {
+  conn: Connection;
+  wallet: SolanaWalletLike;
+  programId: PublicKey;
+  account: PublicKey;
+  keeper: PublicKey;
+  existing: SolanaExistingPosition | undefined;
+  nowS: number;
+  grantChoice?: SolanaGrantChoice;
+  emit: SolanaEmit;
+}): Promise<string> {
+  if (!r.existing) throw new SolanaGrantUnsizedError();
+  const k: AccountKeys = { program: r.programId, owner: r.wallet.publicKey, account: r.account };
+  const params = grantParamsFor(NOTHING_ADDED, r.nowS, r.grantChoice ?? DEFAULT_GRANT_CHOICE, r.existing);
+  return sendStep(r.conn, r.wallet, [ixGrant(k, r.keeper, grantPda(r.programId, r.account, r.keeper), params)], 0, r.emit);
 }
 
 export interface CloseRun {

@@ -1,40 +1,89 @@
 "use client";
 
-import { useState } from "react";
 import type { OpenStep } from "@/lib/solana/plan";
-import type { SolanaEmit, SolanaStepEvent } from "@/lib/solana/execute";
+import type { OpenProgress, SolanaEmit, SolanaStepEvent } from "@/lib/solana/execute";
 import { explorerTx } from "@/lib/solana/env";
 import Chip from "@/components/Chip";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
 
 type State = "pending" | "signing" | "submitted" | "done" | "failed";
+type StepState = { state: State; signature?: string; lastValidBlockHeight?: number; error?: string };
+/**
+ * Everything the sign step knows about this open, held by the PAGE (fresh-eyes review of Next up 18): the step can
+ * unmount and mount again (the page renders it only while it has a plan to show), and what landed must survive that.
+ */
+export interface SignState {
+  states: Record<number, StepState>;
+  frozen: OpenStep[] | null;
+  running: boolean;
+  finished: boolean;
+  problem: string | null;
+}
+export const EMPTY_SIGN: SignState = { states: {}, frozen: null, running: false, finished: false, problem: null };
+/** Something was sent once a step has landed or carries a signature; from then on the open resumes, never restarts. */
+export function signSentAny(s: SignState): boolean {
+  return Object.values(s.states).some((x) => x.state === "done" || !!x.signature);
+}
 
 /**
  * Step 5: one wallet prompt per step, each introduced by one sentence. In demo mode nothing runs and the page says
  * what would be signed; a Solana wallet button offers the live path.
+ *
+ * A failed attempt never starts again from the top (Next up 18): what each step left behind — landed, sent with its
+ * fate unknown, or refused — is handed to the next attempt, which settles the unknown ones on chain and continues
+ * from the first step that did not land. The list shown is frozen at the first Sign, so a position re-read between
+ * attempts cannot rewrite what is on screen.
  */
-export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDone, riskLine }: { riskLine: string; steps: OpenStep[]; afterwards?: { id: string; title: string; sentence: string }[]; mode: "demo" | "live"; run: (emit: SolanaEmit) => Promise<string[]>; onDone?: () => void }) {
-  const [states, setStates] = useState<Record<number, { state: State; signature?: string; error?: string }>>({});
-  const [running, setRunning] = useState(false);
-  const [finished, setFinished] = useState(false);
+export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDone, onSettled, riskLine, sign, onSign }: { riskLine: string; steps: OpenStep[]; afterwards?: { id: string; title: string; sentence: string }[]; mode: "demo" | "live"; run: (emit: SolanaEmit, progress: OpenProgress) => Promise<string[]>; onDone?: () => void; onSettled?: () => void; sign: SignState; onSign: (f: (s: SignState) => SignState) => void }) {
+  const { states, frozen, running, finished, problem } = sign;
+  // An attempt that sent nothing (declined in the wallet, refused before any prompt) leaves the next one a fresh
+  // start; once something was sent, the list is frozen and the next attempt resumes.
+  const sentAny = signSentAny(sign);
+  const shown = sentAny && frozen ? frozen : steps;
+  const setStates = (f: (s: Record<number, StepState>) => Record<number, StepState>) => onSign((x) => ({ ...x, states: f(x.states) }));
   const emit: SolanaEmit = (e: SolanaStepEvent) => {
     setStates((s) => ({
       ...s,
-      [e.step]: e.type === "signing" ? { state: "signing" } : e.type === "submitted" ? { state: "submitted", signature: e.signature } : e.type === "done" ? { state: "done", signature: e.signature } : { state: "failed", error: e.error },
+      [e.step]:
+        e.type === "signing" ? { state: "signing" }
+        : e.type === "submitted" ? { state: "submitted", signature: e.signature, lastValidBlockHeight: e.lastValidBlockHeight }
+        : e.type === "done" ? { state: "done", signature: e.signature }
+        // a refusal keeps the signature a sent step already had: it was sent, and the chain refused it
+        : { ...s[e.step], state: "failed", error: e.error },
     }));
   };
+  const progressOf = (list: OpenStep[]): OpenProgress => {
+    const p: OpenProgress = {};
+    list.forEach((st, i) => {
+      const x = states[i];
+      if (!x) return;
+      if (x.state === "done") p[st.id] = { state: "done", signature: x.signature };
+      else if (x.state === "submitted") p[st.id] = { state: "submitted", signature: x.signature, lastValidBlockHeight: x.lastValidBlockHeight };
+      else if (x.state === "failed") p[st.id] = x.signature ? { state: "submitted", signature: x.signature, lastValidBlockHeight: x.lastValidBlockHeight } : { state: "failed" };
+    });
+    return p;
+  };
+  const landedCount = shown.filter((_, i) => states[i]?.state === "done").length;
+  const firstOpen = shown.findIndex((_, i) => states[i]?.state !== "done");
   const start = async () => {
-    setRunning(true);
+    if (running) return;
+    const list = sentAny && frozen ? frozen : steps;
+    const progress = sentAny ? progressOf(list) : {};
+    onSign((x) => ({ ...x, states: sentAny ? x.states : {}, frozen: list, running: true, problem: null }));
     try {
-      await run(emit);
-      setFinished(true);
+      await run(emit, progress);
+      onSign((x) => ({ ...x, finished: true }));
       onDone?.();
-    } catch {
-      /* the failing step already says why */
+    } catch (e) {
+      // the failing step already says why; a refusal before any prompt (a pending send, a moved position) is said here
+      // a refusal that sends the owner back to the review is said there, by the page
+      if (!(e instanceof Error && e.name === "SolanaReviewAgainError")) onSign((x) => ({ ...x, problem: e instanceof Error ? e.message : String(e) }));
     } finally {
-      setRunning(false);
+      onSign((x) => ({ ...x, running: false }));
+      onSettled?.();
     }
   };
+  const label = finished ? "Done" : running ? "Waiting for your wallet…" : landedCount > 0 && firstOpen >= 0 ? `Continue from step ${firstOpen + 1}` : Object.keys(states).length > 0 ? "Try again" : `Sign ${shown.length} transaction${shown.length === 1 ? "" : "s"}`;
   return (
     <div className="space-y-4">
       <div>
@@ -42,7 +91,7 @@ export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDo
         <p className="mt-1 text-[13.5px] text-oil-ink2">{mode === "live" ? "One wallet prompt per step." : "Demo mode: nothing is signed and nothing moves."}</p>
       </div>
       <ol className="space-y-2">
-        {steps.map((s, i) => {
+        {shown.map((s, i) => {
           const st = states[i]?.state ?? "pending";
           return (
             <li key={s.id} className="card p-3" data-testid={`sol-step-${s.id}`} data-state={st}>
@@ -71,7 +120,7 @@ export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDo
             {afterwards.map((a, i) => (
               <li key={a.id} className="card p-3" data-testid={`sol-after-${a.id}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="text-[13.5px] font-semibold"><span className="num text-oil-ink3">{steps.length + i + 1}.</span> {a.title}</div>
+                  <div className="text-[13.5px] font-semibold"><span className="num text-oil-ink3">{shown.length + i + 1}.</span> {a.title}</div>
                   <Chip kind="mute">not in this build</Chip>
                 </div>
               </li>
@@ -79,10 +128,16 @@ export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDo
           </ol>
         </div>
       )}
+      {landedCount > 0 && !finished && !running && (
+        <p className="text-[13.5px]" data-testid="sol-sign-resume">
+          {landedCount === 1 ? "Step 1 went through" : `Steps 1–${landedCount} went through`} and stay{landedCount === 1 ? "s" : ""} done. Continuing signs only what is left; nothing that went through is sent again.
+        </p>
+      )}
+      {problem && <p className="text-[13px] text-oil-crit" data-testid="sol-sign-problem">{problem}</p>}
       <p className="text-[13.5px]" data-testid="sol-sign-risk">{riskLine}</p>
       {mode === "live" ? (
         <button type="button" className="btn btn-brass btn-lg" onClick={start} disabled={running || finished} data-testid="sol-sign">
-          {finished ? "Done" : running ? "Waiting for your wallet…" : `Sign ${steps.length} transaction${steps.length === 1 ? "" : "s"}`}
+          {label}
         </button>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
