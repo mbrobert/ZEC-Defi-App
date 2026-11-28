@@ -7,6 +7,7 @@
 import { ENTRY_HF_FLOOR, HF_MARKS, ladderFor, MIN_LADDER_ENTRY_HF, type HfRung } from "@zyo/shared";
 import type { SolanaBorrowView } from "./yield";
 import type { SolanaPosition } from "./reads";
+import type { Mode } from "../mode";
 
 /** The five screens (SOLANA-ARCHITECTURE.md §8): one decision each. */
 export const SOLANA_WIZARD_STEPS = ["ZEC", "Amount", "Health factor", "USDC", "Review", "Sign"] as const;
@@ -256,6 +257,31 @@ export function protectionShort(p: Pick<SolanaPosition, "exists" | "user" | "gra
   const under = (budget: bigint, whole: bigint) => budget * 10_000n < whole * (10_000n - GRANT_SHORT_TOLERANCE_BPS);
   return under(g.repayUsdcPerPeriod, p.debtUsdcAccruedUnits) || (g.sellZecPerPeriod > 0n && under(g.sellZecPerPeriod, p.collateralZecUnits));
 }
+/**
+ * Whether the keeper may sell, for a grant the owner is about to sign (Next up 18b: one rule for the open wizard and the
+ * dashboard's "Resize protection"). Advanced mode is the owner's explicit choice; Simple mode keeps an earlier "no
+ * selling" and otherwise takes Oilskin's default (selling allowed) — a choice made in Advanced and then switched away
+ * from is not carried into Simple.
+ */
+export function keeperMaySellFor(o: { productMode: Mode; chosen: boolean; priorNoSell: boolean }): boolean {
+  return o.productMode === "advanced" ? o.chosen : !o.priorNoSell;
+}
+
+/**
+ * The dashboard's grant-only offer (Next up 18 / 18b): null when the permission already covers the loan; otherwise the
+ * sentence the card shows and the choice and position the grant signs, all from one call, so what is shown is what is
+ * signed. `keeperMaySell` comes from `keeperMaySellFor`.
+ */
+export function resizeOffer(
+  p: Pick<SolanaPosition, "exists" | "user" | "grant" | "debtUsdcAccruedUnits" | "collateralZecUnits">,
+  nowS: number,
+  keeperMaySell: boolean
+): { sentence: string; keeperMaySell: boolean; existing: SolanaExistingPosition } | null {
+  const existing = p.exists ? existingFromPosition(p, nowS) : undefined;
+  if (!existing || !protectionShort(p, nowS)) return null;
+  return { sentence: grantStep(NOTHING_ADDED, { accountExists: true, existing, keeperMaySell, now: true }).sentence, keeperMaySell, existing };
+}
+
 /**
  * A refusal before anything of the open was sent, after which the owner must look at the numbers again (second
  * review of Next up 18): the page clears the open and returns to the review with this message, rather than leaving the

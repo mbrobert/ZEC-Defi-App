@@ -18,7 +18,7 @@ import Chip from "@/components/Chip";
  * that is not live (the demo snapshot, an unavailable read) prices nothing: this card only ever shows a real loan,
  * so its health factor reads "unreadable" rather than a number from another day (RT-20261127-50).
  */
-export default function SolanaPositionCard({ position, view, nowS, onClose, onRevoke, busy, resize }: { position: SolanaPosition; view: SolanaBorrowView; nowS: number; onClose: () => void; onRevoke: () => void; busy: boolean; resize?: { sentence: string; onResize: () => void } | null }) {
+export default function SolanaPositionCard({ position, view, nowS, onClose, onRevoke, busy, resize }: { position: SolanaPosition; view: SolanaBorrowView; nowS: number; onClose: () => void; onRevoke: () => void; busy: boolean; resize?: { sentence: string; onResize: () => void; keeperMaySell: boolean; onKeeperMaySell?: (v: boolean) => void } | null }) {
   const p = position;
   const collateralZec = fromUnits(p.collateralZecUnits, 8);
   const debtUsdc = fromUnits(p.debtUsdcUnits, 6);
@@ -88,6 +88,24 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
         <div className="text-[13.5px]" data-testid="sol-resize-note">
           <p className="font-semibold">The keeper&rsquo;s permission does not cover your whole loan.</p>
           <p className="mt-1 text-oil-ink2">{resize.sentence}</p>
+          {resize.onKeeperMaySell && (
+            <div className="mt-2" role="radiogroup" aria-label="May the keeper sell your ZEC?">
+              <p className="text-oil-ink3">May the keeper sell your ZEC if repaying is not enough?</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                <button type="button" role="radio" aria-checked={resize.keeperMaySell} className={`opt px-3 py-1.5 ${resize.keeperMaySell ? "sel" : ""}`} onClick={() => resize.onKeeperMaySell?.(true)} disabled={busy} data-testid="sol-resize-sell-yes">
+                  Yes — repay, and sell if it must
+                </button>
+                <button type="button" role="radio" aria-checked={!resize.keeperMaySell} className={`opt px-3 py-1.5 ${resize.keeperMaySell ? "" : "sel"}`} onClick={() => resize.onKeeperMaySell?.(false)} disabled={busy} data-testid="sol-resize-sell-no">
+                  No — repay from idle USDC only
+                </button>
+              </div>
+            </div>
+          )}
+          {resize.keeperMaySell ? (
+            <p className="mt-2" data-testid="sol-resize-risk-sells">The keeper may sell your ZEC to protect the loan.</p>
+          ) : (
+            <p className="mt-2" data-testid="sol-resize-risk-no-sell">The keeper may not sell your ZEC: if idle USDC cannot cover a fall, Kamino liquidates at a health factor of 1.00.</p>
+          )}
         </div>
       )}
       <div className="flex flex-wrap gap-3">

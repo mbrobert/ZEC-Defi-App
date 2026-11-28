@@ -17,7 +17,7 @@ import { runSolanaOpen, settleOpenProgress, type OpenProgress, type SolanaEmit }
 import { EMPTY_SIGN, type SignState } from "@/components/solana/wizard/SolanaSignStep";
 import { useMode } from "@/lib/mode";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
-import { accountAfterOpen, accountOpenProblem, clampSolanaHf, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
+import { accountAfterOpen, accountOpenProblem, clampSolanaHf, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, keeperMaySellFor, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { readObligationFarms } from "@/lib/solana/farms";
 import { readReserveOracles } from "@/lib/solana/oracles";
@@ -70,7 +70,7 @@ function SolanaWizard() {
   useEffect(() => {
     if (priorNoSell) setKeeperMaySell(false);
   }, [priorNoSell]);
-  const keeperMaySell = productMode === "advanced" ? keeperMaySellChoice : !priorNoSell;
+  const keeperMaySell = keeperMaySellFor({ productMode, chosen: keeperMaySellChoice, priorNoSell });
 
   const collateralZec = Number(amount) > 0 ? Number(amount) : 0;
   // the pool view (no query) for step 2; the priced view for steps 3–5 once an amount exists

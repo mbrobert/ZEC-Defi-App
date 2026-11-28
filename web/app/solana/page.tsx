@@ -8,7 +8,8 @@ import SolanaPositionCard from "@/components/solana/SolanaPositionCard";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
 import { SOLANA_ENV } from "@/lib/solana/env";
 import { closeSteps, runSolanaClose, runSolanaGrantOnly, runSolanaRevokeAll, type SolanaStepEvent } from "@/lib/solana/execute";
-import { existingFromPosition, grantStep, NOTHING_ADDED, positionMoved, protectionShort } from "@/lib/solana/plan";
+import { existingFromPosition, keeperMaySellFor, positionMoved, resizeOffer } from "@/lib/solana/plan";
+import { useMode } from "@/lib/mode";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/solana/hooks";
 import { BlurFade } from "@/components/magicui/BlurFade";
@@ -68,11 +69,19 @@ export default function SolanaPage() {
   const keeperKey = s.keeperConfigured ? new PublicKey(SOLANA_ENV.keeper) : null;
   // The owner's last "no selling" holds even after that grant lapsed: a resize never turns selling on by itself.
   const priorNoSell = position?.grant?.version !== undefined && position.grant.version !== 0 && position.grant.sellZecPerPeriod === 0n;
+  // Next up 18b: in Advanced mode the owner chooses, as in the open wizard (an Advanced "no" whose grant never landed
+  // leaves no record, so the earlier grant alone cannot say it). ONE value feeds the sentence shown and the grant signed.
+  const { mode: productMode } = useMode();
+  const [resizeSellChoice, setResizeSellChoice] = useState(true);
+  // The default follows the position read NOW: a "no" left by another wallet or an earlier grant does not carry over.
+  useEffect(() => setResizeSellChoice(!priorNoSell), [priorNoSell, walletKey]);
+  const keeperMaySell = keeperMaySellFor({ productMode, chosen: resizeSellChoice, priorNoSell });
+  // Review of 18b: the click fixes the value signed, and while that run is in flight the card shows THAT value — a
+  // radio flip or a Simple/Advanced switch mid-flight cannot make the screen say one thing while the wallet signs another.
+  const signingChoice = useRef<boolean | null>(null);
+  const shownMaySell = busy && signingChoice.current !== null ? signingChoice.current : keeperMaySell;
   const resizeExisting = position && position.exists ? existingFromPosition(position, nowS) : undefined;
-  const resize =
-    keeperKey && position && resizeExisting && protectionShort(position, nowS)
-      ? { sentence: grantStep(NOTHING_ADDED, { accountExists: true, existing: resizeExisting, keeperMaySell: !priorNoSell, now: true }).sentence }
-      : null;
+  const resize = keeperKey && position ? resizeOffer(position, nowS, shownMaySell) : null;
   const walletLike = s.publicKey && wallet.sendTransaction ? { publicKey: s.publicKey, sendTransaction: (tx: Parameters<typeof wallet.sendTransaction>[0], c: Parameters<typeof wallet.sendTransaction>[1]) => wallet.sendTransaction(tx, c) } : null;
 
   return (
@@ -118,15 +127,24 @@ export default function SolanaPage() {
             resize && keeperKey
               ? {
                   sentence: resize.sentence,
-                  onResize: () =>
+                  keeperMaySell: resize.keeperMaySell,
+                  onKeeperMaySell: productMode === "advanced" ? setResizeSellChoice : undefined,
+                  onResize: () => {
+                    const signed = keeperMaySell;
+                    signingChoice.current = keeperMaySell;
                     act(async () => {
-                      const slot = await connection.getSlot("confirmed");
-                      const t = (await connection.getBlockTime(slot)) ?? Math.floor(Date.now() / 1000);
-                      const fresh = await readSolanaPosition(connection, programId, walletLike.publicKey, keeperKey);
-                      // The size signed is the size shown: if the position moved between them, refuse and re-read.
-                      if (positionMoved(resizeExisting, existingFromPosition(fresh, t))) throw new Error("Your position changed since this page read it, so the size shown is out of date. Nothing was signed. Look at the new size and resize again.");
-                      return runSolanaGrantOnly({ conn: connection, wallet: walletLike, programId, account: fresh.account, keeper: keeperKey, existing: existingFromPosition(fresh, t), nowS: t, grantChoice: { keeperMaySell: !priorNoSell }, emit });
-                    }),
+                      try {
+                        const slot = await connection.getSlot("confirmed");
+                        const t = (await connection.getBlockTime(slot)) ?? Math.floor(Date.now() / 1000);
+                        const fresh = await readSolanaPosition(connection, programId, walletLike.publicKey, keeperKey);
+                        // The size signed is the size shown: if the position moved between them, refuse and re-read.
+                        if (positionMoved(resizeExisting, existingFromPosition(fresh, t))) throw new Error("Your position changed since this page read it, so the size shown is out of date. Nothing was signed. Look at the new size and resize again.");
+                        return await runSolanaGrantOnly({ conn: connection, wallet: walletLike, programId, account: fresh.account, keeper: keeperKey, existing: existingFromPosition(fresh, t), nowS: t, grantChoice: { keeperMaySell: signed }, emit });
+                      } finally {
+                        signingChoice.current = null;
+                      }
+                    });
+                  },
                 }
               : null
           }

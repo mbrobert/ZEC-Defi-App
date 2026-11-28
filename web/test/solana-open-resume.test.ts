@@ -237,5 +237,8 @@ test("the dashboard signs the size it showed, says a refusal before any prompt, 
   assert.match(DASH_PAGE, /if \(positionMoved\(resizeExisting, existingFromPosition\(fresh, t\)\)\) throw/);
   assert.match(DASH_PAGE, /if \(eventCount\.current === 0\) setProblem\(/);
   assert.match(DASH_PAGE, /const priorNoSell = position\?\.grant\?\.version !== undefined && position\.grant\.version !== 0 && position\.grant\.sellZecPerPeriod === 0n;/);
-  assert.match(DASH_PAGE, /grantChoice: \{ keeperMaySell: !priorNoSell \}/);
+  // Next up 18b: the signed choice is keeperMaySellFor's — the earlier "no" in Simple mode, the owner's own choice in
+  // Advanced (solana-resize-choice.test.ts pins the rule and that the same value is shown and signed).
+  assert.match(DASH_PAGE, /const keeperMaySell = keeperMaySellFor\(\{ productMode, chosen: resizeSellChoice, priorNoSell \}\);/);
+  assert.match(DASH_PAGE, /grantChoice: \{ keeperMaySell: signed \}/);
 });

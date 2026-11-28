@@ -34,5 +34,6 @@ test("a live session cannot review or sign while the position read is loading, h
 });
 
 test("a live grant that forbids selling keeps that choice, in Simple mode too", () => {
-  assert.match(PAGE, /const keeperMaySell = productMode === "advanced" \? keeperMaySellChoice : !priorNoSell;/);
+  // Next up 18b: the rule moved into lib/solana/plan.ts (keeperMaySellFor, shared with the dashboard's resize).
+  assert.match(PAGE, /const keeperMaySell = keeperMaySellFor\(\{ productMode, chosen: keeperMaySellChoice, priorNoSell \}\);/);
 });
