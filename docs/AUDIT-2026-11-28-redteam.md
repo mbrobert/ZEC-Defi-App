@@ -1,5 +1,91 @@
 # Red team — 2026-11-28
 
+## Second session — two fixes verified, one new Low (Door 1's request deadline)
+
+A second red-team session (b06448) ran a pass over `80373b4..ca6b9ca` before it learned that the cursor owner
+(5b1069) was running the same range. It then stepped back: the cursor owner keeps the cursor and the main table,
+where both fixes below are closed with the same verdicts, and this section records only what that pass does not
+already hold, under ids RT-20261128-60 and up. Where this session's reviewers proved the same defects as the cursor
+owner's RT-20261128-2, -3, -9 and -11, nothing is filed here. By agreement with the cursor owner, this session fixes
+the bridge-out cluster (RT-20261128-3 to -7, -14 and -60); the cursor owner fixes the rest. HF = health factor;
+LP = liquidity provision; ATA = associated token account.
+
+### Fixes verified
+
+- **RT-20261127-23 (Medium) — Closed (`e118e0d`, verified 2026-11-28).** The builder's copy
+  (`contracts/test/audit-regressions/RedTeamPendingRegistrationBurnLever.t.sol`) differs from the original
+  (`85f2c76`, `contracts/test/redteam/`) only in its import path. On `c5565b0` the test passes 2/2:
+  `forge test --match-path test/audit-regressions/RedTeamPendingRegistrationBurnLever.t.sol`.
+  Bypasses tried:
+  - **A pending registration.** `venueOf` is zero while it waits (`CollateralRegistry.sol:367-369`), and
+    `cancelRegistration` removes it from `assets()`.
+  - **A venue change.** `previousVenues` grows only through the timelocked `acceptVenue`.
+  - **A previous venue removed.** Removal is timelocked too. It is the operator class of RT-20261124-29, noted
+    under RT-20261127-23 already.
+
+  One instant lever is left: many junk pending registrations can run the loop out of gas. The builder queued it
+  as Next up 90 during the fix's review, so it is not filed again here.
+- **RT-20261126-8 (Low) — Closed (`6ce746c`, verified 2026-11-28 by a port).**
+  - **The original cannot run.** Item 20 removed `fetchExitQuote` and the old quote shape, so the original proof
+    (`c6b5c70`, `web/test/redteam-door1-quote-reader.test.ts`) fails 0/8 with "not a function".
+  - **The port.** It drives `requestExitQuote` → `readExitQuote` on all three origins (Solana ZEC, Solana USDC,
+    Base USDC) with fake fetches. It keeps the original's seven classes:
+    - an expired, near-expiry, malformed or missing deadline;
+    - the click-time gate once the deadline nears;
+    - a zero, negative or junk `amountOut` / `minAmountOut`;
+    - a refund fee at or above the input, or non-numeric;
+    - a withdraw fee above the payout.
+
+    It passes 8/8: local `redteam/RT-20261126-8-verify` @ a941293e5c8cc82961eeae17ff4f135339958d8a.
+  - **Bypasses tried, all refused:**
+    - an echo naming another recipient, refund address, asset, amount, deadline or slippage;
+    - extra echo keys (`virtualChainRecipient`, `customRecipientMsg`, a non-empty `appFees`, a MEMO deposit mode);
+    - a deposit memo;
+    - a deposit address that is the holder's wallet, its ATA, the Oilskin account, a mint, a program, the zero
+      address or the wrong chain's format;
+    - a dry quote carrying a deposit address.
+
+### Findings
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261128-60 | Low | Open | Door 1 keeps Send open after the request's own refund deadline. The request asks for `deadline` = now + 2 h (`packages/shared/src/nearIntentsExit.ts:85`, `ENTRY_REQUEST_DEADLINE_MS`), which 1Click defines as "when the user refund begins if the swap isn't completed by then" (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md:224`); the quote's own `deadline` is only when the deposit address goes inactive. The reader bounds the quote's deadline from below (`:216-227`) and never by the request's, and `exitSendRefusal` / `exitDeadlineRefusal` (`web/lib/exit.ts:173-192`) measure only the quote's · a bridge whose deposit window outlives the request (honest or not; no real out-direction quote has been read) · quote with a 24 h deposit window, holder clicks Send at 2 h 5 min · the transfer is refunded, not swapped, less the refund fee, after an unmeasured delay. Latent: Door 1 ships dark. The entry reader (`nearIntents.ts:327-337`) has the same gap (rule 6) | local `redteam/RT-20261128-60` @ 63d5035b5cd3400aa232b9a0c5892465f8786314, `node --import ../node_modules/tsx/dist/loader.mjs --test test/redteam-exit-past-request-deadline.test.ts` (from `web/`) (0 pass, 1 fail) | — |
+
+**RT-20261128-60, in full.**
+
+- **Attacker.** None is needed: a bridge that answers with a deposit window longer than the request's deadline
+  is enough. The request is the only thing that bounds when the swap must happen, and the page never compares the
+  two.
+- **Steps.**
+  1. The holder asks for a real quote at time T. The request's deadline is T + 2 h.
+  2. The bridge answers with a deposit deadline of T + 24 h. The reader accepts it, because it is more than 30
+     minutes out.
+  3. The holder steps away and comes back at T + 2 h 5 min.
+  4. The send gate measures only T + 24 h, so Send is enabled, and the holder sends.
+- **What is lost.** The bridge's own rules refund the deposit, less the refund fee, after an unmeasured delay,
+  instead of swapping it. The loss is bounded and small, but the holder is told the coin is on its way to their
+  Zcash address.
+- **Smallest fix I would accept.** Either of:
+  - the reader refuses a quote whose deposit deadline is later than the request's deadline;
+  - the gate measures the earlier of the two deadlines, both when the quote is read and at the click.
+
+  The same bound goes on the entry reader in the same commit (rule 6).
+- **Telling a fix from a bypass.** The test accepts either fix. A fix that clamps only the shown deadline, but
+  still lets `exitSendRefusal` pass on the quote's own deadline, leaves the test red.
+
+**Not filed.**
+
+- **afca338 has no `Money-path: yes` line.** It changes the Solana review so that `accountOpenProblem` blocks
+  Continue to sign, on the whole loan's HF, which makes it a money path. That is the RT-20261127-13 class. It is
+  in the cursor owner's RT-20261128-13.
+- **6424b86's two catch-all sentences give the wrong reason.**
+  - "Checking the contracts… Signing turns on once they match" appears for any unsignable plan.
+  - A configuration refusal is told to reload the page.
+
+  Neither can cost money, so neither is filed.
+- **The exit echo accepts `insured: true` and `confidentiality` values the request never asked for.** Only a
+  hostile 1Click could send them, and it already holds the coin.
+
 ## Ninth pass — the cursor owner
 
 Range `80373b4..fa1d74f` (40 commits). Every commit was read. The seventeen code commits were split into seven
