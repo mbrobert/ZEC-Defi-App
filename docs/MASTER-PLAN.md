@@ -1210,7 +1210,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    widens `bandToleranceFor(attempts)`, which does nothing for this refusal; and past the cap the last-resort rung
    is paged twice a tick (`resumePending` and `recordResult`). Money path, plan mode. touches: `agent/src/dispatch`,
    `agent/src/monitors`, `agent/test`.
-86. [~ 2026-11-27 builder] **RT-20261127-23: a pending registration switches every keeper burn off** (Medium, red team 2026-11-27; proof:
+86. [x] e118e0d **RT-20261127-23: a pending registration switches every keeper burn off** (Medium, red team 2026-11-27; proof:
    local `redteam/RT-20261127-23` @ `85f2c76a`, `contracts/test/redteam/RedTeamPendingRegistrationBurnLever.t.sol`,
    1 pass, 1 fail). Item 10's `_requireNoBaseDebt` (`33a8711`) reads `REGISTRY.config(asset).venue` for every
    registered asset, a pending one included, and `register()` adds a disabled asset at once with no venue check, so
@@ -1244,6 +1244,14 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    module shares the rung factors), Kamino re-read. touches: `packages/shared/src/health.ts`, `solana` (generated
    ladder, program constants), `contracts` (`StrategyRouter.FLOOR_LADDER_ENTRY_HF_BPS`, `PerpHealthLib`,
    `CollateralRegistry` bounds, deploy scripts), `agent`, `web`, `prototype`, docs.
+90. [ ] **A cap on the registry's asset list** (fresh-eyes review of item 86, Low, possibly Medium): after bootstrap
+   `CollateralRegistry.register` pushes to `_assets` at once, with no timelock, no cap and no listing check for a
+   disabled asset, and the keeper-burn debt check (`StrategyRouter._requireNoBaseDebt`) is O(n) over `assets()`, so
+   the registry owner can register enough junk disabled assets to run every keeper `closeLpAndBurn` out of gas,
+   instantly (each `cancelRegistration` is O(n) too). Smallest fix: a `MAX_ASSETS` checked in `register`, or keep a
+   pending registration out of `_assets` until it activates. Gas per entry not measured (reviewer's estimate 7-9k):
+   measure on a fork first (rule 3); the cap is the founder's number. Money path, plan mode.
+   touches: `contracts/src/registry`, `contracts/test`, maybe `contracts/script`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
