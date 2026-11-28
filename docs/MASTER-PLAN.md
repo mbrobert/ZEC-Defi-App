@@ -1272,7 +1272,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    2026-11-28; proofs @ 0b679ac, 9caef65): read and compare the guard's peg bound, TWAP window, grace period and
    sequencer feed; price a re-grant without the open-only gates. The red team fixes them; money path, plan first.
    touches: `web/lib/cbzec.ts`, `web/lib/execute.ts`, `web/scripts/sync-abi.mjs`, the generated ABI, `web/test`.
-95. [ ] **RT-20261128-10 and -11: the Solana dashboard's clock, and one "earlier no selling" rule** (Low ×2, red team
+95. [~ 2026-11-28 red team RT-20261128-10 -11] **RT-20261128-10 and -11: the Solana dashboard's clock, and one "earlier no selling" rule** (Low ×2, red team
    2026-11-28; proofs @ 8178a78, ee356d0): read chain time at the click for both sides of the compare and refresh the
    offer's clock; one exported `priorNoSell` helper used by both pages. The red team fixes them; money path, plan first.
    touches: `web/app/solana/page.tsx`, `web/app/solana/new/page.tsx`, `web/lib/solana/plan.ts`, `web/test`.
