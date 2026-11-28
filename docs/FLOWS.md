@@ -117,6 +117,23 @@ own policy. What is impossible is any sequence *through the Oilskin venue*
 that opens debt below the floor — which is every sequence the web, the keeper,
 the router or `createAccountAndExec` can produce.
 
+**cbZEC on Base (2026-11-27, MASTER-PLAN Next up 1).** The same `openBorrowOnly` call, with the cbZEC venue
+(`GuardedMorphoBlueVenue`) lending on the Morpho cbZEC/USDC market. Its LLTV (liquidation loan-to-value) is 62.5 %.
+The router calls `borrowAgainst(cbZEC, USDC, amount)`, and the venue checks the entry guard, then the worst
+health factor against the registry's floor.
+- The borrow amount is sized in USDC base units with the venue's own rounding: max borrow rounded down twice, debt
+  rounded up.
+- It is never more than 99.5 % of what the floor allows for the whole market position.
+- A float sized at exactly HF 1.25 would revert `EntryHfTooLow`.
+
+The row is offered only when all three hold:
+- `registry.isEnabled(cbZEC)` reads true;
+- the lane read against the build's pins is open;
+- the B20 probes for the wallet and the account are clear, with a multiplier of exactly 1e18.
+
+It is hold or spot only: no pool deposit with cbZEC as collateral. A top-up names the whole position's health
+factor.
+
 ## 3 · Unwind — close, repay, withdraw
 
 Before signing, `web/lib/quote.ts` **fetches a real quote**: the pool's live
@@ -332,7 +349,7 @@ address; ATA = associated token account; SPL = Solana's token standard.
 | 1 Get ZEC in | to Base (cbZEC via Coinbase) | described, not performed | 0 | 2 ext |
 | 2 Borrow | Solana, open (`/solana/new`) | built, not deployed | 2 | 4 |
 | 2 Borrow | Solana, close (`/solana`) | built, not deployed | 3 | 5 |
-| 2 Borrow | Base cbZEC, borrow and hold, open (`/new`) | built for cbBTC/WETH; cbZEC disabled | 2 | 4 |
+| 2 Borrow | Base cbZEC, borrow and hold, open (`/new`) | built (2026-11-27); opens only after the founder's `setEnabled(cbZEC)`, which waits on the close (Next up 1b) | 2 | 4 |
 | 2 Borrow | Base, borrow and hold, close | contracts only | 1 | 3 |
 | 3 Earn | Base, open leveraged LP (`/new`) | built; launch pool (D19) not built | 2 | 4 |
 | 3 Earn | Base, claim (dashboard) | built | 1 per position | 1 per position |
@@ -400,11 +417,11 @@ the adapter exposes no `signAllTransactions`):
 - The keeper grant (§5) — not asked again when the account's live grant already covers this
   open (reduction 2, below).
 
-cbZEC needs more than the registry switch before this opens with it (D18):
-- `MorphoBlueVenue`'s market list is fixed at construction, so a new venue must be
-  deployed.
-- `collateral.ts` names Aave for cbZEC.
-- `CollateralStep` needs an Aave reserve read.
+cbZEC opens here through `GuardedMorphoBlueVenue` (D18, D20; deployed by `Deploy.s.sol`, registered switched
+off). Since 2026-11-27 the wizard reads the Morpho market and sizes the borrow in base units (§2). Two things are
+still left before a user can open with cbZEC:
+- closing a cbZEC position (Next up 1b; the dashboard's unwind still assumes Aave);
+- the founder's `setEnabled(cbZEC)`.
 
 **Base close of a hold-only position.** No screen exists: the unwind plan refuses empty
 `positionIds`. The contracts allow one `execBatch([unwind, sweep])`, plus a USDC top-up

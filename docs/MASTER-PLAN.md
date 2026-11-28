@@ -114,9 +114,9 @@ rewritten to match. Done when the e2e suite passes on the ZEC-first pages. **Don
    switched off, raises the pool's history to 9,000 records, and stops if the guard would refuse an
    entry at that moment. The web asks `checkEntry` before a user signs and the review shows a
    refusal (`d36f792`, `4d136bf`). The keeper's read landed with Next up 2 (2026-11-26): it values cbZEC
-   by Chainlink ZEC/USD and warns a cbZEC owner when the guard would refuse an entry (D22). Left: a Base
-   cbZEC wizard that reads the Morpho market (no user can reach a cbZEC-on-Base open without it), and the founder's deploy and
-   `setEnabled` switch.
+   by Chainlink ZEC/USD and warns a cbZEC owner when the guard would refuse an entry (D22). The Base cbZEC wizard
+   landed 2026-11-27 (Next up 1, `b0a2993`): it reads the Morpho market through the pinned venue and sizes in base
+   units. Left: closing a cbZEC position on Base (Next up 1b), and the founder's deploy and `setEnabled` switch.
 5. Solana lane: the founder's devnet deploy (`SOLANA-DEPLOY.md`). Pre-flight read 2026-11-26
    (§0b there, `VERIFIED-SOLANA-FACTS.md` Addendum 8): on devnet this build rehearses the deploy, the public
    reads and the Squads hand-over only — the ZCASH market, its reserves, the ZEC mint and Scope are
@@ -183,7 +183,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    before sending can let the record be abandoned before that nonce lands. (2) A dispatch abandoned on its deadline
    keeps running on the tick's signal and can still persist a nonce and broadcast after a later attempt ABANDONED the
    record (`persistBeforeSend` does not check the record's status). Money path. touches: `agent/src/perps`, `agent/test`.
-1. [~ 2026-11-27 builder] **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
+1. [x] b0a2993 **Base cbZEC wizard** that reads the Morpho market (its LLTV = liquidation loan-to-value, the
    oracle price, available liquidity) and opens through `GuardedMorphoBlueVenue`; the cbZEC form row
    stays off until the founder's `setEnabled`. Money path. touches: `web/lib`, `web/app/new`,
    `web/components/wizard`, `packages/shared` (`zecForms.ts`, `base.ts` marketIds, `chains.ts`),
@@ -246,7 +246,16 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    - (h) Closing a cbZEC position (the dashboard's unwind plan and its price cross-check still assume Aave) is the
      NEXT item, and it must land before the founder runs `setEnabled(cbZEC)`.
    - Facts for this item: `VERIFIED-BASE-FACTS` Addendum 30 (block 63,099,130). The guard's 50 bps gap is D21's.
-1b. [ ] blocked: item 1 first. **Close a cbZEC position on Base** — the dashboard's unwind plan (`plan.ts`
+   **Done 2026-11-27** in five commits:
+   - `a7f8bf4`: the shared market pins, LLTV per market, the registry-switch row.
+   - `d59ecfa`, `a7f84df`: the Morpho and guard ABIs and the two cbZEC env pins.
+   - `1cabcc9`: the pinned lane read and the dashboard's ZEC/USD price.
+   - `b0a2993`: the base-unit sizing and every gate above, re-checked in `runOpen` before any prompt.
+
+   The review's findings and fixes are in `b0a2993`'s message. One is a question for the founder (§6, the 0.5 %
+   margin). Not covered here: the router still lets a crafted call open an LP with cbZEC (the web refuses it), and
+   the dashboard's unwind of a cbZEC position is 1b.
+1b. [ ] **Close a cbZEC position on Base** — the dashboard's unwind plan (`plan.ts`
    `buildUnwindPlan`, "repays your Aave loan") and its price cross-check ("Aave has no price for cbZEC") assume Aave.
    This item MUST land before the founder runs `setEnabled(cbZEC)` (founder, 2026-11-27). Money path. touches:
    `web/lib`, `web/app/dashboard`, `web/test`.
@@ -1229,6 +1238,21 @@ change that lowers a count without widening what the keeper or Oilskin can do
 is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
+
+**Asked 2026-11-27 (Next up 1's review): is 0.5 % the right sizing margin for a cbZEC borrow?** Answer (b) sized the
+borrow 0.5 % under what the floor allows, read as "one feed-deviation step". The review pointed out that the
+ZEC/USD feed publishes only when the price moves at least 0.5 % (998 of 999 publications in Addendum 24). So a user
+who picks the floor (HF 1.25) is undone by a single downward publication between the app's last check and the
+block that includes the open. In that case:
+- the wallet's gas estimate refuses the open after the approve and the Permit2 signature; or
+- the open is mined and reverts with `EntryHfTooLow`, and the network fee is spent.
+
+No funds are at risk either way. A position chosen at 1.26 or above is not affected. The options:
+- (a) keep 0.5 %;
+- (b) 1 % (two steps): the most a user can borrow at the floor falls by another 0.5 %;
+- (c) keep 0.5 % and say in the review that a borrow at the floor can fail if ZEC falls 0.5 % before it lands.
+
+Nothing a user sees depends on this until `setEnabled(cbZEC)`.
 
 **Decided 2026-11-27 — the red team's role.** The red team built and pushed RT-20261127-2's fix itself
 (`85dbdf3..58cecdc`) on the founder's word. That stands as a one-off. The CLAUDE.md rule is unchanged: the red team

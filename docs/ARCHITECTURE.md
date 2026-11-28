@@ -662,6 +662,16 @@ engine `positions(id)` → pool `slot0`, plus `CollateralRegistry.pendingVenue`
 `readDeployment` reads `router.REGISTRY()`, `LP_VENUE()`, `SWAP()` and `LP_VENUE_DIRECT()` and refuses
 the deployment unless each equals the build's pin (`NEXT_PUBLIC_OILSKIN_*`, RT-20261124-8), as `PERMIT2()` must
 equal the canonical one, and refuses a router without a swap adapter.
+The Base cbZEC lane (`lib/cbzec.ts`, MASTER-PLAN Next up 1, 2026-11-27) is read only from the venue the registry
+names for cbZEC, and only when that venue and its guard equal the build's two cbZEC pins
+(`NEXT_PUBLIC_OILSKIN_CBZEC_VENUE` / `_CBZEC_GUARD`). Its wiring is then checked against `packages/shared`:
+`MORPHO`, `REGISTRY`, `LOAN_TOKEN`, the market id with its params' keccak recomputed, the guard's feed, pool, age
+and gap, and no pending venue change. A cbZEC pin mismatch closes the cbZEC lane only. An immutable mismatch is
+`suspect` and refuses every open. Only after those checks are the oracle price, the cbZEC market's rate and free
+liquidity, the account's Morpho position and the entry check read. A cbZEC borrow is sized in base units with the
+venue's own arithmetic (`cbZecBorrowAtomic`), never with floats. `runOpen` re-reads the lane, `isEnabled(cbZEC)`
+and the B20 probes before any wallet prompt. The keeper grant prices cbZEC at the lower of the Morpho oracle and
+the Aero pool's live spot. The dashboard prices cbZEC from Chainlink ZEC/USD (`readZecUsd`).
 Demo mode whenever no wallet is connected: snapshot market pinned to
 `VERIFIED-BASE-FACTS.md`, gate pinned to the regenerated model numbers
 (`lib/demo-gate.json`, produced by calling the real gate), simulated signing.
