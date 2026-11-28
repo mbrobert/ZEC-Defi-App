@@ -7,7 +7,7 @@ import Chip from "@/components/Chip";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
 
 type State = "pending" | "signing" | "submitted" | "done" | "failed";
-type StepState = { state: State; signature?: string; lastValidBlockHeight?: number; error?: string };
+type StepState = { state: State; signature?: string; lastValidBlockHeight?: number; error?: string; refused?: true };
 /**
  * Everything the sign step knows about this open, held by the PAGE (fresh-eyes review of Next up 18): the step can
  * unmount and mount again (the page renders it only while it has a plan to show), and what landed must survive that.
@@ -20,9 +20,12 @@ export interface SignState {
   problem: string | null;
 }
 export const EMPTY_SIGN: SignState = { states: {}, frozen: null, running: false, finished: false, problem: null };
-/** Something was sent once a step has landed or carries a signature; from then on the open resumes, never restarts. */
+/**
+ * Something was sent once a step has landed, carries a signature, or failed in a way that may have sent it (any
+ * failure but a wallet refusal, RT-20261128-2); from then on the open resumes, never restarts.
+ */
 export function signSentAny(s: SignState): boolean {
-  return Object.values(s.states).some((x) => x.state === "done" || !!x.signature);
+  return Object.values(s.states).some((x) => x.state === "done" || !!x.signature || (x.state === "failed" && !x.refused));
 }
 
 /**
@@ -48,8 +51,16 @@ export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDo
         e.type === "signing" ? { state: "signing" }
         : e.type === "submitted" ? { state: "submitted", signature: e.signature, lastValidBlockHeight: e.lastValidBlockHeight }
         : e.type === "done" ? { state: "done", signature: e.signature }
-        // a refusal keeps the signature a sent step already had: it was sent, and the chain refused it
-        : { ...s[e.step], state: "failed", error: e.error },
+        // a refusal keeps the signature a sent step already had: it was sent, and the chain refused it. A send that
+        // threw with no signature keeps the height until which it may still land (RT-20261128-2); a wallet refusal
+        // is marked so the next attempt can sign it again at once.
+        : {
+            ...s[e.step],
+            state: "failed",
+            error: e.error,
+            ...(e.refused ? { refused: true as const } : {}),
+            ...(!s[e.step]?.signature && e.lastValidBlockHeight !== undefined ? { lastValidBlockHeight: e.lastValidBlockHeight } : {}),
+          },
     }));
   };
   const progressOf = (list: OpenStep[]): OpenProgress => {
@@ -59,7 +70,9 @@ export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDo
       if (!x) return;
       if (x.state === "done") p[st.id] = { state: "done", signature: x.signature };
       else if (x.state === "submitted") p[st.id] = { state: "submitted", signature: x.signature, lastValidBlockHeight: x.lastValidBlockHeight };
-      else if (x.state === "failed") p[st.id] = x.signature ? { state: "submitted", signature: x.signature, lastValidBlockHeight: x.lastValidBlockHeight } : { state: "failed" };
+      else if (x.state === "failed" && x.signature) p[st.id] = { state: "submitted", signature: x.signature, lastValidBlockHeight: x.lastValidBlockHeight };
+      // a wallet refusal sent nothing: left out, so it is signed again; any other failure may have gone out (RT-20261128-2)
+      else if (x.state === "failed" && !x.refused) p[st.id] = { state: "failed", lastValidBlockHeight: x.lastValidBlockHeight };
     });
     return p;
   };

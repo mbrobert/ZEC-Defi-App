@@ -21,7 +21,9 @@ test("at Sign the position is read again and the open is sized from that read; a
   assert.match(PAGE, /const fresh = await readSolanaPosition\(/);
   assert.match(PAGE, /existingFromPosition\(fresh, nowS\)/);
   // Next up 18: checked against the review's position (captured at the first Sign) plus what a previous attempt landed
-  assert.match(PAGE, /if \(positionMoved\(expectedAfterLanded\(b\.existing, b\.plan, landed\), freshExisting\)\)/);
+  // RT-20261128-2: the same check through decideAfterExpiry (with no step whose send threw it IS positionMoved on the
+  // expected position; with one, that step is decided from this read) — a null refuses
+  assert.match(PAGE, /const decided = decideAfterExpiry\(b\.existing, b\.plan, landed, maybeSent, freshExisting\);\s*if \(decided === null\)/);
   assert.match(PAGE, /baseline\.current \?\?= \{ owner: s\.publicKey\.toBase58\(\), existing, plan, steps, keeperMaySell, account \};/, "the first attempt captures the position the review showed, and keeps it");
   assert.match(PAGE, /accountExists: fresh\.exists,\s*existing: freshExisting,/);
 });

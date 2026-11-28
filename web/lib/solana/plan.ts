@@ -343,6 +343,33 @@ export function positionMoved(shown: SolanaExistingPosition | undefined, now: So
   return d * 1000n > (shown.debtUsdcUnits > 0n ? shown.debtUsdcUnits : 1n);
 }
 /**
+ * What a resume continues from, once the position is read (RT-20261128-2). `maybeSent` is the step whose send threw
+ * and can no longer land (its blockhash ran out); it has no signature, so the position is the only evidence. The rule
+ * is one-sided on purpose (second fresh-eyes review): the step counts as NOT landed only when the position is exactly
+ * what the steps that landed leave — a borrow's debt compared strictly, since `positionMoved` lets 0.1 % through for
+ * accrual and a small borrow on a large loan hides in that — and anything else refuses (null). A position never
+ * proves a step DID land: interest, a keeper repay or a grant period rolling over can all look like one, and calling
+ * a step landed that did not would skip it (a borrow never made, a grant never re-sized) while the page says done.
+ * A grant that did land and reads as not landed is signed again — a replace with the same parameters, harmless.
+ * With no such step it is the plain check: the position as expected, or null.
+ */
+export function decideAfterExpiry(
+  baseline: SolanaExistingPosition | undefined,
+  plan: OpenAmounts,
+  landed: ReadonlySet<OpenStepId>,
+  maybeSent: OpenStepId | null,
+  fresh: SolanaExistingPosition | undefined
+): Set<OpenStepId> | null {
+  const without = expectedAfterLanded(baseline, plan, landed);
+  if (positionMoved(without, fresh)) return null;
+  if (maybeSent === "borrow" && plan.borrowUnits > 0n) {
+    const debtUp = (fresh?.debtUsdcUnits ?? 0n) - (without?.debtUsdcUnits ?? 0n);
+    if (debtUp * 2n >= plan.borrowUnits) return null;
+  }
+  return new Set(landed);
+}
+
+/**
  * Whether a resumed open may still send its borrow (fresh-eyes review of Next up 18): the borrow was sized at the
  * review's price, so if ZEC fell since, the same borrow opens below the health factor the owner chose. The plan for
  * the same deposit and health factor at today's price must borrow at least what was reviewed; otherwise nothing more

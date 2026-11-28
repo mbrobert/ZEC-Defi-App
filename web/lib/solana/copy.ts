@@ -103,6 +103,15 @@ export const SOLANA_RISKS: readonly { id: string; title: string; body: string }[
 ];
 
 /** The program's refusals in plain words (idl errors; anything unknown is shown by name). */
+/** A wallet refusal: the wallet sent nothing (RT-20261128-2 — the only send error that may say so). */
+export const SOLANA_SEND_DECLINED = "You declined the transaction in your wallet. Nothing moved.";
+/**
+ * Any other error while sending (RT-20261128-2): the wallet may have signed it and the network may have it, so it may
+ * still land. Nothing more is signed until it no longer can — about a minute, when its blockhash runs out.
+ */
+export const SOLANA_SEND_UNCERTAIN =
+  "Your wallet or the network reported an error while sending this transaction, so it may still go through. Do not sign it again until about a minute has passed and your position shows what happened.";
+
 export function solanaErrorPlain(name: string | null): string {
   switch (name) {
     case "EntryHfTooLow":

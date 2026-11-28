@@ -13,11 +13,11 @@ import { useLoopForecast } from "@/lib/solana/hooks";
 import { crossingSteps, DEFAULT_LOOP_CHOICE, planLoop, type LoopChoice } from "@/lib/solana/loop";
 import SolanaSignStep from "@/components/solana/wizard/SolanaSignStep";
 import { SOLANA_ENV } from "@/lib/solana/env";
-import { runSolanaOpen, settleOpenProgress, type OpenProgress, type SolanaEmit } from "@/lib/solana/execute";
+import { maybeSentStep, runSolanaOpen, settleOpenProgress, type OpenProgress, type SettledSteps, type SolanaEmit } from "@/lib/solana/execute";
 import { EMPTY_SIGN, type SignState } from "@/components/solana/wizard/SolanaSignStep";
 import { useMode } from "@/lib/mode";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
-import { accountAfterOpen, accountOpenProblem, clampSolanaHf, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, keeperMaySellFor, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
+import { accountAfterOpen, accountOpenProblem, clampSolanaHf, decideAfterExpiry, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, keeperMaySellFor, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { readObligationFarms } from "@/lib/solana/farms";
 import { readReserveOracles } from "@/lib/solana/oracles";
@@ -124,8 +124,9 @@ function SolanaWizard() {
   const [sign, setSign] = useState<SignState>(EMPTY_SIGN);
   const run = async (emit: SolanaEmit, progress: OpenProgress): Promise<string[]> => {
     if (!s.publicKey || !wallet.sendTransaction) throw new Error("no wallet");
-    // A resume only once something was sent; an attempt that sent nothing is a fresh start, checked as one.
-    const resume = Object.values(progress).some((p) => p && (p.state === "done" || !!p.signature));
+    // A resume only once something was sent — or may have been: a `failed` step is a send that threw, not a refusal
+    // (RT-20261128-2); an attempt that sent nothing is a fresh start, checked as one.
+    const resume = Object.values(progress).some((p) => p && (p.state === "done" || !!p.signature || p.state === "failed"));
     if (resume && baseline.current === null) throw new Error("Oilskin lost track of this open. Nothing more was signed. Check your position on the Solana page before signing anything.");
     if (!resume) {
       if (!plan) throw new Error("no wallet");
@@ -137,7 +138,10 @@ function SolanaWizard() {
     if (!b) throw new Error("Oilskin lost track of this open. Nothing was signed. Check your position on the Solana page before signing anything.");
     if (b.owner !== s.publicKey.toBase58()) throw new Error("This open was started from another wallet. Nothing was signed. Reconnect that wallet, or reload the page to start again.");
     // Each sent step's own fate, from its signature: a step that may still land refuses here, before any prompt.
-    const landed: Set<OpenStepId> = resume ? await settleOpenProgress(connection, progress) : new Set();
+    const settled: SettledSteps = resume ? await settleOpenProgress(connection, progress) : new Set<OpenStepId>();
+    // RT-20261128-2: a step whose send threw (no signature) is decided below from the position, once it can no longer land
+    const maybeSent = resume ? maybeSentStep(progress) : null;
+    let landed: Set<OpenStepId> = settled;
     // A step the chain shows landed is shown done, with its signature, whatever the last attempt saw of it.
     b.steps.forEach((x, i) => {
       const p = progress[x.id];
@@ -163,13 +167,14 @@ function SolanaWizard() {
     const nowS = (await connection.getBlockTime(slot)) ?? Math.floor(Date.now() / 1000);
     // Size from the position as it is NOW, not as the review step read it; if it moved in a way the review did not
     // show (another tab's open, a keeper action, a revoke), refuse before any prompt and re-read (RT-20261124-21).
-    const fresh = await readSolanaPosition(connection, programId, s.publicKey, s.keeperConfigured ? new PublicKey(SOLANA_ENV.keeper) : null);
+    const fresh = await readSolanaPosition(connection, programId, s.publicKey, s.keeperConfigured ? new PublicKey(SOLANA_ENV.keeper) : null, { minContextSlot: settled.atSlot });
     const freshExisting = existingFromPosition(fresh, nowS);
     // RT-20261124-27: both reserves' Kamino farms, read at signing; the open passes them and creates a missing user state.
     const farms = await readObligationFarms(connection, obligationPda(accountPda(programId, s.publicKey)));
     // RT-20261127-2: both reserves' price oracles, read at signing (a feed Kamino moved is followed, never pinned).
     const oracles = await readReserveOracles(connection);
-    if (positionMoved(expectedAfterLanded(b.existing, b.plan, landed), freshExisting)) {
+    const decided = decideAfterExpiry(b.existing, b.plan, landed, maybeSent, freshExisting);
+    if (decided === null) {
       refetchPosition();
       if (!resume) {
         // Nothing of this open was sent: clear it and go back to the review, which shows the numbers as they are now
@@ -182,8 +187,11 @@ function SolanaWizard() {
         setStep(4);
         throw new SolanaReviewAgainError(msg);
       }
+      // RT-20261128-2: a step whose send threw may be what moved it — this page never guesses that it landed
+      if (maybeSent !== null) throw new Error("A step whose sending reported an error may have gone through: your position is not what the steps this page saw land would leave. Nothing more was signed. Check your position on the Solana page before signing anything; if the keeper's permission falls short there, Resize protection signs it on its own.");
       throw new Error("Your position on Solana is not what this open plus the steps that went through would leave — the keeper acted, another tab signed, or the keeper's permission rolled over or ran out. Nothing more was signed. Check your position on the Solana page; if the keeper's permission falls short there, Resize protection signs it on its own.");
     }
+    landed = decided;
     return runSolanaOpen({
       conn: connection,
       wallet: { publicKey: s.publicKey, sendTransaction: (tx, c) => wallet.sendTransaction(tx, c) },

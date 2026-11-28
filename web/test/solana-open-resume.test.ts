@@ -56,6 +56,7 @@ function rig(o: { statuses?: Record<string, Status>; blockHeight?: number; statu
       return { context: { slot: 1 }, value: sigs.map((s) => o.statuses?.[s] ?? null) };
     },
     getBlockHeight: async () => o.blockHeight ?? 100,
+    getEpochInfo: async () => ({ blockHeight: o.blockHeight ?? 100, absoluteSlot: 4_242, epoch: 1, slotIndex: 0, slotsInEpoch: 432_000 }),
   } as unknown as Connection;
   const wallet = { publicKey: owner, sendTransaction: async (tx: Transaction) => (sent.push(tx), `sig${sent.length}`) };
   const all = () => sent.flatMap((tx) => tx.instructions);
@@ -113,8 +114,83 @@ test("a step whose fate is unknown is decided by its signature status: confirmed
   assert.deepEqual([...(await settleOpenProgress(rig({ statuses: { d: { err: { InstructionError: [1, "Custom"] }, confirmationStatus: "processed" } }, blockHeight: 10 }).conn, done))], ["init"]);
   // the status read fails: fail closed
   await assert.rejects(settleOpenProgress(rig({ statusesThrow: true }).conn, done), SolanaStepPendingError);
-  // a failed step (the wallet refused, or the program did) is not landed and needs no read
-  assert.deepEqual([...(await settleOpenProgress(rig({ statusesThrow: true }).conn, { deposit: { state: "failed" } }))], []);
+  // RT-20261128-2: a `failed` step with no signature is a send that threw — it may have gone out. A wallet refusal is
+  // left out of the progress (nothing sent), and a program refusal carries its signature, so a bare `failed` step is
+  // never "not landed, no read": with no height it holds for good, with one it holds until the height passes.
+  await assert.rejects(settleOpenProgress(rig({ statusesThrow: true }).conn, { deposit: { state: "failed" } }), SolanaStepPendingError);
+  await assert.rejects(settleOpenProgress(rig({ blockHeight: 50 }).conn, { deposit: { state: "failed", lastValidBlockHeight: 50 } }), (e: unknown) => e instanceof SolanaStepPendingError && /may still land/.test((e as Error).message));
+  assert.deepEqual([...(await settleOpenProgress(rig({ blockHeight: 51 }).conn, { deposit: { state: "failed", lastValidBlockHeight: 50 } }))], [], "past its height it can no longer land: not landed by signature; the fresh-position check decides");
+  await assert.rejects(settleOpenProgress(rig({ blockHeight: 51, statusesThrow: true }).conn, { deposit: { state: "failed", lastValidBlockHeight: 50 }, borrow: { state: "submitted", signature: "b", lastValidBlockHeight: 60 } }), SolanaStepPendingError, "a status read that fails still fails closed");
+});
+
+test("RT-20261128-2: only a wallet refusal says nothing moved and leaves the step to be signed again; any other send error holds it until it can no longer land", async () => {
+  const { isWalletRefusal } = await import("../lib/solana/execute");
+  for (const e of [{ code: 4001, message: "x" }, { name: "WalletSignTransactionError", message: "x" }, new Error("User rejected the request."), { error: { code: 4001 }, message: "x" }]) assert.equal(isWalletRefusal(e), true, JSON.stringify(e));
+  for (const e of [new Error("failed to send transaction: 503 Service Unavailable"), new Error("Transaction rejected: node timeout"), new Error("Request cancelled by the RPC"), null, "x"]) assert.equal(isWalletRefusal(e), false, String(e));
+  const p = plan();
+  const owner = Keypair.generate().publicKey;
+  for (const [thrown, refused] of [[new Error("User rejected the request."), true], [new Error("timeout of 30000ms exceeded"), false]] as const) {
+    const events: SolanaStepEvent[] = [];
+    const conn = { getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 77 }) } as unknown as Connection;
+    const wallet = { publicKey: owner, sendTransaction: async () => { throw thrown; } };
+    // the thrown error says the same: `maybeSentUntilHeight` only on a send that may have gone out (the exit's Send latch tests `in`)
+    await assert.rejects(runSolanaOpen({ oracles: TODAY_ORACLES, conn, wallet, programId: PROGRAM, account: accountPda(PROGRAM, owner), keeper: null, plan: p, nowS: NOW_S, accountExists: false, emit: (e) => events.push(e) }), (e: unknown) =>
+      refused ? !(e !== null && typeof e === "object" && "maybeSentUntilHeight" in e) : (e as { maybeSentUntilHeight?: number }).maybeSentUntilHeight === 77
+    );
+    const f = events.find((e): e is Extract<SolanaStepEvent, { type: "failed" }> => e.type === "failed")!;
+    if (refused) {
+      assert.equal(f.refused, true);
+      assert.match(f.error, /declined/);
+      assert.equal(f.lastValidBlockHeight, undefined);
+    } else {
+      assert.equal(f.refused, undefined);
+      assert.doesNotMatch(f.error, /nothing moved/i);
+      assert.equal(f.lastValidBlockHeight, 77, "the height until which it may still land is kept");
+    }
+  }
+  // after the height: a maybe-sent borrow that DID land shows in the fresh position, and the page's check refuses
+  const landed = await settleOpenProgress(rig({ blockHeight: 78 }).conn, { init: { state: "done", signature: "a" }, deposit: { state: "done", signature: "d" }, borrow: { state: "failed", lastValidBlockHeight: 77 } });
+  assert.deepEqual([...landed].sort(), ["deposit", "init"]);
+  const moved = { debtUsdcUnits: p.borrowUnits, collateralZecUnits: p.collateralUnits, liveGrant: null };
+  assert.equal(positionMoved(expectedAfterLanded(undefined, p, landed), moved), true, "the borrow landed although its send threw: the resume refuses");
+  assert.equal(positionMoved(expectedAfterLanded(undefined, p, landed), { ...moved, debtUsdcUnits: 0n }), false, "it never landed: the resume continues from the borrow");
+});
+
+test("RT-20261128-2 review: a send error's message can be the RPC's, so a WalletSendTransactionError is a refusal only by its code", async () => {
+  const { isWalletRefusal } = await import("../lib/solana/execute");
+  assert.equal(isWalletRefusal({ name: "WalletSendTransactionError", message: "User rejected the request." }), false, "an RPC that relays and answers 'User rejected' is not believed");
+  assert.equal(isWalletRefusal({ name: "WalletSendTransactionError", message: "User rejected the request.", error: { code: 4001 } }), true);
+});
+
+test("RT-20261128-2 review: after its expiry a step whose send threw counts as not landed only when the position shows nothing of it; anything else refuses, and nothing is ever guessed landed", async () => {
+  const { decideAfterExpiry } = await import("../lib/solana/plan");
+  const { maybeSentStep } = await import("../lib/solana/execute");
+  const p = plan();
+  const base = { debtUsdcUnits: 1_000_000n * 10n ** 6n, collateralZecUnits: 10n * 10n ** 8n, liveGrant: null };
+  const small = { collateralUnits: 0n, borrowUnits: 500n * 10n ** 6n }; // 0.05 % of the debt: inside positionMoved's 0.1 %
+  const sorted = (x: Set<string> | null) => (x === null ? null : [...x].sort());
+  // nothing of it shows: continue from it
+  assert.deepEqual(sorted(decideAfterExpiry(base, small, new Set(), "borrow", base)), []);
+  // a small borrow that landed is not hidden by the accrual tolerance: refuse (never "not landed", which signs it again)
+  assert.equal(decideAfterExpiry(base, small, new Set(), "borrow", { ...base, debtUsdcUnits: base.debtUsdcUnits + small.borrowUnits }), null);
+  // interest alone reaching half the borrow also refuses — it is never read as the borrow having landed
+  assert.equal(decideAfterExpiry(base, small, new Set(), "borrow", { ...base, debtUsdcUnits: base.debtUsdcUnits + small.borrowUnits / 2n }), null);
+  // a landed init or deposit is refused, not guessed landed
+  assert.equal(decideAfterExpiry(undefined, p, new Set(), "init", { debtUsdcUnits: 0n, collateralZecUnits: 0n, liveGrant: null }), null);
+  assert.deepEqual(sorted(decideAfterExpiry(undefined, p, new Set(), "init", undefined)), []);
+  assert.equal(decideAfterExpiry(undefined, p, new Set(["init"]), "deposit", { debtUsdcUnits: 0n, collateralZecUnits: p.collateralUnits, liveGrant: null }), null);
+  // no such step: the plain check
+  assert.deepEqual(sorted(decideAfterExpiry(base, small, new Set(), null, base)), []);
+  assert.equal(decideAfterExpiry(base, small, new Set(), null, { ...base, collateralZecUnits: 1n }), null);
+  // at most one step may have gone out
+  assert.equal(maybeSentStep({ init: { state: "done", signature: "a" }, deposit: { state: "failed", lastValidBlockHeight: 5 } }), "deposit");
+  assert.throws(() => maybeSentStep({ deposit: { state: "failed", lastValidBlockHeight: 5 }, borrow: { state: "failed", lastValidBlockHeight: 6 } }), SolanaStepPendingError);
+  // the wizard reads the deciding position no earlier than the slot the expiry was seen at, decides with this, says so
+  const page = readFileSync(join(__dirname, "../app/solana/new/page.tsx"), "utf8");
+  assert.match(page, /const fresh = await readSolanaPosition\(connection, programId, s\.publicKey, .*\{ minContextSlot: settled\.atSlot \}\);/);
+  assert.match(page, /decideAfterExpiry\(b\.existing, b\.plan, landed, maybeSent, freshExisting\)/);
+  assert.match(page, /if \(maybeSent !== null\) throw new Error\("A step whose sending reported an error may have gone through/);
+  assert.deepEqual((await settleOpenProgress(rig({ blockHeight: 9 }).conn, { deposit: { state: "failed", lastValidBlockHeight: 8 } })).atSlot, 4_242);
 });
 
 test("the grant-only action signs one grant sized from the whole position, and refuses with nothing sent when the position was not read", async () => {

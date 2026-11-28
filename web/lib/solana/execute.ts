@@ -10,7 +10,7 @@ import { readReserveOracles, type ReserveOracles } from "./oracles";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
 import { DEFAULT_GRANT_CHOICE, grantParamsFor, NOTHING_ADDED, openSteps, remainingPlan, SolanaGrantUnsizedError, type OpenStepId, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
-import { solanaErrorPlain } from "./copy";
+import { SOLANA_SEND_DECLINED, SOLANA_SEND_UNCERTAIN, solanaErrorPlain } from "./copy";
 
 /** The compute budget every Kamino-touching instruction carries on localnet and mainnet alike (the specs' value). */
 export const SOLANA_CU_LIMIT = 1_400_000;
@@ -23,17 +23,29 @@ export type SolanaStepEvent =
   | { type: "signing"; step: number }
   | { type: "submitted"; step: number; signature: string; lastValidBlockHeight?: number }
   | { type: "done"; step: number; signature: string }
-  | { type: "failed"; step: number; error: string; errorName: string | null };
+  /**
+   * `refused`: the wallet refused, nothing was sent. `lastValidBlockHeight` on a failure with no signature: the send
+   * threw in a way that may have sent it (RT-20261128-2), so it may land until that block height passes.
+   */
+  | { type: "failed"; step: number; error: string; errorName: string | null; refused?: true; lastValidBlockHeight?: number };
 export type SolanaEmit = (e: SolanaStepEvent) => void;
 
 export class SolanaStepError extends Error {
+  /**
+   * Present only when the send threw in a way that may have sent it (RT-20261128-2): the block height until which it
+   * may still land. Callers test `"maybeSentUntilHeight" in e` (the bridge-out's Send latch), so it is never set on a
+   * refusal.
+   */
+  declare readonly maybeSentUntilHeight?: number;
   constructor(
     readonly step: number,
     readonly errorName: string | null,
-    message: string
+    message: string,
+    maybeSentUntilHeight?: number
   ) {
     super(message);
     this.name = "SolanaStepError";
+    if (maybeSentUntilHeight !== undefined) Object.defineProperty(this, "maybeSentUntilHeight", { value: maybeSentUntilHeight, enumerable: true });
   }
 }
 
@@ -50,6 +62,32 @@ async function logsOf(e: unknown, conn: Connection): Promise<string[] | null> {
   return null;
 }
 
+/**
+ * A send error that means the wallet sent nothing (RT-20261128-2): the user refused in the wallet (EIP-1193's 4001,
+ * the wording wallets use for it), or signing itself failed (wallet-adapter's `WalletSignTransactionError` comes
+ * before any broadcast). Anything else may have been sent.
+ */
+export function isWalletRefusal(e: unknown): boolean {
+  const x = e as { name?: unknown; code?: unknown; message?: unknown; error?: { code?: unknown } } | null;
+  if (!x || typeof x !== "object") return false;
+  if (x.name === "WalletSignTransactionError") return true;
+  if (x.code === 4001 || x.error?.code === 4001) return true;
+  // A send error's message can be the RPC's own text (wallet-adapter's signer path broadcasts through the page's
+  // connection), so for one only the code counts (fresh-eyes review of RT-20261128-2's fix).
+  if (x.name === "WalletSendTransactionError") return false;
+  return typeof x.message === "string" && /\buser (rejected|declined|cancel(l?ed)?)\b/i.test(x.message);
+}
+
+/**
+ * The one step of an attempt whose send threw in a way that may have sent it (`failed`, no signature) — an attempt
+ * stops at its first failure, so there is at most one; two is a state this page did not make, refused as unknown.
+ */
+export function maybeSentStep(progress: OpenProgress): OpenStepId | null {
+  const ids = (Object.entries(progress) as [OpenStepId, NonNullable<OpenProgress[OpenStepId]>][]).filter(([, p]) => p.state === "failed" && !p.signature).map(([id]) => id);
+  if (ids.length > 1) throw new SolanaStepPendingError(`more than one step (${ids.join(", ")}) may have gone out`);
+  return ids[0] ?? null;
+}
+
 /** Build, sign, send, confirm one step. */
 export async function sendStep(conn: Connection, wallet: SolanaWalletLike, ixs: TransactionInstruction[], step: number, emit: SolanaEmit): Promise<string> {
   const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: SOLANA_CU_LIMIT }), ...ixs);
@@ -62,9 +100,16 @@ export async function sendStep(conn: Connection, wallet: SolanaWalletLike, ixs: 
     signature = await wallet.sendTransaction(tx, conn);
   } catch (e) {
     const name = anchorErrorName(await logsOf(e, conn));
-    const msg = e instanceof Error && /reject|cancel|denied/i.test(e.message) ? "You declined the transaction in your wallet. Nothing moved." : solanaErrorPlain(name);
-    emit({ type: "failed", step, error: msg, errorName: name });
-    throw new SolanaStepError(step, name, msg);
+    // RT-20261128-2: only a wallet refusal sent nothing. Any other error — an RPC that relayed the signed transaction
+    // and then answered 5xx, a wallet whose own send timed out — may have sent it: the step is held until its
+    // blockhash runs out, and never said to have moved nothing.
+    if (isWalletRefusal(e)) {
+      emit({ type: "failed", step, error: SOLANA_SEND_DECLINED, errorName: name, refused: true });
+      throw new SolanaStepError(step, name, SOLANA_SEND_DECLINED);
+    }
+    const msg = name !== null ? solanaErrorPlain(name) : SOLANA_SEND_UNCERTAIN;
+    emit({ type: "failed", step, error: msg, errorName: name, lastValidBlockHeight });
+    throw new SolanaStepError(step, name, msg, lastValidBlockHeight);
   }
   emit({ type: "submitted", step, signature, lastValidBlockHeight });
   const conf = await conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
@@ -86,9 +131,11 @@ export async function sendStep(conn: Connection, wallet: SolanaWalletLike, ixs: 
 
 /**
  * What one attempt at the open left behind, by step (Next up 18): `done` landed; `submitted` was sent and its fate is
- * unknown (the confirmation was lost); `failed` was refused by the wallet or the program. A resume is decided from
- * this, never from the position: collateral and debt are cumulative, so a landed deposit cannot be told from one that
- * was already there.
+ * unknown (the confirmation was lost); `failed` is a send that threw with no signature recorded (RT-20261128-2): it
+ * may have gone out, so it holds until its `lastValidBlockHeight` passes (a failure with no height holds for good). A
+ * wallet refusal sent nothing and is left out of the progress altogether. A resume is decided from this, never from
+ * the position: collateral and debt are cumulative, so a landed deposit cannot be told from one that was already
+ * there — except a `failed` step once it can no longer land, which the caller's fresh-position check then decides.
  */
 export type OpenProgress = Partial<Record<OpenStepId, { state: "done" | "submitted" | "failed"; signature?: string; lastValidBlockHeight?: number }>>;
 
@@ -106,24 +153,40 @@ export class SolanaStepPendingError extends Error {
  * processed, or a status that cannot be read: it may still land, so the resume refuses (fail closed) rather than
  * send that step a second time.
  */
-export async function settleOpenProgress(conn: Connection, progress: OpenProgress): Promise<Set<OpenStepId>> {
-  const landed = new Set<OpenStepId>();
+/** What landed; `atSlot` is the slot the block height was read at, for a position read that must not come from behind it. */
+export type SettledSteps = Set<OpenStepId> & { atSlot?: number };
+
+export async function settleOpenProgress(conn: Connection, progress: OpenProgress): Promise<SettledSteps> {
+  const landed: SettledSteps = new Set<OpenStepId>();
   const unknown: { id: OpenStepId; signature: string; lastValidBlockHeight?: number }[] = [];
+  // RT-20261128-2: a send that threw may have gone out with no signature to look up. It holds until its blockhash
+  // can no longer land; after that it is not counted as landed, and the caller's fresh-position check decides.
+  const maybeSent: { id: OpenStepId; lastValidBlockHeight: number }[] = [];
   for (const [id, p] of Object.entries(progress) as [OpenStepId, NonNullable<OpenProgress[OpenStepId]>][]) {
     if (p.state === "done") landed.add(id);
-    else if (p.state === "submitted") {
+    else if (p.state === "submitted" || (p.state === "failed" && p.signature)) {
       if (!p.signature) throw new SolanaStepPendingError(`step "${id}" was sent with no signature recorded`);
       unknown.push({ id, signature: p.signature, lastValidBlockHeight: p.lastValidBlockHeight });
+    } else if (p.state === "failed") {
+      if (p.lastValidBlockHeight === undefined) throw new SolanaStepPendingError(`step "${id}" reported an error while sending, so it may have gone out, and when it stops being able to land is not known`);
+      maybeSent.push({ id, lastValidBlockHeight: p.lastValidBlockHeight });
     }
   }
-  if (unknown.length === 0) return landed;
-  let statuses: ({ err: unknown; confirmationStatus?: string | null } | null)[];
+  if (unknown.length === 0 && maybeSent.length === 0) return landed;
+  let statuses: ({ err: unknown; confirmationStatus?: string | null } | null)[] = [];
   let height: number;
   try {
-    statuses = (await conn.getSignatureStatuses(unknown.map((u) => u.signature), { searchTransactionHistory: true })).value;
-    height = await conn.getBlockHeight("confirmed");
+    if (unknown.length > 0) statuses = (await conn.getSignatureStatuses(unknown.map((u) => u.signature), { searchTransactionHistory: true })).value;
+    // height and slot from ONE answer: the position read that decides a step whose send threw is pinned to this slot
+    const epoch = await conn.getEpochInfo("confirmed");
+    if (typeof epoch.blockHeight !== "number") throw new Error("the node gave no block height");
+    height = epoch.blockHeight;
+    landed.atSlot = epoch.absoluteSlot;
   } catch (e) {
     throw new SolanaStepPendingError(`the status read failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  for (const m of maybeSent) {
+    if (!(height > m.lastValidBlockHeight)) throw new SolanaStepPendingError(`step "${m.id}" reported an error while sending and may still land`);
   }
   unknown.forEach((u, i) => {
     const st = statuses[i] ?? null;
@@ -190,7 +253,9 @@ async function createFarmStatesFirst(conn: Connection, wallet: SolanaWalletLike,
   // Its prompt and its refusal are shown on the step, with no signature.
   const quiet: SolanaEmit = (e) => {
     if (e.type === "signing") emit(e);
-    else if (e.type === "failed") emit(e);
+    // the init's failure is said on the step, but the STEP's own transaction was never sent (fresh-eyes review of
+    // RT-20261128-2: a height here froze the borrow for good)
+    else if (e.type === "failed") emit({ type: "failed", step: e.step, error: e.error, errorName: e.errorName, refused: true });
   };
   try {
     await sendStep(conn, wallet, inits, step, quiet);

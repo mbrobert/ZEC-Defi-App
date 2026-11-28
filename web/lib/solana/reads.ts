@@ -225,11 +225,12 @@ export interface SolanaPosition {
 }
 
 /** One `getMultipleAccountsInfo` for everything the position page and the wizard need to know about `owner`. */
-export async function readSolanaPosition(conn: Connection, programId: PublicKey, owner: PublicKey, keeper: PublicKey | null): Promise<SolanaPosition> {
+export async function readSolanaPosition(conn: Connection, programId: PublicKey, owner: PublicKey, keeper: PublicKey | null, opts: { minContextSlot?: number } = {}): Promise<SolanaPosition> {
   const account = accountPda(programId, owner);
   const obligation = obligationPda(account);
   const keys = [account, obligation, ata(account, PK.zecMint), ata(account, PK.usdcMint), ata(owner, PK.zecMint), ata(owner, PK.usdcMint), PK.zecReserve, PK.usdcReserve, ...(keeper ? [grantPda(programId, account, keeper)] : [])];
-  const { context, value } = await conn.getMultipleAccountsInfoAndContext(keys, "confirmed");
+  // `minContextSlot` (RT-20261128-2): a read that must not come from a node behind the slot a step's expiry was seen at.
+  const { context, value } = await conn.getMultipleAccountsInfoAndContext(keys, opts.minContextSlot !== undefined ? { commitment: "confirmed", minContextSlot: opts.minContextSlot } : "confirmed");
   const [acct, ob, aZec, aUsdc, wZec, wUsdc, reserve, usdcReserve, grant] = value;
   const user = acct && acct.owner.equals(programId) ? decodeUserAccount(acct.data) : null;
   const obligationView = ob && ob.owner.equals(PK.klend) ? decodeObligation(ob.data) : null;
