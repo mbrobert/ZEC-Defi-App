@@ -433,7 +433,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 23. [x] not built (D35, 2026-11-26): no devnet variant of the Solana program; the loop's first crossing is
    a few dollars on mainnet-beta after the audit, and devnet is used for the deploy and Squads rehearsal only.
 
-21. [ ] **RT-20261126-13: a lower bound on the registry's entry-HF floor** (1.10 = `MIN_LADDER_ENTRY_HF`).
+21. [~ 2026-11-27 builder] **RT-20261126-13: a lower bound on the registry's entry-HF floor** (1.10 = `MIN_LADDER_ENTRY_HF`).
    Built and taken back out of `7a702e5`: with the bound, the red team's RT-12 test
    (`contracts/test/audit-regressions/RedTeamKeeperWithdrawFloor.t.sol`) fails in its setup, because its first
    step `setEntryHfFloor(1e18 + 1)` reverts `InvalidHfFloor`, and a red-team test may not be edited. Unblocked
