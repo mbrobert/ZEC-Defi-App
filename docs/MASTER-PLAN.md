@@ -255,7 +255,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    The review's findings and fixes are in `b0a2993`'s message. One is a question for the founder (§6, the 0.5 %
    margin). Not covered here: the router still lets a crafted call open an LP with cbZEC (the web refuses it), and
    the dashboard's unwind of a cbZEC position is 1b.
-1b. [ ] **Close a cbZEC position on Base** — the dashboard's unwind plan (`plan.ts`
+1b. [~ 2026-11-28 builder] **Close a cbZEC position on Base** — the dashboard's unwind plan (`plan.ts`
    `buildUnwindPlan`, "repays your Aave loan") and its price cross-check ("Aave has no price for cbZEC") assume Aave.
    This item MUST land before the founder runs `setEnabled(cbZEC)` (founder, 2026-11-27). Money path. touches:
    `web/lib`, `web/app/dashboard`, `web/test`.
