@@ -384,7 +384,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    on a returning account the borrow step's "at a health factor of …" and `liquidationRisk`'s drop describe
    only this open, while Kamino and `borrow.rs` (`entry_hf_bps`) use the combined obligation. touches:
    `web/lib/solana/plan.ts`, `web/components/solana/wizard`.
-20. [ ] **Build bridge-out on the browser-to-1Click route** (scoped by item 4). Money path, plan mode;
+20. [~ 2026-11-27 builder] **Build bridge-out on the browser-to-1Click route** (scoped by item 4). Money path, plan mode;
    both locks (the facts line and `NEXT_PUBLIC_ZEC_EXIT_ENABLED`) stay shut. Done when:
    (a) `nearIntents.ts` builds and reads an exit quote from Solana ZEC (`ONECLICK_ASSET.zecSolana`) and
    Solana USDC (`nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near`, read 2026-11-23) to
