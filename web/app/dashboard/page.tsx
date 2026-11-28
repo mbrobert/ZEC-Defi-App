@@ -31,6 +31,7 @@ import { grantDebtUsd, mergeGrantLines } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { readKeeperGrant } from "@/lib/reads";
 import ZecExitStep from "@/components/ZecExitStep";
+import { runBaseExit } from "@/lib/exit";
 
 const ACTION_TITLE = { claim: "Claim rewards", unwind: "Close position", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
 const ACTION_DONE_TITLE = { claim: "Rewards sent to your wallet", unwind: "Position closed", grant: "Keeper protection granted", revoke: "Every permission revoked" } as const;
@@ -58,6 +59,9 @@ export default function DashboardPage() {
   const { account, loading, refetch } = useAccountRead(market);
   const indexed = useIndexed(s.mode === "live" ? s.address : undefined, s.mode === "live");
   const [action, setAction] = useState<Action>(null);
+  // Door 1 is offered only after a FINISHED unwind (Next up 20); a new action starts it closed again.
+  const [unwindDone, setUnwindDone] = useState(false);
+  useEffect(() => setUnwindDone(false), [action]);
   const [lastQuote, setLastQuote] = useState<QuotedSwap | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
   // FS-2: the chain's answer to "may this Close return the collateral?", fetched with the quote.
@@ -491,15 +495,23 @@ export default function DashboardPage() {
                     offReason={offReason}
                     doneTitle={ACTION_DONE_TITLE[action.kind]}
                     doneBody={action.kind === "unwind" && withdrawDecision && !withdrawDecision.withdraw ? UNWIND_DONE_KEPT : ACTION_DONE_BODY[action.kind]}
+                    onDone={() => action.kind === "unwind" && setUnwindDone(true)}
                   />
-                  {/* Door 1's destination step, at the end of an unwind and nowhere else — the USDC
-                      is in the user's own account by then, so this is a choice about money already
-                      withdrawn rather than a step in the flow. It renders NOTHING while
-                      NEXT_PUBLIC_ZEC_EXIT_ENABLED is off, which is how it ships today
-                      (docs/ZEC-FORMS-AND-DOORS-2026-09-15.md §6). */}
-                  {action.kind === "unwind" && (
+                  {/* Door 1 (Next up 20): only once the unwind has FINISHED, a choice about USDC already
+                      released — it buys ZEC with that USDC, sent from the wallet after a sweep. It renders
+                      NOTHING while NEXT_PUBLIC_ZEC_EXIT_ENABLED is off, which is how it ships today. */}
+                  {action.kind === "unwind" && unwindDone && s.mode === "live" && deployment && !deployment.demo && (
                     <div className="mt-4">
-                      <ZecExitStep />
+                      <ZecExitStep
+                        origins={["usdcBase"]}
+                        wallet={s.address}
+                        forbidden={{ addresses: view.accountAddr ? [view.accountAddr] : [] }}
+                        send={async (q) => {
+                          const c = ctx();
+                          if (!c) throw new Error("This page has no connection to Base right now. Nothing has been sent.");
+                          return runBaseExit(c, view.accountAddr, deployment.router, q);
+                        }}
+                      />
                     </div>
                   )}
                 </div>

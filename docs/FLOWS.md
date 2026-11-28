@@ -501,18 +501,19 @@ The per-block owner guard keeps `reduce` and `withdrawToEvm` in separate blocks.
 - The USDC send to the NEAR Intents deposit address.
 - A re-shield in the user's Zcash wallet, *ext*.
 
-`ZecExitStep` is off by default (`NEXT_PUBLIC_ZEC_EXIT_ENABLED`). With the flag on it draws
-the card and an address field but no send, and its closed-reason note can never render.
-
-Whether the route accepts a deposit sent by a contract account decides whether the close
-and the send can be one transaction. Unread: stage 1 item 1.
+`ZecExitStep` (Next up 20, built dark) is off by default (`NEXT_PUBLIC_ZEC_EXIT_ENABLED`) and, with the flag
+on, shows only its closed reason until `/v1/exit-readiness` says the facts file is read. Once open it is
+mounted after a FINISHED unwind: a sweep of the account's USDC to the wallet (1 prompt, skipped when there
+is none), then one USDC transfer from the wallet for exactly the quote's amount (1 prompt). 1Click's terms
+need the wallet as sender, so the close and the send stay separate transactions. On Base this BUYS ZEC with
+the USDC (a sale), and the step says so before the button.
 
 **Solana.**
 - The row 2 close, 2–4 prompts.
-- A bridge-out of the bridged ZEC, *ext*, which Oilskin has no code for.
+- The bridge-out (Next up 20, built dark): after the close, one transaction from the wallet sends exactly
+  the quote's amount of Solana ZEC (or USDC) to 1Click's deposit wallet, creating its token account if
+  missing (1 prompt).
 - The re-shield, *ext*.
-
-The master plan's row 6 wording covers USDC only. A Solana close returns ZEC.
 
 ### What the count turned up
 

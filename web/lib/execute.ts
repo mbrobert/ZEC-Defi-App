@@ -148,7 +148,8 @@ function randomNonce(): bigint {
   return BigInt("0x" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join(""));
 }
 
-async function guardedWrite(ctx: RunContext, step: number, spec: WriteSpec, emit: Emit): Promise<Hex | null> {
+/** One write behind the chain check and the gas check. Exported for Door 1's Base send (`lib/exit.ts`, Next up 20). */
+export async function guardedWrite(ctx: RunContext, step: number, spec: WriteSpec, emit: Emit): Promise<Hex | null> {
   if (ctx.wallet.chainId !== CHAIN_ID) {
     emit({ type: "blocked", step, reason: `Your wallet is on chain ${ctx.wallet.chainId ?? "?"}; switch it to Base (${CHAIN_ID}) first.` });
     return null;

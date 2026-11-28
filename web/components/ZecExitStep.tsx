@@ -1,55 +1,283 @@
 /**
- * Door 1's destination step — the choice, once an unwind has finished and the USDC is in the user's
- * own account, to send it out as ZEC (ZEC = Zcash's native coin) instead of leaving it as USDC
- * (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md` §3).
+ * Door 1 — the bridge-out step (MASTER-PLAN Next up 20). Mounted after the Solana close (Solana ZEC, the holder's
+ * own coin leaving, or Solana USDC) and after a finished Base unwind (USDC on Base, which BUYS ZEC — a sale of USDC).
  *
- * SHIPPED DARK: with `NEXT_PUBLIC_ZEC_EXIT_ENABLED` unset this renders nothing at all — not a
- * disabled button, not a "coming soon". §6 of the plan is explicit that nothing is user-visible
- * before the flag flips, and a greyed-out control is user-visible.
+ * SHIPPED DARK: with `NEXT_PUBLIC_ZEC_EXIT_ENABLED` unset this renders nothing at all — not a disabled button, not a
+ * "coming soon". With the flag on, Oilskin's service is asked whether the route's facts are read; until they are,
+ * only the reason renders.
  *
- * When the flag is on, what is drawn is the disclosure and the destination field, in that order —
- * the risk before the button, and the same `BridgeCustodyNote` Door 2 uses, with `direction="out"`.
- * The pasted address is decoded in full (`checkZecExitDestination`): the user's wallet signs only the
- * USDC transfer and never sees it, so this field is the one place a mistyped address is caught.
- * The quote itself comes from the yield service, which refuses while Step Z1's facts file is
- * missing; this component prints that refusal verbatim rather than hiding it behind a spinner.
+ * The flow is the entry's (`ZecBridgeIn`): a preview (dry, no address) → the custody, screening and transparency
+ * notes and an acknowledgement → the real quote, whose deposit address is held back behind a second acknowledgement
+ * when it is worse than the preview → the address in full → one transfer from the holder's own wallet for exactly the
+ * quote's amount (the page builds it; the wallet signs) → the bridge's status until it is over.
  */
 "use client";
 
-import { useMemo, useState } from "react";
-import { ZCASH_ADDRESS_MAX_INPUT, ZEC_EXIT_TRANSPARENT_ONLY, checkZecExitDestination } from "@zyo/shared";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  BRIDGE_UNVERIFIED,
+  ENTRY_SLIPPAGE_BPS,
+  EXIT_ORIGIN_COIN,
+  EXIT_TERMINAL,
+  ZCASH_ADDRESS_MAX_INPUT,
+  ZEC_EXIT_TRANSPARENT_ONLY,
+  checkZecExitDestination,
+  exitQuoteWorseThan,
+  formatUnitsExact,
+  formatZatoshi,
+  type ExitDepositForbidden,
+  type ExitOrigin,
+  type ExitQuote,
+  type ExitQuoteRead,
+  type ExitStatusRead,
+  type ZecExitReadiness,
+} from "@zyo/shared";
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
-import { zecExitClosedReason, zecExitOffered } from "@/lib/exit";
+import { exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered } from "@/lib/exit";
 
-export default function ZecExitStep() {
+const POLL_FIRST_MS = 5_000;
+const POLL_MS = 30_000;
+const POLL_MAX_MS = 300_000;
+
+export type ZecExitStepProps = {
+  /** The coins this mount offers, in order (Solana: ZEC first, then USDC; Base: USDC). */
+  origins: ExitOrigin[];
+  /** The connected wallet the coins are in: the sender and the refund address. Empty while none is connected. */
+  wallet: string;
+  /** Who the deposit address may never be besides the tokens and the wallet (token accounts; the Oilskin account). */
+  forbidden: ExitDepositForbidden;
+  /** Sign and send the one transfer for exactly `q.amountIn`; resolves with the transaction id. */
+  send: (q: ExitQuote) => Promise<string>;
+};
+
+export default function ZecExitStep(props: ZecExitStepProps) {
   // Dark means absent. Read the flag before anything else and render nothing.
   if (!zecExitOffered()) return null;
-  return <ZecExitStepOpen />;
+  return <ZecExitStepOpen {...props} />;
 }
 
-function ZecExitStepOpen() {
+function when(iso: string): string {
+  const d = new Date(iso);
+  return `${d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZoneName: "short" })} (${d.toISOString().replace("T", " ").replace(/:\d{2}\.\d{3}Z$/, "")} UTC)`;
+}
+
+function Figures({ q, testId }: { q: ExitQuote; testId: string }) {
+  const coin = EXIT_ORIGIN_COIN[q.origin];
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13.5px]" data-testid={testId}>
+      <dt className="text-oil-ink3">You send</dt>
+      <dd className="num text-right">
+        {formatUnitsExact(q.amountIn, coin.decimals)} {coin.label}
+      </dd>
+      <dt className="text-oil-ink3">The bridge quotes, on the Zcash chain</dt>
+      <dd className="num text-right">{formatZatoshi(q.zatoshiOut)} ZEC</dd>
+      <dt className="text-oil-ink3">The least it may deliver under this quote</dt>
+      <dd className="num text-right">{formatZatoshi(q.minZatoshiOut)} ZEC</dd>
+      {q.refundFee !== null && (
+        <>
+          <dt className="text-oil-ink3">A refund costs</dt>
+          <dd className="num text-right">
+            {formatUnitsExact(q.refundFee, coin.decimals)} {coin.label}
+          </dd>
+        </>
+      )}
+      <dt className="text-oil-ink3">The bridge&rsquo;s own time estimate</dt>
+      <dd className="num text-right">about {Math.max(1, Math.round(q.timeEstimateS / 60))} min after your transfer confirms</dd>
+    </dl>
+  );
+}
+
+function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps) {
+  const [readiness, setReadiness] = useState<ZecExitReadiness | null>(null);
+  const [origin, setOrigin] = useState<ExitOrigin>(origins[0]!);
+  const [amount, setAmount] = useState("");
   const [destination, setDestination] = useState("");
-  // Decoded once per change of the text, not on every render (ZX-5).
-  const check = useMemo(() => checkZecExitDestination(destination), [destination]);
-  const closed = zecExitClosedReason();
+  const [preview, setPreview] = useState<ExitQuoteRead | null>(null);
+  const [real, setReal] = useState<ExitQuoteRead | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [acknowledgedReal, setAcknowledgedReal] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<ExitStatusRead | null>(null);
+  const [lastGood, setLastGood] = useState<ExitStatusRead | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  const coin = EXIT_ORIGIN_COIN[origin];
+  const dest = useMemo(() => checkZecExitDestination(destination), [destination]);
+  const units = parseCoinAmount(amount, coin.decimals);
+  const shown = preview?.kind === "quote" ? preview.quote : null;
+  const issued = real?.kind === "quote" ? real.quote : null;
+  const depositAddress = issued?.depositAddress ?? null;
+  const inputsKey = `${origin}|${units}|${destination}|${wallet}`;
+  const latestInputs = useRef(inputsKey);
+  latestInputs.current = inputsKey;
+  const sale = origin !== "zecSolana";
+
+  useEffect(() => {
+    let live = true;
+    fetchExitReadiness().then((r) => live && setReadiness(r));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const discard = () => {
+    setPreview(null);
+    setReal(null);
+    setAcknowledged(false);
+    setAcknowledgedReal(false);
+    setStatus(null);
+    setLastGood(null);
+    setSendError(null);
+  };
+  useEffect(() => {
+    if (!depositAddress) discard();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wallet]);
+
+  useEffect(() => {
+    if (!depositAddress) return;
+    const t = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(t);
+  }, [depositAddress]);
+
+  useEffect(() => {
+    if (!issued || !depositAddress) return;
+    let live = true;
+    let delay = POLL_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (timer) clearTimeout(timer);
+      const s = await fetchExitStatus(issued);
+      if (!live) return;
+      setStatus(s);
+      if (s.kind === "status") {
+        setLastGood(s);
+        delay = POLL_MS;
+        if (EXIT_TERMINAL.has(s.status)) return;
+      } else {
+        delay = Math.min(delay * 2, POLL_MAX_MS);
+      }
+      timer = setTimeout(tick, delay);
+    };
+    timer = setTimeout(tick, POLL_FIRST_MS);
+    const onVisible = () => document.visibilityState === "visible" && tick();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [depositAddress]);
+
+  if (readiness === null) return null;
+  if (!readiness.ready) {
+    return (
+      <section className="card p-5" data-testid="zec-exit" data-state="closed">
+        <h2 className="text-[16px]">Send it out as ZEC</h2>
+        <p className="note note-warn mt-3" data-testid="zec-exit-closed">
+          {readiness.reason}
+        </p>
+      </section>
+    );
+  }
+
+  const ready = units !== null && dest.accepted && wallet !== "";
+  const ask = async (dry: boolean) => {
+    if (!ready || units === null || busy) return;
+    const asked = inputsKey;
+    if (dry) {
+      setPreview(null);
+      setReal(null);
+    } else setReal(null);
+    setAcknowledgedReal(false);
+    setBusy(true);
+    const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry });
+    setBusy(false);
+    if (latestInputs.current !== asked) return;
+    if (dry) setPreview(r);
+    else setReal(r);
+  };
+  const failure = [real, preview].find((r) => r && r.kind !== "quote");
+  const worse = issued && shown ? exitQuoteWorseThan(issued, shown) : false;
+  const revealed = issued !== null && (!worse || acknowledgedReal);
+  const gate = issued ? exitSendRefusal({ quote: issued, status: lastGood?.kind === "status" ? lastGood : status, worseUnacknowledged: worse && !acknowledgedReal, nowMs: now }) : "no quote";
+  const doSend = async () => {
+    if (!issued || gate !== null || sending || sent) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      setSent(await send(issued));
+    } catch (e) {
+      setSendError(e instanceof Error ? e.message : "The transfer was not sent.");
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
-    <section className="card p-5" data-testid="zec-exit">
-      <h2 className="text-[16px]">Send it out as ZEC instead?</h2>
-      <p className="mt-1 text-[13.5px] text-oil-ink2">Your USDC is in your own account. Leave it, or send it out as ZEC to a Zcash address you control.</p>
+    <section className="card p-5" data-testid="zec-exit" data-state={issued ? "issued" : "open"} data-origin={origin}>
+      <h2 className="text-[16px]">Send it out as ZEC</h2>
+      <p className="mt-1 text-[13.5px] text-oil-ink2" data-testid="zec-exit-what">
+        {sale
+          ? `This buys ZEC with your ${coin.label}: a sale of USDC through NEAR Intents, a bridge Oilskin does not run, delivered as native ZEC to a Zcash address you control. Your wallet sends the USDC; Oilskin never holds it.`
+          : "Your Solana ZEC goes back to the Zcash chain through NEAR Intents, a bridge Oilskin does not run, as native ZEC to a Zcash address you control. Your wallet sends it; Oilskin never holds it."}
+      </p>
 
-      {/* The risk before the button, and the same block Door 2 shows on the way in. */}
-      <div className="mt-4">
-        <BridgeCustodyNote direction="out" />
+      {origins.length > 1 && !issued && (
+        <div className="mt-4 flex flex-wrap gap-2" role="radiogroup" aria-label="Which coin to send out">
+          {origins.map((o) => (
+            <button
+              key={o}
+              className={o === origin ? "btn-brass" : "btn-ghost"}
+              aria-pressed={o === origin}
+              onClick={() => {
+                setOrigin(o);
+                setAmount("");
+                discard();
+              }}
+              data-testid={`zec-exit-origin-${o}`}
+            >
+              {EXIT_ORIGIN_COIN[o].label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="zec-exit-amount">
+            How much {coin.label}
+          </label>
+          <input
+            id="zec-exit-amount"
+            className="input num"
+            inputMode="decimal"
+            value={amount}
+            disabled={issued !== null || busy}
+            onChange={(e) => {
+              setAmount(e.target.value);
+              discard();
+            }}
+            autoComplete="off"
+          />
+        </div>
+        <div>
+          <span className="label">Sent from, and refunded to, this wallet</span>
+          <p className="mono break-all text-[12.5px]" data-testid="zec-exit-wallet">
+            {wallet || "Connect your wallet first."}
+          </p>
+        </div>
       </div>
 
-      {/* The route's one hard rule, before the field rather than after a refusal. */}
       <p className="note mt-4" data-testid="zec-exit-transparent-only">
         {ZEC_EXIT_TRANSPARENT_ONLY}
       </p>
-
-      <div className="mt-4">
+      <div className="mt-3">
         <label className="label" htmlFor="zec-destination">
           Your Zcash address
         </label>
@@ -57,29 +285,126 @@ function ZecExitStepOpen() {
           id="zec-destination"
           className="input mono"
           value={destination}
-          onChange={(e) => setDestination(e.target.value)}
+          disabled={issued !== null || busy}
+          onChange={(e) => {
+            setDestination(e.target.value);
+            discard();
+          }}
           placeholder="a transparent Zcash address, starting t1 or t3"
           maxLength={ZCASH_ADDRESS_MAX_INPUT}
           spellCheck={false}
           autoComplete="off"
         />
         {destination.trim().length > 0 && (
-          <p
-            className="mt-2 flex flex-wrap items-start gap-2 text-[12.5px] text-oil-ink2"
-            data-testid="zec-destination-note"
-            data-kind={check.kind ?? "none"}
-            data-accepted={check.accepted ? "yes" : "no"}
-          >
-            <Chip kind={check.accepted ? "good" : "warn"}>{check.label}</Chip>
-            <span>{check.sentence}</span>
+          <p className="mt-2 flex flex-wrap items-start gap-2 text-[12.5px] text-oil-ink2" data-testid="zec-destination-note" data-accepted={dest.accepted ? "yes" : "no"}>
+            <Chip kind={dest.accepted ? "good" : "warn"}>{dest.label}</Chip>
+            <span>{dest.sentence}</span>
           </p>
         )}
       </div>
 
-      {closed && (
-        <p className="note note-warn mt-4" data-testid="zec-exit-closed">
-          {closed}
+      {!issued && (
+        <button className="btn-ghost mt-4" disabled={!ready || busy} onClick={() => ask(true)} data-testid="zec-exit-preview">
+          {busy ? "Asking the bridge…" : "See what you would receive"}
+        </button>
+      )}
+
+      {failure && failure.kind !== "quote" && (
+        <p className="note note-warn mt-4" role="alert" data-testid="zec-exit-refused">
+          {failure.reason}
         </p>
+      )}
+
+      {shown && !issued && (
+        <div className="mt-4 space-y-4" data-testid="zec-exit-quote">
+          <Figures q={shown} testId="zec-exit-preview-figures" />
+          <p className="text-[12px] text-oil-ink3">
+            The amounts and the time are the bridge&rsquo;s, read just now. &ldquo;The least it may deliver&rdquo; is the bridge&rsquo;s quote less {ENTRY_SLIPPAGE_BPS / 100} %, an
+            allowance Oilskin asks for; it is not the bridge&rsquo;s fee. Oilskin has not measured how long a transfer takes.
+          </p>
+          <BridgeCustodyNote direction="out" />
+          <ul className="list-disc space-y-1 pl-5 text-[12.5px] text-oil-ink3" data-testid="route-unverified">
+            {BRIDGE_UNVERIFIED.map((u) => (
+              <li key={u}>{u}</li>
+            ))}
+          </ul>
+          <p className="note text-[13px]" data-testid="zec-exit-screening">
+            NEAR Intents says it checks every deposit against screening providers before crediting it and may hold one that fails, and its terms bar some people and countries.
+            Oilskin cannot release a held deposit and has not read how one is resolved.
+          </p>
+          <label className="flex cursor-pointer items-start gap-2 text-[13.5px]">
+            <input type="checkbox" className="mt-1 accent-brass" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} data-testid="zec-exit-ack" />
+            <span>
+              I understand the bridge&rsquo;s signers hold what I send during the crossing; that the bridge may hold a deposit its screening flags; that the Zcash address is a
+              transparent one anyone can see; that {sale ? "this sells my USDC for ZEC at the bridge's rate" : "my Solana ZEC leaves Solana"}; and that the transfer cannot be undone.
+            </span>
+          </label>
+          <button className="btn-brass" disabled={!acknowledged || busy} onClick={() => ask(false)} data-testid="zec-exit-issue">
+            {busy ? "Asking the bridge…" : "Get the deposit address"}
+          </button>
+        </div>
+      )}
+
+      {issued && depositAddress && issued.depositDeadline && (
+        <div className="mt-4 space-y-3" data-testid="zec-exit-issued">
+          <Figures q={issued} testId="zec-exit-real-figures" />
+
+          {worse && !acknowledgedReal && (
+            <div className="note note-warn space-y-2 text-[13px]" data-testid="zec-exit-worse">
+              <p>The quote that issued the deposit address is less good than the preview you read. These are its numbers, above; the preview&rsquo;s were:</p>
+              {shown && <Figures q={shown} testId="zec-exit-preview-figures" />}
+              <label className="flex cursor-pointer items-start gap-2">
+                <input type="checkbox" className="mt-1 accent-brass" checked={acknowledgedReal} onChange={(e) => setAcknowledgedReal(e.target.checked)} data-testid="zec-exit-ack-real" />
+                <span>I have read this quote&rsquo;s numbers and want its deposit address.</span>
+              </label>
+            </div>
+          )}
+
+          {revealed && (
+            <>
+              <p className="text-[13.5px]">
+                Your wallet will send exactly <b className="num">{formatUnitsExact(issued.amountIn, coin.decimals)} {coin.label}</b> to:
+              </p>
+              {/* In full, never shortened: this is where the coin goes. */}
+              <p className="mono break-all rounded-lg border border-oil-line bg-oil-surface p-3 text-[14px]" data-testid="zec-exit-deposit-address">
+                {depositAddress}
+              </p>
+              <p className="note note-warn text-[13px]" data-testid="zec-exit-deadline">
+                NEAR Intents says this address becomes inactive at <b>{when(issued.depositDeadline)}</b> and that coins arriving after that may be lost. Oilskin has not read how many
+                confirmations the bridge waits for. Compare the address with what your wallet shows before you approve.
+              </p>
+              {gate !== null && !sent && (
+                <p className="note note-warn text-[13.5px]" data-testid="zec-exit-do-not-send">
+                  {gate}
+                </p>
+              )}
+              {!sent && (
+                <button className="btn-brass" disabled={gate !== null || sending} onClick={doSend} data-testid="zec-exit-send">
+                  {sending ? "Follow the prompt in your wallet…" : `Send ${formatUnitsExact(issued.amountIn, coin.decimals)} ${coin.label}`}
+                </button>
+              )}
+              {sendError && (
+                <p className="note note-warn text-[13px]" role="alert" data-testid="zec-exit-send-error">
+                  {sendError}
+                </p>
+              )}
+              {sent && (
+                <p className="mono break-all text-[12px] text-oil-ink3" data-testid="zec-exit-sent">
+                  Sent: {sent}
+                </p>
+              )}
+            </>
+          )}
+
+          <div className="text-[13px] text-oil-ink2" data-testid="zec-exit-status" data-status={lastGood?.kind === "status" ? lastGood.status : (status?.kind ?? "none")}>
+            {lastGood?.kind === "status" ? <p>{lastGood.sentence}</p> : status === null ? <p>Checking with the bridge…</p> : status.kind !== "status" ? <p>{status.reason}</p> : null}
+          </div>
+          <details className="text-[12.5px] text-oil-ink3">
+            <summary className="chev cursor-pointer">Keep this quote</summary>
+            <p className="mt-1.5">NEAR Intents asks you to keep the signed quote in case of a dispute. Copy it somewhere of your own; this page does not store it.</p>
+            <textarea className="input mono mt-1.5 h-32 text-[11px]" readOnly value={JSON.stringify(real?.kind === "quote" ? real.raw : null)} data-testid="zec-exit-raw" />
+          </details>
+        </div>
       )}
     </section>
   );

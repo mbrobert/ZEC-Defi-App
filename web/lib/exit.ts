@@ -38,6 +38,8 @@ import { ENV } from "@/lib/env";
 import { ENTRY_FETCH_TIMEOUT_MS, ONECLICK_ORIGIN } from "@/lib/entry";
 import { ACCOUNT_ABI, ROUTER_ABI } from "@/lib/abi/oilskin";
 import { peripheralCall, type WriteSpec } from "@/lib/plan";
+import { ERC20_ABI } from "@/lib/abi/aave";
+import { guardedWrite, type Emit, type RunContext } from "@/lib/execute";
 
 type Deps = { fetchImpl?: typeof fetch; now?: () => number };
 const timeout = (): AbortSignal | undefined => (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(ENTRY_FETCH_TIMEOUT_MS) : undefined);
@@ -196,4 +198,36 @@ export function encodeSweepUsdcToWallet(account: Address, router: Address): Writ
   const sweep = encodeFunctionData({ abi: ROUTER_ABI, functionName: "sweep", args: [[BASE_TOKENS.USDC.address as Address]] });
   const args = [[peripheralCall(router, sweep)]] as const;
   return { address: account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };
+}
+
+/** The Base send as a WriteSpec: the wallet's own `USDC.transfer(depositAddress, amountIn)`. */
+export function baseExitTransferSpec(q: ExitQuote): WriteSpec {
+  const t = baseExitTransfer(q);
+  const args = [q.depositAddress as Address, BigInt(q.amountIn)] as const;
+  return { address: t.to, abi: ERC20_ABI, functionName: "transfer", args, data: t.data };
+}
+
+/**
+ * Door 1's Base send, after a finished unwind: if USDC sits in the `OilskinAccount`, sweep it to the wallet first
+ * (step 1); then, only when the wallet holds at least the quote's amount, the one transfer (step 2). Every write is
+ * `guardedWrite` (chain and gas checked before the wallet is asked). Resolves with the transfer's hash; throws with a
+ * plain sentence when anything stops it.
+ */
+export async function runBaseExit(ctx: RunContext, account: Address | null, router: Address, q: ExitQuote): Promise<string> {
+  if (q.origin !== "usdcBase" || q.dry || !q.depositAddress) throw new Error("This is not a Base quote with a deposit address. Nothing has been sent.");
+  if (q.refundTo.toLowerCase() !== ctx.owner.toLowerCase()) throw new Error("This quote refunds to another wallet, so it is not sent from this one. Nothing has been sent.");
+  let stopped: string | null = null;
+  const emit: Emit = (e) => {
+    if (e.type === "blocked") stopped = e.reason;
+    if (e.type === "failed") stopped = e.error;
+  };
+  const balance = async (who: Address) => BigInt((await ctx.read.readContract({ address: BASE_TOKENS.USDC.address as Address, abi: ERC20_ABI, functionName: "balanceOf", args: [who] })) as bigint);
+  if (account && (await balance(account)) > 0n) {
+    const swept = await guardedWrite(ctx, 1, encodeSweepUsdcToWallet(account, router), emit);
+    if (!swept) throw new Error(stopped ?? "Moving the USDC to your wallet did not complete. Nothing has been sent to the bridge.");
+  }
+  if ((await balance(ctx.owner)) < BigInt(q.amountIn)) throw new Error("Your wallet holds less USDC than this quote is for. Nothing has been sent to the bridge.");
+  const hash = await guardedWrite(ctx, 2, baseExitTransferSpec(q), emit);
+  if (!hash) throw new Error(stopped ?? "The transfer did not complete.");
+  return hash;
 }

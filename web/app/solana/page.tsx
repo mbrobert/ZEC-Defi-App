@@ -13,6 +13,8 @@ import { readSolanaPosition } from "@/lib/solana/reads";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/solana/hooks";
 import { BlurFade } from "@/components/magicui/BlurFade";
 import Chip from "@/components/Chip";
+import ZecExitStep from "@/components/ZecExitStep";
+import { runSolanaExit, solanaExitForbidden } from "@/lib/solana/exit";
 
 /** The Solana positions page: the connected wallet's account, or the way to open one; the exit hatch is one button. */
 export default function SolanaPage() {
@@ -25,6 +27,8 @@ export default function SolanaPage() {
   const [busy, setBusy] = useState(false);
   // A refusal before any wallet prompt has no step event to say it: it is said here.
   const [problem, setProblem] = useState<string | null>(null);
+  // Door 1 (Next up 20): offered only once a close has FINISHED and its ZEC and USDC are in the wallet.
+  const [closedDone, setClosedDone] = useState(false);
   const [nowS, setNowS] = useState(Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (!s.connected) return;
@@ -101,7 +105,13 @@ export default function SolanaPage() {
         </div>
       )}
       {s.connected && position && position.exists && programId && walletLike && (
-        <SolanaPositionCard position={position} view={view} nowS={nowS} busy={busy} onClose={() => act(() => runSolanaClose({ conn: connection, wallet: walletLike, programId, position, emit }))} onRevoke={() => act(() => runSolanaRevokeAll(connection, walletLike, programId, position.account, emit))}
+        <SolanaPositionCard position={position} view={view} nowS={nowS} busy={busy} onClose={() =>
+            act(async () => {
+              setClosedDone(false);
+              await runSolanaClose({ conn: connection, wallet: walletLike, programId, position, emit });
+              setClosedDone(true);
+            })
+          } onRevoke={() => act(() => runSolanaRevokeAll(connection, walletLike, programId, position.account, emit))}
           resize={
             resize && keeperKey
               ? {
@@ -137,6 +147,14 @@ export default function SolanaPage() {
             </li>
           ))}
         </ol>
+      )}
+      {closedDone && s.publicKey && walletLike && programId && (
+        <ZecExitStep
+          origins={["zecSolana", "usdcSolana"]}
+          wallet={s.publicKey.toBase58()}
+          forbidden={{ addresses: [...solanaExitForbidden(s.publicKey).addresses, programId.toBase58()] }}
+          send={(q) => runSolanaExit(connection, walletLike, q, emit)}
+        />
       )}
       <Link href="/docs" className="text-[13px] underline" data-testid="sol-docs-link">
         Risks and how it works
