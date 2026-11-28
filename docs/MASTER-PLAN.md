@@ -1210,7 +1210,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    widens `bandToleranceFor(attempts)`, which does nothing for this refusal; and past the cap the last-resort rung
    is paged twice a tick (`resumePending` and `recordResult`). Money path, plan mode. touches: `agent/src/dispatch`,
    `agent/src/monitors`, `agent/test`.
-86. [ ] **RT-20261127-23: a pending registration switches every keeper burn off** (Medium, red team 2026-11-27; proof:
+86. [~ 2026-11-27 builder] **RT-20261127-23: a pending registration switches every keeper burn off** (Medium, red team 2026-11-27; proof:
    local `redteam/RT-20261127-23` @ `85f2c76a`, `contracts/test/redteam/RedTeamPendingRegistrationBurnLever.t.sol`,
    1 pass, 1 fail). Item 10's `_requireNoBaseDebt` (`33a8711`) reads `REGISTRY.config(asset).venue` for every
    registered asset, a pending one included, and `register()` adds a disabled asset at once with no venue check, so
