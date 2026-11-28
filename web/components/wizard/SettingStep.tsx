@@ -33,6 +33,7 @@ export default function SettingStep({
   acknowledged,
   onAcknowledge,
   keeperProtection,
+  positionHf,
 }: {
   market: MarketRead;
   collateral: CollateralSymbol;
@@ -45,6 +46,11 @@ export default function SettingStep({
   onAcknowledge: (v: boolean) => void;
   /** Whether the plan currently includes the keeper grant. */
   keeperProtection: boolean;
+  /**
+   * cbZEC top-up: the health factor the WHOLE position opens at (the review's `hfAfter`), when an existing position
+   * pulls it under the slider's. The acknowledgment then names it (review of b9c207c, S1).
+   */
+  positionHf?: number;
 }) {
   const r = market.reserves[collateral]!;
   const finite = Number.isFinite(entryHf);
@@ -85,8 +91,15 @@ export default function SettingStep({
   };
 
   const ladderOk = finite && entryHf >= MIN_LADDER_ENTRY_HF;
-  const needsAck = needsHfAcknowledgment(entryHf);
-  const ackText = needsAck ? hfAcknowledgmentText({ entryHf, collateral, drawdownPct: loan.liquidationDropPct, rungs: loan.rungs.map((x) => x.rung) }) : "";
+  // A top-up's whole position, when it is lower than the slider at the precision shown (1e-6 is far above rounding).
+  const positionLower = positionHf !== undefined && Number.isFinite(positionHf) && positionHf < entryHf - 1e-6;
+  const ackHf = positionLower ? positionHf! : entryHf;
+  const needsAck = needsHfAcknowledgment(ackHf);
+  const ackLoan = positionLower ? planLoan({ collateralAmount: amount, collateralPriceUsd: r.priceUsd, liquidationThresholdBps: r.liquidationThresholdBps, entryHf: ackHf, borrowAprPct: market.usdcBorrowAprPct }) : loan;
+  const ackText = needsAck
+    ? (positionLower ? `With the ${collateral} position this account already holds, the whole position opens at a health factor of ${ackHf.toFixed(2)}. ` : "") +
+      hfAcknowledgmentText({ entryHf: ackHf, collateral, drawdownPct: ackLoan.liquidationDropPct, rungs: ackLoan.rungs.map((x) => x.rung) })
+    : "";
   const belowMin = finite && entryHf < bounds.minHf - 1e-9;
 
   return (

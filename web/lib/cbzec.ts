@@ -17,9 +17,10 @@
 import { encodeAbiParameters, isAddressEqual, keccak256, type Address, type Hex } from "viem";
 import { AERO_DEX, BASE_TOKENS, CHAINLINK_ZEC_USD, MORPHO_BLUE } from "@zyo/shared";
 import { CHAINLINK_AGGREGATOR_ABI, CHAINLINK_ORACLE_ADAPTER_ABI, COLLATERAL_REGISTRY_ABI, GUARDED_VENUE_ABI, MORPHO_BLUE_ABI } from "./abi/oilskin";
-import { checkEntryOn, type EntryCheck } from "./entryGuard";
+import type { B20ProbeVerdict } from "@zyo/shared";
+import { checkEntryOn, entryRefusal, type EntryCheck } from "./entryGuard";
 import type { CbzecPins } from "./env";
-import type { ReadClient } from "./reads";
+import type { MarketRead, ReadClient } from "./reads";
 
 /** The oldest ZEC/USD price the dashboard accepts: the guard's own bound, D21 (founder, 2026-11-23). */
 export const CBZEC_PRICE_MAX_AGE_S = 90_000;
@@ -186,4 +187,164 @@ export async function readZecUsd(client: ReadClient, opts: { maxAgeS: number; no
   } catch {
     return { ok: false, reason: "ZEC's price could not be read." };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Sizing (founder answer b, 2026-11-27)
+// ---------------------------------------------------------------------------
+
+/** The margin under the floor's limit, bps: the borrow is at most 99.5 % of what the floor allows (answer b). */
+export const CBZEC_SIZING_MARGIN_BPS = 50n;
+
+const WAD = 10n ** 18n;
+const ORACLE_PRICE_SCALE = 10n ** 36n;
+// Morpho Blue SharesMathLib.
+const VIRTUAL_SHARES = 10n ** 6n;
+const VIRTUAL_ASSETS = 1n;
+const mulDivUp = (x: bigint, y: bigint, d: bigint) => (x * y + (d - 1n)) / d;
+const toSharesUp = (assets: bigint, ta: bigint, ts: bigint) => mulDivUp(assets, ts + VIRTUAL_SHARES, ta + VIRTUAL_ASSETS);
+const toAssetsUp = (shares: bigint, ta: bigint, ts: bigint) => mulDivUp(shares, ta + VIRTUAL_ASSETS, ts + VIRTUAL_SHARES);
+/** `held × price ÷ 1e36 × lltv`, rounded down twice, as `MorphoBlueVenue._tryMaxBorrow`. */
+const maxBorrowOf = (held: bigint, price1e36: bigint, lltvWad: bigint) => (((held * price1e36) / ORACLE_PRICE_SCALE) * lltvWad) / WAD;
+const usdc2 = (a: bigint) => (Number(a) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const hf2 = (w: bigint) => (Number(w) / 1e18).toFixed(2);
+
+export interface CbZecSizingInput {
+  /** The new deposit, cbZEC base units. */
+  depositAtomic: bigint;
+  /** The entry health factor chosen on the slider, WAD; at or above the floor. */
+  targetHfWad: bigint;
+  /** The registry's entry floor, WAD (`entryHfFloorWad`). */
+  floorWad: bigint;
+  oraclePrice1e36: bigint;
+  lltvWad: bigint;
+  totalBorrowAssets: bigint;
+  totalBorrowShares: bigint;
+  liquidityAtomic: bigint;
+  /** The account's position on the market before the open. */
+  borrowShares: bigint;
+  collateralAtomic: bigint;
+  /** The venue's health factor for the account before the open, WAD: the worst of every market it holds. */
+  healthFactorWad: bigint;
+}
+
+/**
+ * The USDC to borrow, in base units, for a cbZEC open — with the arithmetic `MorphoBlueVenue._borrowIn` checks
+ * (MorphoBlueVenue.sol `_tryMaxBorrow`, `_marketDebt`, `_marketHealth`), never floats:
+ *  - this deposit at the chosen HF: `maxBorrow(deposit) ÷ HF`;
+ *  - capped so the WHOLE market position (what the account held + the deposit; its debt + this borrow) stays at
+ *    most 99.5 % of the floor's limit (answer b) — less the debt already owed (`toAssetsUp`, as the venue counts it)
+ *    and two base units for Morpho's round-ups (one share up on the borrow, one asset up on the debt);
+ *  - then the venue's own check is run on the result: a borrow it would refuse is refused here.
+ * The venue checks the worst health factor of every market it holds, so an account already under the floor is
+ * refused before anything is sized. The market totals are read without the interest accrued since its last update
+ * (the venue accrues them): the debt already owed is undercounted by that interest, so `hfAfterWad` can read a
+ * little high on a top-up. What keeps the borrow over the floor is the venue's own accrued `healthFactor`, checked
+ * above, and the 0.5 % — not an exact count of that interest.
+ */
+export function cbZecBorrowAtomic(i: CbZecSizingInput): { ok: true; borrowAtomic: bigint; hfAfterWad: bigint } | { ok: false; reason: string } {
+  if (i.depositAtomic <= 0n) return { ok: false, reason: "Enter a cbZEC amount to deposit." };
+  if (i.floorWad <= 0n || i.targetHfWad < i.floorWad) return { ok: false, reason: `A health factor under the registry's floor of ${hf2(i.floorWad)} cannot be opened.` };
+  if (i.healthFactorWad < i.floorWad) {
+    return { ok: false, reason: `Your account's health factor is ${hf2(i.healthFactorWad)} today, under the registry's floor of ${hf2(i.floorWad)}, so the lending venue would refuse any new borrow. Repay some of the loan first.` };
+  }
+  const held = i.collateralAtomic + i.depositAtomic;
+  const maxBorrow = maxBorrowOf(held, i.oraclePrice1e36, i.lltvWad);
+  const priorOwed = i.borrowShares === 0n ? 0n : toAssetsUp(i.borrowShares, i.totalBorrowAssets, i.totalBorrowShares);
+  const atFloor = (maxBorrow * WAD) / i.floorWad;
+  const room = (atFloor * (10_000n - CBZEC_SIZING_MARGIN_BPS)) / 10_000n - priorOwed - 2n;
+  const forDeposit = (maxBorrowOf(i.depositAtomic, i.oraclePrice1e36, i.lltvWad) * WAD) / i.targetHfWad;
+  const tooSmall = { ok: false as const, reason: "This deposit is too small to borrow any USDC against." };
+  if (forDeposit <= 0n) return tooSmall;
+  if (room <= 0n) {
+    if (priorOwed === 0n) return tooSmall;
+    return { ok: false, reason: "This account already borrows as much as its cbZEC allows at the registry's floor, so this deposit leaves no room for a new borrow." };
+  }
+  const borrow = forDeposit < room ? forDeposit : room;
+  if (borrow > i.liquidityAtomic) {
+    return { ok: false, reason: `The Morpho cbZEC/USDC market cannot fund this borrow right now: it has ${usdc2(i.liquidityAtomic)} USDC free to lend and this position would borrow ${usdc2(borrow)}.` };
+  }
+  // The venue's check, on the numbers it will see.
+  const minted = toSharesUp(borrow, i.totalBorrowAssets, i.totalBorrowShares);
+  const owed = toAssetsUp(i.borrowShares + minted, i.totalBorrowAssets + borrow, i.totalBorrowShares + minted);
+  const hfAfterWad = (maxBorrow * WAD) / owed;
+  if (hfAfterWad < i.floorWad) return { ok: false, reason: "This borrow would leave the position under the registry's floor, so it is not offered." };
+  return { ok: true, borrowAtomic: borrow, hfAfterWad };
+}
+
+// ---------------------------------------------------------------------------
+// The wizard's view of the lane
+// ---------------------------------------------------------------------------
+
+/** USD per cbZEC from the market oracle's 1e36 price (USDC 6 decimals, cbZEC 8): display and the float preview only. */
+export function cbZecOracleUsd(price1e36: bigint): number {
+  return Number(price1e36) / 1e34;
+}
+
+/**
+ * The market the wizard prices a cbZEC open on: Morpho's cbZEC/USDC market, never Aave's. cbZEC gets a reserve row
+ * built from the open lane (LLTV as both the liquidation threshold and the maximum LTV, as Morpho has one number;
+ * the oracle's price; no supply interest — Morpho pays none on collateral), and the USDC rate and free liquidity
+ * become the cbZEC market's. Any other collateral gets `market` unchanged; a lane that is not open leaves cbZEC
+ * with no row, so the wizard offers it nothing.
+ */
+export function marketForCollateral(market: MarketRead, collateral: string, lane: CbZecLane | null): MarketRead {
+  if (collateral !== "cbZEC") return market;
+  if (!lane || lane.status !== "open") return { ...market, reserves: { ...market.reserves, cbZEC: null } };
+  const lltvBps = Number(lane.lltvWad / 10n ** 14n);
+  const usdc = market.reserves.USDC;
+  return {
+    ...market,
+    reserves: {
+      ...market.reserves,
+      cbZEC: {
+        symbol: "cbZEC",
+        liquidationThresholdBps: lltvBps,
+        ltvBps: lltvBps,
+        liquidationBonusBps: 0,
+        usageAsCollateralEnabled: true,
+        borrowingEnabled: false,
+        isActive: true,
+        isFrozen: false,
+        variableBorrowAprPct: 0,
+        supplyAprPct: 0,
+        priceUsd: cbZecOracleUsd(lane.oraclePrice1e36),
+      },
+      USDC: usdc ? { ...usdc, availableUnits: Number(lane.liquidityAtomic) / 1e6 } : usdc,
+    },
+    usdcBorrowAprPct: (Number(lane.borrowRateRay) / 1e27) * 100,
+  };
+}
+
+const ONE_WAD = 10n ** 18n;
+
+/**
+ * Why a cbZEC open cannot go ahead, in plain sentences (empty = it may). The same list on the Review step and again
+ * in `runOpen` before any wallet prompt:
+ *  - the lane must be open (pinned venue, guard and market; nothing pending);
+ *  - the registry is the one switch (founder, 2026-11-24): `isEnabled(cbZEC)` must read true;
+ *  - the entry guard must pass, and a venue with no guard is refused for cbZEC (D20);
+ *  - hold or spot only in stage 1 — no pool deposit with cbZEC as collateral;
+ *  - the B20 check (answers d and g): every probe must have run and be clear, with a multiplier of exactly 1e18.
+ */
+export function cbZecOpenProblems(i: { lane: CbZecLane | null; registryEnabled: boolean | undefined; b20: readonly B20ProbeVerdict[] | null; strategy: "lp" | "hold" | "spot" | null }): string[] {
+  const out: string[] = [];
+  if (!i.lane) out.push("Oilskin's cbZEC lending venue is still being read. Wait a moment.");
+  else if (i.lane.status === "shut") out.push(i.lane.reason);
+  if (i.registryEnabled !== true) out.push("cbZEC is not switched on in Oilskin's collateral registry yet, so a cbZEC loan cannot be opened.");
+  if (i.lane?.status === "open") {
+    const refusal = entryRefusal(i.lane.entry, { requireGuard: true });
+    if (refusal) out.push(refusal);
+  }
+  if (i.strategy === "lp") out.push("A cbZEC loan opens to hold the USDC or to buy with it. Putting it into a pool is not offered for cbZEC yet.");
+  if (!i.b20 || i.b20.length === 0) {
+    out.push("cbZEC's transfer check has not run yet, so the loan is not opened. Wait a moment.");
+  } else {
+    for (const v of i.b20) {
+      if (v.status === "blocked") out.push(`cbZEC's transfer check refused: ${v.sentence}`);
+      else if (v.status !== "clear") out.push(`cbZEC's transfer check could not be completed, so the loan is not opened: ${v.sentence}`);
+      else if (v.multiplierWad !== ONE_WAD) out.push("cbZEC reports a balance multiplier other than 1, so balances could change on their own. The loan is not opened.");
+    }
+  }
+  return out;
 }

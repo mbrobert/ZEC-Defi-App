@@ -84,6 +84,8 @@ export interface Deployment {
    * constant in demo mode.
    */
   entryHfFloor: number;
+  /** The same floor exactly as read, WAD — what a cbZEC borrow is sized against. Absent in demo mode. */
+  entryHfFloorWad?: bigint;
   /** True for the synthetic demo deployment (never signable). */
   demo: boolean;
 }
@@ -214,6 +216,12 @@ export interface OpenPlanInput {
   collateralAmount: string;
   borrowUsdc: number;
   /**
+   * The borrow in USDC base units, sized with the venue's own arithmetic (`cbZecBorrowAtomic`). Required for cbZEC
+   * (MASTER-PLAN Next up 1, answer b: a float sized at the floor is refused by the venue); when present it is what
+   * is encoded and shown, and `borrowUsdc` is display only.
+   */
+  borrowAtomic?: bigint;
+  /**
    * The LP pool id the router takes — required for "lp": the engine's bytes32 for an engine pool,
    * or the pool address left-padded for a pool held on the direct Slipstream venue
    * (`@zyo/shared` `lpPoolId`). The router looks it up on the engine venue first, then the direct one.
@@ -247,6 +255,16 @@ export interface OpenPlanInput {
   entryHf?: number;
 }
 
+/** The borrow the chain will be asked for, in USDC base units: the sized bigint, or (cbBTC / WETH) the float to 6 places. */
+export function openBorrowAtomic(i: Pick<OpenPlanInput, "collateral" | "borrowUsdc" | "borrowAtomic">): bigint {
+  if (i.borrowAtomic !== undefined) {
+    if (i.borrowAtomic <= 0n) throw new RangeError("the borrow must be positive");
+    return i.borrowAtomic;
+  }
+  if (i.collateral === "cbZEC") throw new RangeError("a cbZEC borrow must be sized in base units (cbZecBorrowAtomic)");
+  return toAtomic(i.borrowUsdc.toFixed(BASE_TOKENS.USDC.decimals), BASE_TOKENS.USDC.decimals);
+}
+
 export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
   const asset = COLLATERAL_ASSETS[i.collateral];
   const collateralAtomic = toAtomic(i.collateralAmount, asset.decimals);
@@ -254,8 +272,9 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
   // the token's decimals are dropped by toAtomic; the screen used to repeat them ("exactly 0.123456789 cbBTC")
   // over a permit for 0.12345678.
   const amountText = human(collateralAtomic, asset.decimals, asset.decimals);
-  const borrowAtomic = toAtomic(i.borrowUsdc.toFixed(BASE_TOKENS.USDC.decimals), BASE_TOKENS.USDC.decimals);
+  const borrowAtomic = openBorrowAtomic(i);
   const chainLp = lpParamsToChain(i.lpParams);
+  if (i.strategy === "lp" && i.collateral === "cbZEC") throw new RangeError("cbZEC opens hold or spot only in stage 1");
   if (i.strategy === "lp" && !i.enginePoolId) throw new RangeError("lp strategy needs an engine pool id");
   const d = i.deployment;
   const abiOk = ABI_STATUS === "verified" && !!d && !d.demo;
@@ -264,7 +283,10 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
   const calls: PlannedCall[] = [];
   let step = 1;
   const deadlineIso = utc(i.deadline);
-  const usdcText = `${i.borrowUsdc.toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })} USDC`;
+  const usdcText = `${(Number(borrowAtomic) / 10 ** BASE_TOKENS.USDC.decimals).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })} USDC`;
+  // cbZEC lends on the Morpho cbZEC/USDC market through Oilskin's guarded venue (D18, D20); cbBTC and WETH on Aave.
+  const morpho = i.collateral === "cbZEC";
+  const venueText = morpho ? "the Morpho cbZEC/USDC market (through Oilskin's guarded lending venue)" : "Aave";
 
   const needsApprove = i.permit2Allowance === undefined || i.permit2Allowance < collateralAtomic;
   calls.push({
@@ -318,7 +340,7 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
     ? [
         ...sharedArgs,
         { name: "deadline", value: deadlineIso },
-        { name: "entry health-factor floor", value: `the Aave venue refuses the borrow if it would leave you below the registry's floor${i.entryHf ? ` — this position opens at ${i.entryHf.toFixed(2)}` : ""}` },
+        { name: "entry health-factor floor", value: `${morpho ? "the Morpho venue, after its ZEC price check," : "the Aave venue"} refuses the borrow if it would leave you below the registry's floor${i.entryHf ? ` — this position opens at ${i.entryHf.toFixed(2)}` : ""}` },
       ]
     : [
         ...sharedArgs,
@@ -350,8 +372,8 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
         ? "Move the collateral in, supply it and borrow — one transaction"
         : "Open the position — one transaction",
     plain: viaFactory
-      ? `One transaction that creates your Oilskin account, moves ${amountText} ${asset.symbol} into it, supplies it to Aave, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`
-      : `One transaction that moves ${amountText} ${asset.symbol} into your Oilskin account, supplies it to Aave, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`,
+      ? `One transaction that creates your Oilskin account, moves ${amountText} ${asset.symbol} into it, supplies it to ${venueText}, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`
+      : `One transaction that moves ${amountText} ${asset.symbol} into your Oilskin account, supplies it to ${venueText}, borrows ${usdcText}${hold ? " and keeps the USDC in your account" : ` and puts that USDC to work in ${i.poolLabel ?? "the pool"}`}; if anything along the way fails, the whole thing is undone and nothing is spent but the network fee.`,
     to: viaFactory ? (d?.factory ?? null) : account,
     toLabel: viaFactory ? "Oilskin account factory" : `your Oilskin account (${account ? short(account) : "…"})`,
     functionName: viaFactory ? "createAccountAndExec" : "execWithCallback",
@@ -471,7 +493,8 @@ export function encodeOpenWrite(i: OpenPlanInput, permit: PermitSig, band: Price
   if (!i.predictedAccount) throw new Error("account address unknown");
   const asset = COLLATERAL_ASSETS[i.collateral];
   const collateralAtomic = toAtomic(i.collateralAmount, asset.decimals);
-  const borrowAtomic = toAtomic(i.borrowUsdc.toFixed(BASE_TOKENS.USDC.decimals), BASE_TOKENS.USDC.decimals);
+  const borrowAtomic = openBorrowAtomic(i);
+  if (i.strategy === "lp" && i.collateral === "cbZEC") throw new Error("cbZEC opens hold or spot only in stage 1");
   const chainLp = lpParamsToChain(i.lpParams);
   const account = i.predictedAccount;
   const permitTuple = { nonce: permit.nonce, deadline: permit.deadline, signature: permit.signature };

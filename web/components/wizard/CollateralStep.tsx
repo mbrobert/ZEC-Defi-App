@@ -20,6 +20,7 @@ export default function CollateralStep({
   amount,
   balance,
   wrongNetwork = false,
+  registryOpen = {},
   onCollateral,
   onAmount,
 }: {
@@ -29,13 +30,19 @@ export default function CollateralStep({
   /** Wallet balance in human units, when known (live mode). */
   balance?: number;
   wrongNetwork?: boolean;
+  /**
+   * For a `switch: "registry"` row (cbZEC): true only when the registry's isEnabled reads true and the lane read is
+   * open (MASTER-PLAN Next up 1). The shared `enabled` flag stays false for it and never opens it.
+   */
+  registryOpen?: Partial<Record<CollateralSymbol, boolean>>;
   onCollateral: (c: CollateralSymbol) => void;
   onAmount: (a: string) => void;
 }) {
   const r = market.reserves[collateral];
   const amt = amountNumber(amount);
 
-  const detailed = DISPLAY_ORDER.filter((sym) => !COLLATERAL_ASSETS[sym].enabled || COLLATERAL_ASSETS[sym].riskNotes.length > 0 || sym === collateral);
+  const isOn = (sym: CollateralSymbol) => COLLATERAL_ASSETS[sym].enabled || (COLLATERAL_ASSETS[sym].switch === "registry" && registryOpen[sym] === true);
+  const detailed = DISPLAY_ORDER.filter((sym) => !isOn(sym) || COLLATERAL_ASSETS[sym].riskNotes.length > 0 || sym === collateral);
 
   return (
     <div className="space-y-5">
@@ -52,7 +59,7 @@ export default function CollateralStep({
         {DISPLAY_ORDER.map((sym) => {
           const a = COLLATERAL_ASSETS[sym];
           const res = market.reserves[sym];
-          const usable = a.enabled && !!res && res.usageAsCollateralEnabled && res.isActive && !res.isFrozen;
+          const usable = isOn(sym) && !!res && res.usageAsCollateralEnabled && res.isActive && !res.isFrozen;
           const sel = collateral === sym;
           return (
             <button
@@ -124,6 +131,7 @@ export default function CollateralStep({
         <div className="mt-2 space-y-3">
           <p>
             Prices come from the Aave oracle ({market.source === "live" ? "read live" : `snapshot ${market.readAt.slice(0, 10)}`}). Aave v3 on Base accepts cbBTC and WETH today.
+            {registryOpen.cbZEC ? " cbZEC lends on the Morpho cbZEC/USDC market, priced by that market's oracle; its LLTV (liquidation loan-to-value, the most it lends before liquidation) is shown as its liquidation threshold." : ""}
           </p>
           {detailed.map((sym) => {
             const a = COLLATERAL_ASSETS[sym];
@@ -131,13 +139,13 @@ export default function CollateralStep({
             return (
               <div key={sym}>
                 <b className="text-oil-ink">{sym}</b>
-                {res && a.enabled && (
+                {res && isOn(sym) && (
                   <span className="num text-oil-ink3">
                     {" "}
                     · liquidation threshold {fmtPct(res.liquidationThresholdBps / 100, 0)} · liquidation penalty {fmtPct(res.liquidationBonusBps / 100, 1)}
                   </span>
                 )}
-                {!a.enabled && a.disabledReason && <p className="mt-0.5">{a.disabledReason}</p>}
+                {!isOn(sym) && a.disabledReason && <p className="mt-0.5">{a.disabledReason}</p>}
                 {a.riskNotes.map((n) => (
                   <p key={n} className="mt-0.5 text-oil-ink3">
                     · {n}

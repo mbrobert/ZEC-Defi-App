@@ -5,9 +5,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { Address } from "viem";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
-import { ENTRY_HF_FLOOR, isCollateralSymbol, lpPoolId, type CollateralSymbol } from "@zyo/shared";
+import { COLLATERAL_SYMBOLS, ENTRY_HF_FLOOR, isCollateralSymbol, lpPoolId, type CollateralSymbol } from "@zyo/shared";
 import { BASE_TOKENS, CHAIN_ID, COLLATERAL_ASSETS } from "@/lib/chain";
-import { useAccountRead, useDeployment, useEntryCheck, useForecast, useGate, useKeeperGrant, useMarket, useSession, useSigningOff } from "@/lib/hooks";
+import { useAccountRead, useCbZecLane, useDeployment, useEntryCheck, useForecast, useGate, useKeeperGrant, useMarket, useSession, useSigningOff } from "@/lib/hooks";
+import { marketForCollateral } from "@/lib/cbzec";
+import { cbzecPins } from "@/lib/env";
 import { entryRefusal } from "@/lib/entryGuard";
 import { grantCoversOpen, grantDebtUsd } from "@/lib/keeper";
 import { gateForDeployment } from "@/lib/gate";
@@ -15,7 +17,7 @@ import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { fromAtomic } from "@/lib/math";
 import { buildOpenPlan, deadlineFromNow, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
-import { GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
@@ -55,21 +57,41 @@ function Wizard() {
   const { signTypedDataAsync } = useSignTypedData();
 
   const [step, setStep] = useState(0);
-  const [state, setState] = useState<WizardState>(() => defaultWizardState(isCollateralSymbol(initial) && COLLATERAL_ASSETS[initial].enabled ? initial : "cbBTC"));
+  const [state, setState] = useState<WizardState>(() =>
+    defaultWizardState(isCollateralSymbol(initial) && (COLLATERAL_ASSETS[initial].enabled || COLLATERAL_ASSETS[initial].switch === "registry") ? initial : "cbBTC"),
+  );
   const [deadline, setDeadline] = useState(() => deadlineFromNow());
   const patch = (p: Partial<WizardState>) => setState((st) => ({ ...st, ...p }));
 
   // The registry's entry floor, read from the deployment (the shared constant in demo mode): the slider's minimum.
   const floor = deployment?.entryHfFloor ?? ENTRY_HF_FLOOR;
-  const bounds = useMemo(() => hfBoundsFor(market, state.collateral, floor), [market, state.collateral, floor]);
+  const predictedAccount: Address | null = s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null);
 
-  // If the live read says the chosen asset is unusable, fall back to the first usable one.
+  // The cbZEC lane (MASTER-PLAN Next up 1): read in every live session — its pins also guard the other collaterals
+  // (a venue answering with another Morpho, registry or loan token refuses every open: `suspect`).
+  const lane = useCbZecLane(deployment, s.mode === "demo" ? null : predictedAccount, s.mode === "live");
+  const laneSuspect = lane?.status === "shut" && lane.suspect;
+  // A `switch: "registry"` row (cbZEC) is offered only live, with the registry's isEnabled read true and the lane open.
+  const registryOpen = useMemo<Partial<Record<CollateralSymbol, boolean>>>(
+    () => ({ cbZEC: s.mode === "live" && deployment?.registryEnabled?.cbZEC === true && lane?.status === "open" }),
+    [s.mode, deployment, lane],
+  );
+  const offered = (c: CollateralSymbol) => COLLATERAL_ASSETS[c].enabled || (COLLATERAL_ASSETS[c].switch === "registry" && registryOpen[c] === true);
+  // cbZEC is priced on Morpho's cbZEC/USDC market, never on Aave's (no cbZEC reserve there).
+  const pricedMarket = useMemo(() => marketForCollateral(market, state.collateral, lane), [market, state.collateral, lane]);
+  const rowsMarket = useMemo(() => marketForCollateral(market, "cbZEC", lane), [market, lane]);
+  const bounds = useMemo(() => (offered(state.collateral) ? hfBoundsFor(pricedMarket, state.collateral, floor) : null), [pricedMarket, state.collateral, floor, registryOpen]);
+
+  // If the chosen asset is not offered (or its live read says unusable), fall back to the first one that is — but
+  // not while the cbZEC lane is still being read, or a link to cbZEC would always land on cbBTC.
+  const laneLoading = s.mode === "live" && state.collateral === "cbZEC" && (lane === null || !deployment);
   useEffect(() => {
-    if (!bounds) {
-      const usable = (["cbBTC", "WETH"] as CollateralSymbol[]).find((c) => hfBoundsFor(market, c, floor));
+    if (!bounds && !laneLoading) {
+      const usable = COLLATERAL_SYMBOLS.find((c) => offered(c) && hfBoundsFor(marketForCollateral(market, c, lane), c, floor));
       if (usable && usable !== state.collateral) setState((st) => ({ ...st, collateral: usable }));
     }
-  }, [market, state.collateral, bounds, floor]);
+    // offered reads registryOpen, listed.
+  }, [market, lane, state.collateral, bounds, floor, laneLoading, registryOpen]);
 
   // The HF the position is priced at: the chosen one, pulled up to the asset's offered minimum when it
   // sits under it (the Sheltered mark on an asset whose cap binds above it). Applied at read time, not
@@ -89,42 +111,33 @@ function Wizard() {
 
   // The forecast at THIS position: the chosen entry HF and the deposit's USD value (live mode asks
   // the service for the rate after this borrow; demo mode serves the snapshot at the floor).
-  const depositUsdForQuery = (Number(state.amount) || 0) * (market.reserves[state.collateral]?.priceUsd ?? 0);
+  const depositUsdForQuery = (Number(state.amount) || 0) * (pricedMarket.reserves[state.collateral]?.priceUsd ?? 0);
   const { forecast: servedForecast } = useForecast({
     collateral: state.collateral,
     entryHf: Number.isFinite(effective.entryHf) ? Math.round(effective.entryHf * 1e4) / 1e4 : undefined,
     depositUsd: depositUsdForQuery > 0 ? depositUsdForQuery : undefined,
   });
-  // W3-LOW-3 again: a direct-venue pool is only openable where the deployment has the direct venue.
+  // W3-LOW-3 again: a direct-venue pool is only openable where the deployment has the direct venue. cbZEC opens hold
+  // or spot only in stage 1 (MASTER-PLAN Next up 1): no pool cards for it.
   const forecast = useMemo(
-    () => (deployment?.lpVenueDirect ? servedForecast : { ...servedForecast, cells: servedForecast.cells.filter((c) => c.pool.protocol !== "DIRECT") }),
-    [servedForecast, deployment]
+    () =>
+      state.collateral === "cbZEC"
+        ? { ...servedForecast, cells: [] }
+        : deployment?.lpVenueDirect
+          ? servedForecast
+          : { ...servedForecast, cells: servedForecast.cells.filter((c) => c.pool.protocol !== "DIRECT") },
+    [servedForecast, deployment, state.collateral]
   );
   // The cbZEC entry guard's refusal (D18) lands first in review.problems, so the review alert shows it and Next stays
   // shut. Null in demo mode and for an unguarded venue: cbBTC / WETH are unchanged.
-  const entryCheck = useEntryCheck(deployment, effective.collateral);
-  const review = useMemo(
-    () => deriveReview(effective, market, gate, forecast, floor, entryRefusal(entryCheck)),
-    [effective, market, gate, forecast, floor, entryCheck],
-  );
+  // cbZEC's entry check is asked of the PINNED venue inside the lane read; this one goes through the registry.
+  const entryCheck = useEntryCheck(deployment, effective.collateral === "cbZEC" ? null : effective.collateral);
 
-  // The acknowledgment names THIS position's numbers; any change to them un-ticks it.
-  const ackKey = `${state.collateral}|${state.amount}|${effective.entryHf}|${state.strategy?.kind ?? ""}|${state.strategy?.kind === "lp" ? `${state.strategy.entry.poolId}/${state.strategy.entry.setting}` : ""}|${state.customWidthBps ?? ""}|${state.customDelayHours ?? ""}`;
-  const [ackFor, setAckFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (state.acknowledged && ackFor !== ackKey) setState((st) => ({ ...st, acknowledged: false }));
-  }, [ackKey, ackFor, state.acknowledged]);
-  const acknowledge = (v: boolean) => {
-    setAckFor(v ? ackKey : null);
-    setState((st) => ({ ...st, acknowledged: v }));
-  };
 
   const balance = useMemo(() => {
     const raw = account?.walletBalances[state.collateral];
     return raw === undefined ? undefined : fromAtomic(raw, COLLATERAL_ASSETS[state.collateral].decimals);
   }, [account, state.collateral]);
-
-  const predictedAccount: Address | null = s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null);
 
   // AUDIT-2026-09-06 §4 item 9: the B20 probe runs before an open that moves cbZEC (the USDC/cbZEC
   // pool, or cbZEC as collateral once enabled), not only on the spot page — the copy says it does.
@@ -151,6 +164,33 @@ function Wizard() {
     };
     // b20Key carries every input b20Subjects is built from.
   }, [b20Key, publicClient, s.mode]);
+  const b20ForReview = b20Probes && b20Probes.key === b20Key ? b20Probes.verdicts : null;
+
+  const review = useMemo(
+    () =>
+      deriveReview(
+        effective,
+        pricedMarket,
+        gate,
+        forecast,
+        floor,
+        entryRefusal(entryCheck),
+        effective.collateral === "cbZEC" ? { lane, registryEnabled: deployment?.registryEnabled?.cbZEC, b20: b20ForReview, floorWad: deployment?.entryHfFloorWad } : null,
+      ),
+    [effective, pricedMarket, gate, forecast, floor, entryCheck, lane, deployment, b20ForReview],
+  );
+
+  // The acknowledgment names THIS position's numbers; any change to them un-ticks it.
+  const ackKey = `${state.collateral}|${state.amount}|${effective.entryHf}|${state.strategy?.kind ?? ""}|${state.strategy?.kind === "lp" ? `${state.strategy.entry.poolId}/${state.strategy.entry.setting}` : ""}|${state.customWidthBps ?? ""}|${state.customDelayHours ?? ""}|${review?.borrowAtomic ?? ""}`;
+  const [ackFor, setAckFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (state.acknowledged && ackFor !== ackKey) setState((st) => ({ ...st, acknowledged: false }));
+  }, [ackKey, ackFor, state.acknowledged]);
+  const acknowledge = (v: boolean) => {
+    setAckFor(v ? ackKey : null);
+    setState((st) => ({ ...st, acknowledged: v }));
+  };
+
 
   // Reduction 1 (FLOWS.md §9, 2026-11-23): the wallet's allowance to Permit2 for the chosen collateral, so the
   // approve is planned only when it is short. Unknown (demo, no wallet, a failed read) leaves it undefined, and
@@ -190,14 +230,29 @@ function Wizard() {
       // A pool token Aave does not list (cbZEC) is sized at the pool's own USDC price (W3-MED-1).
       const withAddress = pools.filter((p) => p.poolAddress);
       const implied = withAddress.length && publicClient ? await poolImpliedUsdPrices(publicClient as never, withAddress.map((p) => ({ poolAddress: p.poolAddress as Address, token0: p.token0, token1: p.token1 }))) : {};
+      // cbZEC's line is priced at the LOWER of Morpho's oracle and the Aero pool's live spot (founder answer e).
+      let collateralPriceUsd = r?.priceUsd ?? NaN;
+      let cbZecPrice: number | undefined;
+      // Also for the caps whenever cbZEC is held or carried in the live grant (review of b9c207c, G2): a carried line
+      // with no cap is refused. Required only when cbZEC is the collateral being sized.
+      const held = s.mode === "live" ? (account?.collateral ?? []).map((h) => h.symbol as string) : [];
+      if (cbZecCapNeeded({ collateral: state.collateral, held, liveTokens: (liveGrant?.tokens ?? []).map((t) => t.token) })) {
+        const p = publicClient && deployment && !deployment.demo ? await cbZecGrantPriceUsd(publicClient as never, { registry: deployment.registry, pins: cbzecPins() }) : new Error("cbZEC's price could not be read");
+        if (p instanceof Error) {
+          if (state.collateral === "cbZEC") return p;
+        } else {
+          cbZecPrice = p;
+          if (state.collateral === "cbZEC") collateralPriceUsd = p;
+        }
+      }
       const limits = grantTokenLimits(
         debt.usd + borrowUsdc,
-        { address: BASE_TOKENS[state.collateral].address, symbol: state.collateral, decimals: BASE_TOKENS[state.collateral].decimals, priceUsd: r?.priceUsd ?? NaN },
+        { address: BASE_TOKENS[state.collateral].address, symbol: state.collateral, decimals: BASE_TOKENS[state.collateral].decimals, priceUsd: collateralPriceUsd },
         grantPoolTokenPricing(symbols, market, implied),
       );
       // Next up 13: the most this app would set per token, from the same debt and prices — a live line the open's
       // grant carries forward (another position's leg) is checked against it before the owner re-signs it.
-      const caps = grantLineCaps(debt.usd + borrowUsdc, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH });
+      const caps = grantLineCaps(debt.usd + borrowUsdc, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH, ...(cbZecPrice !== undefined ? { cbZEC: cbZecPrice } : {}) });
       return { limits, caps };
     } catch (e) {
       return e as Error;
@@ -251,7 +306,7 @@ function Wizard() {
     return () => {
       current = false;
     };
-    // sizeOpenGrant reads account, market, state.collateral, state.strategy and publicClient: all listed.
+    // sizeOpenGrant reads account, market, state.collateral, state.strategy, deployment, liveGrant and publicClient: all listed.
   }, [liveGrant, s.mode, deployment, keeperWanted, state.collateral, state.strategy, borrowForGrant, account, market, publicClient]);
 
   const planInput = useMemo<OpenPlanInput | null>(() => {
@@ -265,6 +320,8 @@ function Wizard() {
       collateral: state.collateral,
       collateralAmount: state.amount || "0",
       borrowUsdc: review.loan.borrowUsdc,
+      // cbZEC: the borrow sized in base units with the venue's arithmetic (answer b); absent for cbBTC / WETH.
+      ...(review.borrowAtomic !== undefined ? { borrowAtomic: review.borrowAtomic } : {}),
       // The engine's bytes32, or the pool address padded for a pool held on the direct venue.
       enginePoolId: lp ? lpPoolId(lp.pool) : undefined,
       poolVenue: lp ? (lp.pool.protocol === "DIRECT" ? "direct" : "engine") : undefined,
@@ -299,18 +356,29 @@ function Wizard() {
         return !!bounds && Number(state.amount) > 0 && !s.wrongNetwork;
       case 1:
         // A finite HF at or above the offered minimum, acknowledged when it is under the Sheltered mark.
-        return !!bounds && Number.isFinite(effective.entryHf) && effective.entryHf >= bounds.minHf - 1e-9 && (!needsHfAcknowledgment(effective.entryHf) || state.hfAcknowledged);
+        // A cbZEC top-up asks the tick for the whole position's HF when that is the lower one (review of b9c207c, S1).
+        return !!bounds && Number.isFinite(effective.entryHf) && effective.entryHf >= bounds.minHf - 1e-9 && (!needsHfAcknowledgment(Math.min(effective.entryHf, review?.positionHf ?? Infinity)) || state.hfAcknowledged);
       case 2:
         return !!state.strategy;
       case 3:
-        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk && !grantSizingError;
+        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk && !grantSizingError && !laneSuspect;
       default:
         return false;
     }
   };
 
+  // What was reviewed when Continue was pressed (review of b9c207c, G3): the Sign step signs only that. A lane refresh
+  // that re-sizes the cbZEC borrow changes the ack key and un-ticks the acknowledgment; run() then refuses.
+  const [signedFor, setSignedFor] = useState<string | null>(null);
+  const [staleSign, setStaleSign] = useState(false);
+  useEffect(() => {
+    if (state.acknowledged) setStaleSign(false);
+  }, [state.acknowledged]);
   const next = () => {
-    if (step === 3) setDeadline(deadlineFromNow());
+    if (step === 3) {
+      setDeadline(deadlineFromNow());
+      setSignedFor(ackKey);
+    }
     setStep((x) => Math.min(x + 1, WIZARD_STEPS.length - 1));
   };
   const back = () => setStep((x) => Math.max(x - 1, 0));
@@ -319,6 +387,12 @@ function Wizard() {
   const run = async (emit: Emit) => {
     if (!planInput || !publicClient) return null;
     if (!marketOk) throw new Error(BASE_STALE_MARKET_WORDS);
+    if (!state.acknowledged || signedFor !== ackKey || !review || review.problems.length > 0) {
+      // Back to Review with the reason, never a Sign step with no way back (second review of the P4 fixes, B).
+      setStaleSign(true);
+      setStep(3);
+      return null;
+    }
     const sized = await sizeOpenGrant(planInput.borrowUsdc);
     return runOpen(
       {
@@ -336,6 +410,11 @@ function Wizard() {
         owner: s.address,
         ethPriceUsd: market.reserves.WETH?.priceUsd ?? null,
         nowSeconds: () => Math.floor(Date.now() / 1000),
+        // The cbZEC lane, the registry switch and the B20 probes, read again before any prompt (Next up 1).
+        cbZec: {
+          pins: cbzecPins(),
+          probeB20: () => Promise.all(b20Subjects.map((x) => probeB20Policy(publicClient as never, BASE_TOKENS.cbZEC.address, x.address, x.label))),
+        },
       },
       planInput,
       calls,
@@ -365,7 +444,8 @@ function Wizard() {
           <BlurFade key={step} duration={0.35} offset={6}>
           {step === 0 && (
             <CollateralStep
-              market={market}
+              market={rowsMarket}
+              registryOpen={registryOpen}
               collateral={state.collateral}
               amount={state.amount}
               balance={balance}
@@ -376,7 +456,7 @@ function Wizard() {
           )}
           {step === 1 && bounds && (
             <SettingStep
-              market={market}
+              market={pricedMarket}
               collateral={state.collateral}
               amount={Number(state.amount) || 0}
               bounds={bounds}
@@ -385,10 +465,11 @@ function Wizard() {
               acknowledged={state.hfAcknowledged}
               onAcknowledge={(v) => setState((st) => ({ ...st, hfAcknowledged: v }))}
               keeperProtection={state.keeperProtection}
+              positionHf={review?.positionHf}
             />
           )}
           {step === 2 && (
-            <StrategyStep forecast={forecast} state={state} ltvBps={review?.loan.ltvBps ?? 0} borrowAprPct={market.usdcBorrowAprPct} onChange={patch} unsupportedVenues={deployment?.unsupportedVenues ?? []} />
+            <StrategyStep forecast={forecast} state={state} ltvBps={review?.loan.ltvBps ?? 0} borrowAprPct={pricedMarket.usdcBorrowAprPct} onChange={patch} unsupportedVenues={deployment?.unsupportedVenues ?? []} />
           )}
           {step === 3 && review && <ReviewStep state={state} d={review} calls={calls} marketSource={source} onAcknowledge={acknowledge} grantWontProtect={grantWontProtect} />}
           {step === 3 && b20Subjects.length > 0 && (
@@ -427,6 +508,14 @@ function Wizard() {
               {mode === "advanced" ? " Or untick keeper protection." : ""}
             </div>
           )}
+          {staleSign && step === 3 && (
+            <div className="note note-warn mt-4" role="alert" data-testid="sign-stale">
+              The loan&apos;s numbers changed after you reviewed them, so nothing was signed. Read the new numbers above and tick the acknowledgment again.
+            </div>
+          )}
+          {laneSuspect && step === 3 && lane?.status === "shut" && (
+            <p className="mt-4 text-[13px] text-oil-crit" data-testid="cbzec-suspect">{lane.reason}</p>
+          )}
           {!marketOk && step === 3 && (
             <p className="mt-4 text-[13px] text-oil-crit" data-testid="market-stale">{BASE_STALE_MARKET_WORDS}</p>
           )}
@@ -463,7 +552,7 @@ function Wizard() {
               <p className="mt-2 text-[13px] text-oil-ink3">Venue read unavailable for {state.collateral}.</p>
             )}
             <p className="mt-3 text-[11.5px] text-oil-ink3">
-              {source === "live" ? "Aave read live" : `Snapshot ${market.readAt.slice(0, 10)}`} · forecast {forecast.source}
+              {state.collateral === "cbZEC" ? "Morpho cbZEC/USDC market read live" : source === "live" ? "Aave read live" : `Snapshot ${market.readAt.slice(0, 10)}`} · forecast {forecast.source}
             </p>
           </aside>
         )}

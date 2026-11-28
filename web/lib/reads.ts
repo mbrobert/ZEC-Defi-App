@@ -486,6 +486,7 @@ export async function readDeployment(
     unsupportedVenues,
     registryEnabled: support.enabled,
     entryHfFloor: hfFloorFromWad(floorWad), // a FLOOR rounds up, so the slider never offers past the chain (SY-3)
+    entryHfFloorWad: floorWad,
     demo: false,
   };
 }

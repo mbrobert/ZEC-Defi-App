@@ -18,7 +18,7 @@
 import type { Address, Hex } from "viem";
 import { LP_VENUE_ABI } from "./abi/oilskin";
 import { AAVE_ORACLE_ABI, ERC20_ABI } from "./abi/aave";
-import { poolByLpPoolId, type CuratedPool, type TokenSymbol } from "@zyo/shared";
+import { AERO_DEX, poolByLpPoolId, type CuratedPool, type TokenSymbol } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS, CHAIN, CHAIN_ID, PERMIT2 } from "./chain";
 import { assessGas, shortenRevert, type GasAssessment, type GasClient } from "./gas";
 import {
@@ -45,6 +45,10 @@ import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
 import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tickmath";
 import { toAtomic } from "./math";
 import { entryRefusal, readEntryCheck } from "./entryGuard";
+import { COLLATERAL_REGISTRY_ABI } from "./abi/oilskin";
+import { cbZecBorrowAtomic, cbZecOpenProblems, cbZecOracleUsd, readCbZecLane } from "./cbzec";
+import type { CbzecPins } from "./env";
+import type { B20ProbeVerdict } from "@zyo/shared";
 
 export interface WalletLike {
   chainId: number | undefined;
@@ -74,6 +78,68 @@ export interface RunContext {
   ethPriceUsd: number | null;
   /** Wallet ETH balance reader is inside GasClient; this is the chain's current time source for deadlines. */
   nowSeconds: () => number;
+  /**
+   * The cbZEC lane's sign-time re-check (MASTER-PLAN Next up 1): this build's cbZEC pins, and the B20 probes for
+   * this open (wallet and account). Required for a cbZEC open; with pins set, every open first refuses a lane whose
+   * venue answers with another Morpho, registry or loan token (`suspect`).
+   */
+  cbZec?: { pins: CbzecPins; probeB20: () => Promise<B20ProbeVerdict[]> };
+}
+
+/**
+ * Before any prompt (MASTER-PLAN Next up 1): the cbZEC lane read again, the registry switch read again, the B20
+ * probes run again, and the borrow checked against the FRESH market — the deployment is cached for minutes and the
+ * review's reads for one. Null = go ahead; a string = refuse with it. For cbBTC / WETH it only refuses a suspect lane.
+ */
+export async function cbZecSignTimeRefusal(ctx: RunContext, input: OpenPlanInput, d: Deployment): Promise<string | null> {
+  const isCbZec = input.collateral === "cbZEC";
+  if (!ctx.cbZec) return isCbZec ? "This site cannot check Oilskin's cbZEC lending venue, so a cbZEC loan cannot be opened here." : null;
+  if (!isCbZec && ctx.cbZec.pins.status !== "pinned") return null;
+  const lane = await readCbZecLane(ctx.read, { registry: d.registry, pins: ctx.cbZec.pins, account: input.predictedAccount });
+  if (lane.status === "shut" && lane.suspect) return lane.reason;
+  if (!isCbZec) return null;
+  if (input.borrowAtomic === undefined) return "This cbZEC loan was not sized in base units, so it is not opened. Go back to Review.";
+  let enabled: unknown = false;
+  try {
+    enabled = await ctx.read.readContract({ address: d.registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "isEnabled", args: [BASE_TOKENS.cbZEC.address] });
+  } catch {
+    enabled = false;
+  }
+  let b20: B20ProbeVerdict[] = [];
+  try {
+    b20 = await ctx.cbZec.probeB20();
+  } catch {
+    b20 = [];
+  }
+  const problems = cbZecOpenProblems({ lane, registryEnabled: enabled === true, b20, strategy: input.strategy });
+  if (lane.status === "open") {
+    if (d.entryHfFloorWad === undefined) {
+      problems.push("The registry's entry floor was not read exactly, so a cbZEC borrow cannot be checked.");
+    } else {
+      // The most the FRESH market allows at the floor, with answer b's margin: the reviewed borrow must still fit.
+      const fresh = cbZecBorrowAtomic({
+        depositAtomic: toAtomic(input.collateralAmount, BASE_TOKENS.cbZEC.decimals),
+        targetHfWad: d.entryHfFloorWad,
+        floorWad: d.entryHfFloorWad,
+        oraclePrice1e36: lane.oraclePrice1e36,
+        lltvWad: lane.lltvWad,
+        totalBorrowAssets: lane.totalBorrowAssets,
+        totalBorrowShares: lane.totalBorrowShares,
+        // The floor's limit only: free liquidity is checked against the REVIEWED borrow below (review of b9c207c, G1).
+        liquidityAtomic: 2n ** 256n - 1n,
+        borrowShares: lane.borrowShares,
+        collateralAtomic: lane.collateralAtomic,
+        healthFactorWad: lane.healthFactorWad,
+      });
+      if (!fresh.ok) problems.push(fresh.reason);
+      else if (input.borrowAtomic > lane.liquidityAtomic) {
+        problems.push(`The Morpho cbZEC/USDC market cannot fund this borrow right now: it has ${(Number(lane.liquidityAtomic) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC free to lend and this position would borrow ${(Number(input.borrowAtomic) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.`);
+      } else if (input.borrowAtomic > fresh.borrowAtomic) {
+        problems.push(`cbZEC's price or the Morpho market has moved since you reviewed this loan: at most ${(Number(fresh.borrowAtomic) / 1e6).toFixed(2)} USDC can be borrowed now, under the ${(Number(input.borrowAtomic) / 1e6).toFixed(2)} you reviewed. Go back to Review to see the new numbers.`);
+      }
+    }
+  }
+  return problems.length ? `Nothing was signed: ${problems.join(" ")}` : null;
 }
 
 function randomNonce(): bigint {
@@ -211,11 +277,20 @@ export async function runOpen(
   // The venue's entry guard (MASTER-PLAN D18), asked before any prompt: a guarded venue refuses a deposit or a
   // borrow while its price check refuses, and the user should read why before approving anything, not as a
   // failed transaction after an approval and a signature. Fails closed when the check cannot be made.
-  const entry = await readEntryCheck(ctx.read, d.registry, asset.address, input.collateral);
-  const refusal = entryRefusal(entry);
-  if (refusal) {
-    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: refusal });
+  // cbZEC's lane (and, for every collateral, a suspect lane) is re-read here; its entry check is asked of the pinned
+  // venue there, so the registry-routed check below is for cbBTC / WETH.
+  const laneRefusal = await cbZecSignTimeRefusal(ctx, input, d);
+  if (laneRefusal) {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: laneRefusal });
     return null;
+  }
+  if (input.collateral !== "cbZEC") {
+    const entry = await readEntryCheck(ctx.read, d.registry, asset.address, input.collateral);
+    const refusal = entryRefusal(entry);
+    if (refusal) {
+      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: refusal });
+      return null;
+    }
   }
 
   // The keeper grant is decided BEFORE any prompt (reduction 2 and its review): a grant that cannot be sized is
@@ -628,6 +703,38 @@ export async function poolImpliedUsdPrices(read: ReadClient, pools: readonly { p
     if (Number.isFinite(price) && price > 0) out[nonUsdc] = price;
   }
   return out;
+}
+
+/**
+ * cbZEC's price for the keeper's budget lines (founder answers e and e', 2026-11-27): the LOWER of the Morpho
+ * market's oracle (read through the pinned lane) and the Aero USDC/cbZEC pool's live spot. A lower price sizes a
+ * larger cbZEC line, so the keeper can always sell enough to repay; the founder chose the live spot knowing a
+ * one-block push on the pool can widen that line until the next re-grant. Either price missing refuses by name.
+ */
+export async function cbZecGrantPriceUsd(read: ReadClient, opts: { registry: Address; pins: CbzecPins }): Promise<number | Error> {
+  const lane = await readCbZecLane(read, { registry: opts.registry, pins: opts.pins, account: null });
+  if (lane.status !== "open") return new Error(`cbZEC's market price could not be read (${lane.reason})`);
+  const oracle = cbZecOracleUsd(lane.oraclePrice1e36);
+  const pool = AERO_DEX.pools.USDC_cbZEC;
+  let spot: number | undefined;
+  try {
+    spot = (await poolImpliedUsdPrices(read, [{ poolAddress: pool.address as Address, token0: "USDC", token1: "cbZEC" }])).cbZEC;
+  } catch {
+    spot = undefined;
+  }
+  if (!(typeof spot === "number" && Number.isFinite(spot) && spot > 0)) return new Error("the Aero USDC/cbZEC pool's price could not be read");
+  if (!(Number.isFinite(oracle) && oracle > 0)) return new Error("cbZEC's market price could not be read");
+  return Math.min(oracle, spot);
+}
+
+/**
+ * Does sizing a keeper grant need cbZEC's price? When cbZEC is the collateral being sized, when the account holds
+ * cbZEC, or when the live grant carries a cbZEC line: `mergeGrantLines` refuses a carried line with no cap, so a
+ * mixed account (cbZEC beside cbBTC or WETH) could otherwise never re-grant (review of b9c207c, G2).
+ */
+export function cbZecCapNeeded(i: { collateral: string; held: readonly string[]; liveTokens: readonly string[] }): boolean {
+  const cbzec = BASE_TOKENS.cbZEC.address.toLowerCase();
+  return i.collateral === "cbZEC" || i.held.includes("cbZEC") || i.liveTokens.some((t) => t.toLowerCase() === cbzec);
 }
 
 /** Re-export so callers do not need to know where the deployment type lives. */

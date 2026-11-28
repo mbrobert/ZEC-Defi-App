@@ -14,7 +14,8 @@ import { fromDemo, mergePositions, type PositionView } from "@/lib/positions";
 import { buildClaimPlan, buildGrantPlan, buildRevokeAllPlan, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { QuoteRefused, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
-import { decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
+import { cbzecPins } from "@/lib/env";
 import { fmtAgo, fmtAmount, fmtHf, fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import StatTile from "@/components/StatTile";
 import HealthBand from "@/components/HealthBand";
@@ -309,13 +310,28 @@ export default function DashboardPage() {
       // the account's live positions can pay out, each in its own units.
       let limits: ReturnType<typeof grantTokenLimits>;
       let implied: Awaited<ReturnType<typeof poolImpliedUsdPrices>> = {};
+      let cbZecPrice: number | undefined;
       try {
         // A pool token Aave does not list (cbZEC) is sized at its pool's own USDC price (W3-MED-1).
         implied = await poolImpliedUsdPrices(
           c.read,
           view.positions.flatMap((p) => (p.pool?.poolAddress ? [{ poolAddress: p.pool.poolAddress as Address, token0: p.pool.token0, token1: p.pool.token1 }] : [])),
         );
-        limits = grantTokenLimits(debt.usd, { address: BASE_TOKENS[sym].address, symbol: sym, decimals: BASE_TOKENS[sym].decimals, priceUsd: r?.priceUsd ?? NaN }, grantPoolTokenPricing(livePoolSymbols.filter((t) => t in BASE_TOKENS), market, implied));
+        // cbZEC is not an Aave reserve: its line is priced at the LOWER of Morpho's oracle and the Aero pool's live
+        // spot (founder answer e, 2026-11-27), the same as the open's grant on /new.
+        // Also for the caps whenever cbZEC is held or carried in the live grant (review of b9c207c, G2): a carried
+        // line with no cap is refused, so a mixed account could otherwise never re-grant. Required only for cbZEC.
+        let collateralPriceUsd = r?.priceUsd ?? NaN;
+        if (cbZecCapNeeded({ collateral: sym, held: (account?.collateral ?? []).map((h) => h.symbol as string), liveTokens: (grant?.tokens ?? []).map((t) => t.token) })) {
+          const p = await cbZecGrantPriceUsd(c.read, { registry: deployment.registry, pins: cbzecPins() });
+          if (p instanceof Error) {
+            if (sym === "cbZEC") throw p;
+          } else {
+            cbZecPrice = p;
+            if (sym === "cbZEC") collateralPriceUsd = p;
+          }
+        }
+        limits = grantTokenLimits(debt.usd, { address: BASE_TOKENS[sym].address, symbol: sym, decimals: BASE_TOKENS[sym].decimals, priceUsd: collateralPriceUsd }, grantPoolTokenPricing(livePoolSymbols.filter((t) => t in BASE_TOKENS), market, implied));
       } catch (e) {
         emit({ type: "blocked", step: 1, reason: `The keeper permission was not built: ${(e as Error).message}` });
         return null;
@@ -336,7 +352,7 @@ export default function DashboardPage() {
       // A live line no listed position needs is dropped only when every position's pool is known (and so sized).
       const sizedAll = view.positions.every((p) => !!p.pool);
       // Next up 13: a carried live line is the read RPC's answer — checked against what this app would ever set.
-      const caps = grantLineCaps(debt.usd, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH });
+      const caps = grantLineCaps(debt.usd, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH, ...(cbZecPrice !== undefined ? { cbZEC: cbZecPrice } : {}) });
       const merged = mergeGrantLines(limits, live && live.active && live.expiry > nowS ? live.tokens : [], !sizedAll, caps);
       if (merged instanceof Error) {
         emit({ type: "blocked", step: 1, reason: `The keeper permission was not built, and nothing was signed: ${merged.message}.` });

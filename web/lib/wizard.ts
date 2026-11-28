@@ -24,9 +24,11 @@ import { COLLATERAL_ASSETS } from "./chain";
 import { findCell, refusalPlain, type ForecastCell, type ForecastView } from "./forecast";
 import { findVerdict, type GateEntry, type GateView } from "./gate";
 import { fmtUsd } from "./format";
-import { planLoan, planYield, type LoanPlan, type YieldPlan } from "./math";
+import { planLoan, planYield, toAtomic, type LoanPlan, type YieldPlan } from "./math";
 import { DEFAULT_BAND_TOLERANCE_BPS, MAX_BAND_TOLERANCE_BPS } from "./plan";
 import type { MarketRead } from "./reads";
+import type { B20ProbeVerdict } from "@zyo/shared";
+import { cbZecBorrowAtomic, cbZecOpenProblems, type CbZecLane } from "./cbzec";
 
 export type StrategyChoice = { kind: "lp"; entry: GateEntry } | { kind: "hold" } | { kind: "spot" };
 
@@ -200,7 +202,31 @@ export interface ReviewDerivation {
   holdCostUsdPerYear: number;
   /** True when Advanced overrides moved the width away from the verdict's — the model priced the preset width, not this one. */
   customWidth: boolean;
+  /**
+   * cbZEC only: the borrow in USDC base units, sized with the venue's arithmetic (`cbZecBorrowAtomic`); `loan` is
+   * re-derived from it, so what the screen shows is what is signed. Absent for cbBTC / WETH.
+   */
+  borrowAtomic?: bigint;
+  /** cbZEC only: the whole market position's health factor after this borrow, as the venue will compute it. */
+  hfAfter?: number;
+  /**
+   * cbZEC top-up only (the account already holds collateral or debt on the market): `hfAfter`, the HF the whole
+   * position opens at — what the Borrow step's acknowledgment names. Absent on a first open, where `hfAfter` differs
+   * from the slider only by Morpho's round-ups (second review of the P4 fixes, A).
+   */
+  positionHf?: number;
   problems: string[];
+}
+
+/** What the Review step needs to know about the cbZEC lane (MASTER-PLAN Next up 1). */
+export interface CbZecReviewInput {
+  lane: CbZecLane | null;
+  /** `registry.isEnabled(cbZEC)`, as read with the deployment. */
+  registryEnabled: boolean | undefined;
+  /** The B20 probes for this open (wallet and account), or null while they run. */
+  b20: readonly B20ProbeVerdict[] | null;
+  /** The registry's entry floor, WAD, exactly as read. */
+  floorWad: bigint | undefined;
 }
 
 export function deriveReview(
@@ -212,6 +238,8 @@ export function deriveReview(
   floor: number = ENTRY_HF_FLOOR,
   /** The venue's entry guard refusal for this collateral (`entryRefusal(useEntryCheck(...))`), or null. */
   entryRefusal: string | null = null,
+  /** Required for cbZEC: the lane, the registry switch, the B20 probes, the exact floor. Absent = cbZEC refused. */
+  cbZec: CbZecReviewInput | null = null,
 ): ReviewDerivation | null {
   const r = market.reserves[state.collateral];
   const bounds = hfBoundsFor(market, state.collateral, floor);
@@ -237,19 +265,85 @@ export function deriveReview(
     problems.push(`Price tolerance must be between 0.01% and ${MAX_BAND_TOLERANCE_BPS / 100}%.`);
   }
 
-  const loan = planLoan({
+  let loan = planLoan({
     collateralAmount: amount,
     collateralPriceUsd: r.priceUsd,
     liquidationThresholdBps: r.liquidationThresholdBps,
     entryHf: Number.isFinite(state.entryHf) && state.entryHf >= 1 ? state.entryHf : Number.POSITIVE_INFINITY,
     borrowAprPct: market.usdcBorrowAprPct,
   });
+  // cbZEC (MASTER-PLAN Next up 1): the gates, then the borrow sized in base units with the venue's own arithmetic
+  // (answer b). The float loan above is replaced by the one the chain will see.
+  let borrowAtomic: bigint | undefined;
+  let hfAfter: number | undefined;
+  let positionHf: number | undefined;
+  const isCbZec = state.collateral === "cbZEC";
+  if (isCbZec) {
+    if (!cbZec) problems.push("Oilskin's cbZEC lending venue has not been read, so a cbZEC loan cannot be opened here.");
+    else problems.push(...cbZecOpenProblems({ lane: cbZec.lane, registryEnabled: cbZec.registryEnabled, b20: cbZec.b20, strategy: state.strategy?.kind ?? null }));
+    const lane = cbZec?.lane;
+    let depositAtomic: bigint | null = null;
+    try {
+      depositAtomic = toAtomic(state.amount, COLLATERAL_ASSETS.cbZEC.decimals);
+    } catch {
+      depositAtomic = null;
+    }
+    if (lane?.status === "open" && cbZec?.floorWad !== undefined && depositAtomic !== null && amount > 0 && Number.isFinite(state.entryHf) && state.entryHf >= 1) {
+      const sized = cbZecBorrowAtomic({
+        depositAtomic,
+        // Up to the micro-unit, so the HF signed for is never under the one chosen.
+        targetHfWad: BigInt(Math.ceil(state.entryHf * 1e6)) * 10n ** 12n,
+        floorWad: cbZec.floorWad,
+        oraclePrice1e36: lane.oraclePrice1e36,
+        lltvWad: lane.lltvWad,
+        totalBorrowAssets: lane.totalBorrowAssets,
+        totalBorrowShares: lane.totalBorrowShares,
+        liquidityAtomic: lane.liquidityAtomic,
+        borrowShares: lane.borrowShares,
+        collateralAtomic: lane.collateralAtomic,
+        healthFactorWad: lane.healthFactorWad,
+      });
+      if (!sized.ok) {
+        problems.push(sized.reason);
+      } else {
+        borrowAtomic = sized.borrowAtomic;
+        hfAfter = Number(sized.hfAfterWad) / 1e18;
+        const borrowUsdc = Number(sized.borrowAtomic) / 1e6;
+        loan = planLoan({
+          collateralAmount: amount,
+          collateralPriceUsd: r.priceUsd,
+          liquidationThresholdBps: r.liquidationThresholdBps,
+          entryHf: entryHfForBorrow(borrowUsdc, amount * r.priceUsd, r.liquidationThresholdBps),
+          borrowAprPct: market.usdcBorrowAprPct,
+        });
+        // A top-up merges into the account's one Morpho position (review of b9c207c, S1): the health factor,
+        // liquidation drop and rungs shown are the WHOLE position's, as the venue computes it after this borrow.
+        if (lane.collateralAtomic > 0n || lane.borrowShares > 0n) {
+          positionHf = hfAfter;
+          loan = planLoan({
+            collateralAmount: Number(lane.collateralAtomic + depositAtomic) / 10 ** COLLATERAL_ASSETS.cbZEC.decimals,
+            collateralPriceUsd: r.priceUsd,
+            liquidationThresholdBps: r.liquidationThresholdBps,
+            entryHf: hfAfter,
+            borrowAprPct: market.usdcBorrowAprPct,
+          });
+          if (needsHfAcknowledgment(hfAfter) && !needsHfAcknowledgment(state.entryHf) && !state.hfAcknowledged) {
+            problems.push(`With the cbZEC position this account already holds, the whole position opens at a health factor of ${hfAfter.toFixed(2)}, under the Sheltered mark of ${SHELTERED_MARK.hf.toFixed(2)}. Tick the acknowledgment on the Borrow step, which names the whole position.`);
+          }
+        }
+        loan = { ...loan, borrowUsdc, borrowCostUsdPerYear: (borrowUsdc * market.usdcBorrowAprPct) / 100 };
+      }
+    } else if (lane?.status === "open" && cbZec?.floorWad === undefined) {
+      problems.push("The registry's entry floor was not read exactly, so a cbZEC borrow cannot be sized.");
+    }
+  }
   const supplyInterest = (loan.collateralUsd * r.supplyAprPct) / 100;
   const holdCostUsdPerYear = loan.borrowCostUsdPerYear - supplyInterest;
   // The liquidity hard-refusal (BUILD-PLAN-2026-09-12 §2 item 2): a borrow the pool cannot fund is
   // refused by name, from the same getReserveData words the rate came from.
   const usdc = market.reserves.USDC;
-  if (usdc?.availableUnits !== undefined && loan.borrowUsdc > usdc.availableUnits) {
+  // cbZEC's liquidity is checked in base units by cbZecBorrowAtomic, by name; this float check is Aave's.
+  if (!isCbZec && usdc?.availableUnits !== undefined && loan.borrowUsdc > usdc.availableUnits) {
     problems.push(`The Aave USDC pool cannot fund this borrow right now: it holds ${fmtUsd(usdc.availableUnits, 0)} USDC to lend and this position would borrow ${fmtUsd(loan.borrowUsdc, 0)}.`);
   }
 
@@ -307,6 +401,9 @@ export function deriveReview(
     gateOk,
     holdCostUsdPerYear,
     customWidth: !!verdict && !!lpParams && lpParams.rangeWidthBps !== verdict.rangeWidthBps,
+    ...(borrowAtomic !== undefined ? { borrowAtomic } : {}),
+    ...(hfAfter !== undefined ? { hfAfter } : {}),
+    ...(positionHf !== undefined ? { positionHf } : {}),
     problems,
   };
 }

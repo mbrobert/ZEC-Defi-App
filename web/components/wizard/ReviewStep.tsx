@@ -99,10 +99,17 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
           <p>Every number is computed from the venue read ({marketSource === "live" ? "live" : "snapshot"}) and the forecast.</p>
           <div className="card divide-y divide-white/10">
             <Sec>Loan</Sec>
-            <Row k="Liquidation threshold (Aave, read)" v={fmtPct(d.liquidationThresholdBps / 100, 0)} />
+            {state.collateral === "cbZEC" ? (
+              <Row k="LLTV (liquidation loan-to-value), Morpho cbZEC/USDC market, read" v={fmtPct(d.liquidationThresholdBps / 100, 1)} />
+            ) : (
+              <Row k="Liquidation threshold (Aave, read)" v={fmtPct(d.liquidationThresholdBps / 100, 0)} />
+            )}
             <Row k="Health factor at entry" v={`${Number.isFinite(d.loan.entryHf) ? d.loan.entryHf.toFixed(2) : "∞"} (floor ${d.bounds.floor.toFixed(2)}; lowest offered ${d.bounds.minHf.toFixed(2)}, ${bindingPlain(d.bounds.binding, d.bounds.floor)})`} />
             <Row k="Setting" v={`${fmtPct(d.loan.ltvBps / 100, 2)} loan-to-value (LTV)`} />
             <Row k="Borrow" v={`${fmtUsd(d.loan.borrowUsdc)} USDC at ${fmtPct(d.borrowAprPct)} variable (${fmtUsd(d.loan.borrowCostUsdPerYear)}/yr today)`} />
+            {d.borrowAtomic !== undefined && (
+              <Row k="Sized for the chain" v={`${d.borrowAtomic} USDC base units, never more than 99.5% of what the registry's floor allows, rounded as the venue rounds${d.hfAfter !== undefined ? `; the whole cbZEC position opens at a health factor of ${d.hfAfter.toFixed(3)}` : ""}`} />
+            )}
             {needsHfAcknowledgment(d.loan.entryHf) && (
               <Row k="Under the Sheltered mark" v={`${d.loan.entryHf.toFixed(2)} is under ${SHELTERED_MARK.hf.toFixed(2)}; ${state.hfAcknowledged ? "ticked on the Borrow step" : "not yet ticked on the Borrow step"}`} tone={state.hfAcknowledged ? undefined : "crit"} />
             )}
