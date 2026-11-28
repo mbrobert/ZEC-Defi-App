@@ -340,4 +340,11 @@ export const ZEC_EXIT_OPEN_QUESTIONS: readonly string[] = [
   "Whether any step asks who you are, measured rather than claimed.",
   "What happens to an intent no solver fills, and after how long.",
   "Whether a refund, if there is one, returns to the address the funds came from or somewhere else.",
+  // Next up 20 (2026-11-27): the out-direction, by origin chain. The minimum was only measured in (0.00132 ZEC).
+  "Solana origin: the smallest amount the route takes out, from Solana ZEC and from Solana USDC.",
+  "Solana origin: a real (not dry) quote's deposit fields — that the address is a wallet whose associated token account receives the coins (the founder's choice of 2026-11-27, to be confirmed), and any memo.",
+  "Solana origin: how many Solana confirmations the bridge waits for before it credits a deposit.",
+  "Base origin: the smallest amount of USDC on Base the route takes out.",
+  "Base origin: a real (not dry) quote's deposit fields — the address and any memo.",
+  "Base origin: how many Base confirmations the bridge waits for before it credits a deposit.",
 ];

@@ -20,3 +20,4 @@ export * from "./cctp.js";
 export * from "./perps.js";
 export * from "./zcashAddress.js";
 export * from "./nearIntents.js";
+export * from "./nearIntentsExit.js";

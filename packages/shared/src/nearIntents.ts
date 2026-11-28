@@ -36,6 +36,7 @@
 import { parseZcashAddress } from "./zcashAddress.js";
 import { checkZecExitDestination, factsFileDeclares } from "./zecExit.js";
 import { SOLANA_TOKENS } from "./solana.js";
+import { atomic, base58Bytes, digits, isObj, isoTime, isSignature } from "./oneClickRead.js";
 
 // ---------------------------------------------------------------------------
 // The asset ids the service uses (read from its token list, 2026-11-22 and again 2026-11-23)
@@ -135,28 +136,6 @@ export function zecEntryReadiness(input: { factsPresent: boolean; flagEnabled: b
 // Inputs
 // ---------------------------------------------------------------------------
 
-const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-/** Base58 → bytes, or null on any character outside the alphabet. */
-function base58Bytes(s: string): Uint8Array | null {
-  let n = 0n;
-  for (const ch of s) {
-    const v = B58.indexOf(ch);
-    if (v < 0) return null;
-    n = n * 58n + BigInt(v);
-  }
-  const out: number[] = [];
-  while (n > 0n) {
-    out.unshift(Number(n % 256n));
-    n /= 256n;
-  }
-  for (const ch of s) {
-    if (ch !== "1") break;
-    out.unshift(0);
-  }
-  return Uint8Array.from(out);
-}
-
 export type SolanaRecipientCheck = { ok: true; address: string } | { ok: false; reason: string };
 
 /**
@@ -171,13 +150,6 @@ export function checkSolanaRecipient(candidate: unknown): SolanaRecipientCheck {
   if (!bytes || bytes.length !== 32) return { ok: false, reason: "That is not a Solana wallet address." };
   if (s === SOLANA_TOKENS.ZEC.mint) return { ok: false, reason: "That is the ZEC token's own address on Solana, not a wallet. Connect your wallet instead." };
   return { ok: true, address: s };
-}
-
-/** A positive integer amount in base units, as a canonical decimal string, or null. */
-function atomic(v: unknown): string | null {
-  if (typeof v === "bigint") return v > 0n ? v.toString() : null;
-  if (typeof v !== "string" || !/^[1-9][0-9]{0,30}$/.test(v)) return null;
-  return v;
 }
 
 /** The request body, exactly as it is sent, so the answer's echo can be compared with it. */
@@ -270,12 +242,6 @@ export type EntryQuoteRead =
 const UNREADABLE = "The bridge answered with something this page cannot read, so there is no quote to show you. Nothing has been sent.";
 const MISMATCH = "The bridge answered for a different amount, address, allowance or deadline than the ones on this page, so the quote is not used. Nothing has been sent.";
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-/** A canonical non-negative integer string: "0", or no leading zero. */
-const digits = (v: unknown): v is string => typeof v === "string" && /^(0|[1-9][0-9]{0,39})$/.test(v);
-/** An ISO date-time WITH a zone (Z or ±hh:mm). A zone-less string is read as local time by every engine, so it is refused. */
-const isoTime = (v: unknown): number | null =>
-  typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.test(v) && Number.isFinite(Date.parse(v)) ? Date.parse(v) : null;
 
 /**
  * The bridge's refusal as one of a few fixed sentences. The bridge's own text is never shown: a page
@@ -311,13 +277,6 @@ const ECHOED: readonly (keyof EntryQuoteRequest)[] = [
   "recipient",
   "recipientType",
 ];
-
-/** A signature of the form the service returned in every read: `ed25519:` and 64 bytes in base58. */
-function isSignature(v: unknown): v is string {
-  if (typeof v !== "string" || !v.startsWith("ed25519:") || v.length > 8 + 100) return false;
-  const b = base58Bytes(v.slice(8));
-  return b !== null && b.length === 64;
-}
 
 /**
  * Read the service's answer to `sent`. `httpStatus` and `body` are what the fetch returned (the body
