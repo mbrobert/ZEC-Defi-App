@@ -1210,6 +1210,16 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    widens `bandToleranceFor(attempts)`, which does nothing for this refusal; and past the cap the last-resort rung
    is paged twice a tick (`resumePending` and `recordResult`). Money path, plan mode. touches: `agent/src/dispatch`,
    `agent/src/monitors`, `agent/test`.
+86. [ ] **RT-20261127-23: a pending registration switches every keeper burn off** (Medium, red team 2026-11-27; proof:
+   local `redteam/RT-20261127-23` @ `85f2c76a`, `contracts/test/redteam/RedTeamPendingRegistrationBurnLever.t.sol`,
+   1 pass, 1 fail). Item 10's `_requireNoBaseDebt` (`33a8711`) reads `REGISTRY.config(asset).venue` for every
+   registered asset, a pending one included, and `register()` adds a disabled asset at once with no venue check, so
+   one owner `register(anyToken, junkVenue, feed, false, "")` makes every keeper `closeLpAndBurn` revert
+   `KeeperBurnWithBaseDebt`, and `cancelRegistration` undoes it as fast: an instant lever around the timelock.
+   The red team's fix: skip an asset whose `activeFrom` is still in the future (a pending asset holds no position),
+   or read `venueOf` plus `previousVenues`. It narrows a check, so plan mode and the founder's approval. Builder's
+   own (item 10's author); next after item 20. Money path, plan mode. touches: `contracts/src/router`,
+   `contracts/test/audit-regressions`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
