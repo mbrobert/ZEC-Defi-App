@@ -172,10 +172,10 @@ withdrew.
 
 | Layer | Change | Contract change? |
 |---|---|---|
-| `packages/shared/` | `zecExit.ts` — address validation, quote shape, route constants | no |
-| `services/yield/` | `GET /v1/exit-quote` — proxies a live NEAR Intents quote; never caches a rate into code | no |
-| `web/lib/` | `exit.ts` — quote, confirm, disclosure gate | no |
-| `web/app/dashboard/` | the destination step at the end of unwind | no |
+| `packages/shared/` | `zecExit.ts` — address validation, readiness, open questions; `nearIntentsExit.ts` — the 1Click request builder and strict quote/status readers (Next up 20, 2026-11-27) | no |
+| `services/yield/` | `GET /v1/exit-readiness` — whether the facts file carries Door 1's line; no quote proxy (superseded 2026-11-23: the page asks 1Click itself) | no |
+| `web/lib/` | `exit.ts` — readiness, the quote from 1Click direct, status, and the one transfer from the wallet | no |
+| `web/app/solana/`, `web/app/dashboard/` | the exit step after the Solana close (Solana ZEC or USDC) and after a finished Base unwind (USDC, a sale) | no |
 | `agent/` | **nothing.** The keeper never touches this path. | no |
 
 **Zero Solidity. Zero Anchor. Zero new audit surface.** That is what makes this

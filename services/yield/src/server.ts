@@ -57,7 +57,6 @@ import {
   zecEntryFactsDeclareReady,
   zecEntryReadiness,
   zecExitReadiness,
-  zecExitRefusal,
   type CollateralSymbol,
   type CuratedPool,
 } from "@zyo/shared";
@@ -822,27 +821,17 @@ export class YieldServer {
    * what a borrow would do to it (SOLANA-ARCHITECTURE.md §7, BUILD-PLAN D4/D5: refusals are safety only).
    */
   /**
-   * `GET /v1/exit-quote` — Door 1's endpoint (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md` §3.1), which
-   * will proxy a LIVE NEAR Intents quote for USDC → ZEC and cache no rate into code.
-   *
-   * Today it refuses, and the refusal is the feature. §3.3: the route has to be read in full first.
-   * Fees, a minimum and the quote shapes were read on 2026-11-23
-   * (`docs/ZEC-ROUTES-PARTIAL-2026-11-22.md` §6); the signer set, a measured delay and an unfilled
-   * intent were not. Step Z1 is that read. So the route exists, is wired, is tested, and answers 503 with
-   * the reason and the name of the document that would unblock it; there is no code path here that
-   * reaches the network, and `zecExit.ts` is pinned by its own test to contain no URL.
-   *
-   * The precondition is checked by looking for the document, not by trusting a flag: an operator can
-   * turn Door 1 off, but nobody can turn "somebody read this" on.
+   * `GET /v1/exit-readiness` — may the page offer Door 1, the bridge-out (native ZEC out of Solana ZEC, Solana USDC
+   * or Base USDC through NEAR Intents; MASTER-PLAN Next up 20)? The page asks the bridge for its quote directly,
+   * as the entry does (the founder's choice, 2026-11-23): this service never sees a holder's addresses together and
+   * never hands out a deposit address. It answers only what a browser cannot read: does a
+   * `docs/VERIFIED-ZEC-ROUTES-<date>.md` carry Door 1's readiness line (`ZEC_EXIT_FACTS_READY_LINE`)? The facts beat
+   * the flag: an operator can turn Door 1 off, but nobody can turn "somebody read this" on. No parameters, no
+   * network. (It replaces `/v1/exit-quote`, the proxy the 2026-11-23 choice superseded.)
    */
-  private exitQuotePayload(): Record<string, unknown> & { status?: number } {
+  private exitReadinessPayload(): Record<string, unknown> {
     const readiness = zecExitReadiness({ factsPresent: zecRouteFactsPresent(), flagEnabled: this.cfg.zecExitEnabled });
-    if (!readiness.ready) return { ...zecExitRefusal(readiness), openQuestions: ZEC_EXIT_OPEN_QUESTIONS, status: 503 };
-    // Unreachable until Step Z1 lands AND the operator switches it on. When that happens the live
-    // proxy goes here, behind `checkZecExitDestination` on the `destination` parameter (refused with
-    // `zecExitDestinationRefusal`, as the web already does before it asks) — and `verifiedIn` on the quote is what makes it impossible to ship a shape
-    // nobody read, the same discipline as zecForms.ts.
-    return { error: "zec_exit_unimplemented", reason: "The route has been read but the live quote proxy is not built yet.", status: 501 };
+    return readiness.ready ? { ...readiness } : { ...readiness, openQuestions: ZEC_EXIT_OPEN_QUESTIONS };
   }
 
   /**
@@ -1073,8 +1062,8 @@ export class YieldServer {
           return sendPayload(this.forecastPayload(url) as Record<string, unknown> & { status?: number });
         case "/v1/solana/borrow":
           return sendPayload(this.solanaBorrowPayload(url) as Record<string, unknown> & { status?: number });
-        case "/v1/exit-quote":
-          return sendPayload(this.exitQuotePayload() as Record<string, unknown> & { status?: number });
+        case "/v1/exit-readiness":
+          return sendPayload(this.exitReadinessPayload());
         case "/v1/entry-readiness":
           return sendPayload(this.entryReadinessPayload());
         default:

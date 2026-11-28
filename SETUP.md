@@ -148,8 +148,8 @@ from the LP venue. The Base cbZEC lane has two pins of its own, `NEXT_PUBLIC_OIL
 entry guard): both addresses, or both exactly `none`. Missing, malformed or answered differently by the chain,
 they close the cbZEC lane only, never the deployment (founder, 2026-11-27). `NEXT_PUBLIC_OILSKIN_KEEPER`
 (optional), `NEXT_PUBLIC_COW_APP_CODE`, `NEXT_PUBLIC_FORCE_DEMO=1` (e2e),
-`NEXT_PUBLIC_ZEC_EXIT_ENABLED=1` (Door 1 — sending withdrawn USDC out as ZEC; **leave it unset**, and
-see below), `NEXT_PUBLIC_ZEC_ENTRY_ENABLED=1` (the in-app ZEC entry — bridging native ZEC into Solana;
+`NEXT_PUBLIC_ZEC_EXIT_ENABLED=1` (Door 1 — the bridge-out: Solana ZEC or USDC after the Solana close, or USDC on
+Base after the unwind, out as native ZEC to a t1/t3; **leave it unset**, and see below), `NEXT_PUBLIC_ZEC_ENTRY_ENABLED=1` (the in-app ZEC entry — bridging native ZEC into Solana;
 **leave it unset**; no page mounts the component yet. Like Door 1 it needs two things: with
 `ZEC_ENTRY_ENABLED=1` in the yield service it is the operator's switch, and `/v1/entry-readiness`
 still answers `facts-missing` until a `docs/VERIFIED-ZEC-ROUTES-<date>.md` carries the entry's own
@@ -162,9 +162,10 @@ sign nothing), `NEXT_PUBLIC_OILSKIN_SOLANA_PROGRAM` (the deployed program, never
 
 **Door 1 is off and needs two things to open, not one** (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md`
 §3). `NEXT_PUBLIC_ZEC_EXIT_ENABLED=1` in the web and `ZEC_EXIT_ENABLED=1` in the yield service are
-the operator's switch; `docs/VERIFIED-ZEC-ROUTES-<date>.md` is the precondition, and the service
-refuses `/v1/exit-quote` with `blockedBy: "facts-missing"` while that file is absent, whatever the
-flag says. That ordering is deliberate: a flag is a decision, and the facts file is whether anybody
+the operator's switch; `docs/VERIFIED-ZEC-ROUTES-<date>.md` is the precondition, and the service's
+`/v1/exit-readiness` answers `blockedBy: "facts-missing"` while that file lacks Door 1's line, whatever the
+flag says. The page then asks NEAR Intents' 1Click for its quote itself (Next up 20, as the entry does); the
+service never sees the holder's addresses and never hands out a deposit address. That ordering is deliberate: a flag is a decision, and the facts file is whether anybody
 has actually read the route (`CLAUDE.md` rule 3). Turning the flag on today changes nothing except
 that a refusal is rendered where nothing was rendered before.
 

@@ -91,9 +91,11 @@ describe("red team: the yield service", () => {
     assert.equal(r.status, 503);
     assert.doesNotMatch(r.body, /"qualifies":true/);
   });
-  it("RT-Y9: the exit-quote door stays shut (no network path) whatever the query says", () => {
-    const r = call(s, "/v1/exit-quote?to=http://169.254.169.254/latest/meta-data/&enabled=1");
-    assert.equal(r.status, 503);
+  it("RT-Y9: Door 1 stays shut (no network path) whatever the query says, and the old exit-quote proxy is gone", () => {
+    const r = call(s, "/v1/exit-readiness?to=http://169.254.169.254/latest/meta-data/&enabled=1&factsPresent=true");
+    assert.equal(r.status, 200);
+    assert.match(r.body, /"ready":false/);
+    assert.equal(call(s, "/v1/exit-quote?to=http://169.254.169.254/latest/meta-data/&enabled=1").status, 404);
   });
   it("RT-Y10: unknown paths, including traversal-looking ones, are a plain 404 with no file read", () => {
     for (const u of ["/../../etc/passwd", "/v1/../package.json", "/%2e%2e/%2e%2e/etc/passwd", "/v1/pools/../../.env"]) {

@@ -487,34 +487,25 @@ test("FIX D-HIGH-1: /v1/gate serves mcLpNetPct alongside the published lpNetPct 
   });
 });
 
-test("/v1/exit-quote refuses: the facts file that would unblock Door 1 does not exist, and no flag substitutes for it", async () => {
-  // docs/ZEC-FORMS-AND-DOORS-2026-09-15.md §3.3 — nothing about the NEAR Intents route has been read
-  // into a docs/VERIFIED-*-FACTS.md file. The route is wired so it can be tested and so the refusal
-  // is a real answer with a reason, not a 404 that reads like a typo.
+test("/v1/exit-readiness: Door 1 is shut while its facts file is absent, no flag substitutes, and /v1/exit-quote is gone", async () => {
+  // MASTER-PLAN Next up 20: the page asks the bridge itself (the founder's 2026-11-23 choice); this route answers only
+  // the one thing a browser cannot read — whether Step Z1 is complete in docs/. The superseded proxy no longer exists.
   await withServer(async (dir, track) => {
     const c = clock();
     const base = { gecko: geckoStub, aave: aaveStub(c), gauges: gaugesStub(c), volatility: volatilityFixture(), mcCalibration: mcCalibrationDocFixture(), now: c.now };
-
-    const off = new YieldServer(cfg(dir), base);
-    const httpOff = await off.start();
-    track(off, httpOff);
-    const r = await get((httpOff.address() as { port: number }).port, "/v1/exit-quote");
-    assert.equal(r.status, 503);
-    assert.equal(r.body.error, "zec_exit_unavailable");
-    assert.equal(r.body.blockedBy, "facts-missing");
-    assert.ok(String(r.body.reason).includes(ZEC_EXIT_FACTS_DOC), "the refusal names the document that would unblock it");
-    // What is missing is shown, not hidden behind a grey button — Step Z1's checklist.
-    assert.ok(Array.isArray(r.body.openQuestions) && r.body.openQuestions.length >= 8);
-    assert.deepEqual(r.body.openQuestions, [...ZEC_EXIT_OPEN_QUESTIONS]);
-
-    // The operator's switch is not the precondition: turning it on changes nothing while the
-    // document is absent. That precedence is the whole design (CLAUDE.md rule 3).
-    const on = new YieldServer({ ...cfg(dir), zecExitEnabled: true }, base);
-    const httpOn = await on.start();
-    track(on, httpOn);
-    const r2 = await get((httpOn.address() as { port: number }).port, "/v1/exit-quote");
-    assert.equal(r2.status, 503);
-    assert.equal(r2.body.blockedBy, "facts-missing");
+    for (const zecExitEnabled of [false, true]) {
+      const s = new YieldServer({ ...cfg(dir), zecExitEnabled }, base);
+      const http = await s.start();
+      track(s, http);
+      const port = (http.address() as { port: number }).port;
+      const r = await get(port, "/v1/exit-readiness?enabled=1&factsPresent=true");
+      assert.equal(r.status, 200);
+      assert.equal(r.body.ready, false, `flag ${zecExitEnabled}`);
+      assert.equal(r.body.blockedBy, "facts-missing", "the facts beat the flag");
+      assert.ok(String(r.body.reason).includes(ZEC_EXIT_FACTS_DOC), "the refusal names the document that would unblock it");
+      assert.deepEqual(r.body.openQuestions, [...ZEC_EXIT_OPEN_QUESTIONS]);
+      assert.equal((await get(port, "/v1/exit-quote")).status, 404, "the superseded proxy is gone");
+    }
   });
 });
 

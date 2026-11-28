@@ -39,9 +39,9 @@ export interface YieldConfig {
   refreshMs: number;
   /**
    * Door 1 — sending a user's USDC out as ZEC (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md` §3).
-   * OFF by default and, on its own, not enough: `/v1/exit-quote` also requires
-   * `docs/VERIFIED-ZEC-ROUTES-<date>.md` to exist, which no flag can substitute for. This is the
-   * operator's switch; the facts file is the precondition.
+   * OFF by default and, on its own, not enough: `/v1/exit-readiness` also requires
+   * `docs/VERIFIED-ZEC-ROUTES-<date>.md` to carry Door 1's line, which no flag can substitute for. This is the
+   * operator's switch; the facts file is the precondition. The page asks the bridge itself (Next up 20).
    */
   zecExitEnabled: boolean;
   /**
