@@ -1,119 +1,199 @@
 /**
- * Door 1 in the web app — the choice, at the end of an unwind, to send withdrawn USDC out as ZEC
- * (ZEC = Zcash's native coin) to a Zcash address the user controls
- * (`docs/ZEC-FORMS-AND-DOORS-2026-09-15.md` §3). SHIPPED DARK.
+ * Door 1 in the web app — the bridge-out (MASTER-PLAN Next up 20, scoped by item 4): a coin the holder holds in
+ * their OWN wallet goes out as native ZEC to a transparent Zcash address they control, through NEAR Intents' 1Click.
+ * From Solana, after the close: Solana ZEC (the holder's own coin leaving) or Solana USDC. From Base, after a
+ * finished unwind and a sweep to the wallet: USDC on Base, which BUYS ZEC (a sale of USDC). SHIPPED DARK.
  *
- * Two locks, and they are not the same lock:
+ * Two locks, as for the entry (`lib/entry.ts`), and no quote is asked of the bridge until both are open:
  *
- * 1. `NEXT_PUBLIC_ZEC_EXIT_ENABLED` — the operator's switch, checked here. While it is off nothing
- *    renders and no request leaves the browser.
- * 2. `docs/VERIFIED-ZEC-ROUTES-<date>.md` — the precondition, checked by the yield service, which
- *    is the side with a filesystem. `/v1/exit-quote` answers 503 `facts-missing` while it is
- *    absent, whatever the flag says. A flag is a decision; the facts file is whether anybody has
- *    read the route, and `CLAUDE.md` rule 3 does not let the first override the second.
+ * 1. `NEXT_PUBLIC_ZEC_EXIT_ENABLED` — the operator's switch, checked here. While it is off nothing renders and no
+ *    request leaves the browser, not even to Oilskin's own service.
+ * 2. A `docs/VERIFIED-ZEC-ROUTES-<date>.md` carrying Door 1's readiness line — the precondition, checked by the
+ *    yield service (`/v1/exit-readiness`). Anything but an HTTP 200 with an exact `ready: true` is a refusal.
  *
- * So the browser never decides Door 1 is open. The most it can do is stop asking.
+ * THE BROWSER ASKS THE BRIDGE ITSELF (the founder's choice, 2026-11-23): Oilskin's service never sees the holder's
+ * addresses together and never hands out a deposit address. The answer is read by `readExitQuote` (`@zyo/shared`),
+ * which refuses a quote for another amount or address and a deposit address that is a token, the holder's own
+ * wallet or token account, or their Oilskin account.
  *
- * What is true here whatever Step Z1 finds: Oilskin never holds the funds and never signs
- * (`CLAUDE.md` rule 1). This module quotes and gates; the user's own wallet signs, and a deposit
- * address, if the route needs one, is shown in full and never auto-submitted.
+ * Oilskin never holds the coin and never signs (`CLAUDE.md` rule 1): the holder's own wallet sends exactly the
+ * quote's `amountIn`, in one transfer, to a deposit address shown in full — and 1Click's terms (§4.1(h)) need the
+ * holder's wallet to be the sender, which is why the refund address is always that wallet.
  */
 import {
-  checkZecExitDestination,
-  zecExitDestinationRefusal,
+  BASE_TOKENS,
+  buildExitQuoteRequest,
+  readExitQuote,
+  readExitStatus,
   zecExitReadiness,
-  zecExitRefusal,
-  type ZecExitQuote,
-  type ZecExitRefusal,
+  type ExitDepositForbidden,
+  type ExitOrigin,
+  type ExitQuote,
+  type ExitQuoteRead,
+  type ExitStatusRead,
+  type ZecExitReadiness,
 } from "@zyo/shared";
+import { encodeFunctionData, type Address, type Hex } from "viem";
 import { ENV } from "@/lib/env";
+import { ENTRY_FETCH_TIMEOUT_MS, ONECLICK_ORIGIN } from "@/lib/entry";
+import { ACCOUNT_ABI, ROUTER_ABI } from "@/lib/abi/oilskin";
+import { peripheralCall, type WriteSpec } from "@/lib/plan";
 
-/**
- * Whether this build even offers the choice. The browser cannot see the facts file, so it passes
- * `factsPresent: true` and lets the flag be the only thing it knows — and then the service is asked,
- * and the service is the one that can refuse on the real precondition. Optimism here costs nothing
- * because nothing acts on it: a flag that is on merely means the request is allowed to be made.
- */
+type Deps = { fetchImpl?: typeof fetch; now?: () => number };
+const timeout = (): AbortSignal | undefined => (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(ENTRY_FETCH_TIMEOUT_MS) : undefined);
+
+/** Whether this build offers Door 1 at all: the flag, which is all a browser can know by itself. */
 export function zecExitOffered(): boolean {
   return zecExitReadiness({ factsPresent: true, flagEnabled: ENV.zecExitEnabled }).ready;
 }
 
-/** The sentence to show when the choice is not offered. Never blank; never softened. */
+/** The sentence to show when Door 1 is not offered. Never blank; never softened. */
 export function zecExitClosedReason(): string {
   const r = zecExitReadiness({ factsPresent: true, flagEnabled: ENV.zecExitEnabled });
   return r.ready ? "" : r.reason;
 }
 
-export type ZecExitQuoteResult = { ok: true; quote: ZecExitQuote } | { ok: false; refusal: ZecExitRefusal };
+const SERVICE_UNREACHABLE: ZecExitReadiness = {
+  ready: false,
+  blockedBy: "facts-missing",
+  reason: "Oilskin's service could not be asked whether this route has been checked, so it is not offered. Nothing has been sent.",
+};
 
 /**
- * Ask the yield service for a live quote.
- *
- * While the flag is off this does not touch the network at all — the refusal is built locally and
- * returned. That is deliberate: a dark feature that still pings an endpoint is not dark, and
- * `test/exit.test.ts` asserts no fetch happens.
- *
- * When the flag is on, the service still holds the real veto and a 503 comes back as a refusal
- * rather than an error, so the UI can print the service's own reason instead of "something went
- * wrong". Anything else — a network failure, a shape this build does not recognise — is also a
- * refusal, because a quote that cannot be read is not a quote.
+ * Both locks, in order. With the flag off this touches no network. With it on, the yield service is asked, and
+ * only an exact `ready: true` opens Door 1.
  */
-export async function fetchExitQuote(
-  input: { usdcInAtomic: string; destination: string },
-  fetchImpl: typeof fetch = fetch,
-): Promise<ZecExitQuoteResult> {
+export async function fetchExitReadiness(deps: Deps = {}): Promise<ZecExitReadiness> {
   const local = zecExitReadiness({ factsPresent: true, flagEnabled: ENV.zecExitEnabled });
-  if (!local.ready) return { ok: false, refusal: zecExitRefusal(local) };
-  // The wallet that signs here signs a USDC transfer and never sees the Zcash address, so this is the
-  // only place a mistyped or wrong-kind destination can be stopped. Refused before any request.
-  const destination = checkZecExitDestination(input.destination);
-  if (!destination.accepted) return { ok: false, refusal: zecExitDestinationRefusal(destination) };
+  if (!local.ready) return local;
+  try {
+    const res = await (deps.fetchImpl ?? fetch)(new URL("/v1/exit-readiness", ENV.yieldUrl).toString(), { signal: timeout() });
+    if (res.status !== 200) return SERVICE_UNREACHABLE;
+    const body = (await res.json()) as Record<string, unknown> | null;
+    if (body && body.ready === true && body.blockedBy === null) return { ready: true, blockedBy: null, reason: "" };
+    if (body && body.ready === false && (body.blockedBy === "facts-missing" || body.blockedBy === "flag-off") && typeof body.reason === "string" && body.reason.length > 0) {
+      return { ready: false, blockedBy: body.blockedBy, reason: body.reason };
+    }
+    return SERVICE_UNREACHABLE;
+  } catch {
+    return SERVICE_UNREACHABLE;
+  }
+}
 
-  const url = new URL("/v1/exit-quote", ENV.yieldUrl);
-  url.searchParams.set("usdcIn", input.usdcInAtomic);
-  // The decoded address, never the input: a paste can carry whitespace the decoder ignored (ZX-3).
-  const dest = destination.address as string;
-  url.searchParams.set("destination", dest);
+/** A typed amount ("0.5", "800", ".25") in base units of `decimals`, or null. No float on the way. */
+export function parseCoinAmount(text: string, decimals: number): string | null {
+  const t = text.trim();
+  if (!new RegExp(`^(\\d{1,12}(\\.\\d{0,${decimals}})?|\\.\\d{1,${decimals}})$`).test(t)) return null;
+  const [whole = "", frac = ""] = t.split(".");
+  const v = BigInt((whole || "0") + frac.padEnd(decimals, "0"));
+  return v > 0n ? v.toString() : null;
+}
+
+export type ExitQuoteInput = {
+  origin: ExitOrigin;
+  /** Base units of the origin coin. */
+  amount: string;
+  /** The holder's transparent Zcash address (t1/t3): where ZEC is delivered. */
+  recipient: string;
+  /** The connected wallet the coin is in, which is also where a refund lands. Never typed. */
+  wallet: string;
+  /** Who the deposit address may never be besides the tokens and the wallet: the holder's token accounts (Solana), their Oilskin account (Base). */
+  forbidden: ExitDepositForbidden;
+  /** true = a preview that issues no deposit address; false = the real quote, which issues one. */
+  dry: boolean;
+};
+
+/** Ask the bridge for a quote. Refused locally, with no request to the bridge, while either lock is shut or the inputs do not check out. */
+export async function requestExitQuote(input: ExitQuoteInput, deps: Deps = {}): Promise<ExitQuoteRead> {
+  // The inputs are checked before anything leaves the browser: a refused address never reaches even Oilskin's service.
+  const built = buildExitQuoteRequest({ origin: input.origin, amount: input.amount, recipient: input.recipient, wallet: input.wallet, dry: input.dry, nowMs: (deps.now ?? Date.now)(), forbidden: input.forbidden });
+  if (!ENV.zecExitEnabled) return { kind: "refused", reason: zecExitClosedReason() };
+  if (!built.ok) return { kind: "refused", reason: built.reason };
+  const readiness = await fetchExitReadiness(deps);
+  if (!readiness.ready) return { kind: "refused", reason: readiness.reason };
+  let status: number;
   let body: unknown;
   try {
-    const res = await fetchImpl(url.toString());
-    body = await res.json();
+    const res = await (deps.fetchImpl ?? fetch)(`${ONECLICK_ORIGIN}/v0/quote`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(built.body),
+      redirect: "error",
+      signal: timeout(),
+    });
+    status = res.status;
+    body = await res.json().catch(() => null);
   } catch {
-    return {
-      ok: false,
-      refusal: { error: "zec_exit_unavailable", blockedBy: "facts-missing", reason: "Could not reach the quote service, so there is no quote to show you. Nothing has been sent." },
-    };
+    return { kind: "unreadable", reason: "The bridge could not be reached, so there is no quote to show you. Nothing has been sent." };
   }
-  if (isRefusal(body)) return { ok: false, refusal: body };
-  if (isQuote(body)) {
-    // RT-5: a quote for another destination or another amount is not a quote for this request — the service
-    // (or anything between it and the page) does not get to swap the address the user typed.
-    if (body.destination !== dest || body.usdcInAtomic !== input.usdcInAtomic) {
-      return {
-        ok: false,
-        refusal: { error: "zec_exit_unavailable", blockedBy: "facts-missing", reason: "The quote service answered for a different address or amount than the one you entered. Nothing has been sent." },
-      };
-    }
-    return { ok: true, quote: body };
+  return readExitQuote(status, body, built.body, (deps.now ?? Date.now)(), input.forbidden);
+}
+
+/** Ask the bridge where an issued exit stands. Reading only; behind the flag but not the service (see `lib/entry.ts`). */
+export async function fetchExitStatus(issued: ExitQuote, deps: Deps = {}): Promise<ExitStatusRead> {
+  const cannot = "This page cannot check on the transfer right now. That does not change a transfer you have already sent.";
+  if (!ENV.zecExitEnabled || !issued.depositAddress) return { kind: "unreadable", reason: cannot };
+  try {
+    const url = new URL("/v0/status", ONECLICK_ORIGIN);
+    url.searchParams.set("depositAddress", issued.depositAddress);
+    const res = await (deps.fetchImpl ?? fetch)(url.toString(), { redirect: "error", signal: timeout() });
+    return readExitStatus(res.status, await res.json().catch(() => null), {
+      origin: issued.origin,
+      depositAddress: issued.depositAddress,
+      recipient: issued.recipient,
+      refundTo: issued.refundTo,
+      amountIn: issued.amountIn,
+    });
+  } catch {
+    return { kind: "unreadable", reason: cannot };
   }
+}
+
+// ---------------------------------------------------------------------------
+// The send: one transfer from the wallet, for exactly the quote's amountIn
+// ---------------------------------------------------------------------------
+
+/** What must be true before a send is even built. Each refusal is a sentence the screen shows. */
+export type SendGate = {
+  quote: ExitQuote;
+  /** The status last read for this deposit address, if any. */
+  status: ExitStatusRead | null;
+  /** The real quote was worse than the preview and the holder has not acknowledged it again. */
+  worseUnacknowledged: boolean;
+  nowMs: number;
+};
+
+export function exitSendRefusal(g: SendGate): string | null {
+  const q = g.quote;
+  if (q.dry || !q.depositAddress || !q.depositDeadline) return "This is a preview; it has no deposit address. Ask for the real quote first.";
+  if (g.worseUnacknowledged) return "The real quote is worse than the preview. Read it and confirm it again before sending.";
+  if (Date.parse(q.depositDeadline) <= g.nowMs) return "This deposit address is no longer watched. Ask for a new quote. Nothing has been sent.";
+  if (g.status && (g.status.kind === "not-found" || g.status.kind === "mismatch")) return g.status.reason;
+  if (g.status && g.status.kind === "status" && g.status.status !== "PENDING_DEPOSIT") return "The bridge already reports a transfer to this address. Do not send again.";
+  return null;
+}
+
+/** The Base send: an ERC-20 `transfer` of USDC from the wallet to the deposit address for exactly `amountIn`. */
+export function baseExitTransfer(q: ExitQuote): { to: Address; data: Hex; value: 0n } {
+  if (q.origin !== "usdcBase" || !q.depositAddress) throw new Error("not a Base exit with a deposit address");
   return {
-    ok: false,
-    refusal: { error: "zec_exit_unavailable", blockedBy: "facts-missing", reason: "The quote service answered with something this build cannot read. Nothing has been sent." },
+    to: BASE_TOKENS.USDC.address as Address,
+    value: 0n,
+    data: encodeFunctionData({
+      abi: [{ type: "function", name: "transfer", stateMutability: "nonpayable", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] }] as const,
+      functionName: "transfer",
+      args: [q.depositAddress as Address, BigInt(q.amountIn)],
+    }),
   };
 }
 
-function isRefusal(v: unknown): v is ZecExitRefusal {
-  const o = v as Record<string, unknown> | null;
-  return !!o && o.error === "zec_exit_unavailable" && typeof o.reason === "string";
-}
-
 /**
- * Every field, present and of the right type — no defaults and no coercion. A quote with a missing
- * fee is not a quote with a zero fee, and the one place that mistake can enter is here.
+ * The Base exit's first step when USDC sits in the `OilskinAccount`: `sweep([USDC])` through the account, which the
+ * router sends only to the account's OWNER (`StrategyRouter.sweep`), so the wallet holds the USDC and can be the
+ * sender 1Click's terms require.
  */
-function isQuote(v: unknown): v is ZecExitQuote {
-  const o = v as Record<string, unknown> | null;
-  if (!o || typeof o !== "object") return false;
-  const strings = ["usdcInAtomic", "zecOutZatoshi", "feeUsdcAtomic", "destination", "quoteRef", "verifiedIn"] as const;
-  return strings.every((k) => typeof o[k] === "string" && (o[k] as string).length > 0) && typeof o.expiresAtS === "number" && Number.isFinite(o.expiresAtS);
+export function encodeSweepUsdcToWallet(account: Address, router: Address): WriteSpec {
+  const sweep = encodeFunctionData({ abi: ROUTER_ABI, functionName: "sweep", args: [[BASE_TOKENS.USDC.address as Address]] });
+  const args = [[peripheralCall(router, sweep)]] as const;
+  return { address: account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };
 }

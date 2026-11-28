@@ -108,12 +108,12 @@ export const ENV = {
   /** Oilskin keeper address (optional): enables the revocable protection grant step. */
   oilskinKeeper: process.env.NEXT_PUBLIC_OILSKIN_KEEPER ?? "",
   /**
-   * Door 1 — sending withdrawn USDC out as ZEC (docs/ZEC-FORMS-AND-DOORS-2026-09-15.md §3).
-   * OFF, and shipped that way deliberately: nothing about that route has been read into a
-   * docs/VERIFIED-*-FACTS.md file yet (Step Z1). Exactly "1" turns it on; anything else — unset,
-   * "true", a typo — leaves it shut, which is the direction a flag over an unread route fails in.
-   * The flag is not sufficient either: the yield service refuses /v1/exit-quote while the facts
-   * file is absent, whatever this says.
+   * Door 1 — the bridge-out (MASTER-PLAN Next up 20): Solana ZEC or USDC after the Solana close, or
+   * USDC on Base after the unwind, out as native ZEC to a t1/t3. OFF, and shipped that way deliberately:
+   * the route's out-direction questions are not answered (ZEC_EXIT_OPEN_QUESTIONS). Exactly "1" turns it
+   * on; anything else — unset, "true", a typo — leaves it shut. The flag is not sufficient either: the page
+   * asks the yield service's /v1/exit-readiness first, which answers facts-missing until a facts file
+   * carries Door 1's readiness line, and no quote is asked of the bridge before.
    */
   zecExitEnabled: process.env.NEXT_PUBLIC_ZEC_EXIT_ENABLED === "1",
   /**

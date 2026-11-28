@@ -1,52 +1,154 @@
+/**
+ * Door 1 (the bridge-out, MASTER-PLAN Next up 20) with its flag OFF, which is how it ships: nothing renders and no
+ * request leaves the browser. Plus the send builders, which are pure: one transfer from the wallet, for exactly the
+ * quote's amountIn, to the deposit address — and nothing is built for a preview, an expired or refused address, or
+ * a worse quote not yet acknowledged.
+ */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fetchExitQuote, zecExitClosedReason, zecExitOffered } from "../lib/exit";
+import { PublicKey, SystemProgram, type Connection } from "@solana/web3.js";
+import { decodeFunctionData, getAddress, type Address } from "viem";
+import { BASE_TOKENS, type ExitQuote } from "@zyo/shared";
+import { baseExitTransfer, encodeSweepUsdcToWallet, exitSendRefusal, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitClosedReason, zecExitOffered } from "../lib/exit";
+import { solanaDepositRefusal, solanaExitForbidden, solanaExitIxs } from "../lib/solana/exit";
+import { PK, ata } from "../lib/solana/addresses";
+import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 
 const ROOT = join(__dirname, "..");
+const T1 = "t1Hsc1LR8yKnbbe3twRp88p6vFfC5t7DLbs";
+const OWNER = new PublicKey("13QkxhNMrTPxoCkRdYdJ65tFuwXPhL5gLS2Z5Nr6gjRK");
+const DEPOSIT = new PublicKey("9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin");
+const NOW = Date.parse("2026-11-27T12:00:00Z");
 
-test("Door 1 is off in this build, and being off means no request leaves the browser", () => {
-  // NEXT_PUBLIC_ZEC_EXIT_ENABLED is unset in the test environment, which is how it ships
-  // (docs/ZEC-FORMS-AND-DOORS-2026-09-15.md §6: nothing user-visible before the flag flips).
+const spy = () => {
+  const s = { called: 0, fetch: (async () => {
+    s.called += 1;
+    throw new Error("fetch must not be called while Door 1 is off");
+  }) as unknown as typeof fetch };
+  return s;
+};
+
+test("Door 1 is off in this build, and being off means no request leaves the browser", async () => {
   assert.equal(zecExitOffered(), false);
   assert.ok(zecExitClosedReason().length > 20);
-});
-
-test("a quote request while the flag is off is refused locally — fetch is never called", async () => {
-  // A dark feature that still pings an endpoint is not dark. If this ever calls through, the
-  // assertion below fires rather than the request silently going out.
-  let called = 0;
-  const spy = (async () => {
-    called += 1;
-    throw new Error("fetch must not be called while Door 1 is off");
-  }) as unknown as typeof fetch;
-
-  const r = await fetchExitQuote({ usdcInAtomic: "1000000", destination: "u1whatever" }, spy);
-  assert.equal(called, 0);
-  assert.equal(r.ok, false);
-  if (r.ok) return;
-  assert.equal(r.refusal.error, "zec_exit_unavailable");
-  assert.equal(r.refusal.blockedBy, "flag-off");
-  assert.ok(r.refusal.reason.trim().length > 20);
+  const s = spy();
+  const r = await requestExitQuote({ origin: "zecSolana", amount: "100000000", recipient: T1, wallet: OWNER.toBase58(), forbidden: { addresses: [] }, dry: true }, { fetchImpl: s.fetch });
+  assert.equal(r.kind, "refused");
+  const st = await fetchExitStatus(realQuote("zecSolana", DEPOSIT.toBase58()), { fetchImpl: s.fetch });
+  assert.equal(st.kind, "unreadable");
+  assert.equal(s.called, 0, "a dark feature that still pings an endpoint is not dark");
 });
 
 test("the dark step renders nothing at all — not a disabled control", () => {
-  // §6: "Nothing user-visible before the flag flips." A greyed-out button is user-visible, so the
-  // component returns null before it renders anything. Pinned by reading the source, because the
-  // failure mode is a later edit moving the guard below the markup.
   const src = readFileSync(join(ROOT, "components", "ZecExitStep.tsx"), "utf8");
   const guard = src.indexOf("if (!zecExitOffered()) return null;");
   assert.ok(guard > 0, "the guard is gone");
   assert.ok(guard < src.indexOf("<section"), "the guard must come before any markup");
 });
 
-test("the web half holds no endpoint of its own: the route is the service's, and the address rules are Step Z1's", () => {
+test("the web's exit library names no endpoint of its own and types no number for the route", () => {
   const src = readFileSync(join(ROOT, "lib", "exit.ts"), "utf8");
-  // §3.1 — the service proxies a LIVE quote and caches no rate into code. The browser may know the
-  // service's path and nothing further; a bridge URL appearing here would mean the browser had
-  // started talking to the route directly.
-  assert.doesNotMatch(src, /https?:\/\/(?!\s)/, "a hard-coded URL appeared in the web's exit library");
-  assert.match(src, /\/v1\/exit-quote/);
+  assert.doesNotMatch(src, /https?:\/\//, "the only bridge origin is lib/entry.ts's ONECLICK_ORIGIN");
+  assert.match(src, /\/v1\/exit-readiness/);
+  assert.doesNotMatch(src, /\/v1\/exit-quote/, "the superseded proxy is gone");
   assert.doesNotMatch(src, /(fee|rate|slippage|bps)[A-Za-z]*\s*[:=]\s*\d/i, "a number was typed for something nobody read");
+});
+
+test("amounts parse without a float, to each coin's decimals", () => {
+  assert.equal(parseCoinAmount("1", 8), "100000000");
+  assert.equal(parseCoinAmount("800.5", 6), "800500000");
+  assert.equal(parseCoinAmount(".000001", 6), "1");
+  for (const bad of ["", "0", "1.0000001", "-1", "1e3", "abc"]) assert.equal(parseCoinAmount(bad, 6), null, bad);
+});
+
+function realQuote(origin: ExitQuote["origin"], depositAddress: string, over: Partial<ExitQuote> = {}): ExitQuote {
+  return {
+    dry: false,
+    origin,
+    amountIn: origin === "zecSolana" ? "100000000" : "800000000",
+    zatoshiOut: "99968000",
+    minZatoshiOut: "98968320",
+    timeEstimateS: 135,
+    withdrawFee: "32000",
+    refundFee: "1255",
+    depositAddress,
+    depositDeadline: new Date(NOW + 60 * 60 * 1000).toISOString(),
+    refundTo: origin === "usdcBase" ? "0x2527D02599Ba641c19FEa793cD0F167589a0f10D" : OWNER.toBase58(),
+    recipient: T1,
+    correlationId: "c",
+    signature: "ed25519:x",
+    quoteTimestamp: new Date(NOW).toISOString(),
+    verifiedIn: "x",
+    ...over,
+  };
+}
+
+test("the send gate: nothing is built for a preview, a worse quote not acknowledged again, an expired address, a 404 or mismatch, or one already used", () => {
+  const q = realQuote("zecSolana", DEPOSIT.toBase58());
+  assert.equal(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: false, nowMs: NOW }), null);
+  assert.match(exitSendRefusal({ quote: { ...q, dry: true, depositAddress: null }, status: null, worseUnacknowledged: false, nowMs: NOW })!, /preview/);
+  assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: true, nowMs: NOW })!, /worse than the preview/);
+  assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: false, nowMs: NOW + 2 * 60 * 60 * 1000 })!, /no longer watched/);
+  assert.match(exitSendRefusal({ quote: q, status: { kind: "not-found", reason: "Do not send Solana ZEC to it." }, worseUnacknowledged: false, nowMs: NOW })!, /Do not send/);
+  assert.match(exitSendRefusal({ quote: q, status: { kind: "mismatch", reason: "Do not send" }, worseUnacknowledged: false, nowMs: NOW })!, /Do not send/);
+  const seen = { kind: "status" as const, status: "KNOWN_DEPOSIT_TX" as const, sentence: "", updatedAt: "", originTxHashes: [], destinationTxHashes: [] };
+  assert.match(exitSendRefusal({ quote: q, status: seen, worseUnacknowledged: false, nowMs: NOW })!, /Do not send again/);
+});
+
+test("Solana send: the deposit wallet's token account is created if missing, then ONE transfer of exactly amountIn from the holder's own token account", () => {
+  for (const origin of ["zecSolana", "usdcSolana"] as const) {
+    const q = realQuote(origin, DEPOSIT.toBase58());
+    const mint = origin === "zecSolana" ? PK.zecMint : PK.usdcMint;
+    const [create, transfer] = solanaExitIxs(OWNER, q);
+    assert.ok(create!.programId.equals(PK.associatedToken));
+    assert.ok(create!.keys[1]!.pubkey.equals(ata(DEPOSIT, mint)), "the deposit wallet's own token account");
+    assert.ok(create!.keys[2]!.pubkey.equals(DEPOSIT));
+    assert.ok(transfer!.programId.equals(PK.tokenProgram));
+    assert.equal(transfer!.data[0], 3, "SPL Transfer");
+    assert.equal(Buffer.from(transfer!.data.subarray(1, 9)).readBigUInt64LE(), BigInt(q.amountIn), "exactly amountIn");
+    assert.ok(transfer!.keys[0]!.pubkey.equals(ata(OWNER, mint)), "from the holder's own token account");
+    assert.ok(transfer!.keys[1]!.pubkey.equals(ata(DEPOSIT, mint)));
+    assert.ok(transfer!.keys[2]!.pubkey.equals(OWNER) && transfer!.keys[2]!.isSigner, "the holder's wallet signs");
+  }
+  assert.throws(() => solanaExitIxs(OWNER, realQuote("zecSolana", DEPOSIT.toBase58(), { dry: true, depositAddress: null })));
+  assert.throws(() => solanaExitIxs(OWNER, realQuote("zecSolana", DEPOSIT.toBase58(), { refundTo: DEPOSIT.toBase58() })), "a quote that refunds elsewhere is never sent from this wallet");
+  assert.throws(() => solanaExitIxs(OWNER, realQuote("usdcBase", "0x00000000000000000000000000000000000dead1")));
+  const forbidden = solanaExitForbidden(OWNER).addresses;
+  assert.deepEqual(forbidden, [ata(OWNER, PK.zecMint).toBase58(), ata(OWNER, PK.usdcMint).toBase58()]);
+});
+
+test("Base send: one USDC transfer of exactly amountIn to the deposit address; the sweep goes to the router's sweep, which pays only the owner", () => {
+  const dep = "0x00000000000000000000000000000000000dead1";
+  const q = realQuote("usdcBase", dep);
+  const t = baseExitTransfer(q);
+  assert.equal(getAddress(t.to), getAddress(BASE_TOKENS.USDC.address));
+  assert.equal(t.value, 0n);
+  const d = decodeFunctionData({ abi: [{ type: "function", name: "transfer", stateMutability: "nonpayable", inputs: [{ name: "to", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ name: "", type: "bool" }] }] as const, data: t.data });
+  assert.deepEqual(d.args, [getAddress(dep), 800000000n]);
+  assert.throws(() => baseExitTransfer(realQuote("zecSolana", DEPOSIT.toBase58())));
+  const account = "0x1646587E543bC2f63137bAa86F8598E1274aED78" as Address;
+  const router = "0x2000000000000000000000000000000000000001" as Address;
+  const w = encodeSweepUsdcToWallet(account, router);
+  assert.equal(w.address, account);
+  const outer = decodeFunctionData({ abi: ACCOUNT_ABI, data: w.data });
+  assert.equal(outer.functionName, "execBatch");
+  const [calls] = outer.args as unknown as [{ target: Address; data: `0x${string}`; callback: boolean }[]];
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.target, router);
+  const inner = decodeFunctionData({ abi: ROUTER_ABI, data: calls[0]!.data });
+  assert.equal(inner.functionName, "sweep");
+  assert.deepEqual(inner.args, [[getAddress(BASE_TOKENS.USDC.address)]]);
+});
+
+test("the Solana deposit address is read on chain first: a program address, a token account or a program-owned account is refused; an unseen or empty wallet is fine", async () => {
+  const conn = (info: unknown, fail = false) => ({ getAccountInfo: async () => { if (fail) throw new Error("rpc down"); return info; } }) as unknown as Connection;
+  assert.ok(PublicKey.isOnCurve(DEPOSIT.toBytes()), "set-up: the test deposit key is a wallet key");
+  assert.equal(await solanaDepositRefusal(conn(null), DEPOSIT.toBase58()), null, "a wallet the chain has not seen");
+  assert.equal(await solanaDepositRefusal(conn({ owner: SystemProgram.programId, data: Buffer.alloc(0), executable: false }), DEPOSIT.toBase58()), null);
+  assert.match((await solanaDepositRefusal(conn(null), ata(OWNER, PK.zecMint).toBase58()))!, /not a plain Solana wallet/, "an associated token account is off the curve");
+  assert.match((await solanaDepositRefusal(conn({ owner: PK.tokenProgram, data: Buffer.alloc(165), executable: false }), DEPOSIT.toBase58()))!, /not a plain Solana wallet/);
+  assert.match((await solanaDepositRefusal(conn({ owner: SystemProgram.programId, data: Buffer.alloc(8), executable: false }), DEPOSIT.toBase58()))!, /not a plain Solana wallet/);
+  assert.match((await solanaDepositRefusal(conn(null, true), DEPOSIT.toBase58()))!, /could not read the deposit address/);
 });
