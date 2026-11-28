@@ -365,7 +365,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    and the unwind quote's `token0` / `token1` / `decimals` (`web/lib/quote.ts:84-111`) are RPC answers.
    Take the tokens and decimals from `CURATED_POOLS` / `BASE_TOKENS`, and bound the band's centre
    against the Aave oracle the way the quote's cross-check does. Money path. touches: `web/lib`, `web/test`.
-15. [ ] **Say why signing is off** (Low): `useDeployment`'s `error` (a pin mismatch, a wrong Permit2) is
+15. [~ 2026-11-27 builder] **Say why signing is off** (Low): `useDeployment`'s `error` (a pin mismatch, a wrong Permit2) is
    never shown; `SignStep` gives one sentence for both "not configured" and "refused". Show the refusal
    in plain words on `/new` and the dashboard. touches: `web/app`, `web/components/wizard`, `web/lib/hooks.ts`.
 16. [ ] **When stage 4 wires the perps wizard**: `encodePerpArrival` (`web/lib/crosschain.ts:153-187`) takes
