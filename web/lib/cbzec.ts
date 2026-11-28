@@ -348,3 +348,33 @@ export function cbZecOpenProblems(i: { lane: CbZecLane | null; registryEnabled: 
   }
   return out;
 }
+
+/**
+ * Next up 1b: the cbZEC checks for an EXIT. The open refuses on any of them (`readCbZecLane`); a close never does
+ * (founder, 2026-11-28: "warn, never refuse") — the router resolves the venue from the registry itself, and refusing
+ * would trap the owner's coin behind a website check. So this returns sentences to show above the Close button and
+ * nothing else: no price, no entry check, no refusal on a tripped guard or a pending venue change. It never throws.
+ */
+export async function readCbZecExit(client: ReadClient, opts: { registry: Address; pins: CbzecPins }): Promise<{ warnings: string[] }> {
+  const { pins, registry } = opts;
+  const warnings: string[] = [];
+  if (pins.status !== "pinned") {
+    warnings.push("This site has no valid record of Oilskin's cbZEC lending venue, so it cannot check it; the close goes to the venue the registry names.");
+    return { warnings };
+  }
+  const read = (address: Address, abi: readonly unknown[], functionName: string, args?: readonly unknown[]) =>
+    client.readContract({ address, abi, functionName, ...(args ? { args } : {}) } as never) as Promise<unknown>;
+  try {
+    const venue = await read(registry, COLLATERAL_REGISTRY_ABI, "venueOf", [CBZEC]);
+    if (!same(venue, pins.venue)) {
+      warnings.push(`The registry names ${String(venue)} as cbZEC's lending venue, not the one this site has on record (${pins.venue}). Your close goes to the venue the registry names; check it before you sign.`);
+    }
+    const [morpho, venueRegistry, loanToken] = await Promise.all([read(pins.venue, GUARDED_VENUE_ABI, "MORPHO"), read(pins.venue, GUARDED_VENUE_ABI, "REGISTRY"), read(pins.venue, GUARDED_VENUE_ABI, "LOAN_TOKEN")]);
+    if (!same(morpho, MORPHO_BLUE.address) || !same(venueRegistry, registry) || !same(loanToken, BASE_TOKENS.USDC.address)) {
+      warnings.push("The chain's answers about Oilskin's cbZEC lending venue do not match the deployment this site has on record. Check what your wallet shows before you sign.");
+    }
+  } catch {
+    warnings.push("Oilskin's cbZEC venue could not be checked just now. The close still goes to the venue the registry names.");
+  }
+  return { warnings };
+}

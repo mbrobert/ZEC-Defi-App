@@ -362,7 +362,7 @@ test.describe("Oilskin demo mode", () => {
     await expect(page.getByTestId("sign-done")).toContainText("Rewards sent to your wallet");
     await panel.getByRole("button", { name: "Close" }).click();
     await card.getByTestId("unwind-btn").click();
-    await expect(page.getByTestId("plain-unwind")).toContainText("repays your Aave loan in full");
+    await expect(page.getByTestId("plain-unwind")).toContainText("repays your loan in full");
 
     // Keeper protection: status, expiry, what it can and cannot do — read from the grant.
     const keeper = page.getByTestId("keeper-panel");

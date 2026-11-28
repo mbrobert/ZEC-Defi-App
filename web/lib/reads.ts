@@ -1102,3 +1102,40 @@ function revertOf(e: unknown): { name: string; args: readonly unknown[] } | null
   if (!r) return null;
   return { name: r.data?.errorName ?? r.reason ?? (r.signature ? `revert ${r.signature}` : "revert"), args: r.data?.args ?? [] };
 }
+
+/**
+ * Next up 1b: what a borrow-only close needs, read exactly and fresh at the click — the USDC the account owes on
+ * every venue this collateral is on now or ever was (`venueOf` plus `previousVenues`, the venues `unwind` repays
+ * across; a venue shared by two assets is counted once, and its `debt` is the whole venue's), and the USDC already
+ * in the account. Throws on any unreadable answer: a close is never sized from a guess.
+ */
+export async function readHoldCloseNeeds(client: ReadClient, registry: Address, account: Address, collateral: CollateralSymbol): Promise<{ debtUnits: bigint; accountUsdc: bigint; venueCollateral: bigint; venues: Address[]; warnings: string[] }> {
+  const asset = BASE_TOKENS[collateral].address;
+  const [cur, prev] = await safeMulticall(client, [
+    { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [asset] },
+    { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "previousVenues", args: [asset] },
+  ]);
+  if (typeof cur !== "string" || !Array.isArray(prev)) throw new Error(`the registry could not be read for ${collateral}`);
+  const venues: Address[] = [];
+  for (const v of [cur, ...(prev as string[])]) {
+    if (typeof v !== "string" || isZeroAddress(v) || venues.some((x) => x.toLowerCase() === v.toLowerCase())) continue;
+    venues.push(v as Address);
+  }
+  const rows = await safeMulticall(client, [
+    ...venues.map((v) => ({ address: v, abi: COLLATERAL_VENUE_ABI, functionName: "debt", args: [account, BASE_TOKENS.USDC.address] })),
+    { address: BASE_TOKENS.USDC.address, abi: ERC20_ABI, functionName: "balanceOf", args: [account] },
+    ...venues.map((v) => ({ address: v, abi: COLLATERAL_VENUE_ABI, functionName: "collateral", args: [account, asset] })),
+  ]);
+  // The current venue and the account's USDC must read. A PREVIOUS venue that no longer answers counts as owing
+  // nothing — the router treats it the same way (`_debtOf`) — and the screen says so (review of 1b, L1).
+  if (typeof rows[0] !== "bigint" || typeof rows[venues.length] !== "bigint") throw new Error(`what the account owes for ${collateral} could not be read`);
+  const warnings: string[] = [];
+  const debts = rows.slice(0, venues.length).map((r, i) => {
+    if (typeof r === "bigint") return r;
+    warnings.push(`A lending venue ${collateral} was on before (${venues[i]}) did not answer; it is counted as owing nothing, as the router counts it.`);
+    return 0n;
+  });
+  // Collateral still on a venue: unreadable counts as some (never as "nothing left", which would skip the close).
+  const held = rows.slice(venues.length + 1).map((r) => (typeof r === "bigint" ? r : 1n));
+  return { debtUnits: debts.reduce((a, b) => a + b, 0n), accountUsdc: rows[venues.length] as bigint, venueCollateral: held.reduce((a, b) => a + b, 0n), venues, warnings };
+}

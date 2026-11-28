@@ -21,7 +21,7 @@ export interface InflightStep {
 
 export interface InflightFlow {
   id: string;
-  kind: "open" | "unwind" | "claim" | "grant" | "revoke" | "spot";
+  kind: "open" | "unwind" | "claim" | "grant" | "revoke" | "spot" | "hold-close";
   wallet: string;
   createdAt: string;
   updatedAt: string;

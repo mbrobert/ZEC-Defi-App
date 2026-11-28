@@ -10,6 +10,8 @@ import {IMorphoBlue, IMorphoOracle, MarketParams} from "../src/interfaces/IMorph
 import {ChainlinkOracleAdapter} from "../src/oracle/ChainlinkOracleAdapter.sol";
 import {GuardedMorphoBlueVenue} from "../src/venues/GuardedMorphoBlueVenue.sol";
 import {MorphoBlueVenue} from "../src/venues/MorphoBlueVenue.sol";
+import {StrategyRouter} from "../src/router/StrategyRouter.sol";
+import {PriceBand} from "../src/interfaces/ILpVenue.sol";
 import {MockChainlinkFeed} from "./mocks/MockChainlinkFeed.sol";
 import {MockSequencerUptimeFeed} from "./mocks/MockSequencerUptimeFeed.sol";
 import {MockMorphoOracle} from "./mocks/MockMorpho.sol";
@@ -226,6 +228,36 @@ contract GuardedMorphoBlueVenueTest is Fixture {
         _expectEntryRefused(ChainlinkOracleAdapter.PegBreak.selector, _borrowAgainstData());
         _expectEntryRefused(ChainlinkOracleAdapter.PegBreak.selector, _borrowData());
         _assertExitsStillWork();
+    }
+
+    /// Next up 1b: the dashboard's borrow-only Close, at router level — `unwind` with no position ids repays the cbZEC
+    /// loan from the account's USDC and takes the cbZEC back through the guarded venue even with its guard tripped,
+    /// then `sweep` moves both to the owner. Entries stay refused; the owner's exit never is.
+    function test_routerCloseOfACbzecHold_worksWithTheGuardTripped() public {
+        _supply(TEN_CBZEC);
+        _borrowAgainst(3_000e6);
+        poolCbzecUsdc.setTwapTick(TICK_CBZEC_USDC - 500); // a broken peg: every entry refused
+        vm.expectPartialRevert(ChainlinkOracleAdapter.PegBreak.selector);
+        venue.checkEntry(address(cbzec));
+
+        usdc.mint(address(acct), 10e6); // the top-up step: interest accrued while the test waited
+        StrategyRouter.UnwindParams memory u;
+        u.collateralAsset = address(cbzec);
+        u.positionIds = new uint256[](0);
+        u.band = PriceBand({minSqrtPriceX96: 0, maxSqrtPriceX96: 0});
+        u.repayAmount = type(uint256).max;
+        u.withdrawAmount = type(uint256).max;
+        u.deadline = block.timestamp + 10 minutes;
+        _ownerExec(address(router), abi.encodeCall(StrategyRouter.unwind, (u)));
+        assertEq(venue.debt(address(acct), address(usdc)), 0, "repaid in full");
+        assertEq(venue.collateral(address(acct), address(cbzec)), 0, "the collateral left the venue");
+
+        address[] memory tokens = new address[](2);
+        tokens[0] = address(cbzec);
+        tokens[1] = address(usdc);
+        _ownerExec(address(router), abi.encodeCall(StrategyRouter.sweep, (tokens)));
+        assertEq(cbzec.balanceOf(alice), 100e8, "the cbZEC is in the owner's wallet");
+        assertEq(cbzec.balanceOf(address(acct)), 0);
     }
 
     function test_aMarketOracleThatHasMovedAwayRefusesEveryEntryAndNoExit() public {

@@ -11,10 +11,10 @@ import { useMode } from "@/lib/mode";
 import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
 import { accountHf, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
 import { fromDemo, mergePositions, type PositionView } from "@/lib/positions";
-import { buildClaimPlan, buildGrantPlan, buildRevokeAllPlan, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
+import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { QuoteRefused, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
-import { cbZecCapNeeded, cbZecGrantPriceUsd, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
 import { cbzecPins } from "@/lib/env";
 import { fmtAgo, fmtAmount, fmtHf, fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import StatTile from "@/components/StatTile";
@@ -29,25 +29,29 @@ import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
 import { grantDebtUsd, mergeGrantLines } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
-import { readKeeperGrant } from "@/lib/reads";
+import { collateralPriceUsd, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
+import { readCbZecExit } from "@/lib/cbzec";
 import ZecExitStep from "@/components/ZecExitStep";
 import { runBaseExit } from "@/lib/exit";
 
-const ACTION_TITLE = { claim: "Claim rewards", unwind: "Close position", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
-const ACTION_DONE_TITLE = { claim: "Rewards sent to your wallet", unwind: "Position closed", grant: "Keeper protection granted", revoke: "Every permission revoked" } as const;
+const ACTION_TITLE = { claim: "Claim rewards", unwind: "Close position", "hold-close": "Close the loan", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
+const ACTION_DONE_TITLE = { claim: "Rewards sent to your wallet", unwind: "Position closed", "hold-close": "Loan closed", grant: "Keeper protection granted", revoke: "Every permission revoked" } as const;
 // FS-2: the Close that kept the collateral (the chain refused to return it in the same transaction).
 const UNWIND_DONE_KEPT =
   "The LP position was closed and what it returned went to your loan. No collateral was withdrawn: it stays at the lending venue, backing whatever is still owed.";
 const ACTION_DONE_BODY = {
   claim: "The rewards were collected, the performance fee came off, and the rest went to your wallet. If a reward still shows, claim again.",
   unwind: "The LP position was closed, the loan repaid in full and your collateral returned to your Oilskin account (not your wallet).",
+  "hold-close": "The loan was repaid and the collateral moved to your wallet, with any USDC left over. If the last step failed, your loan stays repaid and the coins wait in your Oilskin account: keep this panel open and press Try again — with nothing owed it only moves them.",
   grant: "The keeper may now reduce or close your positions, within the daily budgets shown, until the expiry shown. You can revoke it at any time.",
   revoke: "Every permission is cancelled. Nobody but your wallet can act on your account, so nobody will act for you if your health factor falls.",
 } as const;
 
 type Action =
-  | { kind: "claim" | "unwind"; position: PositionView }
-  | { kind: "grant" | "revoke"; position?: undefined }
+  | { kind: "claim" | "unwind"; position: PositionView; collateral?: undefined }
+  | { kind: "grant" | "revoke"; position?: undefined; collateral?: undefined }
+  /** Next up 1b: close a borrow-only loan (no LP) for one collateral asset. */
+  | { kind: "hold-close"; position?: undefined; collateral: CollateralSymbol }
   | null;
 
 export default function DashboardPage() {
@@ -110,7 +114,8 @@ export default function DashboardPage() {
       amount: c.amount,
       usd: c.usd,
       ltBps: c.liquidationThresholdBps ?? market.reserves[c.symbol]?.liquidationThresholdBps ?? 0,
-      priceUsd: market.reserves[c.symbol]?.priceUsd ?? NaN,
+      // cbZEC is priced by Chainlink ZEC/USD, not by an Aave reserve it does not have (Next up 1b).
+      priceUsd: collateralPriceUsd(market, c.symbol),
       venue: c.venue ?? null,
       venueKind: c.venueKind ?? ("aave" as const),
     }));
@@ -183,10 +188,14 @@ export default function DashboardPage() {
 
   // The unwind's inputs, built in one place for the plan shown, the prefetch and the run (they used to
   // differ: the run carried no withdrawRefusedReason).
+  // The LP Close's collateral: the first holding that can back an LP (a cbZEC loan opens as hold or spot only, so it
+  // never does). It used to be holdings[0], which in a mixed account could be the wrong asset (Next up 1b).
+  const lpPick = lpCloseCollateral(view.holdings);
+  const lpCollateral: CollateralSymbol = lpPick.collateral ?? "cbBTC";
   const unwindInputFor = (p: UnwindPosition): Omit<UnwindPlanInput, "quote" | "withdrawCollateral" | "withdrawKeptReason"> => ({
     account: view.accountAddr,
     positionIds: p.positionId !== undefined ? [p.positionId] : [],
-    collateral: primary?.symbol ?? "cbBTC",
+    collateral: lpCollateral,
     deployment,
     deadline: deadlineFromNow(),
     bandToleranceBps: DEFAULT_BAND_TOLERANCE_BPS,
@@ -194,18 +203,75 @@ export default function DashboardPage() {
     earlyPenalty: p.earlyPenalty ?? null,
     // How many lending venues hold the collateral right now: one Close returns it from all of
     // them (RISKS §8 "two-book Close", 2026-09-11), and the plain sentence says so when > 1.
-    collateralPlaces: new Set((account?.collateral ?? []).map((c) => (c.venueKind === "other" ? (c.venue ?? "other") : "aave"))).size || 1,
+    collateralPlaces: new Set((account?.collateral ?? []).filter((c) => c.symbol === lpCollateral).map((c) => (c.venueKind === "other" ? (c.venue ?? "other") : "aave"))).size || 1,
     poolLabel: p.pool ? `${p.pool.token0}/${p.pool.token1}` : "the position",
     // RISKS §8 residual (b): collateral does not leave a venue whose price is disputed; such a Close
     // repays without withdrawing (decideUnwindWithdraw), and says why.
-    withdrawRefusedReason: view.venues?.venues.map((v) => v.priceDisagreement).filter((r): r is string => typeof r === "string").join("; ") || null,
+    withdrawRefusedReason: view.venues?.venues.filter((v) => v.assets.includes(lpCollateral)).map((v) => v.priceDisagreement).filter((r): r is string => typeof r === "string").join("; ") || null,
+    // Review of 1b, M3: an LP that backs no Base loan repays nothing; an ambiguous one is not signed.
+    repayNothing: lpPick.collateral === null && lpPick.refused === null,
+    collateralRefused: lpPick.refused,
   });
+
+  // ---- Next up 1b: closing a borrow-only loan ----
+  // A Close per borrow-only holding (founder, 2026-11-28: one per asset). With no LP open every holding is one; with
+  // LPs open only cbZEC is (it never backs an LP), so an LP's collateral is closed with its LP.
+  const holdClosable = holdClosableAssets(view.holdings, view.positions.length, s.mode === "live" && (!account || !!view.lpUnreadable || !!view.lpDirectOverflow));
+  const [holdNeeds, setHoldNeeds] = useState<{ debtUnits: bigint; accountUsdc: bigint } | null>(null);
+  const [holdWarnings, setHoldWarnings] = useState<string[]>([]);
+  const [holdDecision, setHoldDecision] = useState<UnwindWithdrawDecision | null>(null);
+  const [holdError, setHoldError] = useState<string | null>(null);
+  const [holdRead, setHoldRead] = useState(0);
+  useEffect(() => {
+    setHoldNeeds(null);
+    setHoldWarnings([]);
+    setHoldError(null);
+    if (action?.kind !== "hold-close" || s.mode !== "live" || !deployment || deployment.demo || !view.accountAddr || !publicClient) return;
+    const collateral = action.collateral;
+    let current = true;
+    (async () => {
+      const needs = await readHoldCloseNeeds(publicClient as never, deployment.registry, view.accountAddr!, collateral);
+      const warnings = collateral === "cbZEC" ? (await readCbZecExit(publicClient as never, { registry: deployment.registry, pins: cbzecPins() })).warnings : [];
+      if (!current) return;
+      setHoldNeeds({ debtUnits: needs.debtUnits, accountUsdc: needs.accountUsdc });
+      setHoldWarnings([...needs.warnings, ...warnings]);
+    })().catch((e) => current && setHoldError(`What you owe could not be read, so the close cannot be signed yet: ${(e as Error).message}`));
+    return () => {
+      current = false;
+    };
+    // view.accountAddr and the client are stable for a session; the action and holdRead decide a re-read.
+  }, [action, s.mode, deployment, holdRead, view.accountAddr]);
+  useEffect(() => setHoldDecision(null), [action]);
+  // Built ONCE per render state and handed to both the plan shown and the run (review of 1b, H1): what is signed is
+  // what is drawn.
+  const holdInput: HoldCloseInput | null = useMemo(() => (action?.kind === "hold-close" ? holdInputFor(action.collateral) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [action, view, deployment, holdNeeds, holdDecision, holdWarnings]);
+  function holdInputFor(collateral: CollateralSymbol): HoldCloseInput {
+    const h = view.holdings.find((x) => x.symbol === collateral);
+    return {
+      account: view.accountAddr,
+      collateral,
+      // Not signable until the debt and the account's USDC have been read exactly.
+      deployment: holdNeeds ? deployment : null,
+      venueName: collateral === "cbZEC" ? "Morpho Blue's cbZEC market" : h?.venueKind === "other" ? "the lending venue the registry names" : "Aave v3",
+      debtUnits: holdNeeds?.debtUnits ?? 0n,
+      accountUsdc: holdNeeds?.accountUsdc ?? 0n,
+      withdrawCollateral: holdDecision ? holdDecision.withdraw : true,
+      withdrawKeptReason: holdDecision && !holdDecision.withdraw ? holdDecision.reason : null,
+      // D18 (founder, 2026-11-28): with nothing left owed a price the page could not read does not hold the close back.
+      priceUnreadNote: h && !Number.isFinite(h.priceUsd) ? `The ${collateral} price could not be read just now; a close that leaves nothing owed does not need it.` : null,
+      warnings: holdWarnings,
+      deadline: deadlineFromNow(),
+    };
+  }
 
   // ---- Action plans (claim / unwind) ----
   const actionPlan: PlannedCall[] = useMemo(() => {
     if (!action) return [];
     if (action.kind === "grant") return buildGrantPlan({ deployment, account: view.accountAddr, collateral: primary?.symbol ?? "cbBTC", nowSeconds: Math.floor(Date.now() / 1000) });
     if (action.kind === "revoke") return buildRevokeAllPlan({ account: view.accountAddr, deployment });
+    if (action.kind === "hold-close") return holdInput ? buildHoldClosePlan(holdInput) : [];
     const p = action.position!;
     const ids = p.positionId !== undefined ? [p.positionId] : [];
     const label = p.pool ? `${p.pool.token0}/${p.pool.token1}` : "the position";
@@ -231,7 +297,7 @@ export default function DashboardPage() {
       withdrawKeptReason: withdrawDecision && !withdrawDecision.withdraw ? withdrawDecision.reason : null,
     });
     // unwindInputFor reads view, account, deployment and primary: all listed.
-  }, [action, view, account, deployment, primary, lastQuote, withdrawDecision]);
+  }, [action, view, account, deployment, primary, lastQuote, withdrawDecision, holdInput]);
 
   const ctx = (): RunContext | null =>
     publicClient
@@ -367,6 +433,20 @@ export default function DashboardPage() {
       return hash ? { account: view.accountAddr } : null;
     }
 
+    if (action.kind === "hold-close") {
+      const collateral = action.collateral;
+      if (!holdInput) return null;
+      const hash = await runHoldClose(
+        c,
+        holdInput,
+        () => readHoldCloseNeeds(c.read, deployment.registry, view.accountAddr!, collateral),
+        emit,
+        // The chain's answer changed at the click: re-read and redraw, sign nothing more.
+        (d) => ("refresh" in d ? setHoldRead((n) => n + 1) : setHoldDecision(d)),
+      );
+      if (hash) refetch();
+      return hash ? { account: view.accountAddr } : null;
+    }
     const p = action.position!;
     const ids = p.positionId !== undefined ? [p.positionId] : [];
     if (action.kind === "claim") {
@@ -475,6 +555,14 @@ export default function DashboardPage() {
                       ✕
                     </button>
                   </div>
+                  {action.kind === "hold-close" && holdError && (
+                    <div className="note note-warn" data-testid="hold-close-error">
+                      {holdError}{" "}
+                      <button className="btn-quiet" onClick={() => setHoldRead((n) => n + 1)}>
+                        Read again
+                      </button>
+                    </div>
+                  )}
                   {action.kind === "unwind" && quoteError && (
                     <div className="note note-warn" data-testid="unwind-quote-error">
                       {quoteError}{" "}
@@ -484,11 +572,11 @@ export default function DashboardPage() {
                     </div>
                   )}
                   <SignStep
-                    key={`${action.kind}-${action.position?.id ?? "account"}`}
+                    key={`${action.kind}-${action.position?.id ?? action.collateral ?? "account"}`}
                     calls={actionPlan}
                     mode={s.mode}
                     flowKind={action.kind}
-                    summary={action.position ? `${action.kind} ${action.position.pool ? `${action.position.pool.token0}/${action.position.pool.token1}` : action.position.poolId}` : `${action.kind} keeper permission`}
+                    summary={action.position ? `${action.kind} ${action.position.pool ? `${action.position.pool.token0}/${action.position.pool.token1}` : action.position.poolId}` : action.kind === "hold-close" ? `close the ${action.collateral} loan` : `${action.kind} keeper permission`}
                     owner={s.address}
                     demoAccount={DEMO_ACCOUNT}
                     run={runAction}
@@ -545,6 +633,18 @@ export default function DashboardPage() {
               {view.positions.map((p) => (
                 <PositionCard key={p.id} p={p} advanced={mode === "advanced"} onClaim={(pos) => setAction({ kind: "claim", position: pos })} onUnwind={(pos) => setAction({ kind: "unwind", position: pos })} busy={!!action} />
               ))}
+
+              {/* Next up 1b: a loan with no liquidity position (hold or spot) closes here, one Close per collateral. */}
+              {holdClosable.map((sym) => (
+                  <div key={`hold-${sym}`} className="card flex flex-wrap items-center justify-between gap-3 p-4" data-testid={`hold-close-card-${sym}`}>
+                    <p className="text-[13.5px]">
+                      A loan against your {sym}, with no liquidity position. Close it: repay, take the {sym} back, and move it to your wallet.
+                    </p>
+                    <button className="btn-ghost" disabled={!!action} onClick={() => setAction({ kind: "hold-close", collateral: sym })} data-testid={`hold-close-${sym}`}>
+                      Close the loan
+                    </button>
+                  </div>
+                ))}
 
               <details className="text-[13px] text-oil-ink2">
                 <summary className="chev cursor-pointer">Details</summary>

@@ -24,6 +24,9 @@ import { assessGas, shortenRevert, type GasAssessment, type GasClient } from "./
 import {
   encodeClaimWrite,
   encodeGrantWrite,
+  encodeHoldCloseWrites,
+  holdCloseTopUp,
+  type HoldCloseInput,
   encodeOpenWrite,
   encodeRevokeAllWrite,
   encodeUnwindWrite,
@@ -520,6 +523,103 @@ export async function runUnwind(
   }
   const spec = encodeUnwindWrite({ ...input, quote, withdrawCollateral: decision.withdraw, withdrawKeptReason: decision.withdraw ? null : decision.reason }, band);
   return guardedWrite(ctx, 1, spec, emit);
+}
+
+/**
+ * Next up 1b: close a borrow-only position (no LP). Up to three prompts, in order: the USDC top-up (only when the
+ * account holds less than the debt plus the margin), the close (`unwind` with no ids), and the sweep to the wallet.
+ *
+ * The debt and the account's USDC are read AGAIN at the click (`fresh`): if the top-up the chain now needs is
+ * larger than the one the plan showed, nothing is signed and the page re-reads; a smaller need sends what was shown
+ * (the rest comes back in the sweep), and no need skips the step. Whether the collateral comes back is asked of the
+ * chain after the top-up has landed, as for an LP close (FS-2): max, unless the chain refuses max and accepts 0.
+ * A close that leaves nothing owed is never held back by a price the page could not read (founder, 2026-11-28; D18).
+ * The sweep is its own transaction: if it fails (cbZEC's issuer can block a transfer), the repay stands.
+ */
+export async function runHoldClose(
+  ctx: RunContext,
+  input: HoldCloseInput,
+  fresh: () => Promise<{ debtUnits: bigint; accountUsdc: bigint; venueCollateral?: bigint }>,
+  emit: Emit,
+  onDecision?: (d: { refresh: true } | UnwindWithdrawDecision) => void,
+): Promise<Hex | null> {
+  const d = input.deployment;
+  if (!d || d.demo || !input.account) {
+    emit({ type: "blocked", step: 1, reason: "No live deployment configured." });
+    return null;
+  }
+  let now: { debtUnits: bigint; accountUsdc: bigint; venueCollateral?: bigint };
+  try {
+    now = await fresh();
+  } catch (e) {
+    emit({ type: "blocked", step: 1, reason: `Your loan could not be read just now, so nothing was signed: ${shortenRevert((e as Error).message ?? String(e))}` });
+    return null;
+  }
+  const shownTopUp = holdCloseTopUp(input.debtUnits, input.accountUsdc);
+  const needed = holdCloseTopUp(now.debtUnits, now.accountUsdc);
+  if (needed > shownTopUp) {
+    onDecision?.({ refresh: true });
+    emit({ type: "blocked", step: 1, reason: "Your loan has grown since this page read it, so the USDC to send is now more than the plan you read. Nothing was signed; the plan has been updated — read it and press again." });
+    return null;
+  }
+  const writes = encodeHoldCloseWrites({ ...input, withdrawCollateral: true });
+  const sweep = writes.find((w) => w.kind === "sweep")!;
+  const runSweep = async (): Promise<boolean> => {
+    // The repay stands whatever the sweep does; a refusal here is reported on this step alone.
+    try {
+      return (await guardedWrite(ctx, sweep.step, sweep.spec, emit)) !== null;
+    } catch (e) {
+      emit({ type: "failed", step: sweep.step, error: `Moving the coins to your wallet did not complete: ${shortenRevert((e as Error).message ?? String(e))}. Your loan stays repaid; press again to retry this step.` });
+      return false;
+    }
+  };
+  // Nothing owed and nothing left on a venue: an earlier close already landed, only the coins are still in the account.
+  if (now.debtUnits === 0n && now.venueCollateral === 0n) {
+    for (const w of writes) if (w.kind !== "sweep") emit({ type: "skipped", step: w.step });
+    await runSweep();
+    return null;
+  }
+  if (shownTopUp > 0n) {
+    const step = writes[0]!.step;
+    if (needed === 0n) emit({ type: "skipped", step });
+    else {
+      // Send what is needed NOW (never more than the plan showed): a retry after a top-up landed sends no double.
+      const top = encodeHoldCloseWrites({ ...input, debtUnits: now.debtUnits, accountUsdc: now.accountUsdc, withdrawCollateral: true })[0]!;
+      if (!(await guardedWrite(ctx, step, top.spec, emit))) return null;
+    }
+  }
+  // Ask the chain, now that the USDC is in place, whether the collateral can come back.
+  const closeAt = writes.find((w) => w.kind === "unwind")!;
+  const keep = encodeHoldCloseWrites({ ...input, withdrawCollateral: false }).find((w) => w.kind === "unwind")!.spec;
+  let decision: UnwindWithdrawDecision = { withdraw: true };
+  try {
+    await ctx.gas.estimateGas({ account: ctx.owner, to: closeAt.spec.address, data: closeAt.spec.data });
+  } catch (e) {
+    if (isExecutionRevert(e)) {
+      try {
+        await ctx.gas.estimateGas({ account: ctx.owner, to: keep.address, data: keep.data });
+        decision = { withdraw: false, reason: shortenRevert((e as Error).message ?? String(e)) };
+      } catch {
+        /* both refused: keep max and let guardedWrite report the real refusal */
+      }
+    }
+  }
+  if (decision.withdraw !== input.withdrawCollateral) {
+    onDecision?.(decision);
+    emit({
+      type: "blocked",
+      step: closeAt.step,
+      reason: decision.withdraw
+        ? "The chain now accepts this close with your collateral returned, which is not what the plan you read said. Nothing more was signed; read the updated plan and press again."
+        : `The chain now refuses to return your collateral in this close (${decision.reason}), which is not what the plan you read said. Nothing more was signed; read the updated plan and press again.`,
+    });
+    return null;
+  }
+  const spec = decision.withdraw ? closeAt.spec : keep;
+  const hash = await guardedWrite(ctx, closeAt.step, spec, emit);
+  if (!hash) return null;
+  await runSweep();
+  return hash;
 }
 
 /** Claim: the engine may compound (and therefore swap), so the claim carries a band and a deadline. */

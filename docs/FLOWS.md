@@ -350,7 +350,7 @@ address; ATA = associated token account; SPL = Solana's token standard.
 | 2 Borrow | Solana, open (`/solana/new`) | built, not deployed | 2 | 4 |
 | 2 Borrow | Solana, close (`/solana`) | built, not deployed | 3 | 5 |
 | 2 Borrow | Base cbZEC, borrow and hold, open (`/new`) | built (2026-11-27); opens only after the founder's `setEnabled(cbZEC)`, which waits on the close (Next up 1b) | 2 | 4 |
-| 2 Borrow | Base, borrow and hold, close | contracts only | 1 | 3 |
+| 2 Borrow | Base, borrow and hold, close | built (Next up 1b, 2026-11-28) | 2–3 | 2–3 |
 | 3 Earn | Base, open leveraged LP (`/new`) | built; launch pool (D19) not built | 2 | 4 |
 | 3 Earn | Base, claim (dashboard) | built | 1 per position | 1 per position |
 | 3 Earn | Base, close LP (dashboard) | built; **unreachable live before FS-1** | 1 per position | 1 per position, +1 to sweep to the wallet (contracts only) |
@@ -419,13 +419,16 @@ the adapter exposes no `signAllTransactions`):
 
 cbZEC opens here through `GuardedMorphoBlueVenue` (D18, D20; deployed by `Deploy.s.sol`, registered switched
 off). Since 2026-11-27 the wizard reads the Morpho market and sizes the borrow in base units (§2). Two things are
-still left before a user can open with cbZEC:
-- closing a cbZEC position (Next up 1b; the dashboard's unwind still assumes Aave);
-- the founder's `setEnabled(cbZEC)`.
+still left before a user can open with cbZEC: the founder's `setEnabled(cbZEC)`. Closing one is built (Next up 1b,
+below).
 
-**Base close of a hold-only position.** No screen exists: the unwind plan refuses empty
-`positionIds`. The contracts allow one `execBatch([unwind, sweep])`, plus a USDC top-up
-when the account is short of the accrued debt.
+**Base close of a hold-only position** (Next up 1b, built 2026-11-28). One "Close the loan" per borrow-only
+collateral on the dashboard (with LPs open, only cbZEC, which never backs one). Up to three prompts: a USDC
+top-up from the wallet when the account holds less than the debt plus 0.1 % (the founder's margin), then
+`unwind` with no position ids (repay max; withdraw max when the chain accepts it, else 0 and the plan says
+why), then a separate `sweep` of the collateral and leftover USDC to the wallet, so a token its issuer blocks
+fails alone and never undoes the repay. The debt is re-read at the click. Pin and price problems warn and never
+refuse the close (the founder, 2026-11-28; D18).
 
 ### Row 3 — earn (LP)
 

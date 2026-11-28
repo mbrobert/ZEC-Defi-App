@@ -100,7 +100,7 @@ export interface WriteSpec {
 
 export interface PlannedCall {
   step: number;
-  kind: "approve" | "permit-signature" | "open" | "unwind" | "claim" | "grant" | "revoke";
+  kind: "approve" | "permit-signature" | "open" | "unwind" | "claim" | "grant" | "revoke" | "topup" | "sweep";
   /** What the wallet will show: a transaction (costs gas) or a signature (free, no transaction). */
   wallet: "transaction" | "signature";
   title: string;
@@ -175,6 +175,12 @@ export interface QuotedSwap extends SwapQuote {
   source: "aave-oracle" | "pool-spot";
   /** |pool − oracle| / oracle when both were readable; null when only one was. */
   crossCheckDelta: number | null;
+  /**
+   * Next up 1b (founder, 2026-11-28: "check and warn"): for a cbZEC leg, which Aave does not price, |pool − ZEC/USD| /
+   * ZEC/USD against Chainlink's ZEC/USD (the dashboard's cbZEC price); null when not cbZEC or the feed was unreadable.
+   * A warning only — an owner's close is never refused on it.
+   */
+  zecUsdDelta?: number | null;
   /** AerodromeSwapAdapter.minOutFor(quotedIn, quotedIn, quotedOut, maxSlippageBps) — READ from the adapter, not recomputed. */
   minOutForQuotedIn: bigint;
 }
@@ -584,6 +590,10 @@ export interface UnwindPlanInput {
   withdrawCollateral?: boolean;
   /** Why this Close keeps the collateral (the chain's refusal of max, or the price dispute) — shown before the button. */
   withdrawKeptReason?: string | null;
+  /** The LP backs no Base loan (no non-cbZEC collateral held): repay 0 and withdraw 0 — the proceeds stay in the account (review of 1b, M3). */
+  repayNothing?: boolean;
+  /** Set when the page cannot tell which loan this LP's proceeds should repay: not signable, and says why. */
+  collateralRefused?: string | null;
 }
 
 /**
@@ -596,6 +606,9 @@ export function earlyPenaltyWhen(p: EarlyPenalty): string {
   const about = s < 90 ? `${s} second${s === 1 ? "" : "s"}` : s < 90 * 60 ? `${Math.ceil(s / 60)} minutes` : `${Math.ceil(s / 3600)} hours`;
   return `within about ${about} (before Base block ${p.untilBlock.toLocaleString("en-US")})`;
 }
+
+/** The gap from ZEC/USD over which a cbZEC leg's quote is flagged — item 14's existing 3 % bound (`MAX_QUOTE_DIVERGENCE`), as a warning. */
+export const MAX_ZEC_USD_WARN = 0.03;
 
 export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
   const withdraw = i.withdrawCollateral !== false;
@@ -614,15 +627,21 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
     ? ` Closing ${earlyPenaltyWhen(i.earlyPenalty)} forfeits ${i.earlyPenalty.bps >= 10_000 ? "ALL" : `${(i.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO this position has earned so far to Aero — Aero's early-unstake rule, not Oilskin's; your USDC and cbZEC come back in full either way.`
     : "";
   const abiOk = ABI_STATUS === "verified" && !!d && !d.demo && !refused;
+  const noLoan = i.repayNothing ? " This position backs no loan on Base, so its proceeds stay in your Oilskin account; nothing is repaid or withdrawn." : "";
+  const ambiguous = i.collateralRefused ? ` This close cannot be signed here: ${i.collateralRefused}.` : "";
   const q = i.quote;
   const quoteOk = !!q && validateSwapQuote(q).length === 0;
   // W3-LOW-4: the pool price is cross-checked against the Chainlink price Aave uses when Aave has
   // one for the token; for a token it does not list (cbZEC) there is no second opinion, and the
   // plan says so instead of reading as if there were.
   const crossCheckText = q
-    ? q.crossCheckDelta === null
-      ? ` — no oracle cross-check was possible: Aave has no price for ${q.tokenSymbol}, so the pool's own price is the only one this quote rests on`
-      : ` — within ${(q.crossCheckDelta * 100).toFixed(2)}% of the Chainlink price Aave uses`
+    ? q.crossCheckDelta !== null
+      ? ` — within ${(q.crossCheckDelta * 100).toFixed(2)}% of the Chainlink price Aave uses`
+      : typeof q.zecUsdDelta === "number"
+        ? q.zecUsdDelta > MAX_ZEC_USD_WARN
+          ? ` — WARNING: ${(q.zecUsdDelta * 100).toFixed(1)}% away from Chainlink's ZEC/USD price; ${q.tokenSymbol} may be off its peg or the pool moved. The close is still yours to sign`
+          : ` — within ${(q.zecUsdDelta * 100).toFixed(2)}% of Chainlink's ZEC/USD price`
+        : ` — no oracle cross-check was possible: no price feed answered for ${q.tokenSymbol}, so the pool's own price is the only one this quote rests on`
     : "";
   const quoteText = q
     ? `1 ${q.tokenSymbol} → ${human(q.quotedOut, BASE_TOKENS.USDC.decimals, 2)} USDC (${q.source === "aave-oracle" ? "Aave oracle price" : "the pool's own live price"}${crossCheckText}), accepted down to ${human(q.minOutForQuotedIn, BASE_TOKENS.USDC.decimals, 2)} USDC per ${q.tokenSymbol} — a ${(q.maxSlippageBps / 100).toFixed(2)}% tolerance`
@@ -637,8 +656,10 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
         : "Close this position and repay — your collateral stays until your last position closes",
       // The withdrawal lands in the Oilskin account, not the wallet (FLOWS.md §3): the copy used to say "to your wallet".
       plain: withdraw
-        ? `One transaction that closes ${i.poolLabel ?? "the position"}, turns everything back into USDC at a price floor you can see below (a leftover too small for that floor to price — a few wei of the other token — stays in your account instead of failing the close), repays your Aave loan in full and returns your ${asset.symbol} to your Oilskin account (not your wallet); the performance fee is taken only on the rewards it collects.${twoPlaces}${penalty}`
-        : `One transaction that closes ${i.poolLabel ?? "the position"}, turns everything back into USDC at a price floor you can see below (a leftover too small for that floor to price — a few wei of the other token — stays in your account instead of failing the close) and repays your Aave loan with it: all of it if that covers it, otherwise as much as it does. Your ${asset.symbol} stays where it is, because taking it back in this same transaction would be refused${i.withdrawKeptReason ? ` (${i.withdrawKeptReason})` : ""}. Typically that is because the loan is not fully repaid while another position is still open; the Close that leaves nothing owed can return it. If no other position is open after this one, the dashboard has no button yet to take the collateral back, and the way out is the account's owner-only exec. The performance fee is taken only on the rewards it collects.${penalty}`,
+        ? i.repayNothing
+          ? `One transaction that closes ${i.poolLabel ?? "the position"} and turns everything back into USDC at a price floor you can see below; the performance fee is taken only on the rewards it collects.${noLoan}${penalty}`
+          : `One transaction that closes ${i.poolLabel ?? "the position"}, turns everything back into USDC at a price floor you can see below (a leftover too small for that floor to price — a few wei of the other token — stays in your account instead of failing the close), repays your loan in full and returns your ${asset.symbol} to your Oilskin account (not your wallet); the performance fee is taken only on the rewards it collects.${twoPlaces}${penalty}${ambiguous}`
+        : `One transaction that closes ${i.poolLabel ?? "the position"}, turns everything back into USDC at a price floor you can see below (a leftover too small for that floor to price — a few wei of the other token — stays in your account instead of failing the close) and repays your loan with it: all of it if that covers it, otherwise as much as it does. Your ${asset.symbol} stays where it is, because taking it back in this same transaction would be refused${i.withdrawKeptReason ? ` (${i.withdrawKeptReason})` : ""}. Typically that is because the loan is not fully repaid while another position is still open; the Close that leaves nothing owed can return it. If no other position is open after this one, the dashboard has no button yet to take the collateral back, and the way out is the account's owner-only exec. The performance fee is taken only on the rewards it collects.${penalty}`,
       to: i.account,
       toLabel: `your Oilskin account (${i.account ? short(i.account) : "…"})`,
       functionName: "execWithCallback → StrategyRouter.unwind",
@@ -666,9 +687,9 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
       ],
       note:
         `closeMany on ${i.positionVenue === "direct" ? "SlipstreamLpVenue (unstake from the gauge, collect the AERO — fee on it — then decrease, collect and burn the NFT; a refused id is reported in failedCount and left where it is)" : "SnuggleLpVenue"} (ids that refuse are reported in failedCount, at index 0 like anywhere else — never a revert) → swap the non-USDC leg through ${i.positionVenue === "direct" ? "SlipstreamPoolSwapAdapter (the pool's own swap with the callback; a partial fill is refused by name)" : "AerodromeSwapAdapter"}, which enforces amountIn × quotedOut / quotedIn × (10000 − maxSlippageBps) / 10000 on the amount actually received → repay on every lending venue you still owe, the one with the lowest health factor first (a fixed repay against zero debt is a no-op, not a revert; one VenueRepaid per venue) → withdraw from EVERY venue holding your collateral, the registry's current venue first, each gated on that venue's GLOBAL health factor (one VenueWithdrawn per venue; since 2026-09-11 — before, only the first venue was visited). ` +
-        "Works on a disabled ASSET; refuses through a disabled VENUE (VenueDisabled) — then the owner's raw exec to Aave is the escape. Fee only in SnuggleLpVenue.close, on rewards. A non-USDC leg the quote cannot price (the adapter's floor for it is zero) is kept in the account and reported as DustLegKept rather than reverting the unwind (NI-HIGH-1, 2026-09-12).",
+        "Works on a disabled ASSET; refuses through a disabled VENUE (VenueDisabled) — then the owner's raw exec to the lending venue is the escape. Fee only in SnuggleLpVenue.close, on rewards. A non-USDC leg the quote cannot price (the adapter's floor for it is zero) is kept in the account and reported as DustLegKept rather than reverting the unwind (NI-HIGH-1, 2026-09-12).",
       required: true,
-      encodable: abiOk && !!i.account && i.positionIds.length > 0 && quoteOk,
+      encodable: abiOk && !!i.account && i.positionIds.length > 0 && quoteOk && !i.collateralRefused,
     },
   ];
 }
@@ -677,6 +698,7 @@ export function encodeUnwindWrite(i: UnwindPlanInput, band: PriceBand): WriteSpe
   const d = i.deployment;
   if (!d || d.demo || !i.account) throw new Error("no deployment / account");
   if (i.withdrawRefusedReason && i.withdrawCollateral !== false) throw new Error(`withdraw refused — ${i.withdrawRefusedReason}`);
+  if (i.collateralRefused) throw new Error(i.collateralRefused);
   if (!i.quote) throw new Error("the swap must be quoted before an unwind can be encoded");
   const errs = validateSwapQuote(i.quote);
   if (errs.length) throw new Error(errs.join(" "));
@@ -695,13 +717,186 @@ export function encodeUnwindWrite(i: UnwindPlanInput, band: PriceBand): WriteSpe
           maxSlippageBps: i.quote.maxSlippageBps,
           routeData: i.quote.routeData,
         },
-        repayAmount: maxUint256,
-        withdrawAmount: i.withdrawCollateral === false ? 0n : maxUint256,
+        repayAmount: i.repayNothing ? 0n : maxUint256,
+        withdrawAmount: i.repayNothing || i.withdrawCollateral === false ? 0n : maxUint256,
         deadline: BigInt(i.deadline),
       },
     ],
   });
   return wrapPeripheral(d, i.account, true, d.router, unwind);
+}
+
+// ---------------------------------------------------------------------------
+// Close a borrow-only position (Next up 1b): no LP, so no band, no swap, no quote
+// ---------------------------------------------------------------------------
+
+/**
+ * The margin a close's top-up adds above the debt it read, so interest accruing before the transaction lands is
+ * still repaid in full; anything left over is swept back to the wallet. Founder, 2026-11-28: "0.1 % of the debt".
+ */
+export const CLOSE_TOPUP_MARGIN_BPS = 10;
+
+export interface HoldCloseInput {
+  account: Address | null;
+  collateral: CollateralSymbol;
+  deployment: Deployment | null;
+  /** The lending venue holding it, for the words: "Morpho Blue's cbZEC market", "Aave v3". */
+  venueName: string;
+  /** USDC the account owes on this asset's venues, exact base units, as read before signing. */
+  debtUnits: bigint;
+  /** USDC already in the account, base units. */
+  accountUsdc: bigint;
+  /** Take the collateral back (`withdrawAmount = max`) or leave it (`0`); decided by the chain at the click (`runHoldClose`). */
+  withdrawCollateral: boolean;
+  withdrawKeptReason?: string | null;
+  /** Set when the collateral's price could not be read and the close clears the debt anyway (D18: exits are never gated). */
+  priceUnreadNote?: string | null;
+  /** Pin or lane warnings for this asset's venue (cbZEC), shown before the button — never a refusal on exit. */
+  warnings?: string[];
+  deadline: number;
+}
+
+/** The USDC to send from the wallet first: what the debt plus the margin needs beyond what the account holds; 0 = no top-up. */
+export function holdCloseTopUp(debtUnits: bigint, accountUsdc: bigint): bigint {
+  if (debtUnits <= 0n) return 0n;
+  const need = (debtUnits * BigInt(10_000 + CLOSE_TOPUP_MARGIN_BPS) + 9_999n) / 10_000n; // rounded up
+  return need > accountUsdc ? need - accountUsdc : 0n;
+}
+
+/**
+ * Up to three steps, each its own wallet prompt (founder, 2026-11-28): (1) USDC from the wallet to the account when
+ * it holds less than the debt plus the margin; (2) the close — `StrategyRouter.unwind` with no position ids, which
+ * repays from the account's USDC on every venue it owes for this asset and withdraws the collateral when nothing is
+ * owed; (3) "move to my wallet" — the router's `sweep`, which pays only the account's owner. The sweep is its own
+ * step so that a blocked token transfer (cbZEC is a B20 its issuer can block) never undoes the repay.
+ */
+export function buildHoldClosePlan(i: HoldCloseInput): PlannedCall[] {
+  const asset = COLLATERAL_ASSETS[i.collateral];
+  const d = i.deployment;
+  const live = ABI_STATUS === "verified" && !!d && !d.demo && !!i.account;
+  const topUp = holdCloseTopUp(i.debtUnits, i.accountUsdc);
+  const usdc = BASE_TOKENS.USDC;
+  const calls: PlannedCall[] = [];
+  let step = 1;
+  if (topUp > 0n) {
+    calls.push({
+      step: step++,
+      kind: "topup",
+      wallet: "transaction",
+      title: `Send ${human(topUp, usdc.decimals, 2)} USDC to your Oilskin account`,
+      plain: `Your account holds less USDC than you owe. This sends the difference from your wallet, plus ${(CLOSE_TOPUP_MARGIN_BPS / 100).toFixed(1)} % for the interest that accrues before the close lands; whatever is not needed comes back to your wallet in the last step.`,
+      to: usdc.address as Address,
+      toLabel: "USDC on Base",
+      functionName: "USDC.transfer",
+      args: [
+        { name: "to", value: `your Oilskin account (${i.account ? short(i.account) : "…"})` },
+        { name: "amount", value: `${human(topUp, usdc.decimals, 6)} USDC` },
+      ],
+      note: `debt read ${human(i.debtUnits, usdc.decimals, 6)} USDC; held ${human(i.accountUsdc, usdc.decimals, 6)} USDC; margin ${CLOSE_TOPUP_MARGIN_BPS} bps`,
+      required: true,
+      encodable: live,
+    });
+  }
+  const priceNote = i.priceUnreadNote ? ` ${i.priceUnreadNote}` : "";
+  const warn = (i.warnings ?? []).length ? ` ${(i.warnings ?? []).join(" ")}` : "";
+  calls.push({
+    step: step++,
+    kind: "unwind",
+    wallet: "transaction",
+    title: i.withdrawCollateral ? `Repay the loan and take your ${asset.symbol} back` : "Repay the loan — your collateral stays for now",
+    plain: i.withdrawCollateral
+      ? `One transaction that repays your loan on ${i.venueName} from the USDC in your Oilskin account and returns your ${asset.symbol} to that account (the next step moves it to your wallet).${priceNote}${warn}`
+      : `One transaction that repays your loan on ${i.venueName} from the USDC in your Oilskin account. Your ${asset.symbol} stays where it is${i.withdrawKeptReason ? ` (${i.withdrawKeptReason})` : ""}.${warn}`,
+    to: i.account,
+    toLabel: `your Oilskin account (${i.account ? short(i.account) : "…"})`,
+    functionName: "execWithCallback → StrategyRouter.unwind",
+    args: [
+      { name: "positions", value: "none (this loan has no liquidity position)" },
+      { name: "collateralAsset", value: `${asset.symbol} (${short(asset.address)})` },
+      { name: "repayAmount", value: "max (everything you owe for this collateral, on every venue it was ever on)" },
+      { name: "withdrawAmount", value: i.withdrawCollateral ? "max (all of it, once nothing is owed)" : `0${i.withdrawKeptReason ? ` — ${i.withdrawKeptReason}` : ""}` },
+      { name: "deadline", value: utc(i.deadline) },
+    ],
+    note: "StrategyRouter.unwind with positionIds = []: no band or swap is used. Repays only from USDC already in the account (never from the wallet), on every venue owed for this asset; withdraws through each venue holding it. Works on a disabled asset; the owner is never gated.",
+    required: true,
+    encodable: live,
+  });
+  calls.push({
+    step: step++,
+    kind: "sweep",
+    wallet: "transaction",
+    title: `Move your ${asset.symbol} and any USDC left to your wallet`,
+    plain: `Sends everything of ${asset.symbol} and USDC in your Oilskin account to your own wallet — the only place the router can send it. If ${asset.symbol}'s issuer blocks the transfer, this step fails on its own and your repaid loan stays repaid.`,
+    to: i.account,
+    toLabel: `your Oilskin account (${i.account ? short(i.account) : "…"})`,
+    functionName: "execBatch → StrategyRouter.sweep",
+    args: [{ name: "tokens", value: `${asset.symbol}, USDC` }],
+    note: "StrategyRouter.sweep sends each token's whole balance to IOilskinAccount(account).owner() and nowhere else.",
+    required: true,
+    encodable: live,
+  });
+  return calls;
+}
+
+/**
+ * Which holdings get a borrow-only Close (founder, 2026-11-28: one per collateral asset). With no LP open, every
+ * held asset; with LPs open, only cbZEC, which never backs an LP (a cbZEC loan opens as hold or spot) — an LP's
+ * collateral is closed with its LP. A held asset on two venues gets one Close: the router repays and withdraws on all.
+ */
+export function holdClosableAssets(holdings: readonly { symbol: CollateralSymbol; amount: number }[], openLpPositions: number, lpStateUnknown = false): CollateralSymbol[] {
+  // An LP list that could not be read is not "no LPs" (review of 1b, M2): only cbZEC, which never backs one.
+  const noLp = openLpPositions === 0 && !lpStateUnknown;
+  return [...new Set(holdings.filter((h) => h.amount > 0 && (noLp || h.symbol === "cbZEC")).map((h) => h.symbol))];
+}
+
+/**
+ * Which collateral an LP Close repays and withdraws (review of 1b, M3). A cbZEC loan never backs an LP, so cbZEC is
+ * never named. Among the other holdings: none → the LP backs no Base loan (a cross-chain LP), so the Close repays and
+ * withdraws nothing; one venue set → that asset (a shared venue's debt is repaid whole anyway); assets on DIFFERENT
+ * venues → ambiguous, refused with a reason rather than repaying the wrong loan.
+ */
+export function lpCloseCollateral(holdings: readonly { symbol: CollateralSymbol; venue: string | null }[]): { collateral: CollateralSymbol | null; refused: string | null } {
+  const backing = holdings.filter((h) => h.symbol !== "cbZEC");
+  if (backing.length === 0) return { collateral: null, refused: null };
+  const venues = new Set(backing.map((h) => (h.venue ?? "aave").toLowerCase()));
+  if (venues.size > 1) {
+    return { collateral: null, refused: `this account holds ${[...new Set(backing.map((h) => h.symbol))].join(" and ")} on different lending venues, so this page cannot tell which loan this position's proceeds should repay` };
+  }
+  return { collateral: backing[0]!.symbol, refused: null };
+}
+
+/** The three wallet transactions, in order, matching `buildHoldClosePlan`'s steps. */
+export function encodeHoldCloseWrites(i: HoldCloseInput): { step: number; kind: "topup" | "unwind" | "sweep"; spec: WriteSpec }[] {
+  const d = i.deployment;
+  if (!d || d.demo || !i.account) throw new Error("no deployment / account");
+  const asset = COLLATERAL_ASSETS[i.collateral];
+  const out: { step: number; kind: "topup" | "unwind" | "sweep"; spec: WriteSpec }[] = [];
+  let step = 1;
+  const topUp = holdCloseTopUp(i.debtUnits, i.accountUsdc);
+  if (topUp > 0n) {
+    const args = [i.account, topUp] as const;
+    out.push({ step: step++, kind: "topup", spec: { address: BASE_TOKENS.USDC.address as Address, abi: ERC20_ABI, functionName: "transfer", args, data: encodeFunctionData({ abi: ERC20_ABI, functionName: "transfer", args }) } });
+  }
+  const unwind = encodeFunctionData({
+    abi: ROUTER_ABI,
+    functionName: "unwind",
+    args: [
+      {
+        collateralAsset: asset.address,
+        positionIds: [],
+        band: { minSqrtPriceX96: 0n, maxSqrtPriceX96: 0n },
+        swap: { quotedIn: 0n, quotedOut: 0n, maxSlippageBps: 0, routeData: "0x" },
+        repayAmount: maxUint256,
+        withdrawAmount: i.withdrawCollateral ? maxUint256 : 0n,
+        deadline: BigInt(i.deadline),
+      },
+    ],
+  });
+  out.push({ step: step++, kind: "unwind", spec: wrapPeripheral(d, i.account, true, d.router, unwind) });
+  const sweep = encodeFunctionData({ abi: ROUTER_ABI, functionName: "sweep", args: [[asset.address, BASE_TOKENS.USDC.address as Address]] });
+  const args = [[peripheralCall(d.router, sweep)]] as const;
+  out.push({ step: step++, kind: "sweep", spec: { address: i.account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) } });
+  return out;
 }
 
 // ---------------------------------------------------------------------------

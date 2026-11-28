@@ -226,7 +226,7 @@ test("reduction 1: the approve step no longer promises '(one time)' without read
 test("unwind: not signable without a REAL quote; encode = execWithCallback(router, unwind(u)) carrying the SwapQuote", () => {
   const unquoted = buildUnwindPlan({ account: ACCOUNT, positionIds: [42n], collateral: "WETH", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: null, poolLabel: "WETH/USDC" });
   assert.equal(unquoted[0].encodable, false);
-  assert.ok(unquoted[0].plain.includes("repays your Aave loan"));
+  assert.ok(unquoted[0].plain.includes("repays your loan"));
   // NI-HIGH-1 (2026-09-12): the plain sentence says a leg too small for the floor to price is kept, and
   // the technical note names the event — copy that used to be silent about it.
   assert.ok(unquoted[0].plain.includes("stays in your account instead of failing the close"), unquoted[0].plain);
@@ -447,7 +447,7 @@ test("an open on a direct pool says the position is held directly, part-swapped 
 });
 
 // W3-LOW-4 (wave 3): the Close plan says when no oracle cross-check was possible for the leg.
-test("W3-LOW-4: a quote with an oracle cross-check says how close; a quote without one says Aave has no price for the token", () => {
+test("W3-LOW-4: a quote with an oracle cross-check says how close; a cbZEC leg is checked against ZEC/USD and only warned; no feed at all is said", () => {
   const checked = buildUnwindPlan({ account: ACCOUNT, positionIds: [42n], collateral: "WETH", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: QUOTE });
   const withCheck = checked[0].args.find((a) => a.name === "swap quote")!.value;
   assert.match(withCheck, /within 0\.10% of the Chainlink price Aave uses/);
@@ -455,9 +455,15 @@ test("W3-LOW-4: a quote with an oracle cross-check says how close; a quote witho
   const cbzec: QuotedSwap = { ...QUOTE, tokenSymbol: "cbZEC", tokenAddress: BASE_TOKENS.cbZEC.address, tokenDecimals: 8, tickSpacing: 200, quotedIn: 10n ** 8n, quotedOut: 1_075_500_000n, minOutForQuotedIn: 1_064_745_000n, crossCheckDelta: null };
   const unchecked = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: cbzec, positionVenue: "direct" });
   const noCheck = unchecked[0].args.find((a) => a.name === "swap quote")!.value;
-  assert.match(noCheck, /no oracle cross-check was possible: Aave has no price for cbZEC/);
+  assert.match(noCheck, /no oracle cross-check was possible: no price feed answered for cbZEC/);
   assert.match(noCheck, /the pool's own price is the only one this quote rests on/);
   assert.equal(unchecked[0].encodable, true, "still signable: the floor binds, the wording is honest");
+  // Next up 1b (founder, 2026-11-28: check and warn): a cbZEC leg is compared with Chainlink ZEC/USD
+  const near = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: { ...cbzec, zecUsdDelta: 0.004 }, positionVenue: "direct" });
+  assert.match(near[0].args.find((a) => a.name === "swap quote")!.value, /within 0\.40% of Chainlink's ZEC\/USD price/);
+  const far = buildUnwindPlan({ account: ACCOUNT, positionIds: [7n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote: { ...cbzec, zecUsdDelta: 0.05 }, positionVenue: "direct" });
+  assert.match(far[0].args.find((a) => a.name === "swap quote")!.value, /WARNING: 5\.0% away from Chainlink's ZEC\/USD price/);
+  assert.equal(far[0].encodable, true, "a warning, never a refusal of the owner's own close");
 });
 
 // W3-LOW-5 (wave 3): the Close plan states the gauge's early-withdraw penalty while its window is open.

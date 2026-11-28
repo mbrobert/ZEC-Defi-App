@@ -34,6 +34,7 @@ import { AERODROME_CLPOOL_ABI, SWAP_ADAPTER_ABI } from "./abi/oilskin";
 import { encodeRouteData, MAX_SWAP_SLIPPAGE_BPS, type Deployment, type QuotedSwap } from "./plan";
 import { safeMulticall, type ReadClient } from "./reads";
 import { Q96 } from "./tickmath";
+import { CBZEC_PRICE_MAX_AGE_S, readZecUsd } from "./cbzec";
 
 /**
  * How far the pool may sit from the oracle before we refuse to quote from it.
@@ -168,6 +169,14 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
     }
   }
 
+  // Next up 1b (founder, 2026-11-28): a cbZEC leg has no Aave price, so compare it with Chainlink ZEC/USD — and only
+  // warn. cbZEC stands for ZEC 1:1, so a gap is the pool moving or the peg slipping; the owner still decides.
+  let zecUsdDelta: number | null = null;
+  if (crossCheckDelta === null && tokenSymbol === "cbZEC") {
+    const z = await readZecUsd(i.read, { maxAgeS: CBZEC_PRICE_MAX_AGE_S, nowS: Math.floor(Date.now() / 1000) });
+    if (z.ok && z.priceUsd > 0) zecUsdDelta = Math.abs(poolPriceUsdc - z.priceUsd) / z.priceUsd;
+  }
+
   const quotedIn = 10n ** BigInt(decimals);
   const quotedOut = BigInt(Math.floor(poolPriceUsdc * 10 ** USDC.decimals));
   if (quotedOut <= 0n) {
@@ -193,6 +202,7 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
     tickSpacing,
     source: "pool-spot",
     crossCheckDelta,
+    zecUsdDelta,
     minOutForQuotedIn: minOutRaw,
   };
 }
