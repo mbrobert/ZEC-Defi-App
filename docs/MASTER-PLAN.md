@@ -443,7 +443,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    setup reverting is the attack failing. Then: `CollateralRegistry._setEntryHfFloor`
    `wad < MIN_ENTRY_HF_FLOOR_WAD`, the `testFuzz_maxOfferedLtv…` bound and `test_floorBounds` edge, a pin
    test against shared. Money path. touches: `contracts/src/registry`, `contracts/test`.
-22. [~ 2026-11-28 builder] **Collateral venues have no keeper-path guard** (Info, review of `7a702e5`): the keeper-withdraw
+22. [ ] (plan approved by the founder 2026-11-28, no code yet: `AaveV3Venue`/`MorphoBlueVenue.withdraw` refuse when the account's `keeperActor()` is set, `KeeperCannotWithdraw(address)` in `ICollateralVenue` (same selector as the router's), the two `test_keeperWithdrawAlwaysPaysTheAccount` tests flip to expect it, plus a `GuardedMorphoBlueVenue` case; ABI regen) **Collateral venues have no keeper-path guard** (Info, review of `7a702e5`): the keeper-withdraw
    refusal lives only in the router. A grant aimed straight at a venue's `withdraw` (which the product never
    issues; `CollateralVenues.t.sol` shows it working) would still land the collateral in the account with no
    floor. Consider refusing `withdraw` from a keeper in `AaveV3Venue` and `MorphoBlueVenue` too. Money path.
