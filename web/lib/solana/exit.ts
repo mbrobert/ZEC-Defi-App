@@ -70,6 +70,12 @@ export async function runSolanaExit(conn: Connection, wallet: SolanaWalletLike, 
     emit({ type: "failed", step: 1, error: refused, errorName: null });
     throw new Error(refused);
   }
+  // The read above has no time limit of its own: measure the deadline again right before the wallet is asked (RT-20261128-7).
+  const lateAfterRead = exitDeadlineRefusal(q, Date.now());
+  if (lateAfterRead) {
+    emit({ type: "failed", step: 1, error: lateAfterRead, errorName: null });
+    throw new Error(lateAfterRead);
+  }
   // The transfer is out the moment it is submitted, whatever its confirmation does (fresh-eyes review H1).
   const tap: SolanaEmit = (e) => {
     if (e.type === "submitted") onSubmitted(e.signature);

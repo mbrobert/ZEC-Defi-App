@@ -75,14 +75,22 @@ function realQuote(origin: ExitQuote["origin"], depositAddress: string, over: Pa
     refundFee: "1255",
     depositAddress,
     depositDeadline: new Date(NOW + 60 * 60 * 1000).toISOString(),
+    requestDeadline: new Date(NOW + 2 * 60 * 60 * 1000).toISOString(),
     refundTo: origin === "usdcBase" ? "0x2527D02599Ba641c19FEa793cD0F167589a0f10D" : OWNER.toBase58(),
     recipient: T1,
     correlationId: "c",
     signature: "ed25519:x",
     quoteTimestamp: new Date(NOW).toISOString(),
+    readAtMs: NOW,
     verifiedIn: "x",
     ...over,
   };
+}
+
+/** A quote read at the wall clock (for the runners, which read Date.now()). */
+function readNow(): Partial<ExitQuote> {
+  const t = Date.now();
+  return { quoteTimestamp: new Date(t).toISOString(), readAtMs: t, requestDeadline: new Date(t + 2 * 60 * 60 * 1000).toISOString() };
 }
 
 const PENDING = { kind: "status" as const, status: "PENDING_DEPOSIT" as const, sentence: "", updatedAt: "", originTxHashes: [], destinationTxHashes: [] };
@@ -96,7 +104,7 @@ test("the send gate: nothing is built for a preview, a worse quote not acknowled
   assert.match(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 59 * 60 * 1000 })!, /too close to its deadline/);
   assert.match(exitSendRefusal({ quote: { ...q, dry: true, depositAddress: null }, status: null, worseUnacknowledged: false, nowMs: NOW })!, /preview/);
   assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: true, nowMs: NOW })!, /worse than the preview/);
-  assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: false, nowMs: NOW + 2 * 60 * 60 * 1000 })!, /no longer watched/);
+  assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: false, nowMs: NOW + 2 * 60 * 60 * 1000 })!, /past the bridge's deadline/);
   assert.match(exitSendRefusal({ quote: q, status: { kind: "not-found", reason: "Do not send Solana ZEC to it." }, worseUnacknowledged: false, nowMs: NOW })!, /Do not send/);
   assert.match(exitSendRefusal({ quote: q, status: { kind: "mismatch", reason: "Do not send" }, worseUnacknowledged: false, nowMs: NOW })!, /Do not send/);
   const seen = { kind: "status" as const, status: "KNOWN_DEPOSIT_TX" as const, sentence: "", updatedAt: "", originTxHashes: [], destinationTxHashes: [] };
@@ -161,7 +169,7 @@ test("the Solana deposit address is read on chain first: a program address, a to
 
 test("review H1: a Solana exit reports its signature the moment it is broadcast, so a lost confirmation cannot re-enable Send", async () => {
   const { runSolanaExit } = await import("../lib/solana/exit");
-  const q = realQuote("zecSolana", DEPOSIT.toBase58(), { depositDeadline: new Date(Date.now() + 60 * 60 * 1000).toISOString() });
+  const q = realQuote("zecSolana", DEPOSIT.toBase58(), { ...readNow(), depositDeadline: new Date(Date.now() + 60 * 60 * 1000).toISOString() });
   const conn = {
     getAccountInfo: async () => null,
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 }),
@@ -174,8 +182,29 @@ test("review H1: a Solana exit reports its signature the moment it is broadcast,
   await assert.rejects(runSolanaExit(conn, wallet, q, () => {}, (id) => seen.push(id)));
   assert.deepEqual(seen, ["SIG-broadcast"], "the broadcast is reported even though the confirmation failed");
   // and the runner refuses on its own when the address is too close to its deadline
-  const late = realQuote("zecSolana", DEPOSIT.toBase58(), { depositDeadline: new Date(Date.now() + 60_000).toISOString() });
+  const late = realQuote("zecSolana", DEPOSIT.toBase58(), { ...readNow(), depositDeadline: new Date(Date.now() + 60_000).toISOString() });
   let sent = 0;
   await assert.rejects(runSolanaExit(conn, { publicKey: OWNER, sendTransaction: async () => (sent++, "x") }, late, () => {}), /too close to its deadline/);
   assert.equal(sent, 0);
+});
+
+test("item 96: an unreadable read sends only after the bridge answered, a disowning answer is latched, and the request's refund deadline counts", () => {
+  const q = realQuote("zecSolana", DEPOSIT.toBase58());
+  const unreadable = { kind: "unreadable" as const, reason: "cannot read" };
+  // RT-20261128-3: never answered → refused; answered before → still allowed (item 87(c)'s rule today)
+  assert.match(exitSendRefusal({ quote: q, status: unreadable, worseUnacknowledged: false, nowMs: NOW })!, /not yet answered/);
+  assert.equal(exitSendRefusal({ quote: q, status: unreadable, answered: true, worseUnacknowledged: false, nowMs: NOW }), null);
+  // a 404 since the quote was issued stops it, whatever the latest read says
+  assert.match(exitSendRefusal({ quote: q, status: PENDING, answered: true, disowned: "Do not send Solana ZEC to it.", worseUnacknowledged: false, nowMs: NOW })!, /Do not send/);
+  // RT-20261128-60: a deposit window that outlives the request is measured to the request's deadline
+  const long = realQuote("zecSolana", DEPOSIT.toBase58(), { depositDeadline: new Date(NOW + 24 * 60 * 60 * 1000).toISOString() });
+  assert.equal(exitSendRefusal({ quote: long, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 60 * 60 * 1000 }), null);
+  assert.match(exitSendRefusal({ quote: long, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 125 * 60 * 1000 })!, /past the bridge's deadline/);
+  // RT-20261128-4: a bridge clock BEHIND the page's never holds Send open longer
+  const behind = realQuote("zecSolana", DEPOSIT.toBase58(), { quoteTimestamp: new Date(NOW - 30 * 60 * 1000).toISOString() });
+  assert.match(exitSendRefusal({ quote: behind, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 61 * 60 * 1000 })!, /past the bridge's deadline/);
+  // and a bridge clock AHEAD of it shuts Send when the bridge's deadline passes, not the page's (skew applied)
+  const ahead = realQuote("zecSolana", DEPOSIT.toBase58(), { quoteTimestamp: new Date(NOW + 30 * 60 * 1000).toISOString() });
+  assert.notEqual(exitSendRefusal({ quote: ahead, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 35 * 60 * 1000 }), null);
+  assert.equal(exitSendRefusal({ quote: realQuote("zecSolana", DEPOSIT.toBase58()), status: PENDING, worseUnacknowledged: false, nowMs: NOW + 5 * 60 * 1000 }), null, "control: no skew, the same moment sends");
 });

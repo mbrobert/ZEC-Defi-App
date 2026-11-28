@@ -29,6 +29,7 @@ import {
   checkZecExitDestination,
   entryQuoteWorseThan,
   formatZatoshi,
+  oneClickSendByMs,
   type EntryQuote,
   type EntryQuoteRead,
   type EntryStatusRead,
@@ -200,7 +201,8 @@ function ZecBridgeInOpen() {
   const failure = [real, preview].find((r) => r && r.kind !== "quote");
   const worse = issued && shown ? entryQuoteWorseThan(issued, shown) : false;
   const revealed = issued !== null && (!worse || acknowledgedReal);
-  const deadlineMs = issued?.depositDeadline ? Date.parse(issued.depositDeadline) : NaN;
+  // The earlier of the address's deadline and the request's refund deadline (RT-20261128-60's twin, rule 6).
+  const deadlineMs = issued ? oneClickSendByMs(issued) : NaN;
   const expired = Number.isFinite(deadlineMs) && now >= deadlineMs;
   const disowned = status?.kind === "not-found" || status?.kind === "mismatch";
   const seen = lastGood?.kind === "status" && lastGood.status !== "PENDING_DEPOSIT";
@@ -364,7 +366,12 @@ function ZecBridgeInOpen() {
                     <span className="text-[12.5px] text-oil-ink3">Compare every character with what your wallet shows before you send.</span>
                   </div>
                   <p className="note note-warn text-[13px]" data-testid="zec-in-deadline">
-                    NEAR Intents says this address becomes inactive at <b>{when(issued.depositDeadline)}</b> and that ZEC arriving after that may be lost. A Zcash transfer takes time
+                    NEAR Intents says this address becomes inactive at <b>{when(issued.depositDeadline)}</b> and that ZEC arriving after that may be lost.
+                {Date.parse(issued.requestDeadline) < Date.parse(issued.depositDeadline) && (
+                  <>
+                    {" "}It also says it refunds, instead of swapping, a transfer it has not finished by <b>{when(issued.requestDeadline)}</b>.
+                  </>
+                )} A Zcash transfer takes time
                     to confirm, and Oilskin has not read how many confirmations the bridge waits for, so send well before then. Send the exact amount.
                   </p>
                 </>

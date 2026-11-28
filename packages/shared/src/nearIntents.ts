@@ -225,6 +225,12 @@ export interface EntryQuote {
   depositAddress: string | null;
   /** When the deposit address becomes inactive (the specification: "funds may be lost" after it). Null on a dry quote. */
   depositDeadline: string | null;
+  /**
+   * The `deadline` this page sent (the echo must repeat it): "when the user refund begins if the swap isn't completed
+   * by then" (docs/ZEC-ROUTES-PARTIAL-2026-11-22.md). Send before the earlier of it and `depositDeadline`
+   * (RT-20261128-60's twin, rule 6).
+   */
+  requestDeadline: string;
   refundTo: string;
   recipient: string;
   correlationId: string;
@@ -282,6 +288,19 @@ const ECHOED: readonly (keyof EntryQuoteRequest)[] = [
  * Read the service's answer to `sent`. `httpStatus` and `body` are what the fetch returned (the body
  * parsed as JSON, or null). `nowMs` dates the deadline checks.
  */
+/**
+ * The time a transfer to an issued deposit address must be sent by: the earlier of the address's own deadline and the
+ * request's refund deadline (RT-20261128-60). NaN when the quote has no deposit deadline (a dry quote) or either is
+ * unreadable, so a caller comparing against it refuses.
+ */
+export function oneClickSendByMs(q: { depositDeadline: string | null; requestDeadline: string }): number {
+  if (!q.depositDeadline) return NaN;
+  const a = Date.parse(q.depositDeadline);
+  const b = Date.parse(q.requestDeadline);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+  return Math.min(a, b);
+}
+
 export function readEntryQuote(httpStatus: number, body: unknown, sent: EntryQuoteRequest, nowMs: number): EntryQuoteRead {
   if (httpStatus === 400 && isObj(body) && typeof body.message === "string") return { kind: "refused", reason: refusalSentence(body.message) };
   if (httpStatus !== 201 && httpStatus !== 200) return { kind: "unreadable", reason: `The bridge did not answer with a quote (its server returned error code ${httpStatus}). Nothing has been sent.` };
@@ -350,6 +369,7 @@ export function readEntryQuote(httpStatus: number, body: unknown, sent: EntryQuo
       refundFee: (q.refundFee as string | undefined) ?? null,
       depositAddress,
       depositDeadline,
+      requestDeadline: sent.deadline,
       refundTo: sent.refundTo,
       recipient: sent.recipient,
       correlationId: body.correlationId,

@@ -301,4 +301,6 @@ export const ZEC_EXIT_OPEN_QUESTIONS: readonly string[] = [
   "Base origin: the smallest amount of USDC on Base the route takes out.",
   "Base origin: a real (not dry) quote's deposit fields — the address and any memo.",
   "Base origin: how many Base confirmations the bridge waits for before it credits a deposit.",
+  // RT-20261128-5 (2026-11-28): until this is read, a status record without these fields is refused as a mismatch.
+  "Both origins: that the bridge's status record for a real deposit address carries the whole request (swap type, allowance, deposit, refund and recipient types, not dry) and the quote's floor.",
 ];

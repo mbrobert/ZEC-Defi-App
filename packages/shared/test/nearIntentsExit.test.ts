@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   BASE_TOKENS,
   ENTRY_MIN_DEPOSIT_WINDOW_MS,
+  ENTRY_SLIPPAGE_BPS,
   ONECLICK_ASSET,
   ONECLICK_EXIT_ORIGIN,
   SOLANA_TOKENS,
@@ -199,12 +200,29 @@ test("a worse real quote than the preview is flagged, a better one is not", () =
 });
 
 test("status: a 404 is do-not-send; another address or another request is a mismatch; a known state reads in plain words", () => {
-  const issued = { origin: "usdcBase" as const, depositAddress: BASE_DEPOSIT, recipient: T1, refundTo: BASE_WALLET, amountIn: "800000000" };
+  const issued = { origin: "usdcBase" as const, depositAddress: BASE_DEPOSIT, recipient: T1, refundTo: BASE_WALLET, amountIn: "800000000", minZatoshiOut: "1000" };
   assert.deepEqual(readExitStatus(404, null, issued), { kind: "not-found", reason: "The bridge says it has no record of this deposit address. Do not send USDC on Base to it." });
   const body = (over: Record<string, unknown> = {}) => ({
     status: "PROCESSING",
     updatedAt: "2026-11-23T20:30:00Z",
-    quoteResponse: { quote: { depositAddress: BASE_DEPOSIT }, quoteRequest: { recipient: T1, refundTo: BASE_WALLET, amount: "800000000", originAsset: ONECLICK_EXIT_ORIGIN.usdcBase, destinationAsset: ONECLICK_ASSET.zecNative, ...over } },
+    // The whole request this page sends, and the floor it was shown (RT-20261128-5: a record missing any is a mismatch).
+    quoteResponse: {
+      quote: { depositAddress: BASE_DEPOSIT, minAmountOut: "1000" },
+      quoteRequest: {
+        dry: false,
+        swapType: "EXACT_INPUT",
+        slippageTolerance: ENTRY_SLIPPAGE_BPS,
+        depositType: "ORIGIN_CHAIN",
+        refundType: "ORIGIN_CHAIN",
+        recipientType: "DESTINATION_CHAIN",
+        recipient: T1,
+        refundTo: BASE_WALLET,
+        amount: "800000000",
+        originAsset: ONECLICK_EXIT_ORIGIN.usdcBase,
+        destinationAsset: ONECLICK_ASSET.zecNative,
+        ...over,
+      },
+    },
   });
   const ok = readExitStatus(200, body(), issued);
   assert.equal(ok.kind, "status");
@@ -216,6 +234,33 @@ test("status: a 404 is do-not-send; another address or another request is a mism
   assert.equal(readExitStatus(200, { status: "PENDING_DEPOSIT", updatedAt: "2026-11-23T20:30:00Z", quoteResponse: { quote: { depositAddress: BASE_DEPOSIT } } }, issued).kind, "mismatch");
   assert.equal(readExitStatus(200, body({ originAsset: ONECLICK_EXIT_ORIGIN.usdcSolana }), issued).kind, "mismatch");
   assert.equal(readExitStatus(200, body({ amount: undefined }), issued).kind, "mismatch");
+  // RT-20261128-5: a field of the request missing, or a floor under the one shown, is a mismatch too
+  assert.equal(readExitStatus(200, body({ swapType: undefined }), issued).kind, "mismatch");
+  assert.equal(readExitStatus(200, body(), { ...issued, minZatoshiOut: "1001" }).kind, "mismatch");
+});
+
+test("RT-20261128-14: the echo's confidentiality, insured and waiting-time keys are taken only at the values every read carried", () => {
+  const honest = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT);
+  assert.equal(honest.body.quoteRequest.confidentiality, "public", "set-up: the 2026-11-23 echo");
+  assert.equal(honest.body.quoteRequest.insured, false, "set-up: the 2026-11-23 echo");
+  assert.equal(readExitQuote(201, honest.body, honest.sent, NOW, { addresses: [] }).kind, "quote");
+  for (const [k, v] of [["confidentiality", "basic"], ["confidentiality", "advanced"], ["insured", true], ["quoteWaitingTimeMs", 3000]] as const) {
+    const b = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT);
+    (b.body.quoteRequest as Record<string, unknown>)[k] = v;
+    assert.equal(readExitQuote(201, b.body, b.sent, NOW, { addresses: [] }).kind, "unreadable", `${k} = ${String(v)}`);
+  }
+  const absent = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT);
+  for (const k of ["confidentiality", "insured", "quoteWaitingTimeMs"]) delete (absent.body.quoteRequest as Record<string, unknown>)[k];
+  assert.equal(readExitQuote(201, absent.body, absent.sent, NOW, { addresses: [] }).kind, "quote", "absent keys are not a different swap");
+});
+
+test("RT-20261128-60 and -4: a live quote carries the request's deadline and the page clock it was read at", () => {
+  const b = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT);
+  const r = readExitQuote(201, b.body, b.sent, NOW, { addresses: [] });
+  assert.equal(r.kind, "quote");
+  if (r.kind !== "quote") return;
+  assert.equal(r.quote.requestDeadline, b.sent.deadline);
+  assert.equal(r.quote.readAtMs, NOW);
 });
 
 test("review fixes: program ids and the all-zero key are never a deposit address or a wallet; the echo may add no routing key; fees and cold time are bounded", () => {

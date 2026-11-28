@@ -24,6 +24,7 @@ import {
   BASE_TOKENS,
   ENTRY_MIN_DEPOSIT_WINDOW_MS,
   buildExitQuoteRequest,
+  oneClickSendByMs,
   readExitQuote,
   readExitStatus,
   zecExitReadiness,
@@ -146,6 +147,7 @@ export async function fetchExitStatus(issued: ExitQuote, deps: Deps = {}): Promi
       recipient: issued.recipient,
       refundTo: issued.refundTo,
       amountIn: issued.amountIn,
+      minZatoshiOut: issued.minZatoshiOut,
     });
   } catch {
     return { kind: "unreadable", reason: cannot };
@@ -161,6 +163,13 @@ export type SendGate = {
   quote: ExitQuote;
   /** The status last read for this deposit address, if any. */
   status: ExitStatusRead | null;
+  /**
+   * Whether the bridge has ever answered about this address with a status since the quote was issued
+   * (RT-20261128-3). Absent = never: an unreadable read is then no reason to send.
+   */
+  answered?: boolean;
+  /** The reason of a 404 or mismatch read since the quote was issued, latched until the quote is discarded (RT-20261128-3). */
+  disowned?: string | null;
   /** The real quote was worse than the preview and the holder has not acknowledged it again. */
   worseUnacknowledged: boolean;
   nowMs: number;
@@ -172,8 +181,14 @@ export type SendGate = {
  */
 export function exitDeadlineRefusal(q: ExitQuote, nowMs: number): string | null {
   if (!q.depositDeadline) return "This is a preview; it has no deposit address. Ask for the real quote first.";
-  const left = Date.parse(q.depositDeadline) - nowMs;
-  if (!(left > 0)) return "This deposit address is no longer watched. Ask for a new quote. Nothing has been sent.";
+  // Measured to the earlier of the address's deadline and the request's refund deadline (RT-20261128-60), on the later
+  // of the page's clock and the bridge's: the quote carries the bridge's clock when it answered, and the page's when it
+  // read it, so a page clock running slow cannot hold Send open past the bridge's deadline (RT-20261128-4). A bridge
+  // clock ahead of the page's can only shut Send early.
+  const skew = Date.parse(q.quoteTimestamp) - q.readAtMs;
+  const clock = Number.isFinite(skew) && skew > 0 ? nowMs + skew : nowMs;
+  const left = oneClickSendByMs(q) - clock;
+  if (!(left > 0)) return "This quote is past the bridge's deadline: a transfer now could be refunded instead of swapped, or lost. Ask for a new quote. Nothing has been sent.";
   if (left < ENTRY_MIN_DEPOSIT_WINDOW_MS) return "This deposit address is too close to its deadline for a transfer to be sure to reach it. Ask for a new quote. Nothing has been sent.";
   return null;
 }
@@ -184,10 +199,14 @@ export function exitSendRefusal(g: SendGate): string | null {
   if (g.worseUnacknowledged) return "The real quote is worse than the preview. Read it and confirm it again before sending.";
   const late = exitDeadlineRefusal(q, g.nowMs);
   if (late) return late;
+  // A 404 or a mismatch at any time since the quote was issued stops it for good (RT-20261128-3): a later read the
+  // page could not make does not undo the bridge disowning the address.
+  if (g.disowned) return g.disowned;
   // The LATEST status decides (fresh-eyes review M1): a 404 or a mismatch after an earlier good read still stops it,
   // and nothing is sent before the bridge has answered about this address at least once.
   if (g.status === null) return "Checking this address with the bridge before anything is sent…";
   if (g.status.kind === "not-found" || g.status.kind === "mismatch") return g.status.reason;
+  if (g.status.kind === "unreadable" && g.answered !== true) return "The bridge has not yet answered about this address, so nothing is sent to it. This page keeps asking.";
   if (g.status.kind === "status" && g.status.status !== "PENDING_DEPOSIT") return "The bridge already reports a transfer to this address. Do not send again.";
   return null;
 }
@@ -248,6 +267,10 @@ export async function runBaseExit(ctx: RunContext, account: Address | null, rout
     if (!swept) throw new Error(stopped ?? "Moving the USDC to your wallet did not complete. Nothing has been sent to the bridge.");
   }
   if ((await balance(ctx.owner)) < BigInt(q.amountIn)) throw new Error("Your wallet holds less USDC than this quote is for. Nothing has been sent to the bridge.");
+  // The sweep's prompt and receipt have no time limit: measure the deadline again before the transfer is asked for
+  // (RT-20261128-7). The USDC stays in the holder's own wallet.
+  const lateAfterSweep = exitDeadlineRefusal(q, Date.now());
+  if (lateAfterSweep) throw new Error(`${lateAfterSweep} Your USDC is in your own wallet.`);
   const hash = await guardedWrite(ctx, 2, baseExitTransferSpec(q), emit);
   if (!hash) throw new Error(stopped ?? "The transfer did not complete.");
   return hash;

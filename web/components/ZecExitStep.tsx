@@ -103,6 +103,12 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<ExitStatusRead | null>(null);
   const [lastGood, setLastGood] = useState<ExitStatusRead | null>(null);
+  // RT-20261128-3: a 404 or mismatch since the quote was issued shuts Send for good (only a new quote clears it), and an
+  // unreadable read lets a send go only once the bridge has answered about this address with a status.
+  const [disowned, setDisowned] = useState<string | null>(null);
+  const [answered, setAnswered] = useState(false);
+  // A send whose fate the wallet could not report (RT-20261128-2's `maybeSentUntilHeight`): treated as sent, never retried.
+  const [maybeSent, setMaybeSent] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   // Set once a transfer has been broadcast for this deposit address; Send never comes back after it (review H1).
@@ -138,6 +144,9 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setAcknowledgedReal(false);
     setStatus(null);
     setLastGood(null);
+    setDisowned(null);
+    setAnswered(false);
+    setMaybeSent(null);
     setSendError(null);
     setSubmitted(null);
     setSent(null);
@@ -164,7 +173,9 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       const s = await fetchExitStatus(issued);
       if (!live) return;
       setStatus(s);
+      if (s.kind === "not-found" || s.kind === "mismatch") setDisowned(s.reason);
       if (s.kind === "status") {
+        setAnswered(true);
         setLastGood(s);
         delay = POLL_MS;
         if (EXIT_TERMINAL.has(s.status)) return;
@@ -218,22 +229,29 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const worse = issued && shown ? exitQuoteWorseThan(issued, shown) : false;
   const revealed = issued !== null && (!worse || acknowledgedReal);
   // The LATEST status decides; lastGood is for display only (review M1).
-  const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
-  const gate = submitted ? "A transfer to this address has been sent. Do not send again." : gateAt(now);
+  const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, answered, disowned, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
+  const gate = submitted ? "A transfer to this address has been sent. Do not send again." : maybeSent ? maybeSent : gateAt(now);
   const doSend = async () => {
     // Re-checked against the clock at the click, not the last 15-second tick (review M2); latched against a double click.
-    if (!issued || sendLatch.current || submitted || sent || gateAt(Date.now()) !== null) return;
+    if (!issued || sendLatch.current || submitted || sent || maybeSent || gateAt(Date.now()) !== null) return;
     sendLatch.current = true;
+    let fateUnknown = false;
     setSending(true);
     setSendError(null);
     try {
       setSent(await send(issued, (id) => setSubmitted(id)));
     } catch (e) {
       setSendError(e instanceof Error ? e.message : "The transfer was not sent.");
+      // The wallet signed but could not say whether the transfer reached the network: it may still land, so Send stays
+      // shut for this address, as after a broadcast (RT-20261128-2, the exit's half).
+      if (e !== null && typeof e === "object" && "maybeSentUntilHeight" in e) {
+        fateUnknown = true;
+        setMaybeSent("A transfer to this address may already be on its way. Do not send again; the status below follows the bridge.");
+      }
     } finally {
       setSending(false);
       // Only a send that never left the wallet may be tried again.
-      sendLatch.current = false;
+      if (!fateUnknown) sendLatch.current = false;
     }
   };
 
@@ -388,7 +406,12 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                 {depositAddress}
               </p>
               <p className="note note-warn text-[13px]" data-testid="zec-exit-deadline">
-                NEAR Intents says this address becomes inactive at <b>{when(issued.depositDeadline)}</b> and that coins arriving after that may be lost. Oilskin has not read how many
+                NEAR Intents says this address becomes inactive at <b>{when(issued.depositDeadline)}</b> and that coins arriving after that may be lost.
+                {Date.parse(issued.requestDeadline) < Date.parse(issued.depositDeadline) && (
+                  <>
+                    {" "}It also says it refunds, instead of swapping, a transfer it has not finished by <b>{when(issued.requestDeadline)}</b>.
+                  </>
+                )} Oilskin has not read how many
                 confirmations the bridge waits for. Compare the address with what your wallet shows before you approve.
               </p>
               {gate !== null && !sent && !submitted && (
@@ -412,7 +435,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                   {!sent && " (its confirmation was not seen yet; the status below follows the bridge)"}
                 </p>
               )}
-              {status?.kind === "unreadable" && !submitted && (
+              {status?.kind === "unreadable" && !submitted && answered && !disowned && (
                 <p className="text-[12px] text-oil-ink3" data-testid="zec-exit-status-unreadable">
                   The bridge&rsquo;s status cannot be read right now; it answered about this address before, so sending is still allowed.
                 </p>

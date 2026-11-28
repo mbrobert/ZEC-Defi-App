@@ -26,6 +26,7 @@ import {
   buildEntryQuoteRequest,
   checkSolanaRecipient,
   formatZatoshi,
+  oneClickSendByMs,
   readEntryQuote,
   readEntryStatus,
   zecEntryReadiness,
@@ -238,6 +239,12 @@ test("a real quote: the deposit address must be a mainnet t1/t3 with a correct c
   assert.ok(ok.kind === "quote");
   assert.equal(ok.quote.depositAddress, T3);
   assert.equal(ok.quote.depositDeadline, "2026-11-23T22:22:00.000Z");
+  // RT-20261128-60's twin (rule 6): the request's refund deadline is carried, and a send-by time is the earlier one
+  assert.equal(ok.quote.requestDeadline, sent.deadline);
+  assert.equal(oneClickSendByMs(ok.quote), Math.min(Date.parse(ok.quote.depositDeadline!), Date.parse(sent.deadline)));
+  assert.equal(oneClickSendByMs({ depositDeadline: "2026-11-24T22:22:00.000Z", requestDeadline: "2026-11-23T22:00:00.000Z" }), Date.parse("2026-11-23T22:00:00.000Z"));
+  assert.ok(Number.isNaN(oneClickSendByMs({ depositDeadline: null, requestDeadline: sent.deadline })), "a dry quote has no send-by time");
+  assert.ok(Number.isNaN(oneClickSendByMs({ depositDeadline: "junk", requestDeadline: sent.deadline })), "an unreadable deadline is no send-by time");
   // timeWhenInactive is checked (a past one refuses the quote) but not carried: its meaning is the specification's only.
   assert.equal("timeWhenInactive" in ok.quote, false);
   assert.equal(ok.quote.dry, false);

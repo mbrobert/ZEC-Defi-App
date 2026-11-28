@@ -1228,7 +1228,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    read from item 1) and the band (e.g. within 10 % of `amountIn × price`) and refuse outside it; (b) the least time a
    deposit address must have left at the click — today `ENTRY_MIN_DEPOSIT_WINDOW_MS` (30 min), a placeholder; (c)
    whether a send may go while the bridge's status cannot be read (today: allowed once it answered about the address,
-   and the screen says so). Money path, plan mode. touches: `packages/shared`, `web/lib/exit.ts`, `web/components`.
+   and the screen says so; item 96 made the code enforce "once it answered"); (d) the largest `withdrawFee` a Solana
+   ZEC → ZEC quote may state (item 96 holds `out ≥ in − withdrawFee` and the fee under what arrives, so a quote can
+   still deliver as little as half the coin behind an inflated fee until this is set; the 2026-11-23 read's fee was
+   32,000 zatoshi on 1 ZEC). Money path, plan mode. touches: `packages/shared`, `web/lib/exit.ts`, `web/components`.
 88. [ ] **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
    (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port

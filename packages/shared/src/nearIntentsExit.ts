@@ -104,11 +104,20 @@ export interface ExitQuote {
   /** The deposit address on the origin chain. Null on a dry quote. Shown in full, never shortened. */
   depositAddress: string | null;
   depositDeadline: string | null;
+  /**
+   * The `deadline` this page sent (and the echo repeated): 1Click's specification calls it "when the user refund
+   * begins if the swap isn't completed by then" (docs/ZEC-ROUTES-PARTIAL-2026-11-22.md). A send is measured against
+   * the earlier of it and `depositDeadline` (RT-20261128-60).
+   */
+  requestDeadline: string;
   refundTo: string;
   recipient: string;
   correlationId: string;
   signature: string;
+  /** The bridge's own clock when it answered. */
   quoteTimestamp: string;
+  /** The page's clock when the answer was read: with `quoteTimestamp`, how far the two clocks differ (RT-20261128-4). */
+  readAtMs: number;
   verifiedIn: string;
 }
 
@@ -184,6 +193,11 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
   if (isoTime(echo.deadline) !== Date.parse(sent.deadline)) return { kind: "unreadable", reason: MISMATCH };
   if (echo.depositMode !== undefined && echo.depositMode !== "SIMPLE") return { kind: "unreadable", reason: MISMATCH };
   if (echo.appFees !== undefined && !(Array.isArray(echo.appFees) && echo.appFees.length === 0)) return { kind: "unreadable", reason: MISMATCH };
+  // RT-20261128-14: the three keys this page never sends are taken only at the values every 2026-11-23 read echoed
+  // (`docs/research/near-intents-quotes-2026-11-23.json`): an insured or confidential swap is not the one asked for.
+  if (echo.confidentiality !== undefined && echo.confidentiality !== "public") return { kind: "unreadable", reason: MISMATCH };
+  if (echo.insured !== undefined && echo.insured !== false) return { kind: "unreadable", reason: MISMATCH };
+  if (echo.quoteWaitingTimeMs !== undefined && echo.quoteWaitingTimeMs !== 0) return { kind: "unreadable", reason: MISMATCH };
 
   if (!digits(q.amountIn) || q.amountIn !== sent.amount || !digits(q.amountOut) || !digits(q.minAmountOut)) return { kind: "unreadable", reason: UNREADABLE };
   const inn = BigInt(q.amountIn);
@@ -195,6 +209,10 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
   if (min < (out * BigInt(10_000 - sent.slippageTolerance)) / 10_000n) return { kind: "unreadable", reason: MISMATCH };
   if (typeof q.timeEstimate !== "number" || !Number.isFinite(q.timeEstimate) || q.timeEstimate < 0) return { kind: "unreadable", reason: UNREADABLE };
   if (q.withdrawFee !== undefined && (!digits(q.withdrawFee) || BigInt(q.withdrawFee) > out)) return { kind: "unreadable", reason: UNREADABLE };
+  // RT-20261128-6: ZEC → ZEC is the same coin at the same decimals, so what arrives is what went in less the stated
+  // withdrawal fee (the 2026-11-23 read: 100,000,000 in, 32,000 fee, 99,968,000 out). A quote that states no fee, or
+  // promises less than that, is not shown. How large a fee the page accepts is a founder number (Next up 87(d)).
+  if (origin === "zecSolana" && (q.withdrawFee === undefined || out < inn - BigInt(q.withdrawFee))) return { kind: "unreadable", reason: UNREADABLE };
   if (q.refundFee !== undefined && (!digits(q.refundFee) || BigInt(q.refundFee) >= inn)) return { kind: "unreadable", reason: UNREADABLE };
 
   let depositAddress: string | null = null;
@@ -241,11 +259,13 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
       refundFee: (q.refundFee as string | undefined) ?? null,
       depositAddress,
       depositDeadline,
+      requestDeadline: sent.deadline,
       refundTo: sent.refundTo,
       recipient: sent.recipient,
       correlationId: body.correlationId,
       signature: body.signature,
       quoteTimestamp: body.timestamp as string,
+      readAtMs: nowMs,
       verifiedIn: NEAR_INTENTS_VERIFIED_IN,
     },
   };
@@ -298,7 +318,11 @@ export type ExitStatusRead =
  * Read `GET /v0/status?depositAddress=…` for the issued exit. A 404 means the service never issued the address:
  * do not send. A 200 must name THIS deposit address and, where it echoes the request, this request.
  */
-export function readExitStatus(httpStatus: number, body: unknown, issued: { origin: ExitOrigin; depositAddress: string; recipient: string; refundTo: string; amountIn: string }): ExitStatusRead {
+export function readExitStatus(
+  httpStatus: number,
+  body: unknown,
+  issued: { origin: ExitOrigin; depositAddress: string; recipient: string; refundTo: string; amountIn: string; minZatoshiOut: string }
+): ExitStatusRead {
   const coin = EXIT_ORIGIN_COIN[issued.origin].label;
   if (httpStatus === 404) return { kind: "not-found", reason: `The bridge says it has no record of this deposit address. Do not send ${coin} to it.` };
   if (httpStatus !== 200 || !isObj(body)) return { kind: "unreadable", reason: "This page cannot check on the transfer right now. That does not change a transfer you have already sent." };
@@ -322,6 +346,23 @@ export function readExitStatus(httpStatus: number, body: unknown, issued: { orig
     req.destinationAsset !== ONECLICK_ASSET.zecNative
   ) {
     return { kind: "mismatch", reason: `The bridge's record for this address names a different Zcash address, refund wallet, coin or amount. Do not send ${coin} to it.` };
+  }
+  // RT-20261128-5: the rest of the request, at the constants `buildExitQuoteRequest` always sends (a missing field
+  // is a mismatch: no real out-direction status has been read, ZEC_EXIT_OPEN_QUESTIONS), and a stored floor no lower
+  // than the one the holder was shown.
+  const floor = typeof quote.minAmountOut === "string" && digits(quote.minAmountOut) ? BigInt(quote.minAmountOut) : null;
+  if (
+    req.swapType !== "EXACT_INPUT" ||
+    req.slippageTolerance !== ENTRY_SLIPPAGE_BPS ||
+    req.depositType !== "ORIGIN_CHAIN" ||
+    req.refundType !== "ORIGIN_CHAIN" ||
+    req.recipientType !== "DESTINATION_CHAIN" ||
+    req.dry !== false ||
+    floor === null ||
+    !digits(issued.minZatoshiOut) ||
+    floor < BigInt(issued.minZatoshiOut)
+  ) {
+    return { kind: "mismatch", reason: `The bridge's record for this address does not show the swap this page asked for, or promises less ZEC than the quote you were shown. Do not send ${coin} to it.` };
   }
   const hashes = (v: unknown): string[] =>
     Array.isArray(v) ? v.map((h) => (isObj(h) && typeof h.hash === "string" && /^[0-9A-Za-z]{8,128}$/.test(h.hash) ? h.hash : null)).filter((h): h is string => h !== null) : [];
