@@ -1234,6 +1234,16 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
    `readExitStatus`'s and `exitQuoteWorseThan`'s rules, with the entry's tests. Money path. touches:
    `packages/shared/src/nearIntents.ts`, `packages/shared/test`.
+89. [~ 2026-11-28 builder] **Lower the floor and the rungs toward Aave** (founder, 2026-11-28: "Lower toward Aave",
+   after the comparison in `VERIFIED-BASE-FACTS` Addendum 31). Aave lets a borrow open at LT ÷ LTV (≈ 1.037 on Base
+   today) and liquidates below HF 1; Morpho allows entry at 1.0. Oilskin's floor is 1.25 with rungs
+   1.23 / 1.16 / 1.09 / 1.05. Below an entry of ~1.20 today's rung formula collapses (1.15 merges two rungs, 1.10
+   inverts them), so this is a ladder redesign, not one number. Money path, plan mode, the founder's approval
+   before code. Readings still owed before the plan: ZEC/USD drawdowns over the keeper's reaction window, the
+   keeper's own cost per rung against the 12.7 % cbZEC liquidation incentive, Hyperliquid's margin rules (the perps
+   module shares the rung factors), Kamino re-read. touches: `packages/shared/src/health.ts`, `solana` (generated
+   ladder, program constants), `contracts` (`StrategyRouter.FLOOR_LADDER_ENTRY_HF_BPS`, `PerpHealthLib`,
+   `CollateralRegistry` bounds, deploy scripts), `agent`, `web`, `prototype`, docs.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
