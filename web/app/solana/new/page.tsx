@@ -17,7 +17,7 @@ import { maybeSentStep, runSolanaOpen, settleOpenProgress, type OpenProgress, ty
 import { EMPTY_SIGN, type SignState } from "@/components/solana/wizard/SolanaSignStep";
 import { useMode } from "@/lib/mode";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
-import { accountAfterOpen, accountOpenProblem, clampSolanaHf, decideAfterExpiry, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, keeperMaySellFor, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
+import { accountAfterOpen, accountOpenProblem, clampSolanaHf, decideAfterExpiry, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, keeperMaySellFor, openSteps, priorNoSellOf, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { readObligationFarms } from "@/lib/solana/farms";
 import { readReserveOracles } from "@/lib/solana/oracles";
@@ -50,8 +50,9 @@ function SolanaWizard() {
     : positionError !== null ? "Oilskin could not read your current position on Solana, so it cannot size the keeper's permission for what you already hold. Nothing was signed."
     : positionLoading || position === null || !s.publicKey || !position.owner.equals(s.publicKey) ? "Reading your current position on Solana…"
     : null;
-  // A live grant that forbids selling is the owner's earlier "no": keep it unless they change it in Advanced mode.
-  const priorNoSell = existing?.liveGrant?.sellZecPerPeriod === 0n;
+  // The owner's earlier "no" (live or lapsed — RT-20261128-11, the dashboard's reading): kept unless they change it in Advanced mode.
+  const walletKey = s.publicKey?.toBase58() ?? "";
+  const priorNoSell = priorNoSellOf(position && s.publicKey && position.owner.equals(s.publicKey) ? position : null);
   const [step, setStep] = useState(0);
   const [ackBridged, setAckBridged] = useState(false);
   const [amount, setAmount] = useState("");
@@ -68,8 +69,9 @@ function SolanaWizard() {
   const { mode: productMode } = useMode();
   const [keeperMaySellChoice, setKeeperMaySell] = useState(true);
   useEffect(() => {
-    if (priorNoSell) setKeeperMaySell(false);
-  }, [priorNoSell]);
+    // two-way and per wallet, as the dashboard (fresh-eyes review of RT-20261128-11): another wallet's "no" never carries over
+    setKeeperMaySell(!priorNoSell);
+  }, [priorNoSell, walletKey]);
   const keeperMaySell = keeperMaySellFor({ productMode, chosen: keeperMaySellChoice, priorNoSell });
 
   const collateralZec = Number(amount) > 0 ? Number(amount) : 0;

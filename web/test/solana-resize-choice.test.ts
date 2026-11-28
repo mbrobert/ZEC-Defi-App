@@ -108,3 +108,18 @@ test("review of 18b: while a resize is in flight the choice is frozen — the ra
   // a "no" left by another wallet or an earlier grant does not carry over: the default follows the position read now
   assert.match(page, /useEffect\(\(\) => setResizeSellChoice\(!priorNoSell\), \[priorNoSell, walletKey\]\);/);
 });
+
+test("RT-20261128-10/-11 review: the dashboard's clock ticks while idle, a 'no' that changed since the read refuses, and the wizard's default follows this wallet's 'no' both ways", async () => {
+  const { priorNoSellOf } = await import("../lib/solana/plan");
+  // one reading: a signed record with a zero sell budget, live or lapsed (revoke keeps version and budget)
+  assert.equal(priorNoSellOf({ grant: { version: 1, sellZecPerPeriod: 0n } }), true);
+  assert.equal(priorNoSellOf({ grant: { version: 0, sellZecPerPeriod: 0n } }), false, "never signed");
+  assert.equal(priorNoSellOf({ grant: { version: 1, sellZecPerPeriod: 5n } }), false);
+  assert.equal(priorNoSellOf(null), false);
+  const page = readFileSync(join(WEB, "app/solana/page.tsx"), "utf8");
+  assert.match(page, /const tick = setInterval\(readClock, 60_000\);\s*return \(\) => clearInterval\(tick\);\s*\}, \[connection, s\.connected, position\]\);/, "a grant that lapses with the tab idle is shown lapsed within a minute");
+  assert.match(page, /if \(priorNoSellOf\(fresh\) !== priorNoSellOf\(position\)\) throw/, "a 'no' that appeared or went since the read refuses before signing");
+  const wizard = readFileSync(join(WEB, "app/solana/new/page.tsx"), "utf8");
+  assert.match(wizard, /const priorNoSell = priorNoSellOf\(position && s\.publicKey && position\.owner\.equals\(s\.publicKey\) \? position : null\);/, "only this wallet's record counts");
+  assert.match(wizard, /setKeeperMaySell\(!priorNoSell\);\s*\}, \[priorNoSell, walletKey\]\);/, "two-way, reset per wallet");
+});

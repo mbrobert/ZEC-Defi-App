@@ -263,6 +263,16 @@ export function protectionShort(p: Pick<SolanaPosition, "exists" | "user" | "gra
  * selling" and otherwise takes Oilskin's default (selling allowed) — a choice made in Advanced and then switched away
  * from is not carried into Simple.
  */
+/**
+ * The owner's earlier "no selling" (RT-20261128-11: one reading for every page): a grant record that was signed
+ * (`version` not 0) with a zero sell budget, live or lapsed. A "no" holds after its grant lapsed — a resize or a
+ * top-up never turns selling on by itself; the owner turns it on in Advanced mode.
+ */
+export function priorNoSellOf(p: { grant?: { version: number; sellZecPerPeriod: bigint } | null } | null | undefined): boolean {
+  const g = p?.grant;
+  return !!g && g.version !== 0 && g.sellZecPerPeriod === 0n;
+}
+
 export function keeperMaySellFor(o: { productMode: Mode; chosen: boolean; priorNoSell: boolean }): boolean {
   return o.productMode === "advanced" ? o.chosen : !o.priorNoSell;
 }

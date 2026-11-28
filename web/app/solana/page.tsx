@@ -8,7 +8,7 @@ import SolanaPositionCard from "@/components/solana/SolanaPositionCard";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
 import { SOLANA_ENV } from "@/lib/solana/env";
 import { closeSteps, runSolanaClose, runSolanaGrantOnly, runSolanaRevokeAll, type SolanaStepEvent } from "@/lib/solana/execute";
-import { existingFromPosition, keeperMaySellFor, positionMoved, resizeOffer } from "@/lib/solana/plan";
+import { existingFromPosition, keeperMaySellFor, positionMoved, priorNoSellOf, resizeOffer } from "@/lib/solana/plan";
 import { useMode } from "@/lib/mode";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession } from "@/lib/solana/hooks";
@@ -35,12 +35,18 @@ export default function SolanaPage() {
   const [nowS, setNowS] = useState(Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (!s.connected) return;
-    connection
-      .getSlot("confirmed")
-      .then((slot) => connection.getBlockTime(slot))
-      .then((t) => t && setNowS(t))
-      .catch(() => {});
-  }, [connection, s.connected]);
+    const readClock = () =>
+      connection
+        .getSlot("confirmed")
+        .then((slot) => connection.getBlockTime(slot))
+        .then((t) => t && setNowS(t))
+        .catch(() => {});
+    readClock();
+    // RT-20261128-10: re-read with every position read and once a minute while the tab is open, so a grant that lapses
+    // with the page open is shown lapsed and offered a resize (the offer is judged at the chain's time, not at connect)
+    const tick = setInterval(readClock, 60_000);
+    return () => clearInterval(tick);
+  }, [connection, s.connected, position]);
 
   const act = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -68,7 +74,7 @@ export default function SolanaPage() {
   // signed size comes from a fresh read at the click, never from what this page last showed.
   const keeperKey = s.keeperConfigured ? new PublicKey(SOLANA_ENV.keeper) : null;
   // The owner's last "no selling" holds even after that grant lapsed: a resize never turns selling on by itself.
-  const priorNoSell = position?.grant?.version !== undefined && position.grant.version !== 0 && position.grant.sellZecPerPeriod === 0n;
+  const priorNoSell = priorNoSellOf(position);
   // Next up 18b: in Advanced mode the owner chooses, as in the open wizard (an Advanced "no" whose grant never landed
   // leaves no record, so the earlier grant alone cannot say it). ONE value feeds the sentence shown and the grant signed.
   const { mode: productMode } = useMode();
@@ -80,7 +86,6 @@ export default function SolanaPage() {
   // radio flip or a Simple/Advanced switch mid-flight cannot make the screen say one thing while the wallet signs another.
   const signingChoice = useRef<boolean | null>(null);
   const shownMaySell = busy && signingChoice.current !== null ? signingChoice.current : keeperMaySell;
-  const resizeExisting = position && position.exists ? existingFromPosition(position, nowS) : undefined;
   const resize = keeperKey && position ? resizeOffer(position, nowS, shownMaySell) : null;
   const walletLike = s.publicKey && wallet.sendTransaction ? { publicKey: s.publicKey, sendTransaction: (tx: Parameters<typeof wallet.sendTransaction>[0], c: Parameters<typeof wallet.sendTransaction>[1]) => wallet.sendTransaction(tx, c) } : null;
 
@@ -138,7 +143,11 @@ export default function SolanaPage() {
                         const t = (await connection.getBlockTime(slot)) ?? Math.floor(Date.now() / 1000);
                         const fresh = await readSolanaPosition(connection, programId, walletLike.publicKey, keeperKey);
                         // The size signed is the size shown: if the position moved between them, refuse and re-read.
-                        if (positionMoved(resizeExisting, existingFromPosition(fresh, t))) throw new Error("Your position changed since this page read it, so the size shown is out of date. Nothing was signed. Look at the new size and resize again.");
+                        // RT-20261128-10: both sides at the click's clock — a period roll or an expiry since the page set its
+                        // clock is not a move
+                        // an earlier "no selling" that appeared (or went) since this page read the position changes the choice shown
+                        if (priorNoSellOf(fresh) !== priorNoSellOf(position)) throw new Error("Your keeper permission changed since this page read it, so the choice shown is out of date. Nothing was signed. Look again and resize.");
+                        if (positionMoved(position && position.exists ? existingFromPosition(position, t) : undefined, existingFromPosition(fresh, t))) throw new Error("Your position changed since this page read it, so the size shown is out of date. Nothing was signed. Look at the new size and resize again.");
                         return await runSolanaGrantOnly({ conn: connection, wallet: walletLike, programId, account: fresh.account, keeper: keeperKey, existing: existingFromPosition(fresh, t), nowS: t, grantChoice: { keeperMaySell: signed }, emit });
                       } finally {
                         signingChoice.current = null;
