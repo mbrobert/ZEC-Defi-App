@@ -1192,7 +1192,8 @@ mainnet.
 * **disable any asset instantly**, in one transaction, with no delay — a denial
   of new positions for every user of that asset (exits are unaffected, by
   design);
-* **change the entry health-factor floor instantly**, anywhere in (1.0, 10.0]
+* **change the entry health-factor floor instantly**, anywhere in [1.10, 10.0]
+  (1.10 is the keeper's lowest ladder entry; the registry refuses lower since RT-20261126-13)
   (`setEntryHfFloor`; `AUDIT-2026-11-16.md` C-L2 asked that this be said
   plainly, and the `operator-powers` disclosure on the site now carries the
   consequence too, pinned by `web/test/copy.test.ts`). Raising it makes
@@ -1200,7 +1201,7 @@ mainnet.
   collateral withdrawal that would leave the position under the new floor
   (`StrategyRouter._withdrawGated`, `ExitHfTooLow`) — a position between the
   old floor and the new one can still repay and close in full, never be
-  forced to; lowering it to just above 1.0 lets the product offer far more leverage than
+  forced to; lowering it to 1.10 lets the product offer more leverage than
   it advertises today. This is **not** timelocked. It cannot move existing
   funds, but it changes what the product will do with the next transaction a
   user signs;

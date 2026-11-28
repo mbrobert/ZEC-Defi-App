@@ -307,7 +307,7 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         emit AssetEnabled(asset, enabled, note);
     }
 
-    /// @notice Set the entry health-factor floor (WAD, 1.0 < floor ≤ 10.0).
+    /// @notice Set the entry health-factor floor (WAD, 1.10 ≤ floor ≤ 10.0; 1.10 is the keeper's lowest ladder entry, RT-20261126-13).
     /// @dev Invariant: owner-only; bounded so the offered LTV can never exceed the venue's
     ///      threshold or collapse to zero by a typo.
     function setEntryHfFloor(uint256 wad) external onlyOwner {
@@ -432,8 +432,15 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         list.push(previous);
     }
 
+    /// @dev The lowest entry floor the owner may set (RT-20261126-13): the lowest entry HF the keeper can derive a
+    ///      ladder for, `MIN_LADDER_ENTRY_HF` = 1.10 in `packages/shared/src/health.ts` (pinned by
+    ///      `packages/shared/test/entry-floor-bound.test.ts`). Under it users could enter where the keeper's least
+    ///      ladder cannot protect them, and it was the lever RT-20261126-12 used. The constructor goes through the
+    ///      same setter, so a deploy cannot start under it either.
+    uint256 internal constant MIN_ENTRY_HF_FLOOR_WAD = 1.1e18;
+
     function _setEntryHfFloor(uint256 wad) internal {
-        if (wad <= WAD || wad > 10 * WAD) revert InvalidHfFloor(wad);
+        if (wad < MIN_ENTRY_HF_FLOOR_WAD || wad > 10 * WAD) revert InvalidHfFloor(wad);
         entryHfFloorWad = wad;
         emit EntryHfFloorSet(wad);
     }

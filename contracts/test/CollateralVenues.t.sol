@@ -762,7 +762,14 @@ contract CollateralRegistryTest is Fixture {
         registry.setEntryHfFloor(1e18);
         vm.expectRevert(abi.encodeWithSelector(CollateralRegistry.InvalidHfFloor.selector, 11e18));
         registry.setEntryHfFloor(11e18);
+        // RT-20261126-13: nothing under the keeper's lowest ladder entry, 1.10; exactly 1.10 stays settable
+        vm.expectRevert(abi.encodeWithSelector(CollateralRegistry.InvalidHfFloor.selector, 1.1e18 - 1));
+        registry.setEntryHfFloor(1.1e18 - 1);
+        registry.setEntryHfFloor(1.1e18);
+        assertEq(registry.entryHfFloorWad(), 1.1e18);
         vm.stopPrank();
+        vm.expectRevert(abi.encodeWithSelector(CollateralRegistry.InvalidHfFloor.selector, 1.1e18 - 1));
+        new CollateralRegistry(registryOwner, 1.1e18 - 1, REGISTRY_TIMELOCK);
         vm.expectRevert(abi.encodeWithSelector(CollateralRegistry.InvalidHfFloor.selector, 0));
         new CollateralRegistry(registryOwner, 0, REGISTRY_TIMELOCK);
         vm.expectRevert(abi.encodeWithSelector(CollateralRegistry.InvalidTimelock.selector, 1));
@@ -893,7 +900,7 @@ contract CollateralRegistryTest is Fixture {
 
     function testFuzz_maxOfferedLtvNeverExceedsTheVenueOrTheFloor(uint256 lt, uint256 floorWad) public {
         lt = bound(lt, 1, 10_000);
-        floorWad = bound(floorWad, 1e18 + 1, 10e18);
+        floorWad = bound(floorWad, 1.1e18, 10e18); // RT-20261126-13: the lowest settable floor
         uint256 venueLtv = lt > 500 ? lt - 500 : 0;
         aave.setReserve(address(cbbtc), venueLtv, lt, 750, true, true, PRICE_CBBTC_E8, RATE_CBBTC_RAY);
         vm.prank(registryOwner);
