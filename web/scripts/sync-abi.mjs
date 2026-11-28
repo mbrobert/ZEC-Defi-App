@@ -52,6 +52,7 @@ const WANT = {
   GuardedMorphoBlueVenue: { functions: ["checkEntry", "entryGuardOf", "MAX_ORACLE_GAP_BPS", "MORPHO", "REGISTRY", "LOAN_TOKEN", "marketIdOf", "marketParamsOf", "oraclePrice", "borrowRateRay", "healthFactor", "liquidationThresholdBps", "maxLtvBps", "debt", "collateral", "enabled"], events: [], errors: true },
   ChainlinkOracleAdapter: { functions: ["maxAge", "maxDeviationBps", "twapWindow", "gracePeriod", "FEED", "POOL", "BASE_TOKEN", "QUOTE_TOKEN"], events: [], errors: true },
   IMorphoBlue: { functions: ["market", "position", "idToMarketParams"], events: [], errors: false },
+  IChainlinkAggregator: { functions: ["latestRoundData", "decimals", "description"], events: [], errors: false },
 };
 
 const out = [];

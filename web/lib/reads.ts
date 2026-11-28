@@ -78,6 +78,19 @@ export interface MarketRead {
   usdcBorrowAprPct: number;
   readAt: string;
   source: ReadSource;
+  /**
+   * Chainlink ZEC/USD, read for cbZEC, which is not an Aave reserve (founder answer a, 2026-11-27); null when the read
+   * failed or was refused (stale, zero, future). Prices ZEC, not cbZEC — the entry guard's pool check covers that.
+   */
+  zecUsd?: number | null;
+}
+
+/** A collateral's USD price for the dashboard: Aave's reserve price, or for cbZEC the ZEC/USD read. NaN = unpriced. */
+export function collateralPriceUsd(market: MarketRead, s: CollateralSymbol): number {
+  const r = market.reserves[s]?.priceUsd;
+  if (typeof r === "number") return r;
+  if (s === "cbZEC" && typeof market.zecUsd === "number" && market.zecUsd > 0) return market.zecUsd;
+  return NaN;
 }
 
 export interface CollateralHolding {
@@ -1028,7 +1041,7 @@ export async function readAccount(
     const amountAtomic = r[0] as bigint;
     if (amountAtomic === 0n) return;
     const amount = fromAtomic(amountAtomic, COLLATERAL_ASSETS[s].decimals);
-    const price = market.reserves[s]?.priceUsd ?? NaN;
+    const price = collateralPriceUsd(market, s);
     collateral.push({ symbol: s, amountAtomic, amount, usd: amount * price, venueKind: "aave" });
   });
   const debtUsdc = usdcDebtAtomic !== null ? fromAtomic(usdcDebtAtomic, BASE_TOKENS.USDC.decimals) : 0;
@@ -1043,7 +1056,7 @@ export async function readAccount(
   let venues: VenueHealth | null = null;
   if (opts.registry) {
     venues = await readVenueHealth(client, opts.registry, account, {
-      collateral: Object.fromEntries(COLLATERAL_SYMBOLS.map((s) => [s, market.reserves[s]?.priceUsd])) as Partial<Record<CollateralSymbol, number>>,
+      collateral: Object.fromEntries(COLLATERAL_SYMBOLS.map((s) => [s, collateralPriceUsd(market, s)])) as Partial<Record<CollateralSymbol, number>>,
       usdc: market.reserves.USDC?.priceUsd ?? NaN,
     });
     // The Aave venue reads the same pool as the `aave` leg above. The two must agree, or the page
@@ -1063,7 +1076,7 @@ export async function readAccount(
       if (v.kind !== "other") continue;
       for (const c of v.collateral) {
         if (c.amountAtomic === 0n) continue;
-        const price = market.reserves[c.symbol]?.priceUsd ?? NaN;
+        const price = collateralPriceUsd(market, c.symbol);
         collateral.push({
           symbol: c.symbol,
           amountAtomic: c.amountAtomic,

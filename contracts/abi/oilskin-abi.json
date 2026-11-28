@@ -17108,6 +17108,89 @@
         }
       ]
     },
+    "IChainlinkAggregator": {
+      "name": "IChainlinkAggregator",
+      "functions": {
+        "decimals()": {
+          "selector": "0x313ce567",
+          "stateMutability": "view",
+          "outputs": "uint8"
+        },
+        "description()": {
+          "selector": "0x7284e416",
+          "stateMutability": "view",
+          "outputs": "string"
+        },
+        "latestRoundData()": {
+          "selector": "0xfeaf968c",
+          "stateMutability": "view",
+          "outputs": "uint80,int256,uint256,uint256,uint80"
+        }
+      },
+      "events": {},
+      "errors": {},
+      "abi": [
+        {
+          "type": "function",
+          "name": "decimals",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint8",
+              "internalType": "uint8"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "description",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "string",
+              "internalType": "string"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "latestRoundData",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "roundId",
+              "type": "uint80",
+              "internalType": "uint80"
+            },
+            {
+              "name": "answer",
+              "type": "int256",
+              "internalType": "int256"
+            },
+            {
+              "name": "startedAt",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "updatedAt",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "answeredInRound",
+              "type": "uint80",
+              "internalType": "uint80"
+            }
+          ],
+          "stateMutability": "view"
+        }
+      ]
+    },
     "IPermit2": {
       "name": "IPermit2",
       "functions": {

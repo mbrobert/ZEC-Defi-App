@@ -142,7 +142,14 @@ export async function readEntryCheck(client: ReadClient, registry: Address, asse
     return { kind: "unreadable", reason: entryUnreadablePlain(symbol, `ask the lending venue whether ${symbol} has a price check`) };
   }
   if (!guard || isAddressEqual(guard, ZERO)) return { kind: "unguarded", venue };
+  return checkEntryOn(client, venue, guard, asset, symbol);
+}
 
+/**
+ * Ask `checkEntry` of a venue already identified (and, for cbZEC, already checked against its pins): the lane read
+ * asks the SAME venue it verified rather than reading `venueOf` again (MASTER-PLAN Next up 1).
+ */
+export async function checkEntryOn(client: ReadClient, venue: Address, guard: Address, asset: Address, symbol: string): Promise<EntryCheck> {
   try {
     await client.readContract({ address: venue, abi: ENTRY_CHECK_ABI, functionName: "checkEntry", args: [asset] });
     return { kind: "clear", venue, guard };
@@ -154,9 +161,14 @@ export async function readEntryCheck(client: ReadClient, registry: Address, asse
   }
 }
 
-/** The sentence that stops an entry, or null when the check lets it through. */
-export function entryRefusal(check: EntryCheck | null): string | null {
-  if (!check) return null;
+/**
+ * The sentence that stops an entry, or null when the check lets it through. `requireGuard` (cbZEC, the founder's
+ * rule): a venue with no guard, or a check not read yet, refuses too — the cbZEC lane opens only on a guard that
+ * answered clear. cbBTC and WETH keep the old rule (an unguarded venue is let through).
+ */
+export function entryRefusal(check: EntryCheck | null, opts: { requireGuard?: boolean } = {}): string | null {
+  if (!check) return opts.requireGuard ? "The price check for cbZEC has not answered yet, so nothing can be signed. Wait a moment and try again." : null;
   if (check.kind === "refused" || check.kind === "unreadable") return check.reason;
+  if (check.kind === "unguarded" && opts.requireGuard) return "The lending venue for cbZEC has no price check, so Oilskin will not open a cbZEC loan through it.";
   return null;
 }

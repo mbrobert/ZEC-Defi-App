@@ -51,6 +51,8 @@ const CONTRACTS = [
   // The cbZEC lane reads the Morpho market itself (its totals, the account's position, the params behind an id)
   // to size a borrow with the venue's own arithmetic (Base cbZEC wizard, 2026-11-27).
   "IMorphoBlue",
+  // The dashboard prices cbZEC from Chainlink ZEC/USD and reads its decimals (18), never assumed (cbZEC wizard P3).
+  "IChainlinkAggregator",
   "IPermit2",
   "IPyth",
 ];

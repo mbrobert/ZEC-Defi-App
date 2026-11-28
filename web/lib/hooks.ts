@@ -13,7 +13,8 @@ import { BASE_TOKENS, CHAIN_ID } from "./chain";
 import { readEntryCheck, type EntryCheck } from "./entryGuard";
 import type { CollateralSymbol } from "@zyo/shared";
 import { DEMO_KEEPER_GRANT, DEMO_MARKET, DEMO_OWNER, DEMO_PENDING_VENUES, demoForecast, demoGate } from "./demo";
-import { ENV, contractsConfigured } from "./env";
+import { ENV, cbzecPins, contractsConfigured } from "./env";
+import { CBZEC_PRICE_MAX_AGE_S, readCbZecLane, readZecUsd, type CbZecLane } from "./cbzec";
 import { fetchForecast, type ForecastQuery, type ForecastView } from "./forecast";
 import { fetchGate, type GateView } from "./gate";
 import { fetchIndexedAccount, type IndexedAccount } from "./indexer";
@@ -54,7 +55,10 @@ export function useMarket() {
     queryFn: async () => {
       if (offline || !client) return DEMO_MARKET;
       try {
-        return await readMarket(client);
+        const market = await readMarket(client);
+        // cbZEC is not an Aave reserve: the dashboard prices it from Chainlink ZEC/USD (founder answer a, 2026-11-27).
+        const zec = await readZecUsd(client, { maxAgeS: CBZEC_PRICE_MAX_AGE_S, nowS: Math.floor(Date.now() / 1000) });
+        return { ...market, zecUsd: zec.ok ? zec.priceUsd : null };
       } catch {
         return DEMO_MARKET;
       }
@@ -263,6 +267,25 @@ export function usePendingVenues(deployment: Deployment | null): PendingVenueRea
  * broken peg clears by itself. `runOpen` asks again before any prompt, so this is the early warning, not the
  * last word.
  */
+/**
+ * The Base cbZEC lane for `account` (null before the account exists): read only in live mode, against this build's
+ * pins and the deployment's pinned registry. Null while loading or when not asked — the wizard treats that as shut.
+ */
+export function useCbZecLane(deployment: Deployment | null, account: Address | null, wanted: boolean): CbZecLane | null {
+  const s = useSession();
+  const client = usePublicClient({ chainId: CHAIN_ID });
+  const enabled = wanted && s.mode === "live" && !!client && !!deployment && !deployment.demo;
+  const pins = cbzecPins();
+  const q = useQuery<CbZecLane>({
+    queryKey: ["cbzec-lane", deployment?.registry ?? "none", account ?? "none", ENV.oilskinCbzecVenue, ENV.oilskinCbzecGuard],
+    enabled,
+    refetchInterval: 60_000,
+    queryFn: async () => readCbZecLane(client as never, { registry: deployment!.registry, pins, account }),
+  });
+  if (!enabled) return null;
+  return q.data ?? null;
+}
+
 export function useEntryCheck(deployment: Deployment | null, collateral: CollateralSymbol | null): EntryCheck | null {
   const s = useSession();
   const client = usePublicClient({ chainId: CHAIN_ID });
