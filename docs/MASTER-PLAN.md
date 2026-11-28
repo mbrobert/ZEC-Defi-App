@@ -1265,7 +1265,7 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 **Asked 2026-11-27 (Next up 1's review): is 0.5 % the right sizing margin for a cbZEC borrow?** Answer (b) sized the
 borrow 0.5 % under what the floor allows, read as "one feed-deviation step". The review pointed out that the
-ZEC/USD feed publishes only when the price moves at least 0.5 % (998 of 999 publications in Addendum 24). So a user
+ZEC/USD feed publishes only when the price moves at least 0.5 % (998 of 999 publications, `VERIFIED-BASE-FACTS` Addendum 17). So a user
 who picks the floor (HF 1.25) is undone by a single downward publication between the app's last check and the
 block that includes the open. In that case:
 - the wallet's gas estimate refuses the open after the approve and the Permit2 signature; or

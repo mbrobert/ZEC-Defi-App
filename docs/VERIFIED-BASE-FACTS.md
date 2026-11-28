@@ -1943,3 +1943,87 @@ mean — which pool reading (e) means is the item's to pin, not this addendum's.
 
 **Not established:** the IRM's borrow rate at this block (not read); the supplying vault's cap for this market
 (Addendum 20); the B20 probe for any address other than Morpho Blue.
+
+## Addendum 31 — 2026-11-27/28: how Aave v3 and Morpho Blue bound a borrow, liquidate and warn
+
+Read for the founder's question of 2026-11-27 ("lower the floor and the warning and selling points toward Aave and
+Morpho") before any code or copy depends on these figures (rule 3). Read-only `cast call` against
+`https://mainnet.base.org`; source code read at the commits named; a critic re-read the decision-relevant figures
+(Base blocks 63,192,860 and 63,192,966). LTV = loan-to-value; LT = liquidation threshold; HF = health factor;
+LLTV = liquidation loan-to-value (Morpho's single number).
+
+### 1 · Aave v3 on Base: the reserves moved since this file's table (block 63,191,981, 2026-11-27 22:39:31 UTC)
+
+`PoolDataProvider 0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A`.`getReserveConfigurationData`:
+
+| Reserve | LTV | LT | Liq. bonus | 2026-09-13 (block 51,241,497, table above) |
+|---|---|---|---|---|
+| cbBTC | **81.00 %** | **84.00 %** | 6.0 % | 73.00 % / 78.00 % / 7.5 % |
+| WETH | **81.00 %** | **84.00 %** | 5.0 % | 80.00 % / 83.00 % / 5.0 % |
+| USDC | **0.00 %** | 78.00 % | 5.0 % | 75.00 % / 78.00 % / 5.0 % (USDC no longer backs new borrows) |
+
+E-mode category 1 ("ETH correlated", `Pool 0xA238…d1c5`.`getEModeCategoryData(1)`): LTV 90 %, LT 93 %, bonus 2 %.
+`POOL_REVISION()` = 12. **The table at the top of this file is stale from here on**; code that sizes against Aave
+reads the reserve live, so nothing in the product used the old figures as constants.
+
+A borrow at Aave's maximum opens at HF = LT ÷ LTV: **84 ÷ 81 ≈ 1.037** for cbBTC and WETH today (1.068 and 1.0375
+in September).
+
+### 2 · Aave v3: when and how much it liquidates (aave-dao/aave-v3-origin main @ 8305565)
+
+- Liquidation only below HF 1: `ValidationLogic.sol:32` `HEALTH_FACTOR_LIQUIDATION_THRESHOLD = 1e18`, checked at :282.
+- Half the debt per call: `LiquidationLogic.sol:43` `DEFAULT_LIQUIDATION_CLOSE_FACTOR = 0.5e4`; all of it at
+  HF ≤ 0.95 (`:49` `CLOSE_FACTOR_HF_THRESHOLD = 0.95e18`), or when the reserve's collateral or debt is under $2,000
+  (`:56` `MIN_BASE_MAX_CLOSE_FACTOR_THRESHOLD = 2000e8`); a partial liquidation must leave at least $1,000 of each
+  (`:64`, `MustNotLeaveDust` at :302-323).
+- The protocol never sells for the borrower: the only path is a third party's `liquidationCall` (a Sentinel grace
+  period can delay it, :275-284).
+- **Not established:** that the Base pool's deployed `LiquidationLogic` (revision 12) carries these exact constants;
+  they are origin main's. A read against the library the Base pool links would settle it.
+
+### 3 · Aave's own app (aave/interface main @ 181fc1d)
+
+- HF colour: green at ≥ 3, orange from 1.1 to 3, red under 1.1 (`src/components/HealthFactorNumber.tsx:19-24`).
+- A risk checkbox when a borrow would leave HF under 1.5; the Borrow button waits for it
+  (`src/components/transactions/Borrow/BorrowModalContent.tsx:95-96, :210-231`).
+- "Max" borrow: `src/utils/getMaxAmountAvailableToBorrow.ts:61-100` multiplies a user-limited max by 0.99 ("when
+  the user is trying to do a max borrow", :65-69), so a max borrow opens a little above LT ÷ LTV, not at it. (The
+  first reader called this interest-only; the critic's re-read of :65-69 and :99-100 is the one recorded.)
+
+### 4 · Morpho Blue (morpho-org/morpho-blue @ f8631a27)
+
+- A borrow is allowed while the position stays healthy after it: `Morpho.sol:258` (and `withdrawCollateral` :337)
+  require `_isHealthy` (:515-537): `collateral × price ÷ 1e36 × LLTV ≥ debt (rounded up)`. **Entry at HF 1.0 exactly
+  is allowed; any buffer is the interface's.**
+- Liquidation the moment HF < 1 (:363); no close factor (any amount up to the whole debt in one call, :346-381); no
+  grace period or auction; collateral at zero writes the rest of the debt off against suppliers (:390-402).
+- Incentive (the borrower's cost): `LIF = min(1.15, 1 ÷ (1 − 0.3 × (1 − LLTV)))` (:365-369; `ConstantsLib.sol:11`
+  `LIQUIDATION_CURSOR = 0.3e18`, :14 `MAX_LIQUIDATION_INCENTIVE_FACTOR = 1.15e18`). **cbZEC/USDC (LLTV 0.625):
+  1 ÷ 0.8875 ≈ 1.1268, about 12.7 % of the debt repaid.** cbBTC/USDC and WETH/USDC (LLTV 0.86): ≈ 1.0438, about 4.4 %.
+  LLTVs re-read at block 63,192,502.
+- Pre-liquidation (morpho-org/pre-liquidation @ e7d06956, now under morpho-blue `src/periphery/pre-liquidation`,
+  "no longer maintained" as a separate repo): an opt-in contract per borrower and market, deployed by
+  `PreLiquidationFactory` with immutable `preLltv`, `preLCF1/2`, `preLIF1/2`; the borrower authorizes it on Morpho.
+  It runs only while `preLltv < LTV ≤ LLTV`, with close factor and incentive rising linearly between the two
+  (`PreLiquidation.sol:145-169`); bounds `preLltv < LLTV`, `preLCF1 ≤ preLCF2`, `preLCF1 ≤ 1`,
+  `1 ≤ preLIF1 ≤ preLIF2 ≤ 1 ÷ LLTV` (:84-89). Morpho publishes no recommended parameters. help.morpho.org
+  (article 12048871, fetched 2026-11-27, undated) says the app's Auto-Deleverage front end for it "is being sunset".
+- Integrator guidance (docs.morpho.org/developers/blue/concepts/ltv/ and /liquidation/, fetched 2026-11-27; not
+  re-read by the critic): cap borrows at "a Health Factor of 1.05 or higher" (an example) and alert "below … e.g.,
+  1.1". The thresholds Morpho's own app uses are not documented.
+- **Not established:** the PreLiquidationFactory address on Base; the docs example of preLLTV 83 % at LLTV 86 % (a
+  search snippet of a page that now redirects).
+
+### 5 · Third parties (not protocol practice)
+
+DeFi Saver automates repayment on Aave v3 for a user-set ratio; on Base it acts only on debt over $500
+(help.defisaver.com/automations/requirements-for-using-automation). A 105 % trigger / 110 % target for its
+"Liquidation Protection" appears only in a secondary source (The Block research) and is **not established**.
+
+### 6 · What this means against Oilskin's settings (derived, nothing changed)
+
+Neither protocol has an entry floor above its own maximum, a keeper, or selling before liquidation; both liquidate
+below HF 1. Oilskin's floor (1.25) and its four rungs (at the floor 1.23 / 1.16 / 1.09 / 1.05) are a layer the
+protocols leave to the user or to third parties. On Base the keeper closes LP and repays; it never sells collateral,
+so a hold-only position's rungs on Base can only notify. On Solana Kamino's own LTV cap (40 % against LT 65 %,
+VERIFIED-SOLANA-FACTS, read 2026-09-12, due a re-read) already keeps entries at HF ≥ 1.625.

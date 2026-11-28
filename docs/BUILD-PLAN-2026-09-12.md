@@ -107,8 +107,9 @@ limits and which one is binding.
 | Forecast panel | recomputes on every slider move: liquidation price, drawdown, borrow APR after this borrow, both LP-net numbers, user net |
 | Acknowledgment | required below the Sheltered mark (1.55); the copy names the drawdown-to-liquidation figure the user chose |
 
-**Flag, once.** At 1.25 the emergency rung is 0.20 above liquidation and the
-whole ladder lives inside a 0.20 band; with Chainlink's 24 h heartbeat / 0.5 %
+**Flag, once.** At 1.25 the emergency rung (1.05) is 0.05 above liquidation and the
+whole ladder lives inside the 0.20 band between it and the entry (corrected 2026-11-28: this said the
+emergency rung was 0.20 above liquidation); with Chainlink's 24 h heartbeat / 0.5 %
 deviation on Base and Kamino's 180 s staleness on Solana, that is the tightest I
 would put in front of a Simple-mode user. Below ~1.20 the rungs collapse onto
 each other and the keeper is effectively one action. The floor is your number.
