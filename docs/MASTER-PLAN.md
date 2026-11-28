@@ -389,7 +389,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    account's retry fails at init with the loan and no grant. Re-read the position after any run, skip steps
    already on chain, and add a grant-only "resize protection" action. Money path. touches: `web/lib/solana`,
    `web/components/solana`, `web/app/solana`.
-18b. [~ 2026-11-27 builder] **Resize protection: let the owner choose "no selling"** (second fresh-eyes review of `425efe3`, Low): the
+18b. [x] 9d827bb **Resize protection: let the owner choose "no selling"** (second fresh-eyes review of `425efe3`, Low): the
    dashboard's grant-only action keeps an earlier no-selling grant's choice, but an owner whose Advanced-mode "no sell"
    open never landed its grant (no record) is offered a grant that lets the keeper sell — stated in the sentence, with
    no way to choose. Add the Advanced-mode sell choice beside the button. touches: `web/app/solana/page.tsx`,
