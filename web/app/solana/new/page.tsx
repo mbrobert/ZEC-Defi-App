@@ -17,7 +17,7 @@ import { runSolanaOpen, settleOpenProgress, type OpenProgress, type SolanaEmit }
 import { EMPTY_SIGN, type SignState } from "@/components/solana/wizard/SolanaSignStep";
 import { useMode } from "@/lib/mode";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
-import { clampSolanaHf, existingFromPosition, expectedAfterLanded, fromUnits, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
+import { accountAfterOpen, accountOpenProblem, clampSolanaHf, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, openSteps, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { readObligationFarms } from "@/lib/solana/farms";
 import { readReserveOracles } from "@/lib/solana/oracles";
@@ -83,7 +83,11 @@ function SolanaWizard() {
   const { view: pricedView } = useSolanaBorrowView(collateralZec > 0 ? { collateralZec, amountUsdc: draftPlan && draftPlan.borrowUsdc > 0 ? draftPlan.borrowUsdc : null, entryHf: Number.isFinite(hf) ? hf : null } : {});
   const view = collateralZec > 0 ? pricedView : poolView;
   const plan = useMemo(() => (collateralZec > 0 ? planSolanaOpen({ collateralZec, entryHf: hf, view: poolView }) : null), [collateralZec, hf, poolView]);
-  const steps = plan ? openSteps(plan, { accountExists: position?.exists ?? false, keeperConfigured: s.keeperConfigured, keeperMaySell, existing }) : [];
+  // Next up 19: the whole account after this open (null on a first open), which Kamino and the entry floor count.
+  const account = useMemo(() => (plan ? accountAfterOpen(plan, existing, poolView.usdcPriceUsd ?? 1) : null), [plan, existing, poolView.usdcPriceUsd]);
+  // The borrow the program would refuse for the whole loan, said before anything is signed (Next up 19 review).
+  const accountProblem = plan ? accountOpenProblem(account, poolView, plan.borrowUsdc > 0) : null;
+  const steps = plan ? openSteps(plan, { accountExists: position?.exists ?? false, keeperConfigured: s.keeperConfigured, keeperMaySell, existing, account }) : [];
   const { forecast: loopForecast, loading: loopLoading } = useLoopForecast({ entryHf: Number.isFinite(hf) ? hf : undefined, depositUsd: plan?.collateralUsd, enabled: !!plan && plan.borrowUsdc > 0 });
   const loopPlan = plan ? planLoop(plan, loop, loopForecast) : null;
   const onLoop = (c: LoopChoice) => {
@@ -105,16 +109,16 @@ function SolanaWizard() {
   const canContinue =
     step === 0 ? ackBridged
     : step === 1 ? collateralZec > 0 && !!plan
-    : step === 2 ? !!plan && (!needsHfAcknowledgment(hf) || ackHf)
+    : step === 2 ? !!plan && (!needsHfAcknowledgment(hfForAcknowledgment(hf, account)) || ackHf)
     : step === 3 ? loopPlan !== null && (loopPlan.kind === "keep" || (ackLoop && loopPlan.allowed))
-    : step === 4 ? ackReview && view.allowed && viewOk && positionProblem === null
+    : step === 4 ? ackReview && view.allowed && viewOk && positionProblem === null && accountProblem === null
     : false;
 
   // What the open was reviewed and first signed against (Next up 18): a resume continues THAT open — its plan, its
   // shown steps, its sell choice — and checks the position against it plus what landed, never against a re-read.
   // Captured at the first Sign and kept for every later attempt on this page — sent or not — so a position re-read
   // between attempts never becomes the thing a retry is checked against (fresh-eyes review of Next up 18, M4).
-  const baseline = useRef<{ owner: string; existing?: SolanaExistingPosition; plan: SolanaOpenPlan; steps: OpenStep[]; keeperMaySell: boolean } | null>(null);
+  const baseline = useRef<{ owner: string; existing?: SolanaExistingPosition; plan: SolanaOpenPlan; steps: OpenStep[]; keeperMaySell: boolean; account: AccountAfterOpen | null } | null>(null);
   // The sign step's progress lives here, not in the step: the step mounts only while there is a plan to show, and
   // what landed must survive it mounting again (fresh-eyes review of Next up 18, H-1).
   const [sign, setSign] = useState<SignState>(EMPTY_SIGN);
@@ -127,7 +131,7 @@ function SolanaWizard() {
       if (!plan) throw new Error("no wallet");
       if (!viewOk) throw new Error(SOLANA_STALE_VIEW_WORDS);
       if (positionProblem !== null) throw new Error(positionProblem);
-      baseline.current ??= { owner: s.publicKey.toBase58(), existing, plan, steps, keeperMaySell };
+      baseline.current ??= { owner: s.publicKey.toBase58(), existing, plan, steps, keeperMaySell, account };
     }
     const b = baseline.current;
     if (!b) throw new Error("Oilskin lost track of this open. Nothing was signed. Check your position on the Solana page before signing anything.");
@@ -211,13 +215,13 @@ function SolanaWizard() {
         <BlurFade key={step} duration={0.35} offset={6}>
         {step === 0 && <BridgedZecStep acknowledged={ackBridged} onAcknowledge={setAckBridged} />}
         {step === 1 && <AmountStep amount={amount} onAmount={setAmount} view={view} walletZec={walletZec} mode={s.mode} />}
-        {step === 2 && plan && bounds && <HfStep plan={plan} bounds={bounds} view={view} entryHf={hf} onChange={onHf} acknowledged={ackHf} onAcknowledge={setAckHf} keeperProtection={s.keeperConfigured} />}
+        {step === 2 && plan && bounds && <HfStep account={account} plan={plan} bounds={bounds} view={view} entryHf={hf} onChange={onHf} acknowledged={ackHf} onAcknowledge={setAckHf} keeperProtection={s.keeperConfigured} />}
         {step === 3 && plan && loopPlan && <DeployStep plan={plan} forecast={loopForecast} loading={loopLoading} choice={loop} loop={loopPlan} onChoice={onLoop} acknowledged={ackLoop} onAcknowledge={setAckLoop} />}
         {step === 4 && reviewNote && <p className="mb-3 text-[13px] text-oil-crit" data-testid="sol-review-again">{reviewNote}</p>}
-        {step === 4 && plan && <SolanaReviewStep plan={plan} view={view} steps={steps} loop={loopPlan} acknowledged={ackReview} onAcknowledge={(v: boolean) => { setAckReview(v); if (v) setReviewNote(null); }} mode={s.mode} productMode={productMode} keeperMaySell={keeperMaySell} onKeeperMaySell={setKeeperMaySell} />}
+        {step === 4 && plan && <SolanaReviewStep account={account} plan={plan} view={view} steps={steps} loop={loopPlan} acknowledged={ackReview} onAcknowledge={(v: boolean) => { setAckReview(v); if (v) setReviewNote(null); }} mode={s.mode} productMode={productMode} keeperMaySell={keeperMaySell} onKeeperMaySell={setKeeperMaySell} />}
         {/* Once the open began, it is shown as it was signed, whatever the live plan does meanwhile (a view refresh can
             leave no plan for a moment; the step must not unmount and forget what landed). */}
-        {step === 5 && (baseline.current || plan) && <SolanaSignStep riskLine={liquidationRisk(baseline.current?.plan ?? plan!)} steps={baseline.current?.steps ?? steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} onSettled={refetchPosition} sign={sign} onSign={setSign} />}
+        {step === 5 && (baseline.current || plan) && <SolanaSignStep riskLine={liquidationRisk(baseline.current?.plan ?? plan!, baseline.current?.account ?? account)} steps={baseline.current?.steps ?? steps} afterwards={loopPlan ? crossingSteps(loopPlan) : []} mode={s.mode} run={run} onSettled={refetchPosition} sign={sign} onSign={setSign} />}
         </BlurFade>
         {positionProblem !== null && step >= 4 && (
           <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-position-unread">
@@ -228,6 +232,9 @@ function SolanaWizard() {
               </button>
             )}
           </p>
+        )}
+        {accountProblem !== null && step >= 2 && step <= 4 && (
+          <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-account-problem">{accountProblem}</p>
         )}
         {!viewOk && step >= 4 && (
           <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-stale-view">{priceProblem ?? SOLANA_STALE_VIEW_WORDS}</p>

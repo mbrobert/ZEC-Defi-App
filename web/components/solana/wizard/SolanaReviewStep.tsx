@@ -2,13 +2,22 @@
 
 import { fmtPct, fmtUsd } from "@/lib/format";
 import type { Mode } from "@/lib/mode";
-import type { OpenStep, SolanaOpenPlan } from "@/lib/solana/plan";
+import type { AccountAfterOpen, OpenStep, SolanaOpenPlan } from "@/lib/solana/plan";
 import type { LoopPlan } from "@/lib/solana/loop";
 import type { SolanaBorrowView } from "@/lib/solana/yield";
 import Chip from "@/components/Chip";
 
-/** The one plain risk line shown before each button that leads to a signature. */
-export function liquidationRisk(plan: SolanaOpenPlan): string {
+/**
+ * The one plain risk line shown before each button that leads to a signature. On a returning account it is the WHOLE
+ * loan's (Next up 19): Kamino liquidates the combined position, so the slice's own figure would understate the risk.
+ */
+export function liquidationRisk(plan: SolanaOpenPlan, account?: AccountAfterOpen | null): string {
+  if (account) {
+    if (account.hf <= 1) return "Your whole loan can already be liquidated at today's price.";
+    return account.liquidationPriceUsd !== null && Number.isFinite(account.hf)
+      ? `If ZEC falls about ${Math.round(account.drawdownPct)} %, Kamino can liquidate part of your ZEC — that counts your whole loan, including what you had already borrowed.`
+      : "Your account owes nothing after this, so nothing can be liquidated.";
+  }
   return plan.drawdownPct !== null ? `If ZEC falls about ${Math.round(plan.drawdownPct)} %, Kamino can liquidate part of your ZEC.` : "You borrow nothing, so nothing can be liquidated.";
 }
 
@@ -18,9 +27,9 @@ export function liquidationRisk(plan: SolanaOpenPlan): string {
  * budget to zero and swaps the "keeper may sell" line for the one that says what that costs. The long disclosures
  * live on the /docs page.
  */
-export default function SolanaReviewStep({ plan, view, steps, loop, acknowledged, onAcknowledge, productMode, keeperMaySell, onKeeperMaySell }: {
+export default function SolanaReviewStep({ plan, view, steps, loop, acknowledged, onAcknowledge, productMode, keeperMaySell, onKeeperMaySell, account = null }: {
   plan: SolanaOpenPlan; view: SolanaBorrowView; steps: OpenStep[]; loop: LoopPlan | null; acknowledged: boolean; onAcknowledge: (v: boolean) => void; mode: "demo" | "live";
-  productMode: Mode; keeperMaySell: boolean; onKeeperMaySell: (v: boolean) => void;
+  productMode: Mode; keeperMaySell: boolean; onKeeperMaySell: (v: boolean) => void; account?: AccountAfterOpen | null;
 }) {
   return (
     <div className="space-y-4">
@@ -36,12 +45,22 @@ export default function SolanaReviewStep({ plan, view, steps, loop, acknowledged
             <dd className="num">{plan.borrowUsdc > 0 ? `${fmtUsd(plan.borrowUsdc)} USDC` : "nothing"}</dd>
           </div>
           <div>
-            <dt className="text-oil-ink3">Health factor</dt>
+            <dt className="text-oil-ink3">{account ? "Health factor of this open alone" : "Health factor"}</dt>
             <dd className="num">{Number.isFinite(plan.entryHf) ? plan.entryHf.toFixed(2) : "∞"}</dd>
           </div>
+          {account && (
+            <div data-testid="sol-review-account-hf">
+              <dt className="text-oil-ink3">Your whole loan after this</dt>
+              <dd className="num">{account.hf <= 1 ? `health factor ${account.hf.toFixed(2)} — Kamino can liquidate it now` : `health factor ${Number.isFinite(account.hf) ? account.hf.toFixed(2) : "∞"} — what Kamino and the entry floor count`}</dd>
+            </div>
+          )}
           <div>
             <dt className="text-oil-ink3">Liquidation begins at</dt>
-            <dd className="num">{plan.liquidationPriceUsd !== null ? `${fmtUsd(plan.liquidationPriceUsd)} per ZEC` : "never — no debt"}</dd>
+            <dd className="num">
+              {account
+                ? account.liquidationPriceUsd !== null ? `${fmtUsd(account.liquidationPriceUsd)} per ZEC, for your whole loan` : "never — no debt"
+                : plan.liquidationPriceUsd !== null ? `${fmtUsd(plan.liquidationPriceUsd)} per ZEC` : "never — no debt"}
+            </dd>
           </div>
           <div>
             <dt className="text-oil-ink3">Borrow rate</dt>
@@ -80,7 +99,7 @@ export default function SolanaReviewStep({ plan, view, steps, loop, acknowledged
       )}
 
       <div className="space-y-1 text-[13.5px]">
-        <p data-testid="sol-risk-liquidation">{liquidationRisk(plan)}</p>
+        <p data-testid="sol-risk-liquidation">{liquidationRisk(plan, account)}</p>
         {keeperMaySell ? (
           <p data-testid="sol-risk-keeper-sells">The keeper may sell your ZEC to protect the loan.</p>
         ) : (

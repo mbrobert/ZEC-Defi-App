@@ -217,7 +217,7 @@ const DASH_PAGE = readFileSync(join(__dirname, "..", "app", "solana", "page.tsx"
 test("the open page keeps the sign progress and the review's baseline across attempts and remounts, and holds a resume to the first attempt's checks", () => {
   assert.match(OPEN_PAGE, /const \[sign, setSign\] = useState<SignState>\(EMPTY_SIGN\)/, "the progress lives in the page");
   assert.match(OPEN_PAGE, /sign=\{sign\} onSign=\{setSign\}/);
-  assert.match(OPEN_PAGE, /baseline\.current \?\?= \{ owner: s\.publicKey\.toBase58\(\), existing, plan, steps, keeperMaySell \}/, "captured once, never replaced by a re-read");
+  assert.match(OPEN_PAGE, /baseline\.current \?\?= \{ owner: s\.publicKey\.toBase58\(\), existing, plan, steps, keeperMaySell, account \}/, "captured once, never replaced by a re-read");
   assert.match(OPEN_PAGE, /if \(b\.owner !== s\.publicKey\.toBase58\(\)\)/, "another wallet cannot resume this open");
   assert.match(OPEN_PAGE, /if \(left\.length === 0\) return \[\];/, "every step landed: done, nothing signed");
   assert.match(OPEN_PAGE, /if \(left\.includes\("deposit"\) \|\| left\.includes\("borrow"\)\) \{\s*if \(!viewOk\)/, "every attempt that still deposits or borrows needs a fresh view");

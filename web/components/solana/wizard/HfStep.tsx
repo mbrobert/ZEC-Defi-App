@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { HfRung } from "@zyo/shared";
 import { fmtPct, fmtUsd } from "@/lib/format";
 import { needsHfAcknowledgment } from "@/lib/wizard";
-import { clampSolanaHf, solanaBindingWords, solanaHfForBorrow, type SolanaHfBounds, type SolanaOpenPlan } from "@/lib/solana/plan";
+import { clampSolanaHf, hfForAcknowledgment, solanaBindingWords, solanaHfForBorrow, type AccountAfterOpen, type SolanaHfBounds, type SolanaOpenPlan } from "@/lib/solana/plan";
 import { solanaRefusalPlain, type SolanaBorrowView } from "@/lib/solana/yield";
 import Chip from "@/components/Chip";
 
@@ -27,7 +27,7 @@ export function solanaRungPlain(rung: HfRung): string {
  * Kamino's own 40 % cap as the lowest HF offered (1.625 today), named as such. The rate AFTER this borrow rides
  * beside the amount because on this pool a borrow moves it.
  */
-export default function HfStep({ plan, bounds, view, entryHf, onChange, acknowledged, onAcknowledge, keeperProtection }: { plan: SolanaOpenPlan; bounds: SolanaHfBounds; view: SolanaBorrowView; entryHf: number; onChange: (hf: number) => void; acknowledged: boolean; onAcknowledge: (v: boolean) => void; keeperProtection: boolean }) {
+export default function HfStep({ plan, bounds, view, entryHf, onChange, acknowledged, onAcknowledge, keeperProtection, account = null }: { plan: SolanaOpenPlan; bounds: SolanaHfBounds; view: SolanaBorrowView; entryHf: number; onChange: (hf: number) => void; acknowledged: boolean; onAcknowledge: (v: boolean) => void; keeperProtection: boolean; account?: AccountAfterOpen | null }) {
   const finite = Number.isFinite(entryHf);
   const sliderMax = Math.round((bounds.ltBps * 100) / bounds.minHf / 100);
   const sliderValue = finite ? Math.min(sliderMax, Math.max(0, plan.ltvBps)) : 0;
@@ -46,9 +46,16 @@ export default function HfStep({ plan, bounds, view, entryHf, onChange, acknowle
     const v = Number(t.replace(/,/g, ""));
     if (Number.isFinite(v) && v >= 0) onChange(clampSolanaHf(solanaHfForBorrow(v, plan.collateralUsd, bounds.ltBps, view.usdcPriceUsd ?? 1), bounds));
   };
-  const needsAck = needsHfAcknowledgment(entryHf);
+  // Next up 19 review: asked about the whole loan too — the slider alone never goes under Sheltered on Kamino's cap.
+  const needsAck = needsHfAcknowledgment(hfForAcknowledgment(entryHf, account));
   const shelteredHf = bounds.marks.find((m) => m.id === "sheltered")?.hf ?? 1.55;
-  const ackText = needsAck && plan.drawdownPct !== null ? `My health factor of ${entryHf.toFixed(2)} is under ${shelteredHf.toFixed(2)}: a ${Math.round(plan.drawdownPct)} % fall in ZEC liquidates this position, and the keeper helps only while my permission is live.` : "";
+  // Next up 19: on a returning account the fall that liquidates is the whole loan's, not this open's.
+  const ackText =
+    needsAck && plan.drawdownPct !== null
+      ? account && Number.isFinite(account.hf)
+        ? `This open's health factor of ${entryHf.toFixed(2)} is under ${shelteredHf.toFixed(2)}, and my whole loan after it is at ${account.hf.toFixed(2)}: a ${Math.round(account.drawdownPct)} % fall in ZEC liquidates it, and the keeper helps only while my permission is live.`
+        : `My health factor of ${entryHf.toFixed(2)} is under ${shelteredHf.toFixed(2)}: a ${Math.round(plan.drawdownPct)} % fall in ZEC liquidates this position, and the keeper helps only while my permission is live.`
+      : "";
   const borrowRefusals = view.refusals.filter((r) => r !== "kamino_stale" && r !== "kamino_unavailable");
 
   return (
@@ -100,10 +107,20 @@ export default function HfStep({ plan, bounds, view, entryHf, onChange, acknowle
 
       <div className="card p-5" data-testid="sol-plan">
         <dl className="grid grid-cols-1 gap-2 text-[13px] sm:grid-cols-2">
-          <div>
-            <dt className="text-oil-ink3">Liquidation begins at</dt>
-            <dd className="num">{plan.liquidationPriceUsd !== null ? `${fmtUsd(plan.liquidationPriceUsd)} per ZEC (${Math.round(plan.drawdownPct!)} % below today)` : "never — no debt"}</dd>
-          </div>
+          {account ? (
+            <div data-testid="sol-hf-account">
+              <dt className="text-oil-ink3">Your whole loan after this</dt>
+              <dd className="num">
+                health factor {Number.isFinite(account.hf) ? account.hf.toFixed(2) : "∞"}
+                {account.hf <= 1 ? " — Kamino can liquidate it now" : account.liquidationPriceUsd !== null ? `; liquidation begins at ${fmtUsd(account.liquidationPriceUsd)} per ZEC (${Math.round(account.drawdownPct)} % below today)` : "; no debt"}
+              </dd>
+            </div>
+          ) : (
+            <div>
+              <dt className="text-oil-ink3">Liquidation begins at</dt>
+              <dd className="num">{plan.liquidationPriceUsd !== null ? `${fmtUsd(plan.liquidationPriceUsd)} per ZEC (${Math.round(plan.drawdownPct!)} % below today)` : "never — no debt"}</dd>
+            </div>
+          )}
           <div>
             <dt className="text-oil-ink3">Borrow rate</dt>
             <dd className="num" data-testid="sol-rate-after">
@@ -132,9 +149,9 @@ export default function HfStep({ plan, bounds, view, entryHf, onChange, acknowle
         <p className="mt-2">
           Health factor = collateral value × Kamino&rsquo;s liquidation threshold of <b className="num text-oil-ink">{fmtPct(bounds.ltBps / 100, 0)}</b> ÷ debt ({view.source === "live" ? "read live" : "snapshot"}). The lowest offered is {solanaBindingWords(bounds.binding, bounds.floor)}.
         </p>
-        <p className="mt-2">On the way down{keeperProtection ? "" : " (without the keeper's permission only the first rung exists)"}:</p>
+        <p className="mt-2" data-testid="sol-rungs-heading">On the way down{account?.rungs ? ", for your whole loan (the program records its health factor as the entry the keeper acts from)" : ""}{keeperProtection ? "" : " (without the keeper's permission only the first rung exists)"}:</p>
         <ol className="mt-1 space-y-1.5">
-          {plan.rungs.map((r) => (
+          {(account?.rungs ?? plan.rungs).map((r) => (
             <li key={r.id} className="flex gap-3">
               <span className="num w-14 shrink-0 text-oil-ink3">HF {r.hf.toFixed(2)}</span>
               <span>{solanaRungPlain(r)}</span>

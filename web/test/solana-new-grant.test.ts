@@ -22,7 +22,7 @@ test("at Sign the position is read again and the open is sized from that read; a
   assert.match(PAGE, /existingFromPosition\(fresh, nowS\)/);
   // Next up 18: checked against the review's position (captured at the first Sign) plus what a previous attempt landed
   assert.match(PAGE, /if \(positionMoved\(expectedAfterLanded\(b\.existing, b\.plan, landed\), freshExisting\)\)/);
-  assert.match(PAGE, /baseline\.current \?\?= \{ owner: s\.publicKey\.toBase58\(\), existing, plan, steps, keeperMaySell \};/, "the first attempt captures the position the review showed, and keeps it");
+  assert.match(PAGE, /baseline\.current \?\?= \{ owner: s\.publicKey\.toBase58\(\), existing, plan, steps, keeperMaySell, account \};/, "the first attempt captures the position the review showed, and keeps it");
   assert.match(PAGE, /accountExists: fresh\.exists,\s*existing: freshExisting,/);
 });
 

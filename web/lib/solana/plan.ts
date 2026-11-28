@@ -89,6 +89,61 @@ export interface SolanaOpenPlan {
   ltBps: number;
 }
 
+/**
+ * The whole account after an open (Next up 19): Kamino liquidates, and `borrow.rs` checks the entry floor against, the
+ * COMBINED obligation — what the account already holds plus this open — not the slice the slider sized. Kamino's own
+ * health: collateral × price × liquidation threshold ÷ debt. `null` for a first open or an empty account, where the
+ * slice IS the account and the slice's numbers say it all.
+ */
+export interface AccountAfterOpen {
+  hf: number;
+  liquidationPriceUsd: number | null;
+  /** How far ZEC may fall before liquidation; ≤ 0 when the loan can already be liquidated. */
+  drawdownPct: number;
+  /** Debt over collateral value, what `borrow.rs` holds to the offered loan-to-value cap. */
+  ltvBps: number;
+  /** The keeper's ladder for this loan: `borrow.rs` records the WHOLE loan's HF as the entry the rungs derive from. */
+  rungs: readonly HfRung[] | null;
+}
+export function accountAfterOpen(
+  plan: Pick<SolanaOpenPlan, "collateralZec" | "borrowUsdc" | "zecPriceUsd" | "ltBps">,
+  existing: Pick<SolanaExistingPosition, "debtUsdcUnits" | "collateralZecUnits"> | undefined,
+  usdcPriceUsd = 1
+): AccountAfterOpen | null {
+  if (!existing || (existing.debtUsdcUnits === 0n && existing.collateralZecUnits === 0n)) return null;
+  const coll = fromUnits(existing.collateralZecUnits, 8) + plan.collateralZec;
+  const debtUsd = (fromUnits(existing.debtUsdcUnits, 6) + plan.borrowUsdc) * usdcPriceUsd;
+  if (!(debtUsd > 0)) return { hf: Number.POSITIVE_INFINITY, liquidationPriceUsd: null, drawdownPct: 100, ltvBps: 0, rungs: null };
+  const weighted = (coll * plan.ltBps) / 10_000;
+  const hf = (weighted * plan.zecPriceUsd) / debtUsd;
+  const collUsd = coll * plan.zecPriceUsd;
+  return {
+    hf,
+    liquidationPriceUsd: weighted > 0 ? debtUsd / weighted : null,
+    drawdownPct: 100 * (1 - 1 / hf),
+    ltvBps: collUsd > 0 ? Math.round((debtUsd / collUsd) * 10_000) : Number.POSITIVE_INFINITY,
+    rungs: ladderFor(Math.max(hf, MIN_LADDER_ENTRY_HF)),
+  };
+}
+/** The health factor the "under Sheltered" acknowledgment is asked about: the lower of this open's and the whole loan's. */
+export function hfForAcknowledgment(entryHf: number, account: AccountAfterOpen | null | undefined): number {
+  return account ? Math.min(entryHf, account.hf) : entryHf;
+}
+/**
+ * The borrow the program will refuse, said before anything is signed (review of Next up 19): `borrow.rs` checks the
+ * WHOLE loan after the borrow against the entry floor (`EntryHfTooLow`) and the offered loan-to-value cap
+ * (`LtvAboveOffer`). Signed anyway, the init, deposit and grant would land and the borrow would not.
+ */
+export function accountOpenProblem(account: AccountAfterOpen | null | undefined, view: Pick<SolanaBorrowView, "entryHfFloor" | "ltvCapBps">, borrows: boolean): string | null {
+  if (!account || !borrows) return null;
+  const floor = view.entryHfFloor || ENTRY_HF_FLOOR;
+  if (account.hf <= 1) return "Your loan on Solana can already be liquidated at today's price, so Oilskin will not add to it. Repay some of it or add ZEC first, from the Solana page.";
+  if (account.hf < floor) return `Counting what you already owe, your whole loan would be at a health factor of ${account.hf.toFixed(2)}, under the ${floor.toFixed(2)} entry floor, and the program would refuse the borrow. Borrow less, or deposit without borrowing.`;
+  const cap = view.ltvCapBps;
+  if (cap !== null && cap > 0 && account.ltvBps > cap) return `Counting what you already owe, your whole loan would be ${(account.ltvBps / 100).toFixed(1)} % of your collateral's value, over the ${(cap / 100).toFixed(1)} % Kamino offers, and the program would refuse the borrow. Borrow less, or deposit without borrowing.`;
+  return null;
+}
+
 /** The plan at a chosen HF. Null when the view carries no price or threshold (nothing can be planned from nothing). */
 export function planSolanaOpen(i: { collateralZec: number; entryHf: number; view: SolanaBorrowView }): SolanaOpenPlan | null {
   const { view } = i;
@@ -337,13 +392,22 @@ export function grantStep(plan: OpenAmounts, o: { accountExists: boolean; existi
 /** One wallet prompt per step; each introduced by one plain sentence. Separate transactions: together they exceed Solana's size limit. */
 export function openSteps(
   plan: SolanaOpenPlan,
-  o: { accountExists: boolean; keeperConfigured: boolean; keeperMaySell?: boolean; existing?: SolanaExistingPosition }
+  o: { accountExists: boolean; keeperConfigured: boolean; keeperMaySell?: boolean; existing?: SolanaExistingPosition; account?: AccountAfterOpen | null }
 ): OpenStep[] {
   const maySell = o.keeperMaySell ?? DEFAULT_GRANT_CHOICE.keeperMaySell;
   const steps: OpenStep[] = [];
   if (!o.accountExists) steps.push({ id: "init", title: "Create your Oilskin account", sentence: "Creates an account on Solana that only your wallet controls, with its own ZEC and USDC token accounts and a Kamino borrowing position owned by that account. One-time, refundable rent only." });
   steps.push({ id: "deposit", title: `Deposit ${plan.collateralZec} ZEC`, sentence: `Moves ${plan.collateralZec} ZEC from your wallet into your Oilskin account and on into Kamino as collateral.` });
-  if (plan.borrowUsdc > 0) steps.push({ id: "borrow", title: `Borrow ${plan.borrowUsdc.toFixed(2)} USDC`, sentence: `Borrows ${plan.borrowUsdc.toFixed(2)} USDC from Kamino into your Oilskin account at a health factor of ${plan.entryHf.toFixed(2)}. The program refuses if the result would be under the entry floor.` });
+  if (plan.borrowUsdc > 0)
+    steps.push({
+      id: "borrow",
+      title: `Borrow ${plan.borrowUsdc.toFixed(2)} USDC`,
+      // Next up 19: on a returning account the health that counts is the whole loan's, which is what Kamino and the
+      // program's entry-floor check use; this open's own figure is said beside it.
+      sentence: o.account
+        ? `Borrows ${plan.borrowUsdc.toFixed(2)} USDC from Kamino into your Oilskin account. This open alone is at a health factor of ${plan.entryHf.toFixed(2)}; your whole loan after it is at ${o.account.hf.toFixed(2)}, counting what you already hold and owe. The program checks the whole loan and refuses if it would be under the entry floor.`
+        : `Borrows ${plan.borrowUsdc.toFixed(2)} USDC from Kamino into your Oilskin account at a health factor of ${plan.entryHf.toFixed(2)}. The program refuses if the result would be under the entry floor.`,
+    });
   if (o.keeperConfigured && plan.borrowUsdc > 0) {
     // RT-20261124-21: on a returning account the grant replaces the live one, so its budgets are the whole position
     // after this open, and without the position read there is nothing honest to show (the open refuses too).
