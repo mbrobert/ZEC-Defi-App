@@ -1252,6 +1252,27 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    pending registration out of `_assets` until it activates. Gas per entry not measured (reviewer's estimate 7-9k):
    measure on a fork first (rule 3); the cap is the founder's number. Money path, plan mode.
    touches: `contracts/src/registry`, `contracts/test`, maybe `contracts/script`.
+91. [~ 2026-11-28 red team RT-20261128-12] **The signing-off copy says "Nothing has moved" when it cannot know** (Low, red
+   team 2026-11-28, rule 9; proof `redteam/RT-20261128-12` @ 74c6056): the pin-mismatch reason in `web/lib/signingOff.ts`
+   is shown exactly when the page has stopped trusting the chain's answers. Say only what the page knows (nothing was
+   signed from it). Copy only, not a money path.
+   touches: `web/lib/signingOff.ts`, `web/test`.
+92. [ ] **RT-20261128-1: a persisted perps nonce above the node's pending nonce wedges the account** (Medium, red team
+   2026-11-28; proof `redteam/RT-20261128-1` @ e63876a): split the send-time pin check by direction (`nonce < pinTo`
+   is not "taken") and keep `otherInFlight` from holding the last-resort rung behind such a record. The red team fixes
+   it; money path, plan first. touches: `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`, `agent/test`.
+93. [ ] **RT-20261128-2: a Solana send that threw after broadcasting is called harmless and signed again** (Medium, red
+   team 2026-11-28; proof `redteam/RT-20261128-2` @ 6bc3883): record the signed transaction's signature before it is
+   sent; never "Nothing moved" for a send error that is not a wallet refusal. The red team fixes it; money path, plan
+   first. touches: `web/lib/solana/execute.ts`, `web/lib/solana/copy.ts`, `web/components/solana/wizard`, `web/test`.
+94. [ ] **RT-20261128-8 and -9: the cbZEC lane's guard numbers, and re-granting an existing cbZEC loan** (Low ×2, red team
+   2026-11-28; proofs @ 0b679ac, 9caef65): read and compare the guard's peg bound, TWAP window, grace period and
+   sequencer feed; price a re-grant without the open-only gates. The red team fixes them; money path, plan first.
+   touches: `web/lib/cbzec.ts`, `web/lib/execute.ts`, `web/scripts/sync-abi.mjs`, the generated ABI, `web/test`.
+95. [ ] **RT-20261128-10 and -11: the Solana dashboard's clock, and one "earlier no selling" rule** (Low ×2, red team
+   2026-11-28; proofs @ 8178a78, ee356d0): read chain time at the click for both sides of the compare and refresh the
+   offer's clock; one exported `priorNoSell` helper used by both pages. The red team fixes them; money path, plan first.
+   touches: `web/app/solana/page.tsx`, `web/app/solana/new/page.tsx`, `web/lib/solana/plan.ts`, `web/test`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
