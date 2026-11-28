@@ -584,7 +584,10 @@ HF view reverts, reads 0 (a Morpho market whose oracle reverts) or owes only dus
 while the account owes more than dust on any registry venue, or its debt there cannot be
 read (`KeeperBurnWithBaseDebt`, RT-20261127-4), so it is no way round the gate; on an
 account that holds both a Base loan and the cross-chain loop, the Solana side's burn rung
-waits until the Base loan is repaid, and the Base keeper protects that loan.
+waits until the Base loan is repaid, and the Base keeper protects that loan. Only venues the
+registry has made active are read (`venueOf`, plus every previous venue): a registration still
+inside its delay is skipped (RT-20261127-23), so the registry owner can switch the burn off with
+a venue of its own only after that delay, in public (§16).
 The venue's HF is priced by the lending protocol's oracle, not by the LP pool, so
 nothing a keeper does to the pool opens the gate. What that leaves, stated plainly:
 - **The gate opens well before liquidation.** For an entry of 2.00 or more the

@@ -1323,14 +1323,15 @@ contract StrategyRouter is Peripheral {
     }
 
     /// @dev Next up 10: refuse when the account owes more than dust (`LoanDust`) on any venue any registered asset names
-    ///      now or ever did (`config` — which, unlike `activeConfig`, never reverts for an asset still waiting out its
-    ///      registration delay — and `previousVenues`, the venues `unwind` repays across). A debt view that reverts is
+    ///      now or ever did (`venueOf` and `previousVenues`, the venues `unwind` repays across). `venueOf` is zero while
+    ///      a registration still waits out its delay and never reverts: such an asset can hold no router position, and
+    ///      reading its venue would let the registry owner switch every burn off at once (RT-20261127-23). A debt view that reverts is
     ///      refused too (`owed` = max) unless the account holds nothing of that asset there: a keeper burn is never
     ///      allowed on a debt it cannot see, and a broken venue the account never used does not switch it off.
     function _requireNoBaseDebt(address account) internal view {
         address[] memory assets_ = REGISTRY.assets();
         for (uint256 a = 0; a < assets_.length; a++) {
-            address current = REGISTRY.config(assets_[a]).venue;
+            address current = REGISTRY.venueOf(assets_[a]);
             address[] memory previous = REGISTRY.previousVenues(assets_[a]);
             for (uint256 i = 0; i <= previous.length; i++) {
                 address v = i == 0 ? current : previous[i - 1];

@@ -334,9 +334,37 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
         assertTrue(ok, string(abi.encodePacked("refused: ", sel)));
     }
 
+    /// RT-20261127-23: a pending registration is skipped, so the only way the registry owner can switch the burn off
+    /// with a venue of its choosing is to wait out the timelock in public.
+    function test_keeperBurn_aJunkVenueCountsOnlyOnceItsRegistrationIsActive() public {
+        uint256 only = _lpOnly();
+        _burnGrant();
+        address junk = address(new ClaimsEveryoneOwesForGate());
+        vm.prank(registryOwner);
+        registry.register(address(aero), junk, makeAddr("feed-junk"), false, "");
+        (bool ok,) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.closeLpAndBurn, (_burnP(only))))));
+        assertTrue(ok, "pending: skipped");
+        vm.warp(registry.activeFrom(address(aero)));
+        uint256 again = _lpOnly();
+        (bool ok2, bytes4 sel) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.closeLpAndBurn, (_burnP(again))))));
+        assertFalse(ok2, "active after the timelock: counted again");
+        assertEq(sel, StrategyRouter.KeeperBurnWithBaseDebt.selector);
+    }
+
     function test_ownerBurn_onAnAccountThatOwesOnBase_isUnchanged() public {
         uint256 lev = _open();
         _ownerExecPlain(address(router), abi.encodeCall(StrategyRouter.setSolanaRecipient, (RECIPIENT)));
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.closeLpAndBurn, (_burnP(lev))));
+    }
+}
+
+/// A venue that says every account owes it (RT-20261127-23's shape).
+contract ClaimsEveryoneOwesForGate {
+    function debt(address, address) external pure returns (uint256) {
+        return 1e9;
+    }
+
+    function collateral(address, address) external pure returns (uint256) {
+        return 1;
     }
 }
