@@ -337,12 +337,17 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `InsufficientOutput` and the whole protective unwind fails. Options: keep a leg that cannot meet its
    floor in the account (as `DustLegKept` does) and repay with the rest; or let the router compute the
    keeper floor from `slot0`. Money path, plan mode. touches: `contracts/src/router`, `agent/src/dispatch`.
-10. [~ 2026-11-26 builder] **A health gate on Base keeper unwinds**: `StrategyRouter.unwind` has no health check on the
+10. [x] 33a8711 **A health gate on Base keeper unwinds**: `StrategyRouter.unwind` has no health check on the
    keeper path, so a keeper key can close a HEALTHY account's LP (RISKS §10; the residual RT-20261124-6
    leaves is ~8 % of a leg in one block, and ~5 % more per 300 s window a keeper holds the pool off its
    price, RT-20261124-30: 88.7 % of fair after one). Gate the keeper path on the account's recorded
    entry-HF ladder, or bound the sale against a price outside the pool. Money path, plan mode.
    touches: `contracts/src/router`, `agent/src`.
+   **Done 2026-11-27 (`33a8711`, founder's decisions that day):** the keeper's LP close is refused under the repay
+   rung's DISARM of the recorded ladder (the fixed 1.25 ladder with no record; a venue HF of 0 or a dust venue is
+   unreadable); a keeper `closeLpAndBurn` is refused while the account owes on Base (`KeeperBurnWithBaseDebt`);
+   a venue-optimistic oracle hold is told to the owner at once. The residual (below the disarm a stolen key may close
+   the WHOLE LP at about 88.7 % of fair) is in RISKS §10; the cap is item 78. RT-20261124-30 to be Accepted with it.
 11. [x] 6fa248c **Engine pool on another factory** (Low, review of `4bd05dd`): the route binding assumes every
    USDC engine pool is on the SwapRouter's factory (read 2026-11-24); add a deploy-script check and a
    keeper start check that `pool.factory() == SwapRouter.factory()` for every served USDC pool.
@@ -569,6 +574,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (Low, K-8) sit in the same files. After item 0 RT-20261124-19 (it edits `dispatcher.ts`). proof: local
    `redteam/RT-20261126-1` @ `b3b0ceb3`, `redteam/RT-20261126-2` @ `67542cfb`. Money path, plan mode.
    touches: `agent/src/solana`, `agent/test`.
+   **Eighth pass (2026-11-27):** since `e980503` (RT-20261127-51, Low, Closed; proof: local `redteam/RT-20261127-51`
+   @ `031d9b3e`) an over-size `keeper_protect` with no usable lookup table is a named, retryable FAILED
+   (`agent/src/solana/dispatcher.ts:687`, `:393`), and a last resort in that state still reaches RT-20261126-1's
+   abandonment (`agent/src/solana/monitor.ts:752-755`), so this item's "never abandon the last resort" covers that
+   case too; making the transaction fit still needs `CCTP_LOOKUP_TABLE` configured.
 39. [ ] **A standing grant check on the Base and Solana keepers** (RT-20261126-9, Medium; K-7 never ported): both keepers
    read a grant only inside a dispatch (`agent/src/dispatch/keeperDispatcher.ts:599-630`,
    `agent/src/solana/dispatcher.ts:198-203`), so a lapsed, revoked or wrong-keeper grant is first found at the repay
@@ -994,7 +1004,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `zecUsd()`; not proven). Take it in the same change or record why not. Money path, plan mode. touches:
    `agent/src/perps`, `agent/src/solana` (reader only), `agent/test`.
 70. [ ] **The cross-chain burn closes the LP that backs a Base loan on the same account** (RT-20261127-4, Medium, red
-   team 2026-11-27; proof: local `redteam/RT-20261127-4` @ 88289ffe). **Expected closed by item 10, verify.** One
+   team 2026-11-27; proof: local `redteam/RT-20261127-4` @ 88289ffe). **The burn half is fixed in `33a8711`** (item 10:
+   the router refuses a keeper's `closeLpAndBurn`, ids or idle USDC, while the account owes on Base, and the agent
+   names the refusal; the proof passes unchanged); awaiting the red team's verification. **Left: the mirror case
+   below.** One
    owner has one `OilskinAccount`, and it can hold a Base leveraged position and the cross-chain loop's LP (liquidity
    provision) at once. `closeLpAndBurn` (`contracts/src/router/StrategyRouter.sol:637`) and `setSolanaRecipient`
    (`:584`) check neither for a debt nor for an LP-only id. `dispatchBurn` (`agent/src/dispatch/keeperDispatcher.ts:777`)
@@ -1087,6 +1100,91 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `approvedPools`. Tests: a non-menu engine pool on another factory is refused by name, the guard is driven on chain
    8453, and the keeper wires its start check. Money path (plan first). touches: `contracts/src/router`,
    `contracts/script`, `agent/src/services`; the router is held by items 10 and 64, so wait for them.
+78. [ ] **A cap on what one keeper LP close may raise** (founder, 2026-11-27, "gate now, cap later"; item 10's residual):
+   below the repay rung's disarm a stolen keeper key may close an account's WHOLE LP and sell each leg at about
+   88.7 % of fair after one held TWAP window (RISKS §10, RT-20261124-30). Bound the USDC one `execAsKeeper` batch's
+   `unwind` calls may raise by the account's debt across its venues plus a slack the founder chooses (a transient
+   per-account total, since the agent sends several unwinds and repays on the last, `policy.ts`), and re-size the
+   emergency rung's "close everything" in the same commit so the last resort still lands. Founder decision first:
+   the slack. Money path, plan mode. touches: `contracts/src/router`, `agent/src/dispatch`, `contracts/test`, `agent/test`.
+79. [ ] **Read the venues' `healthFactor` gas on a Base fork** (item 10's plan, not done): the gate reads every exit
+   venue's HF before a keeper LP close (Aave `getUserAccountData`; Morpho once per market). Measure both on a pinned
+   Base fork with the deploy's markets and record them in VERIFIED-BASE-FACTS beside Addendum 7. Reading only.
+   touches: `contracts/test/fork`, `docs/VERIFIED-BASE-FACTS.md`.
+   **Queued 2026-11-27 from the red team's eighth pass** (20f7e93). RT-20261127-20 is Suspected, not queued.
+80. [ ] **An honest keeper in a falling market keeps a leg the pool could have sold** (RT-20261127-21, Low, red team
+   2026-11-27, eighth pass; proof: local `redteam/RT-20261127-21` @ `2422090a`,
+   `contracts/test/redteam/RedTeamHonestKeeperFallingLeg.t.sol`, 3 pass, 1 fail): since `2ebc613` (design A) a
+   keeper's leg is kept whenever its swap is refused on price at the full 200 bps (basis points)
+   (`_requireKeeperQuoteBound`, `contracts/src/router/StrategyRouter.sol:1033-1057`, `keepable` at `:1056`; the
+   catch in `_toUsdc` at `:931-946`, the audit's `:904-910`, emits `KeeperLegKept` at `:944`; lines on `33a8711`).
+   The honest keeper quotes at the slot0 it read (`agent/src/dispatch/quote.ts:82-115`). If the price falls 0.3 %
+   before the transaction lands, the floor (0.98 × the old spot, about 0.983 × the new) refuses a fill 1.8 % under
+   the live spot, inside the 2 % the design says a keeper sells. The whole leg is kept and the position closed; the
+   leg is then a bare token balance no later keeper unwind can sell, so the repay stays short by its value for the
+   rest of the fall. No attacker, and not the residual `docs/RISKS.md` §13 states (`:1011-1013`, a keeper key at the
+   +1 % skew edge). The proof's smallest fix: on the keeper path, clamp a seller-favourable quote down to the
+   spot-implied quote before the adapter's floor is computed (`minOutFor` at `:916`, the swap's arguments at
+   `:920-923`), so the floor is at most 0.98 × the live spot; a pool that truly cannot absorb the leg (the proof's
+   3 % control) is still kept, and `KeeperThinPoolLeg.t.sol` and `KeeperKeepNeedsFullSlippage.t.sol` stay green.
+   Bring RISKS §13's residual text in line in the same commit (rule 6). Item 10 has landed in the same file
+   (`33a8711`; its §5 line is not ticked yet), so build on it; land in sequence with items 36 and 76 (same router).
+   Money path, plan mode. touches: `contracts/src/router` (`_toUsdc`, `_requireKeeperQuoteBound`),
+   `contracts/test/audit-regressions`, `docs/RISKS.md`.
+81. [ ] **Verify first: `3d92da8` may already close the perps cap's settle-wait race** (RT-20261127-22, Low, red team
+   2026-11-27, eighth pass; proof: local `redteam/RT-20261127-22` @ `ca2a683f`,
+   `agent/test/redteam-perps-cap-settled-race.test.ts`, 1 pass, 1 fail): `31d5473`'s cap in `recordResult`
+   (`agent/src/perps/monitor.ts:739`; `capNonce` read at `:759`, `sendSettled` awaited at `:766-768`, ABANDONED
+   written at `:802-805`; the resume cap has the same shape at `:287-316`) did not re-read the stored `sentNonce`
+   after the await. A nonce persisted and broadcast during it, by a dispatch the monitor had already given up on,
+   dropped out of the in-flight view, and a second protect was planned beside it. A sub-case of the race item 0
+   queued (`e502bd8`). The red team filed it at `80373b4`, before `3d92da8` landed; that commit retires a given-up
+   attempt (`liveAttempt`, cleared on the deadline at `:327` and `:497` and at the top of `recordResult`, `:742`) and
+   refuses its `persistBeforeSend` inside the store write (`:591`), which looks like this race. Run the proof
+   unchanged against `3d92da8` first: if it passes, ask the red team to verify and close the row, no code. If it
+   fails, the proof's smallest fix: a record whose stored `sentNonce` changed (or whose persisted-this-attempt flag
+   was set again) while `recordResult` awaited `sendSettled` is not written ABANDONED but held FAILED for the resume
+   path's cap, and the control (no concurrent write) still abandons in the cap tick. Money path, plan mode (if
+   code). touches: `agent/src/perps`, `agent/test`.
+82. [ ] **An uncurated cbZEC grant line blocks every keeper renewal** (RT-20261127-17, Low, red team 2026-11-27,
+   eighth pass; proof: local `redteam/RT-20261127-17` @ `1aa1c2da`,
+   `web/test/redteam-regrant-uncurated-cbzec.test.ts`, 2 pass, 1 fail): since `7b1ff61` (item 13) a carried live
+   line needs a cap, and `grantLineCaps` (`web/lib/execute.ts:564-575`) gives cbZEC one only from a price it is
+   handed. The dashboard's re-grant (`web/app/dashboard/page.tsx:313-339`) prices cbZEC only from
+   `poolImpliedUsdPrices` over positions whose pool is in `CURATED_POOLS`. For a held cbZEC position whose pool left
+   that list, `mergeGrantLines` (`web/lib/keeper.ts:300-302`, the audit's `:299-301`) refuses every renewal before
+   expiry ("cannot check against a price"), and `/new`'s open with protection is refused the same way
+   (`web/lib/execute.ts:252`). At expiry the line drops, the fresh grant has no cbZEC line, and the keeper's unwind
+   of that position reverts `TokenNotBudgeted`. No attacker: an ordinary delisting, which 7b-3 makes when it
+   retires `aero-cbzec-usdc`. The proof's smallest fix: a re-grant that carries a live cbZEC line for a held
+   position keeps a bounded cbZEC line, priced from a source independent of the curated list (the ZEC/USD feed the
+   keeper already uses, or the position's own on-chain pool), rather than refusing. **Must land before 7b-3.** Take
+   the price source with item 1 (it adds the dashboard's own Chainlink ZEC/USD read, founder answers (a) and (e)),
+   and land in sequence with item 35 (same merge path). Money path, plan mode. touches: `web/lib`,
+   `web/app/dashboard`, `web/test`.
+83. [ ] **The Solana position card trusts a stale "live" view** (RT-20261127-19, Low, red team 2026-11-27,
+   eighth pass; proof: local `redteam/RT-20261127-19` @ `2cbb931a`,
+   `web/test/redteam-solana-card-stale-view.test.ts`, 1 pass, 2 fail): `SolanaPositionCard.tsx:26-28`
+   (`web/components/solana`) prices from any view whose `source` is `live` and never reads `view.stale` or
+   `view.sampledAt`. A read the yield service itself marked stale, or one hours old after the tab sat in the
+   background (react-query keeps the last view), is shown as "ZEC $X now" with a health factor (HF) and a Healthy
+   chip, and a holder near the ladder does not act. Item 65 (`1ac7122`, RT-20261127-50) covered only the snapshot.
+   The proof's smallest fix: a view that is stale (`stale: true`, or `sampledAt` older than the sign gate's
+   freshness window, measured against a clock read at render, not the page's mount-time `nowS`) prices nothing on
+   the card: no numeric HF, no band chip, no "ZEC $X now". A fresh live view still shows all three.
+   `canSignWithView` (`web/lib/solana/sign-gate.ts:27`) already holds that rule. Not a money path (display only).
+   touches: `web/components/solana`, `web/test`.
+84. [ ] **The Aero cbZEC note leaves out the automated cap operator** (RT-20261127-18, Low, red team 2026-11-27,
+   eighth pass; proof: local `redteam/RT-20261127-18` @ `193c4959`,
+   `packages/shared/test/redteam-aero-note-cap-operator.test.ts`, 1 pass, 1 fail): the `aero-xyz-usdc-cbzec` note,
+   shown verbatim by the UI and served by `/v1/pools` (`packages/shared/src/pools.ts:275-276`), names only "one Aero
+   multisig, with no timelock" as able to change or stop the emissions. `VERIFIED-BASE-FACTS.md` Addendum 26 §2
+   (`:1575`) records a second `CAP_OPERATOR_ROLE` holder, an automated EIP-7702 (Ethereum Improvement Proposal)
+   key, that can move the cap between 1e14 and 7.5e18 wei/s (it moved it three times in a day, Addendum 27 §3).
+   Honest copy (CLAUDE.md rule 9); no reach today, since the pool is `offMenu`. The proof's smallest fix: the note
+   names the automated single-key cap operator beside the multisig as able to change the emission rate, and still
+   says there is no timelock. Land before 7b-3 switches the pool on, and use the same words in 7b-3's `RISKS.md`
+   disclosure of Aero's powers. Not a money path (copy only). touches: `packages/shared`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
