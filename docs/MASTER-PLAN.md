@@ -374,12 +374,17 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 17. [x] 182ddc6 approved 2026-11-26 — the builder skill's step-1 grep used `\s`, which
    `git grep -E` does not match, so on 2026-11-24 it listed no open Critical/High while RT-6 and RT-8 were
    open; `[[:space:]]` works. touches: `.claude/skills/builder/SKILL.md`.
-18. [~ 2026-11-27 builder] **A failed Solana open's retry replays steps that landed** (fresh-eyes review of `c5e44f5`,
+18. [x] 425efe3 **A failed Solana open's retry replays steps that landed** (fresh-eyes review of `c5e44f5`,
    Medium, older than it): `SolanaSignStep` re-enables Sign after a failure and `runSolanaOpen` sends every
    step again, so a grant rejected after the deposit and borrow re-borrows on "try again", and a fresh
    account's retry fails at init with the loan and no grant. Re-read the position after any run, skip steps
    already on chain, and add a grant-only "resize protection" action. Money path. touches: `web/lib/solana`,
    `web/components/solana`, `web/app/solana`.
+18b. [ ] **Resize protection: let the owner choose "no selling"** (second fresh-eyes review of `425efe3`, Low): the
+   dashboard's grant-only action keeps an earlier no-selling grant's choice, but an owner whose Advanced-mode "no sell"
+   open never landed its grant (no record) is offered a grant that lets the keeper sell — stated in the sentence, with
+   no way to choose. Add the Advanced-mode sell choice beside the button. touches: `web/app/solana/page.tsx`,
+   `web/components/solana`.
 19. [ ] **Solana review shows the new slice's health, not the account's** (review of `c5e44f5`, Medium):
    on a returning account the borrow step's "at a health factor of …" and `liquidationRisk`'s drop describe
    only this open, while Kamino and `borrow.rs` (`entry_hf_bps`) use the combined obligation. touches:
