@@ -352,7 +352,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    USDC engine pool is on the SwapRouter's factory (read 2026-11-24); add a deploy-script check and a
    keeper start check that `pool.factory() == SwapRouter.factory()` for every served USDC pool.
    touches: `contracts/script`, `agent/src`.
-12. [~ 2026-11-27 builder] **Keeper quote for a very cheap token** (Low, review of `4bd05dd`): `agent/src/dispatch/quote.ts`
+12. [x] a0516f4 (cap 120 s, founder 2026-11-27) **Keeper quote for a very cheap token** (Low, review of `4bd05dd`): `agent/src/dispatch/quote.ts`
    stops scaling at the first non-zero `quotedOut`, so rounding can exceed the router's 1 % keeper skew
    and the rung waits forever on `KeeperQuoteOffSpot`; scale until `quotedOut` ≥ 1e6, and cap how long a
    rung may wait on that refusal. touches: `agent/src/dispatch`.
@@ -1185,6 +1185,17 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    names the automated single-key cap operator beside the multisig as able to change the emission rate, and still
    says there is no timelock. Land before 7b-3 switches the pool on, and use the same words in 7b-3's `RISKS.md`
    disclosure of Aero's powers. Not a money path (copy only). touches: `packages/shared`.
+85. [ ] **The off-spot cap rests on a price read and a simulation at different blocks** (Low, fresh-eyes review of
+   `a0516f4`, Next up 12): `readLpState` reads `poolSqrtPriceX96` at the latest block, then the value probes and the
+   final `simulateContract` run at whatever block is latest by then (`agent/src/dispatch/keeperDispatcher.ts`). In a
+   sustained fast market a move over 1 % inside that window can repeat every tick, and since item 12 a
+   `KeeperQuoteOffSpot` wait past 120 s is counted, so a repay or derisk rung can be ABANDONED after ~120 s and three
+   ticks (the last resort never is; each counted refusal is escalated). Pin the spot read and the final simulation
+   to one `blockNumber` (or re-read `slot0` just before simulating), so an honest off-spot refusal cannot happen at
+   simulation. Two smaller points from the same reviews: an attempt counted only because the cap ran out still
+   widens `bandToleranceFor(attempts)`, which does nothing for this refusal; and past the cap the last-resort rung
+   is paged twice a tick (`resumePending` and `recordResult`). Money path, plan mode. touches: `agent/src/dispatch`,
+   `agent/src/monitors`, `agent/test`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
