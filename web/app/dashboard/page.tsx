@@ -6,7 +6,7 @@ import type { Address } from "viem";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { feeBreakdown, shortAddress, type CollateralSymbol, ladderForRecorded } from "@zyo/shared";
 import { BASE_CHAIN, BASE_TOKENS, CHAIN_ID } from "@/lib/chain";
-import { useAccountRead, useDeployment, useIndexed, useKeeperGrant, useMarket, usePendingVenues, useSession } from "@/lib/hooks";
+import { useAccountRead, useDeployment, useIndexed, useKeeperGrant, useMarket, usePendingVenues, useSession, useSigningOff } from "@/lib/hooks";
 import { useMode } from "@/lib/mode";
 import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
 import { accountHf, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
@@ -53,6 +53,7 @@ export default function DashboardPage() {
   const { mode } = useMode();
   const { market, source } = useMarket();
   const { deployment } = useDeployment();
+  const offReason = useSigningOff();
   const { account, loading, refetch } = useAccountRead(market);
   const indexed = useIndexed(s.mode === "live" ? s.address : undefined, s.mode === "live");
   const [action, setAction] = useState<Action>(null);
@@ -471,6 +472,7 @@ export default function DashboardPage() {
                     owner={s.address}
                     demoAccount={DEMO_ACCOUNT}
                     run={runAction}
+                    offReason={offReason}
                     doneTitle={ACTION_DONE_TITLE[action.kind]}
                     doneBody={action.kind === "unwind" && withdrawDecision && !withdrawDecision.withdraw ? UNWIND_DONE_KEPT : ACTION_DONE_BODY[action.kind]}
                   />

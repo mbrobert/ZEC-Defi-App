@@ -20,6 +20,7 @@ import { fetchIndexedAccount, type IndexedAccount } from "./indexer";
 import { readAccount, readDeployment, verifyAccountAddress, readKeeperGrant, readMarket, readPendingVenues, type AccountRead, type MarketRead, type PendingVenueRead } from "./reads";
 import type { KeeperGrantRead } from "./keeper";
 import { DEMO_DEPLOYMENT, type Deployment } from "./plan";
+import { signingOffReason, type SigningOff } from "./signingOff";
 
 export interface Session {
   mode: "demo" | "live";
@@ -142,7 +143,7 @@ export function useIndexed(owner: Address | undefined, enabled: boolean) {
  * reads them from the router and refuses a difference. Demo mode → the synthetic
  * DEMO_DEPLOYMENT (never signable). `null` while unknown or unconfigured.
  */
-export function useDeployment(): { deployment: Deployment | null; configured: boolean; error: string | null } {
+export function useDeployment(): { deployment: Deployment | null; configured: boolean; error: string | null; loading: boolean } {
   const s = useSession();
   const client = usePublicClient({ chainId: CHAIN_ID });
   const configured = contractsConfigured();
@@ -157,8 +158,14 @@ export function useDeployment(): { deployment: Deployment | null; configured: bo
       return readDeployment(client, ENV.oilskinFactory as Address, ENV.oilskinRouter as Address, keeper);
     },
   });
-  if (s.mode === "demo") return { deployment: DEMO_DEPLOYMENT, configured: true, error: null };
-  return { deployment: q.data ?? null, configured, error: q.error ? (q.error as Error).message : null };
+  if (s.mode === "demo") return { deployment: DEMO_DEPLOYMENT, configured: true, error: null, loading: false };
+  return { deployment: q.data ?? null, configured, error: q.error ? (q.error as Error).message : null, loading: q.isLoading };
+}
+
+/** Next up 15: why signing is off, in plain words, for SignStep (`lib/signingOff.ts`). */
+export function useSigningOff(): SigningOff {
+  const { configured, error, loading } = useDeployment();
+  return signingOffReason({ configured, error, loading });
 }
 
 export function useAccountRead(market: MarketRead) {

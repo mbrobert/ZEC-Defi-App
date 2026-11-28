@@ -7,7 +7,7 @@ import type { Address } from "viem";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { ENTRY_HF_FLOOR, isCollateralSymbol, lpPoolId, type CollateralSymbol } from "@zyo/shared";
 import { BASE_TOKENS, CHAIN_ID, COLLATERAL_ASSETS } from "@/lib/chain";
-import { useAccountRead, useDeployment, useEntryCheck, useForecast, useGate, useKeeperGrant, useMarket, useSession } from "@/lib/hooks";
+import { useAccountRead, useDeployment, useEntryCheck, useForecast, useGate, useKeeperGrant, useMarket, useSession, useSigningOff } from "@/lib/hooks";
 import { entryRefusal } from "@/lib/entryGuard";
 import { grantCoversOpen, grantDebtUsd } from "@/lib/keeper";
 import { gateForDeployment } from "@/lib/gate";
@@ -46,6 +46,7 @@ function Wizard() {
   const { market, source } = useMarket();
   const { gate: servedGate } = useGate();
   const { deployment } = useDeployment();
+  const offReason = useSigningOff();
   // W3-LOW-3: a direct-venue pool is only offered where the deployment has the direct venue.
   const gate = useMemo(() => gateForDeployment(servedGate, deployment), [servedGate, deployment]);
   const { account } = useAccountRead(market);
@@ -411,7 +412,7 @@ function Wizard() {
             </div>
           )}
           {step === 4 && review && planInput && (
-            <SignStep calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} />
+            <SignStep calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} />
           )}
           </BlurFade>
 

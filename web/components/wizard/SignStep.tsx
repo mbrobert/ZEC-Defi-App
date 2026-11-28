@@ -11,6 +11,7 @@ import type { GasAssessment } from "@/lib/gas";
 import { clearInflight, isInterrupted, loadInflight, saveInflight, type InflightFlow, type InflightStep } from "@/lib/inflight";
 import { planIsSignable, type PlannedCall } from "@/lib/plan";
 import { useMode } from "@/lib/mode";
+import type { SigningOff } from "@/lib/signingOff";
 import Chip from "@/components/Chip";
 
 type StepState = InflightStep["state"];
@@ -35,6 +36,7 @@ export default function SignStep({
   onDone,
   doneTitle = "Your account",
   doneBody,
+  offReason = null,
 }: {
   calls: PlannedCall[];
   mode: "demo" | "live";
@@ -47,6 +49,8 @@ export default function SignStep({
   onDone?: (account: Address) => void;
   doneTitle?: string;
   doneBody?: string;
+  /** Why signing is off, from the deployment read (Next up 15, `lib/signingOff.ts`); null = the generic sentence. */
+  offReason?: SigningOff | null;
 }) {
   const { mode: uiMode } = useMode();
   const [states, setStates] = useState<Record<number, StepState>>(() => Object.fromEntries(calls.map((c) => [c.step, c.required ? "todo" : "skipped"])));
@@ -292,10 +296,23 @@ export default function SignStep({
       )}
 
       {!signable && !finished && (
-        <div className="note note-warn" data-testid="sign-blocked">
-          Signing is off: either this site has no Oilskin contracts configured yet, or the chain&apos;s answers did not match the
-          addresses this site has on record, and nothing is signed against an address the chain chose (NEXT_PUBLIC_OILSKIN_FACTORY,
-          _ROUTER, _REGISTRY, _LP_VENUE, _SWAP_ADAPTER, _LP_VENUE_DIRECT).
+        <div className="note note-warn" data-testid="sign-blocked" data-reason={offReason?.kind}>
+          {offReason ? (
+            <>
+              {offReason.sentence}
+              {uiMode === "advanced" && offReason.detail && (
+                <span className="block mt-1 font-mono text-xs break-all" data-testid="sign-blocked-detail">
+                  {offReason.detail}
+                </span>
+              )}
+            </>
+          ) : (
+            <>
+              Signing is off: either this site has no Oilskin contracts configured yet, or the chain&apos;s answers did not match the
+              addresses this site has on record, and nothing is signed against an address the chain chose (NEXT_PUBLIC_OILSKIN_FACTORY,
+              _ROUTER, _REGISTRY, _LP_VENUE, _SWAP_ADAPTER, _LP_VENUE_DIRECT).
+            </>
+          )}
         </div>
       )}
 
