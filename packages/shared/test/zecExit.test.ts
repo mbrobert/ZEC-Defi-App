@@ -10,7 +10,6 @@ import {
   checkZecExitDestination,
   zecExitFactsDeclareReady,
   zecExitReadiness,
-  zecExitRefusal,
 } from "../dist/index.js";
 
 test("the door is shut, and a missing facts file beats an enabled flag", () => {
@@ -30,17 +29,17 @@ test("the door is shut, and a missing facts file beats an enabled flag", () => {
   assert.deepEqual(open, { ready: true, blockedBy: null, reason: "" });
 });
 
-test("a refusal is never blank, and cannot be built for an open door", () => {
+test("a refusal is never blank, and an open door has none", () => {
   for (const input of [
     { factsPresent: false, flagEnabled: false },
     { factsPresent: false, flagEnabled: true },
     { factsPresent: true, flagEnabled: false },
   ]) {
-    const r = zecExitRefusal(zecExitReadiness(input));
-    assert.equal(r.error, "zec_exit_unavailable");
+    const r = zecExitReadiness(input);
+    assert.equal(r.ready, false);
     assert.ok(r.reason.trim().length > 40, JSON.stringify(input));
   }
-  assert.throws(() => zecExitRefusal(zecExitReadiness({ factsPresent: true, flagEnabled: true })));
+  assert.equal(zecExitReadiness({ factsPresent: true, flagEnabled: true }).reason, "");
 });
 
 test("this module cannot reach the network: it holds no endpoint, no rate and no fee", () => {

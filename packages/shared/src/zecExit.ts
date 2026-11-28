@@ -16,8 +16,9 @@
  * `ZEC_EXIT_FACTS_READY_LINE` inside a `VERIFIED-ZEC-ROUTES-<date>.md`, so it cannot open the door.
  * Step Z1 is the pass that finishes it.
  *
- * So this module is the SHAPE of the feature and nothing else (the request and response readers for
- * the same bridge, built on the 2026-11-23 reads, are in `nearIntents.ts`, for the entry). It holds
+ * So this module is the SHAPE of the feature and nothing else: the Zcash destination rules, the readiness
+ * lock and the open questions. The request builder and the strict quote and status readers are in
+ * `nearIntentsExit.ts` (Next up 20, 2026-11-27; the entry's are in `nearIntents.ts`). It holds
  * no endpoint, no rate, no fee and no timing. `zecExitReadiness()` reports why it cannot run, and every caller — the yield
  * service's route, the web's exit library, the UI — asks it first and refuses. There is no code path
  * here that reaches the network, and `zecExit.test.ts` proves the module contains no URL at all.
@@ -271,53 +272,6 @@ export function checkZecExitDestination(candidate: unknown): ZecExitDestination 
         sentence: "This is a Sprout address, an old kind that Zcash no longer lets anyone send new funds to. Paste a t1 or t3 address instead.",
       };
   }
-}
-
-// ---------------------------------------------------------------------------
-// The quote, as a shape only
-// ---------------------------------------------------------------------------
-
-/**
- * What a quote from the route will look like when there is one. Every field is required and none has
- * a default: a quote with a missing fee is not a quote with a zero fee.
- *
- * Deliberately absent: any endpoint, any cached rate, any hard-coded fee or slippage. §3.1 requires
- * the service to proxy a LIVE quote and "never cache a rate into code", and there is no live quote
- * to proxy until Step Z1 has read what the endpoint actually returns.
- */
-export interface ZecExitQuote {
-  /** USDC the user spends, in base units (6 decimals), as a decimal string — never a float. */
-  usdcInAtomic: string;
-  /** ZEC the user receives, in zatoshi (8 decimals), as a decimal string. */
-  zecOutZatoshi: string;
-  /** Everything the route takes, in USDC base units, as the route itself reported it. */
-  feeUsdcAtomic: string;
-  /** Where the user's ZEC is going — echoed back so the UI can show what it is quoting for. */
-  destination: string;
-  /** Unix seconds after which this quote may not be acted on. */
-  expiresAtS: number;
-  /** The route's own identifier for this quote, whatever shape it turns out to be. */
-  quoteRef: string;
-  /** Which read produced the field shapes above. Mandatory, same discipline as `zecForms.ts`. */
-  verifiedIn: string;
-}
-
-/** A refusal, which is the only thing the route can return today. */
-export interface ZecExitRefusal {
-  error: "zec_exit_unavailable";
-  blockedBy: ZecExitBlocker;
-  reason: string;
-}
-
-/** A refusal for a destination `checkZecExitDestination` did not accept; its sentence is the reason. */
-export function zecExitDestinationRefusal(destination: ZecExitDestination): ZecExitRefusal {
-  if (destination.accepted) throw new Error("zecExitDestinationRefusal called on an accepted destination");
-  return { error: "zec_exit_unavailable", blockedBy: "destination-refused", reason: destination.sentence };
-}
-
-export function zecExitRefusal(readiness: ZecExitReadiness): ZecExitRefusal {
-  if (readiness.blockedBy === null) throw new Error("zecExitRefusal called on a ready door");
-  return { error: "zec_exit_unavailable", blockedBy: readiness.blockedBy, reason: readiness.reason };
 }
 
 // ---------------------------------------------------------------------------

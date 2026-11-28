@@ -204,7 +204,7 @@ test("status: a 404 is do-not-send; another address or another request is a mism
   const body = (over: Record<string, unknown> = {}) => ({
     status: "PROCESSING",
     updatedAt: "2026-11-23T20:30:00Z",
-    quoteResponse: { quote: { depositAddress: BASE_DEPOSIT }, quoteRequest: { recipient: T1, refundTo: BASE_WALLET, amount: "800000000", ...over } },
+    quoteResponse: { quote: { depositAddress: BASE_DEPOSIT }, quoteRequest: { recipient: T1, refundTo: BASE_WALLET, amount: "800000000", originAsset: ONECLICK_EXIT_ORIGIN.usdcBase, destinationAsset: ONECLICK_ASSET.zecNative, ...over } },
   });
   const ok = readExitStatus(200, body(), issued);
   assert.equal(ok.kind, "status");
@@ -212,6 +212,43 @@ test("status: a 404 is do-not-send; another address or another request is a mism
   assert.equal(readExitStatus(200, body({ refundTo: "0x1111111111111111111111111111111111111111" }), issued).kind, "mismatch");
   assert.equal(readExitStatus(200, { ...body(), quoteResponse: { quote: { depositAddress: "0xother" } } }, issued).kind, "mismatch");
   assert.equal(readExitStatus(200, { status: "WHATEVER", updatedAt: "2026-11-23T20:30:00Z" }, issued).kind, "unreadable");
+  // fresh-eyes review M3: the address alone is no proof — a record without the request, or for another coin, is a mismatch
+  assert.equal(readExitStatus(200, { status: "PENDING_DEPOSIT", updatedAt: "2026-11-23T20:30:00Z", quoteResponse: { quote: { depositAddress: BASE_DEPOSIT } } }, issued).kind, "mismatch");
+  assert.equal(readExitStatus(200, body({ originAsset: ONECLICK_EXIT_ORIGIN.usdcSolana }), issued).kind, "mismatch");
+  assert.equal(readExitStatus(200, body({ amount: undefined }), issued).kind, "mismatch");
+});
+
+test("review fixes: program ids and the all-zero key are never a deposit address or a wallet; the echo may add no routing key; fees and cold time are bounded", () => {
+  for (const bad of ["11111111111111111111111111111111", "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", "dahPEoZGXfyV58JqqH85okdHmpN8U2q8owgPUXSCPxe"]) {
+    const b = real("out: 1 Solana ZEC -> ZEC at t1", bad);
+    assert.equal(readExitQuote(201, b.body, b.sent, NOW, { addresses: [] }).kind, "unreadable", bad);
+    assert.equal(buildExitQuoteRequest({ origin: "zecSolana", amount: "1", recipient: T1, wallet: bad, dry: true, nowMs: NOW }).ok, false, bad);
+  }
+  const extra = dry("out: 1 Solana ZEC -> ZEC at t1");
+  extra.body.quoteRequest.virtualChainRecipient = "someone.near";
+  assert.equal(readExitQuote(201, extra.body, extra.sent, NOW, { addresses: [] }).kind, "unreadable", "an echo key never sent could route the delivery");
+  const fee = dry("out: 1 Solana ZEC -> ZEC at t1");
+  fee.body.quote.withdrawFee = String(BigInt(fee.body.quote.amountOut) + 1n);
+  assert.equal(readExitQuote(201, fee.body, fee.sent, NOW, { addresses: [] }).kind, "unreadable", "a delivery fee above what arrives");
+  const cold = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT, { timeWhenInactive: new Date(NOW + 60_000).toISOString() });
+  assert.equal(readExitQuote(201, cold.body, cold.sent, NOW, { addresses: [] }).kind, "unreadable", "an address that goes cold within the window");
+});
+
+test("review fixes: the builder refuses the holder's own account as the wallet, a non-boolean dry, and an inherited origin name", () => {
+  const base = { origin: "usdcBase" as const, amount: "800000000", recipient: T1, wallet: BASE_ACCOUNT, dry: true, nowMs: NOW };
+  assert.equal(buildExitQuoteRequest({ ...base, forbidden: { addresses: [BASE_ACCOUNT] } }).ok, false, "the OilskinAccount is never the sender or the refund address");
+  assert.equal(buildExitQuoteRequest({ ...base, wallet: BASE_WALLET, forbidden: { addresses: [BASE_ACCOUNT] } }).ok, true);
+  assert.equal(buildExitQuoteRequest({ ...base, wallet: BASE_WALLET, dry: "false" as never }).ok, false);
+  assert.equal(buildExitQuoteRequest({ ...base, wallet: BASE_WALLET, origin: "toString" as never }).ok, false);
+});
+
+test("review fixes: a real quote for another recipient or refund wallet, or a fee where the preview had none, is worse", () => {
+  const { sent, body } = dry("out: 1 Solana ZEC -> ZEC at t1");
+  const p = readExitQuote(201, body, sent, NOW, { addresses: [] });
+  if (p.kind !== "quote") throw new Error("preview");
+  assert.equal(exitQuoteWorseThan({ ...p.quote, recipient: "t3JZcvsuaXE6ygokL4XUiZSTrQBUoPYFnXJ" }, p.quote), true);
+  assert.equal(exitQuoteWorseThan({ ...p.quote, refundTo: SOL_DEPOSIT }, p.quote), true);
+  assert.equal(exitQuoteWorseThan({ ...p.quote, refundFee: "1" }, { ...p.quote, refundFee: null }), true);
 });
 
 test("the open questions now ask the out-direction's three facts for each origin chain", () => {

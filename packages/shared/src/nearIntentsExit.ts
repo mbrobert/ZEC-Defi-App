@@ -18,7 +18,7 @@ import { BASE_TOKENS } from "./base.js";
 import { isSameAddress, isValidAddress, isZeroAddress } from "./evm.js";
 import { ENTRY_MIN_DEPOSIT_WINDOW_MS, ENTRY_REQUEST_DEADLINE_MS, ENTRY_SLIPPAGE_BPS, NEAR_INTENTS_VERIFIED_IN, ONECLICK_ASSET, checkSolanaRecipient, type EntryQuoteRequest } from "./nearIntents.js";
 import { atomic, base58Bytes, digits, isObj, isoTime, isSignature } from "./oneClickRead.js";
-import { SOLANA_TOKENS } from "./solana.js";
+import { SOLANA_PROGRAMS, SOLANA_TOKENS } from "./solana.js";
 import { checkZecExitDestination } from "./zecExit.js";
 
 /** The three origins Door 1 offers. Ids read 2026-11-23 (`docs/research/near-intents-quotes-2026-11-23.json`, results 9, 11, 12). */
@@ -47,9 +47,11 @@ export type ExitRequestBuild = { ok: true; body: EntryQuoteRequest } | { ok: fal
  * account or the `OilskinAccount` (1Click's terms need the end user's own wallet as sender). The DECODED t1/t3 is
  * what is sent, never the raw paste (ZX-3).
  */
-export function buildExitQuoteRequest(input: { origin: ExitOrigin; amount: unknown; recipient: unknown; wallet: unknown; dry: boolean; nowMs: number }): ExitRequestBuild {
-  const originAsset = (ONECLICK_EXIT_ORIGIN as Record<string, string>)[input.origin];
-  if (!originAsset) return { ok: false, reason: "This page does not offer that coin out." };
+export function buildExitQuoteRequest(input: { origin: ExitOrigin; amount: unknown; recipient: unknown; wallet: unknown; dry: boolean; nowMs: number; forbidden?: ExitDepositForbidden }): ExitRequestBuild {
+  if (typeof input.origin !== "string" || !Object.hasOwn(ONECLICK_EXIT_ORIGIN, input.origin)) return { ok: false, reason: "This page does not offer that coin out." };
+  const originAsset = ONECLICK_EXIT_ORIGIN[input.origin];
+  if (typeof input.dry !== "boolean") return { ok: false, reason: "This page does not offer that coin out." };
+  const notWallet = (a: string) => (input.forbidden?.addresses ?? []).some((f) => f === a || isSameAddress(f, a));
   const amount = atomic(input.amount);
   if (!amount) return { ok: false, reason: "Enter how much to send." };
   const dest = checkZecExitDestination(input.recipient);
@@ -57,10 +59,10 @@ export function buildExitQuoteRequest(input: { origin: ExitOrigin; amount: unkno
   let refundTo: string;
   if (EXIT_ORIGIN_COIN[input.origin].chain === "solana") {
     const w = checkSolanaRecipient(input.wallet);
-    if (!w.ok || w.address === SOLANA_TOKENS.USDC.mint) return { ok: false, reason: "Connect the Solana wallet the coins are in." };
+    if (!w.ok || w.address === SOLANA_TOKENS.USDC.mint || SOLANA_PROGRAM_IDS.has(w.address) || notWallet(w.address)) return { ok: false, reason: "Connect the Solana wallet the coins are in." };
     refundTo = w.address;
   } else {
-    if (!isValidAddress(input.wallet) || isZeroAddress(input.wallet) || isSameAddress(input.wallet, BASE_TOKENS.USDC.address)) {
+    if (!isValidAddress(input.wallet) || isZeroAddress(input.wallet) || isSameAddress(input.wallet, BASE_TOKENS.USDC.address) || notWallet(input.wallet)) {
       return { ok: false, reason: "Connect the Base wallet the USDC is in." };
     }
     refundTo = input.wallet as string;
@@ -118,6 +120,13 @@ const MISMATCH = `The bridge answered for a different amount, address, allowance
 const BAD_DEPOSIT = (coin: string) => `The bridge returned a deposit address this page will not send ${coin} to, so it is not shown. ${NOTHING}`;
 
 const ECHOED: readonly (keyof EntryQuoteRequest)[] = ["dry", "swapType", "slippageTolerance", "originAsset", "depositType", "destinationAsset", "amount", "refundTo", "refundType", "recipient", "recipientType"];
+/**
+ * Every key the service's echo carried in the 2026-11-23 reads. A key outside it (a virtual-chain recipient, a custom
+ * message) could route the delivery elsewhere without changing a field above, so it is refused.
+ */
+const ECHO_KEYS: ReadonlySet<string> = new Set([...ECHOED, "deadline", "depositMode", "appFees", "confidentiality", "quoteWaitingTimeMs", "insured"]);
+/** Solana program ids (the all-zero key is the System Program's): never a wallet, never a deposit address. */
+const SOLANA_PROGRAM_IDS: ReadonlySet<string> = new Set(Object.values(SOLANA_PROGRAMS));
 
 function originOf(asset: string): ExitOrigin | null {
   for (const [k, v] of Object.entries(ONECLICK_EXIT_ORIGIN)) if (v === asset) return k as ExitOrigin;
@@ -171,6 +180,7 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
   if (typeof body.correlationId !== "string" || body.correlationId.length === 0 || stamped === null || !isSignature(body.signature)) return { kind: "unreadable", reason: UNREADABLE };
 
   for (const k of ECHOED) if (echo[k] !== sent[k]) return { kind: "unreadable", reason: MISMATCH };
+  for (const k of Object.keys(echo)) if (!ECHO_KEYS.has(k)) return { kind: "unreadable", reason: MISMATCH };
   if (isoTime(echo.deadline) !== Date.parse(sent.deadline)) return { kind: "unreadable", reason: MISMATCH };
   if (echo.depositMode !== undefined && echo.depositMode !== "SIMPLE") return { kind: "unreadable", reason: MISMATCH };
   if (echo.appFees !== undefined && !(Array.isArray(echo.appFees) && echo.appFees.length === 0)) return { kind: "unreadable", reason: MISMATCH };
@@ -184,7 +194,7 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
   if (origin === "zecSolana" && out > inn) return { kind: "unreadable", reason: UNREADABLE };
   if (min < (out * BigInt(10_000 - sent.slippageTolerance)) / 10_000n) return { kind: "unreadable", reason: MISMATCH };
   if (typeof q.timeEstimate !== "number" || !Number.isFinite(q.timeEstimate) || q.timeEstimate < 0) return { kind: "unreadable", reason: UNREADABLE };
-  if (q.withdrawFee !== undefined && !digits(q.withdrawFee)) return { kind: "unreadable", reason: UNREADABLE };
+  if (q.withdrawFee !== undefined && (!digits(q.withdrawFee) || BigInt(q.withdrawFee) > out)) return { kind: "unreadable", reason: UNREADABLE };
   if (q.refundFee !== undefined && (!digits(q.refundFee) || BigInt(q.refundFee) >= inn)) return { kind: "unreadable", reason: UNREADABLE };
 
   let depositAddress: string | null = null;
@@ -197,7 +207,7 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
     if (coin.chain === "solana") {
       const bytes = a.length >= 32 && a.length <= 44 ? base58Bytes(a) : null;
       const own = [SOLANA_TOKENS.ZEC.mint, SOLANA_TOKENS.USDC.mint, sent.refundTo, ...forbidden.addresses];
-      if (!bytes || bytes.length !== 32 || own.includes(a)) return { kind: "unreadable", reason: BAD_DEPOSIT(coin.label) };
+      if (!bytes || bytes.length !== 32 || own.includes(a) || SOLANA_PROGRAM_IDS.has(a)) return { kind: "unreadable", reason: BAD_DEPOSIT(coin.label) };
     } else {
       const own = [BASE_TOKENS.USDC.address, sent.refundTo, ...forbidden.addresses];
       if (!isValidAddress(a) || isZeroAddress(a) || own.some((o) => isSameAddress(o, a))) return { kind: "unreadable", reason: BAD_DEPOSIT(coin.label) };
@@ -209,8 +219,9 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
       return { kind: "unreadable", reason: `The bridge returned a deposit address that would stop being watched too soon for a transfer to reach it. It is not shown. ${NOTHING}` };
     }
     if (q.timeWhenInactive !== undefined) {
+      // The address goes cold no sooner than the least deposit window, as its deadline must.
       const cold = isoTime(q.timeWhenInactive);
-      if (cold === null || cold <= nowMs) return { kind: "unreadable", reason: UNREADABLE };
+      if (cold === null || cold - nowMs < ENTRY_MIN_DEPOSIT_WINDOW_MS) return { kind: "unreadable", reason: UNREADABLE };
     }
     depositAddress = a;
     depositDeadline = q.deadline as string;
@@ -242,10 +253,10 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
 
 /** Whether the real quote is worse for the holder than the preview: less ZEC arriving, a lower floor, or a dearer refund. */
 export function exitQuoteWorseThan(real: ExitQuote, preview: ExitQuote): boolean {
-  if (real.amountIn !== preview.amountIn || real.origin !== preview.origin) return true;
+  if (real.amountIn !== preview.amountIn || real.origin !== preview.origin || real.recipient !== preview.recipient || real.refundTo !== preview.refundTo) return true;
   if (BigInt(real.zatoshiOut) < BigInt(preview.zatoshiOut) || BigInt(real.minZatoshiOut) < BigInt(preview.minZatoshiOut)) return true;
   if (real.refundFee === null) return preview.refundFee !== null;
-  return preview.refundFee !== null && BigInt(real.refundFee) > BigInt(preview.refundFee);
+  return preview.refundFee === null || BigInt(real.refundFee) > BigInt(preview.refundFee);
 }
 
 // ---------------------------------------------------------------------------
@@ -300,9 +311,17 @@ export function readExitStatus(httpStatus: number, body: unknown, issued: { orig
   if (!quote || quote.depositAddress !== issued.depositAddress) {
     return { kind: "mismatch", reason: `The bridge answered about a different deposit address. Do not send ${coin} to this one until it answers about it.` };
   }
+  // The record must be for THIS exit, field by field: an answer that names the address but not the request is not proof.
   const req = qr && isObj(qr.quoteRequest) ? qr.quoteRequest : null;
-  if (req && ((req.recipient !== undefined && req.recipient !== issued.recipient) || (req.refundTo !== undefined && req.refundTo !== issued.refundTo) || (req.amount !== undefined && req.amount !== issued.amountIn))) {
-    return { kind: "mismatch", reason: `The bridge's record for this address names a different Zcash address, refund wallet or amount. Do not send ${coin} to it.` };
+  if (
+    !req ||
+    req.recipient !== issued.recipient ||
+    req.refundTo !== issued.refundTo ||
+    req.amount !== issued.amountIn ||
+    req.originAsset !== ONECLICK_EXIT_ORIGIN[issued.origin] ||
+    req.destinationAsset !== ONECLICK_ASSET.zecNative
+  ) {
+    return { kind: "mismatch", reason: `The bridge's record for this address names a different Zcash address, refund wallet, coin or amount. Do not send ${coin} to it.` };
   }
   const hashes = (v: unknown): string[] =>
     Array.isArray(v) ? v.map((h) => (isObj(h) && typeof h.hash === "string" && /^[0-9A-Za-z]{8,128}$/.test(h.hash) ? h.hash : null)).filter((h): h is string => h !== null) : [];
