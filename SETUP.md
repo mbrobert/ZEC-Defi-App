@@ -143,7 +143,10 @@ them — `NEXT_PUBLIC_OILSKIN_REGISTRY`, `NEXT_PUBLIC_OILSKIN_LP_VENUE`, `NEXT_P
 `NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT` (an address, or `none`). `readDeployment` reads each from the router
 and refuses to sign when the chain's answer differs (RT-20261124-8: a read RPC can lie, and Claim names
 the LP venue as a callback target); any of the six missing leaves signing off. The engine is still read
-from the LP venue. `NEXT_PUBLIC_OILSKIN_KEEPER`
+from the LP venue. The Base cbZEC lane has two pins of its own, `NEXT_PUBLIC_OILSKIN_CBZEC_VENUE` (the
+`GuardedMorphoBlueVenue` the registry points cbZEC at) and `NEXT_PUBLIC_OILSKIN_CBZEC_GUARD` (its Chainlink
+entry guard): both addresses, or both exactly `none`. Missing, malformed or answered differently by the chain,
+they close the cbZEC lane only, never the deployment (founder, 2026-11-27). `NEXT_PUBLIC_OILSKIN_KEEPER`
 (optional), `NEXT_PUBLIC_COW_APP_CODE`, `NEXT_PUBLIC_FORCE_DEMO=1` (e2e),
 `NEXT_PUBLIC_ZEC_EXIT_ENABLED=1` (Door 1 — sending withdrawn USDC out as ZEC; **leave it unset**, and
 see below), `NEXT_PUBLIC_ZEC_ENTRY_ENABLED=1` (the in-app ZEC entry — bridging native ZEC into Solana;

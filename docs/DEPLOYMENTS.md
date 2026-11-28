@@ -17,7 +17,10 @@ read RPC answers differently: `OilskinAccountFactory` → `NEXT_PUBLIC_OILSKIN_F
 `NEXT_PUBLIC_OILSKIN_ROUTER`, `CollateralRegistry` → `NEXT_PUBLIC_OILSKIN_REGISTRY`, the engine LP venue
 (`SnuggleLpVenue`) → `NEXT_PUBLIC_OILSKIN_LP_VENUE`, the router's swap adapter (`AerodromeSwapAdapter`) →
 `NEXT_PUBLIC_OILSKIN_SWAP_ADAPTER`; and `NEXT_PUBLIC_OILSKIN_LP_VENUE_DIRECT` is the direct Slipstream
-venue the deploy logged, or `none` where the router has none (Base Sepolia).
+venue the deploy logged, or `none` where the router has none (Base Sepolia). The cbZEC lane adds two more,
+from the deploy's log: the `GuardedMorphoBlueVenue` → `NEXT_PUBLIC_OILSKIN_CBZEC_VENUE` and its
+`ChainlinkOracleAdapter` guard → `NEXT_PUBLIC_OILSKIN_CBZEC_GUARD`, or both `none` where the deploy built no
+guarded venue (Base Sepolia). A wrong one closes the cbZEC lane only.
 
 ## Base Sepolia (chain id 84532) — rehearsal, not a product deployment
 
