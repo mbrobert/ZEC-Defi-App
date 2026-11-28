@@ -398,7 +398,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    on a returning account the borrow step's "at a health factor of …" and `liquidationRisk`'s drop describe
    only this open, while Kamino and `borrow.rs` (`entry_hf_bps`) use the combined obligation. touches:
    `web/lib/solana/plan.ts`, `web/components/solana/wizard`.
-20. [~ 2026-11-27 builder] **Build bridge-out on the browser-to-1Click route** (scoped by item 4). Money path, plan mode;
+20. [x] 6ce746c **Build bridge-out on the browser-to-1Click route** (scoped by item 4). Money path, plan mode;
    both locks (the facts line and `NEXT_PUBLIC_ZEC_EXIT_ENABLED`) stay shut. Done when:
    (a) `nearIntents.ts` builds and reads an exit quote from Solana ZEC (`ONECLICK_ASSET.zecSolana`) and
    Solana USDC (`nep141:sol-5ce3bf3a31af18be40ba30f721101b4341690186.omft.near`, read 2026-11-23) to
@@ -800,7 +800,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    REFUSED permanent, then ABANDONED by the resume before the crossing exemption is checked (`monitor.ts:284-289`);
    open crossings are never abandoned on a "permanent:" marker, and the bridge route refuses when no table is set.
    Money path, plan mode. touches: `agent/src/solana`, `agent/src/monitors`, `agent/test`.
-55. [ ] **RT-20261126-8: Door 1's quote reader takes quotes the entry reader refuses** (Low, red team
+55. [x] 6ce746c (folded into item 20; the reader it names is deleted, its classes pinned in `web/test/exit-quote-reader-classes.test.ts`) **RT-20261126-8: Door 1's quote reader takes quotes the entry reader refuses** (Low, red team
    2026-11-26; latent: the exit is switched off and its proxy is unbuilt). `isQuote` (`web/lib/exit.ts:114-118`)
    checks only that each field is present and typed (strings non-empty, the expiry a finite number), and the
    branch that accepts it (`:88-97`) checks only the echoed address and amount, so an expired quote, a zero,
@@ -1220,6 +1220,20 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    or read `venueOf` plus `previousVenues`. It narrows a check, so plan mode and the founder's approval. Builder's
    own (item 10's author); next after item 20. Money path, plan mode. touches: `contracts/src/router`,
    `contracts/test/audit-regressions`.
+   **Item 20 (bridge-out) landed 2026-11-27, built dark** (`359a48b`..`fff77af`): Solana ZEC, Solana USDC (after the
+   close) and Base USDC (after a finished unwind and a sweep) out to a t1/t3 through 1Click, browser-direct; both locks
+   shut. Left from its two fresh-eyes reviews:
+87. [ ] **Founder numbers for the bridge-out's send** (item 20 review, 2026-11-27): (a) a USDC quote's ZEC out has no
+   bound against an independent price (review M2): choose the price source (the keeper's ZEC/USD feed, or the dashboard's
+   read from item 1) and the band (e.g. within 10 % of `amountIn × price`) and refuse outside it; (b) the least time a
+   deposit address must have left at the click — today `ENTRY_MIN_DEPOSIT_WINDOW_MS` (30 min), a placeholder; (c)
+   whether a send may go while the bridge's status cannot be read (today: allowed once it answered about the address,
+   and the screen says so). Money path, plan mode. touches: `packages/shared`, `web/lib/exit.ts`, `web/components`.
+88. [ ] **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
+   (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
+   coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
+   `readExitStatus`'s and `exitQuoteWorseThan`'s rules, with the entry's tests. Money path. touches:
+   `packages/shared/src/nearIntents.ts`, `packages/shared/test`.
 28. [x] faa0019 **Detect the connected wallets' ZEC and suggest the route** (founder, 2026-11-26; §4 row 1):
    on `/onboard`, read the connected Solana wallet's balance of the pinned ZEC mint and the connected Base wallet's
    balance of the pinned cbZEC address, in the browser, no signature, nothing sent to Oilskin's servers. A form
