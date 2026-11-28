@@ -22,6 +22,7 @@
  */
 import {
   BASE_TOKENS,
+  ENTRY_MIN_DEPOSIT_WINDOW_MS,
   buildExitQuoteRequest,
   readExitQuote,
   readExitStatus,
@@ -165,13 +166,29 @@ export type SendGate = {
   nowMs: number;
 };
 
+/**
+ * Too close to the deposit deadline to send: the same least window the quote had to leave when it was read
+ * (`ENTRY_MIN_DEPOSIT_WINDOW_MS`, a placeholder pending the founder's number), measured again at the click.
+ */
+export function exitDeadlineRefusal(q: ExitQuote, nowMs: number): string | null {
+  if (!q.depositDeadline) return "This is a preview; it has no deposit address. Ask for the real quote first.";
+  const left = Date.parse(q.depositDeadline) - nowMs;
+  if (!(left > 0)) return "This deposit address is no longer watched. Ask for a new quote. Nothing has been sent.";
+  if (left < ENTRY_MIN_DEPOSIT_WINDOW_MS) return "This deposit address is too close to its deadline for a transfer to be sure to reach it. Ask for a new quote. Nothing has been sent.";
+  return null;
+}
+
 export function exitSendRefusal(g: SendGate): string | null {
   const q = g.quote;
   if (q.dry || !q.depositAddress || !q.depositDeadline) return "This is a preview; it has no deposit address. Ask for the real quote first.";
   if (g.worseUnacknowledged) return "The real quote is worse than the preview. Read it and confirm it again before sending.";
-  if (Date.parse(q.depositDeadline) <= g.nowMs) return "This deposit address is no longer watched. Ask for a new quote. Nothing has been sent.";
-  if (g.status && (g.status.kind === "not-found" || g.status.kind === "mismatch")) return g.status.reason;
-  if (g.status && g.status.kind === "status" && g.status.status !== "PENDING_DEPOSIT") return "The bridge already reports a transfer to this address. Do not send again.";
+  const late = exitDeadlineRefusal(q, g.nowMs);
+  if (late) return late;
+  // The LATEST status decides (fresh-eyes review M1): a 404 or a mismatch after an earlier good read still stops it,
+  // and nothing is sent before the bridge has answered about this address at least once.
+  if (g.status === null) return "Checking this address with the bridge before anything is sent…";
+  if (g.status.kind === "not-found" || g.status.kind === "mismatch") return g.status.reason;
+  if (g.status.kind === "status" && g.status.status !== "PENDING_DEPOSIT") return "The bridge already reports a transfer to this address. Do not send again.";
   return null;
 }
 
@@ -213,13 +230,17 @@ export function baseExitTransferSpec(q: ExitQuote): WriteSpec {
  * `guardedWrite` (chain and gas checked before the wallet is asked). Resolves with the transfer's hash; throws with a
  * plain sentence when anything stops it.
  */
-export async function runBaseExit(ctx: RunContext, account: Address | null, router: Address, q: ExitQuote): Promise<string> {
+export async function runBaseExit(ctx: RunContext, account: Address | null, router: Address, q: ExitQuote, onSubmitted: (id: string) => void = () => {}): Promise<string> {
   if (q.origin !== "usdcBase" || q.dry || !q.depositAddress) throw new Error("This is not a Base quote with a deposit address. Nothing has been sent.");
+  const late = exitDeadlineRefusal(q, Date.now());
+  if (late) throw new Error(late);
   if (q.refundTo.toLowerCase() !== ctx.owner.toLowerCase()) throw new Error("This quote refunds to another wallet, so it is not sent from this one. Nothing has been sent.");
   let stopped: string | null = null;
   const emit: Emit = (e) => {
     if (e.type === "blocked") stopped = e.reason;
     if (e.type === "failed") stopped = e.error;
+    // The transfer is out the moment it is submitted, whatever its confirmation does (fresh-eyes review H1).
+    if (e.type === "submitted" && e.step === 2) onSubmitted(e.hash);
   };
   const balance = async (who: Address) => BigInt((await ctx.read.readContract({ address: BASE_TOKENS.USDC.address as Address, abi: ERC20_ABI, functionName: "balanceOf", args: [who] })) as bigint);
   if (account && (await balance(account)) > 0n) {

@@ -47,8 +47,11 @@ export type ZecExitStepProps = {
   wallet: string;
   /** Who the deposit address may never be besides the tokens and the wallet (token accounts; the Oilskin account). */
   forbidden: ExitDepositForbidden;
-  /** Sign and send the one transfer for exactly `q.amountIn`; resolves with the transaction id. */
-  send: (q: ExitQuote) => Promise<string>;
+  /**
+   * Sign and send the one transfer for exactly `q.amountIn`; resolves with the transaction id. Calls `onSubmitted`
+   * the moment the transfer is broadcast, so a lost confirmation can never re-enable Send.
+   */
+  send: (q: ExitQuote, onSubmitted: (id: string) => void) => Promise<string>;
 };
 
 export default function ZecExitStep(props: ZecExitStepProps) {
@@ -102,6 +105,10 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const [lastGood, setLastGood] = useState<ExitStatusRead | null>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
+  // Set once a transfer has been broadcast for this deposit address; Send never comes back after it (review H1).
+  const [submitted, setSubmitted] = useState<string | null>(null);
+  const sendLatch = useRef(false);
+  const askLatch = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -132,6 +139,9 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setStatus(null);
     setLastGood(null);
     setSendError(null);
+    setSubmitted(null);
+    setSent(null);
+    sendLatch.current = false;
   };
   useEffect(() => {
     if (!depositAddress) discard();
@@ -188,7 +198,8 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
 
   const ready = units !== null && dest.accepted && wallet !== "";
   const ask = async (dry: boolean) => {
-    if (!ready || units === null || busy) return;
+    if (!ready || units === null || busy || askLatch.current) return;
+    askLatch.current = true;
     const asked = inputsKey;
     if (dry) {
       setPreview(null);
@@ -198,6 +209,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setBusy(true);
     const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry });
     setBusy(false);
+    askLatch.current = false;
     if (latestInputs.current !== asked) return;
     if (dry) setPreview(r);
     else setReal(r);
@@ -205,17 +217,23 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const failure = [real, preview].find((r) => r && r.kind !== "quote");
   const worse = issued && shown ? exitQuoteWorseThan(issued, shown) : false;
   const revealed = issued !== null && (!worse || acknowledgedReal);
-  const gate = issued ? exitSendRefusal({ quote: issued, status: lastGood?.kind === "status" ? lastGood : status, worseUnacknowledged: worse && !acknowledgedReal, nowMs: now }) : "no quote";
+  // The LATEST status decides; lastGood is for display only (review M1).
+  const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
+  const gate = submitted ? "A transfer to this address has been sent. Do not send again." : gateAt(now);
   const doSend = async () => {
-    if (!issued || gate !== null || sending || sent) return;
+    // Re-checked against the clock at the click, not the last 15-second tick (review M2); latched against a double click.
+    if (!issued || sendLatch.current || submitted || sent || gateAt(Date.now()) !== null) return;
+    sendLatch.current = true;
     setSending(true);
     setSendError(null);
     try {
-      setSent(await send(issued));
+      setSent(await send(issued, (id) => setSubmitted(id)));
     } catch (e) {
       setSendError(e instanceof Error ? e.message : "The transfer was not sent.");
     } finally {
       setSending(false);
+      // Only a send that never left the wallet may be tried again.
+      sendLatch.current = false;
     }
   };
 
@@ -373,12 +391,12 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                 NEAR Intents says this address becomes inactive at <b>{when(issued.depositDeadline)}</b> and that coins arriving after that may be lost. Oilskin has not read how many
                 confirmations the bridge waits for. Compare the address with what your wallet shows before you approve.
               </p>
-              {gate !== null && !sent && (
+              {gate !== null && !sent && !submitted && (
                 <p className="note note-warn text-[13.5px]" data-testid="zec-exit-do-not-send">
                   {gate}
                 </p>
               )}
-              {!sent && (
+              {!sent && !submitted && (
                 <button className="btn-brass" disabled={gate !== null || sending} onClick={doSend} data-testid="zec-exit-send">
                   {sending ? "Follow the prompt in your wallet…" : `Send ${formatUnitsExact(issued.amountIn, coin.decimals)} ${coin.label}`}
                 </button>
@@ -388,9 +406,15 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                   {sendError}
                 </p>
               )}
-              {sent && (
+              {(sent ?? submitted) && (
                 <p className="mono break-all text-[12px] text-oil-ink3" data-testid="zec-exit-sent">
-                  Sent: {sent}
+                  Sent: {sent ?? submitted}
+                  {!sent && " (its confirmation was not seen yet; the status below follows the bridge)"}
+                </p>
+              )}
+              {status?.kind === "unreadable" && !submitted && (
+                <p className="text-[12px] text-oil-ink3" data-testid="zec-exit-status-unreadable">
+                  The bridge&rsquo;s status cannot be read right now; it answered about this address before, so sending is still allowed.
                 </p>
               )}
             </>

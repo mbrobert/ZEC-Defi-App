@@ -7,6 +7,7 @@
  */
 import { PublicKey, SystemProgram, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import type { ExitDepositForbidden, ExitQuote } from "@zyo/shared";
+import { exitDeadlineRefusal } from "../exit";
 import { PK, ata } from "./addresses";
 import { ixCreateAtaIdempotent, ixSplTransfer } from "./instructions";
 import { sendStep, type SolanaEmit, type SolanaWalletLike } from "./execute";
@@ -57,12 +58,22 @@ export async function solanaDepositRefusal(conn: Connection, depositAddress: str
 }
 
 /** Sign and send the exit from the connected wallet, after the deposit address is read as a plain wallet. One prompt, one transaction. */
-export async function runSolanaExit(conn: Connection, wallet: SolanaWalletLike, q: ExitQuote, emit: SolanaEmit): Promise<string> {
+export async function runSolanaExit(conn: Connection, wallet: SolanaWalletLike, q: ExitQuote, emit: SolanaEmit, onSubmitted: (id: string) => void = () => {}): Promise<string> {
   if (!q.depositAddress) throw new Error("a preview has no deposit address");
+  const late = exitDeadlineRefusal(q, Date.now());
+  if (late) {
+    emit({ type: "failed", step: 1, error: late, errorName: null });
+    throw new Error(late);
+  }
   const refused = await solanaDepositRefusal(conn, q.depositAddress);
   if (refused) {
     emit({ type: "failed", step: 1, error: refused, errorName: null });
     throw new Error(refused);
   }
-  return sendStep(conn, wallet, solanaExitIxs(wallet.publicKey, q), 1, emit);
+  // The transfer is out the moment it is submitted, whatever its confirmation does (fresh-eyes review H1).
+  const tap: SolanaEmit = (e) => {
+    if (e.type === "submitted") onSubmitted(e.signature);
+    emit(e);
+  };
+  return sendStep(conn, wallet, solanaExitIxs(wallet.publicKey, q), 1, tap);
 }

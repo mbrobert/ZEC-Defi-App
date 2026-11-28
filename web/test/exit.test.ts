@@ -85,9 +85,15 @@ function realQuote(origin: ExitQuote["origin"], depositAddress: string, over: Pa
   };
 }
 
+const PENDING = { kind: "status" as const, status: "PENDING_DEPOSIT" as const, sentence: "", updatedAt: "", originTxHashes: [], destinationTxHashes: [] };
+
 test("the send gate: nothing is built for a preview, a worse quote not acknowledged again, an expired address, a 404 or mismatch, or one already used", () => {
   const q = realQuote("zecSolana", DEPOSIT.toBase58());
-  assert.equal(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: false, nowMs: NOW }), null);
+  assert.equal(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW }), null);
+  // review M1: nothing before the bridge has answered about this address; the LATEST answer decides
+  assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: false, nowMs: NOW })!, /Checking this address/);
+  // review M2: too close to the deadline is refused, not just past it
+  assert.match(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 59 * 60 * 1000 })!, /too close to its deadline/);
   assert.match(exitSendRefusal({ quote: { ...q, dry: true, depositAddress: null }, status: null, worseUnacknowledged: false, nowMs: NOW })!, /preview/);
   assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: true, nowMs: NOW })!, /worse than the preview/);
   assert.match(exitSendRefusal({ quote: q, status: null, worseUnacknowledged: false, nowMs: NOW + 2 * 60 * 60 * 1000 })!, /no longer watched/);
@@ -151,4 +157,25 @@ test("the Solana deposit address is read on chain first: a program address, a to
   assert.match((await solanaDepositRefusal(conn({ owner: PK.tokenProgram, data: Buffer.alloc(165), executable: false }), DEPOSIT.toBase58()))!, /not a plain Solana wallet/);
   assert.match((await solanaDepositRefusal(conn({ owner: SystemProgram.programId, data: Buffer.alloc(8), executable: false }), DEPOSIT.toBase58()))!, /not a plain Solana wallet/);
   assert.match((await solanaDepositRefusal(conn(null, true), DEPOSIT.toBase58()))!, /could not read the deposit address/);
+});
+
+test("review H1: a Solana exit reports its signature the moment it is broadcast, so a lost confirmation cannot re-enable Send", async () => {
+  const { runSolanaExit } = await import("../lib/solana/exit");
+  const q = realQuote("zecSolana", DEPOSIT.toBase58(), { depositDeadline: new Date(Date.now() + 60 * 60 * 1000).toISOString() });
+  const conn = {
+    getAccountInfo: async () => null,
+    getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 1 }),
+    confirmTransaction: async () => {
+      throw new Error("block height exceeded");
+    },
+  } as unknown as Connection;
+  const wallet = { publicKey: OWNER, sendTransaction: async () => "SIG-broadcast" };
+  const seen: string[] = [];
+  await assert.rejects(runSolanaExit(conn, wallet, q, () => {}, (id) => seen.push(id)));
+  assert.deepEqual(seen, ["SIG-broadcast"], "the broadcast is reported even though the confirmation failed");
+  // and the runner refuses on its own when the address is too close to its deadline
+  const late = realQuote("zecSolana", DEPOSIT.toBase58(), { depositDeadline: new Date(Date.now() + 60_000).toISOString() });
+  let sent = 0;
+  await assert.rejects(runSolanaExit(conn, { publicKey: OWNER, sendTransaction: async () => (sent++, "x") }, late, () => {}), /too close to its deadline/);
+  assert.equal(sent, 0);
 });

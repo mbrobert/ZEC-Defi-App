@@ -29,6 +29,8 @@ export default function SolanaPage() {
   const [problem, setProblem] = useState<string | null>(null);
   // Door 1 (Next up 20): offered only once a close has FINISHED and its ZEC and USDC are in the wallet.
   const [closedDone, setClosedDone] = useState(false);
+  const walletKey = s.publicKey?.toBase58() ?? "";
+  useEffect(() => setClosedDone(false), [walletKey]);
   const [nowS, setNowS] = useState(Math.floor(Date.now() / 1000));
   useEffect(() => {
     if (!s.connected) return;
@@ -153,7 +155,7 @@ export default function SolanaPage() {
           origins={["zecSolana", "usdcSolana"]}
           wallet={s.publicKey.toBase58()}
           forbidden={{ addresses: [...solanaExitForbidden(s.publicKey).addresses, programId.toBase58()] }}
-          send={(q) => runSolanaExit(connection, walletLike, q, emit)}
+          send={(q, onSubmitted) => runSolanaExit(connection, walletLike, q, emit, onSubmitted)}
         />
       )}
       <Link href="/docs" className="text-[13px] underline" data-testid="sol-docs-link">
