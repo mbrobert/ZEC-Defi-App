@@ -1232,7 +1232,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    ZEC → ZEC quote may state (item 96 holds `out ≥ in − withdrawFee` and the fee under what arrives, so a quote can
    still deliver as little as half the coin behind an inflated fee until this is set; the 2026-11-23 read's fee was
    32,000 zatoshi on 1 ZEC). Money path, plan mode. touches: `packages/shared`, `web/lib/exit.ts`, `web/components`.
-88. [ ] **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
+88. [~ 2026-11-28 red team, with RT-20261128-17 and item 96's second round] **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
    (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
    `readExitStatus`'s and `exitQuoteWorseThan`'s rules, with the entry's tests. Money path. touches:
