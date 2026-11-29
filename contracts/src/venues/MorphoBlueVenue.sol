@@ -189,6 +189,8 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     }
 
     function _borrowIn(bytes32 id, uint256 amount) internal {
+        // RT-20261129-1: a keeper never borrows (`borrow` and `borrowAgainst` both come through here).
+        if (KeeperPath.onKeeperPath(msg.sender)) revert KeeperCannotBorrow(msg.sender);
         MarketParams memory p = _params(id);
         _beforeEntry(p.collateralToken);
         _exec(address(MORPHO), abi.encodeCall(IMorphoBlue.borrow, (p, amount, 0, msg.sender, msg.sender)));

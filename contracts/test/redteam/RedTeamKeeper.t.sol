@@ -238,7 +238,10 @@ contract RedTeamKeeperTest is RedTeamBase {
         p.deadline = block.timestamp + 10 minutes;
         (bool ok, bytes4 s) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.openBorrowOnly, (p)))));
         assertFalse(ok);
-        assertEq(s, OilskinAccount.UnbudgetableSelector.selector);
+        // RT-20261129-1: the router now refuses a keeper's open at entry (KeeperCannotBorrow), before the nested Permit2
+        // pull that used to trip the account's UnbudgetableSelector; the property — the owner's signature is not spent
+        // and nothing leaves the wallet — is the same, refused one step earlier.
+        assertEq(s, StrategyRouter.KeeperCannotBorrow.selector);
         assertEq(cbbtc.balanceOf(alice), 10e8, "nothing pulled from the wallet");
     }
 

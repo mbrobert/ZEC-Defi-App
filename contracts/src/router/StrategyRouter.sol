@@ -330,6 +330,9 @@ contract StrategyRouter is Peripheral {
     ///         sends 0); the bound it used to have, the registry's entry-HF floor, is a lever the registry owner can
     ///         move at once, so keeper key + owner could pull every protected account to HF ~1.0 (RT-20261126-12).
     error KeeperCannotWithdraw(address account);
+    /// @notice A keeper drove an open that borrows (RT-20261129-1). The keeper never opens; a borrow it drove would move
+    ///         the owner's HF and re-record the entry HF its own ladder is judged against. The venues refuse it first.
+    error KeeperCannotBorrow(address account);
     /// @notice A keeper's `unwind` named LP positions while the account's lending HF on the asset's exit venues is
     ///         at or over the repay rung's disarm of the ladder its record derives (`keeperGateThresholdWad`). A keeper
     ///         closes LP only on an account that needs it (MASTER-PLAN Next up 10, founder's decisions 2026-11-27).
@@ -393,6 +396,7 @@ contract StrategyRouter is Peripheral {
     {
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         if (p.borrowAmount == 0) revert ZeroBorrow();
+        if (_onKeeperPath(msg.sender)) revert KeeperCannotBorrow(msg.sender);
         ICollateralVenue venue = _entryVenueFor(p.collateralAsset);
         (ILpVenue lp, address t0, address t1) = _lpVenueForPool(p.poolId);
         if (t0 != USDC && t1 != USDC) revert PoolWithoutUsdc(p.poolId);
@@ -436,6 +440,7 @@ contract StrategyRouter is Peripheral {
     function openBorrowOnly(BorrowOnlyParams calldata p) external returns (uint256 healthFactor) {
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         if (p.borrowAmount == 0) revert ZeroBorrow();
+        if (_onKeeperPath(msg.sender)) revert KeeperCannotBorrow(msg.sender);
         ICollateralVenue venue = _entryVenueFor(p.collateralAsset);
 
         address account = msg.sender;
@@ -829,9 +834,12 @@ contract StrategyRouter is Peripheral {
         healthFactor = venue.healthFactor(account);
         uint256 floor = REGISTRY.entryHfFloorWad();
         if (healthFactor < floor) revert EntryHfTooLow(healthFactor, floor);
-        // The chosen entry HF, as measured: the one record the per-position ladder derives from.
-        entryHfWad[account] = healthFactor;
-        emit EntryHfRecorded(account, healthFactor);
+        // The chosen entry HF, as measured: the one record the per-position ladder derives from — written only off the
+        // keeper path, as `_rerecordEntryHf` (RT-20261129-1; the opens refuse the keeper first, this is the backstop).
+        if (!_onKeeperPath(account)) {
+            entryHfWad[account] = healthFactor;
+            emit EntryHfRecorded(account, healthFactor);
+        }
     }
 
     /// @dev Close the ids, swap any non-USDC proceeds, and report what closed. Separated so the
