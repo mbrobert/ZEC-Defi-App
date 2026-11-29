@@ -1254,6 +1254,14 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    module shares the rung factors), Kamino re-read. touches: `packages/shared/src/health.ts`, `solana` (generated
    ladder, program constants), `contracts` (`StrategyRouter.FLOOR_LADDER_ENTRY_HF_BPS`, `PerpHealthLib`,
    `CollateralRegistry` bounds, deploy scripts), `agent`, `web`, `prototype`, docs.
+   **Stage 1, the speed gate — met (2026-11-29):** replaying every ZEC/USD round (`VERIFIED-BASE-FACTS` Addendum 32)
+   for entries at 1.25 and 1.13 at every poll phase, today's 30 s keeper sends every emergency close before
+   liquidation, the worst (2026-11-10, a 149 s fall from 1.05 to 1.0) with 114 s to spare
+   (`agent/test/emergency-reaction.test.ts`). The TWAP guard never refused on the series; the founder kept it
+   (2026-11-29). A 5 s poll near the bottom was built and dropped after review: the keeper's retry and escalation
+   budgets count ticks, so it abandoned failing rungs ~6× sooner fleet-wide and anyone could switch it on with an
+   account parked at HF 1.14. Not covered by the gate: a dispatch that fails and retries — on Solana the last resort
+   is still abandoned after 5 failures (RT-20261126-1, Open, its own item) — and BTC/ETH price paths (not measured).
 90. [ ] **A cap on the registry's asset list** (fresh-eyes review of item 86, Low, possibly Medium): after bootstrap
    `CollateralRegistry.register` pushes to `_assets` at once, with no timelock, no cap and no listing check for a
    disabled asset, and the keeper-burn debt check (`StrategyRouter._requireNoBaseDebt`) is O(n) over `assets()`, so
