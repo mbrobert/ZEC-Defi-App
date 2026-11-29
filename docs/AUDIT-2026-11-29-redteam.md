@@ -1,5 +1,29 @@
 # Red team — 2026-11-29
 
+## Second session (d86105) — review of da93088 (RT-20261129-1's fix), one Suspected Low
+
+A fresh-eyes review of `fix/rt-20261129-1-keeper-borrow` @ `da93088` for the cursor owner (read only; its forge run is
+the cursor owner's). Inside Oilskin's code the fix holds: the router's only borrow, `_supplyAndBorrow`, is reached only
+from `openLeveragedLp` and `openBorrowOnly`, both refused on the keeper path at entry; Aave's and Morpho's venue borrows
+check the keeper first, and the guarded venue inherits it; the keeper signal is the account's transient `T_ACTOR`, set
+only by `execAsKeeper` and cleared by every owner entry, so an owner's entry-HF record cannot be dropped. Three points
+were taken on the branch before it landed (the backstop reverts; the NatSpec is narrowed to "through the router or a
+venue"; the Permit2 test also asserts the nonce unused). Two are recorded here. ID ranges: this session uses
+RT-20261129-60 and up.
+
+| Id | Severity | Status | What (file:line · attacker · steps · prize) | Proof | Fix |
+|---|---|---|---|---|---|
+| RT-20261129-60 | Suspected | Open | The account's fail-closed keeper list covers token movers only (`contracts/src/account/OilskinAccount.sol:573-586`: ERC-777 `send`, ERC-677, Permit2's signature transfers), and `grant` accepts any target (`:317`), so a grant aimed straight at a lending protocol lets a keeper take on debt for the account without the venues' keeper check or the entry floor: Aave Pool / Morpho Blue `borrow`; Aave `flashLoan` with interest-rate mode 2, `onBehalfOf` = the account and `receiver` = the keeper's own contract, or Morpho `borrow` with `receiver` = the keeper (the debt on the account, the USDC with the keeper); Morpho `setAuthorization` / Aave `approveDelegation` (the keeper's key then borrows or withdraws outside the account). None moves a token the budget reads · the same start as RT-20261129-1: an owner signs a grant the product never issues (a phished or tampered grant screen) · a keeper drains the account's borrowing power to itself. Mitigation: the account's execution model (`IOilskinAccount` rule 3) already treats a grant's target as trusted code | what would prove it: a forge test granting the keeper `IPool.flashLoan` (or Morpho `borrow`) on the mock venue's pool, the keeper calling it with `onBehalfOf` = the account and `receiver` = a keeper contract, asserting the account's debt rises and the keeper holds the USDC | — |
+
+Coverage note, not a row: `test_keeper_cannotSpendTheOwnersPermit2Signature` was the only test that drove a Permit2
+`permitTransferFrom` nested through `execFromPeripheral` on the keeper path; it now stops at the router's
+`KeeperCannotBorrow`, so the account's own refusal (`UnbudgetableSelector`) is exercised only for the direct call
+(`GrantEscape.t.sol:273`, `RedTeamKeeper.t.sol:185`, the halmos check `AccountGrant.halmos.t.sol:106`). The property
+holds today (the only Permit2 pull, `_pull`, is reached only from the two opens); an account-level test with a mock
+peripheral (an `allowCallback` keeper grant whose function calls `execFromPeripheral` with a `permitTransferFrom`
+the owner signed, expecting `UnbudgetableSelector`) would keep the inner layer tested if a keeper-reachable pull is
+ever added.
+
 ## Second session (97d403), later — c5e72ff (D39, the bridge-out fee line), read clean
 
 `c5e72ff` (Next up 87(d), written by the third red-team session, so read here by another): a Solana ZEC → ZEC
