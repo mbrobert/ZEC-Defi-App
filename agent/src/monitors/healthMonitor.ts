@@ -16,6 +16,9 @@ import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, t
 import type { VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
+import { changes, DEFAULT_COLD_PER_TICK, HotColdState, rotate, scheduleAccounts } from "./hotCold.js";
+
+export { DEFAULT_COLD_PER_TICK, rotate, scheduleAccounts } from "./hotCold.js";
 import { cappedRearm } from "./cappedClose.js";
 
 /**
@@ -85,9 +88,6 @@ export interface MonitorConfig {
   coldPerTick?: number;
 }
 
-/** Cold accounts valued per tick when the config names none (RT-20261124-18). A keeper policy number, not a chain fact. */
-export const DEFAULT_COLD_PER_TICK = 16;
-
 export interface MonitorDeps {
   reader: AaveReader;
   /**
@@ -153,31 +153,12 @@ function errMsg(e: unknown): string {
 export class HealthMonitor {
   private readonly now: () => Date;
   private tickCount = 0;
-  /**
-   * The last block the router's `EntryHfRecorded` events were read through (RT-20261124-18). In memory: null after
-   * a restart, and while it is null — or when a read fails — the tick values every account.
-   */
-  private signalCursor: bigint | null = null;
-  /**
-   * Where `signalCursor` moves once a tick that valued EVERY account (a restart, a failed or too-long scan) has
-   * finished with every account valued and its bookkeeping written — never before, or an abort in that tick would
-   * leave a borrow nobody read (review of Next up 33, issues 1 and 3).
-   */
-  private pendingCursor: bigint | null = null;
-  /**
-   * Accounts the router named and whose valuation has not yet been written (review of Next up 33, issue 1): HOT, and
-   * first in the order, until a tick values them and its bookkeeping lands. A name is never used up by being read.
-   */
-  private namedPending = new Set<string>();
-  /** The tick each account was last valued at (in memory): cold accounts go least-recently-valued first (issue 5). */
-  private lastValued = new Map<string, number>();
-  /**
-   * The head at which each account's valuation was last written (in memory). The scan's overlap re-reads a router name
-   * for a while; a name from a block at or before this is not taken again (second review of Next up 33, issue 2).
-   */
-  private writtenAt = new Map<string, bigint>();
+  /** The hot/cold schedule's in-memory state (RT-20261124-18; `monitors/hotCold.ts`). */
+  private readonly hotCold = new HotColdState();
   /** The tick's account bookkeeping, written in one store write after evaluation (RT-20261124-18). */
   private pendingBook = new Map<Address, Partial<AccountRecord>>();
+  /** True while a tick runs: only then is bookkeeping queued; a callback after its tick (a dispatch that outlived its deadline) writes at once. */
+  private inTick = false;
   private lastHead: bigint | null = null;
   private headFailures = 0;
   /** Dispatch keys this tick already acted on — never re-armed in the same pass. */
@@ -366,6 +347,7 @@ export class HealthMonitor {
     this.guardHolders = new Map();
     this.guardNotHolding = new Set();
     this.pendingBook = new Map();
+    this.inTick = true;
     const report: TickReport = { blockNumber: null, discovered: 0, resumed: 0, evaluated: 0, outcomes: [], aborted: false };
 
     try {
@@ -432,19 +414,25 @@ export class HealthMonitor {
       } catch (e) {
         if (this.fatal(e)) throw e;
       }
-      this.pendingCursor = null;
-      const everyone = head > 0n ? !(await this.readRouterNames(head, signal, log)) : true;
-      // A name for an address that is not a registered account is dropped: anyone can make the router name any
-      // address with an empty open (second review of Next up 33), and an account discovered later is valued at once
-      // as never-valued anyway. Keeps the set bounded by the accounts the keeper knows.
+      this.hotCold.beginTick();
       const known = new Set(all.map((a) => a.account.toLowerCase()));
-      for (const a of this.namedPending) if (!known.has(a)) this.namedPending.delete(a);
+      const reader = this.d.entryHf;
+      const everyone =
+        head > 0n
+          ? await this.hotCold.readNames(
+              head,
+              known,
+              reader?.recordedIn ? (from, to) => reader.recordedIn!(from, to, signal) : null,
+              (e) => signal.aborted || e instanceof AbortedError,
+              (e) => log.warn("router entry events unreadable — valuing every account this tick", { error: errMsg(e) })
+            )
+          : true;
       const { accounts: rotated, cold, coldSkipped } = scheduleAccounts(all, {
-        named: this.namedPending,
+        named: this.hotCold.named,
         everyone,
         seq,
         coldPerTick: this.d.config.coldPerTick ?? DEFAULT_COLD_PER_TICK,
-        lastValued: this.lastValued,
+        lastValued: this.hotCold.lastValued,
       });
       if (coldSkipped > 0) log.debug("cold accounts left for a later tick", { cold, coldSkipped, valued: rotated.length });
       const results = await mapBounded(
@@ -473,19 +461,12 @@ export class HealthMonitor {
 
       // an outcome carrying an error (a store write that failed before a dispatch) did not land a valuation
       const valued = results.flatMap((r, i) => (r.status === "fulfilled" && r.value.error === undefined ? [rotated[i].account.toLowerCase()] : []));
-      for (const a of valued) this.lastValued.set(a, seq);
       const written = await this.flushBookkeeping(log);
-      if (written && !signal.aborted) {
-        // Only now is each valuation on disk: the router's names for these accounts are spent, and a tick that valued
-        // everyone (and every one of them was valued) moves the scan cursor past what it covered.
-        for (const a of valued) {
-          this.namedPending.delete(a);
-          this.writtenAt.set(a, head);
-        }
-        if (this.pendingCursor !== null && valued.length === rotated.length) {
-          if (this.signalCursor === null || this.pendingCursor > this.signalCursor) this.signalCursor = this.pendingCursor;
-        }
-      }
+      // Only now is each valuation on disk: the router's names for these accounts are spent, and a tick that valued
+      // everyone (and every one of them was valued) moves the scan cursor past what it covered.
+      const done = new Set(valued);
+      const failed = rotated.map((r) => r.account.toLowerCase()).filter((a) => !done.has(a));
+      this.hotCold.afterTick({ valued, failed, written, aborted: signal.aborted, head, seq, settleBlocks: 0 });
 
       // D22: the entry guard is read only now — after every account has been evaluated and dispatched —
       // so it can neither delay nor stop a protective step, and it never feeds a verdict.
@@ -510,6 +491,10 @@ export class HealthMonitor {
         log.error("tick failed", { error: errMsg(e) });
       }
     } finally {
+      // what a late callback queued after this tick's write (and a tick that stopped early) is written now
+      // inTick goes false first: a callback that lands during this flush writes at once instead of into the next tick
+      this.inTick = false;
+      if (this.pendingBook.size > 0) await this.flushBookkeeping(log).catch(() => false);
       handle.end();
     }
     log.info("tick complete", {
@@ -1190,6 +1175,14 @@ export class HealthMonitor {
       return;
     }
     if (current && !changes(current, patch)) return;
+    if (!this.inTick) {
+      try {
+        await this.d.store.updateAccount(account, patch);
+      } catch (e) {
+        if (!this.fatal(e)) l.error("bookkeeping write failed", { error: errMsg(e) });
+      }
+      return;
+    }
     this.pendingBook.set(account, { ...(this.pendingBook.get(account) ?? {}), ...patch });
   }
 
@@ -1207,102 +1200,4 @@ export class HealthMonitor {
     }
   }
 
-  /**
-   * Reads the router's `EntryHfRecorded` names into `namedPending` (RT-20261124-18). Returns false when this tick must
-   * value every account instead — no router reader, a restart (nothing read yet), a range longer than
-   * `MAX_SCAN_BLOCKS`, or a failed read — and then sets `pendingCursor` so the cursor moves only once that tick has
-   * finished (review of Next up 33, issues 1 and 3: a failure costs one everyone-tick, never a permanent fallback).
-   * Each read re-reads `SCAN_OVERLAP_BLOCKS` below the cursor, so a borrow moved into an earlier block by a reorg, or
-   * missed by a node behind the head, is read on a later tick (issue 2); names are a set, so re-reading is free.
-   */
-  private async readRouterNames(head: bigint, signal: AbortSignal, log: Logger): Promise<boolean> {
-    const reader = this.d.entryHf;
-    if (!reader?.recordedIn) return false;
-    if (this.signalCursor === null || head - this.signalCursor > MAX_SCAN_BLOCKS) {
-      this.pendingCursor = head;
-      return false;
-    }
-    const base = this.signalCursor < head ? this.signalCursor : head;
-    const from = base >= SCAN_OVERLAP_BLOCKS ? base - SCAN_OVERLAP_BLOCKS + 1n : 0n;
-    try {
-      const named = await reader.recordedIn(from, head, signal);
-      for (const [a, block] of named) {
-        const w = this.writtenAt.get(a);
-        if (w === undefined || block > w) this.namedPending.add(a);
-      }
-      if (head > this.signalCursor) this.signalCursor = head;
-      return true;
-    } catch (e) {
-      if (signal.aborted || e instanceof AbortedError) throw e;
-      log.warn("router entry events unreadable — valuing every account this tick", { error: errMsg(e) });
-      this.pendingCursor = head;
-      return false;
-    }
-  }
-
-}
-
-/**
- * Rotate the evaluation order by a PERSISTED counter so no account is always
- * last. It used to rotate by the block number: Base makes a block every ~2 s,
- * so at the default 30 s poll the head advances by ~15 per tick and `head % n`
- * never moved for any account count dividing 15 — the rotation that exists to
- * stop the same accounts being truncated truncated the same accounts
- * (audit C-LOW-3).
- */
-export function rotate<T>(items: readonly T[], seed: bigint): T[] {
-  if (items.length === 0) return [];
-  const start = Number(((seed % BigInt(items.length)) + BigInt(items.length)) % BigInt(items.length));
-  return [...items.slice(start), ...items.slice(0, start)];
-}
-
-/** True when `patch` changes any field of `rec` other than `lastEvaluatedAt` (RT-20261124-18). */
-function changes(rec: AccountRecord, patch: Partial<AccountRecord>): boolean {
-  for (const [k, v] of Object.entries(patch)) {
-    if (k === "lastEvaluatedAt") continue;
-    const cur = (rec as unknown as Record<string, unknown>)[k];
-    if (JSON.stringify(cur ?? null) !== JSON.stringify(v ?? null)) return true;
-  }
-  return false;
-}
-
-/** Blocks re-read below the scan cursor every tick (review of Next up 33, issue 2): about 51 s of Base at 0.2 s blocks. A keeper margin, not a chain fact. */
-export const SCAN_OVERLAP_BLOCKS = 256n;
-/** A scan longer than this (a long outage) is not read: the tick values every account instead and the cursor restarts at the head. */
-export const MAX_SCAN_BLOCKS = 20_000n;
-
-/**
- * Which accounts this tick values, in order (RT-20261124-18 and its review). HOT, every tick: an account the router
- * named whose valuation is not yet written (first), one last valued with debt or UNKNOWN or in an episode, and one
- * never valued. COLD: last valued NO_DEBT, in no episode, not named — at most `coldPerTick` of them, least recently
- * valued first, so each is reached within ⌈cold / coldPerTick⌉ ticks however many more are minted. `everyone`: all of
- * them, cold included (no router reader, a restart, a failed or too-long scan). A loan taken WITHOUT the router (the
- * owner's own call into a venue) is seen on the cold schedule. Within each group the order rotates by the tick.
- */
-export function scheduleAccounts(
-  all: readonly AccountRecord[],
-  o: { named: ReadonlySet<string>; everyone: boolean; seq: number; coldPerTick: number; lastValued: ReadonlyMap<string, number> }
-): { accounts: AccountRecord[]; cold: number; coldSkipped: number } {
-  const named: AccountRecord[] = [];
-  const hot: AccountRecord[] = [];
-  const fresh: AccountRecord[] = [];
-  const cold: AccountRecord[] = [];
-  for (const a of all) {
-    const id = a.account.toLowerCase();
-    if (o.named.has(id)) named.push(a);
-    else if (a.lastValuation === null) fresh.push(a);
-    else if (a.lastValuation === "NO_DEBT" && a.episode === null) cold.push(a);
-    else hot.push(a);
-  }
-  const seq = BigInt(o.seq);
-  const head = [...rotate(named, seq), ...rotate(hot, seq), ...rotate(fresh, seq)];
-  const k = Math.max(1, Math.floor(o.coldPerTick));
-  if (o.everyone || cold.length <= k) return { accounts: [...head, ...rotate(cold, seq)], cold: cold.length, coldSkipped: 0 };
-  // least recently valued first; never valued here (a restart) counts as oldest; ties keep the rotated order
-  const picked = rotate(cold, seq)
-    .map((a, i) => ({ a, i, t: o.lastValued.get(a.account.toLowerCase()) ?? -1 }))
-    .sort((x, y) => x.t - y.t || x.i - y.i)
-    .slice(0, k)
-    .map((x) => x.a);
-  return { accounts: [...head, ...picked], cold: cold.length, coldSkipped: cold.length - k };
 }

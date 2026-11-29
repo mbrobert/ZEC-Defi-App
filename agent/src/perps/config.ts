@@ -50,6 +50,14 @@ export interface PerpsKeeperConfig {
    * is the keeper's own margin over that, not a chain fact.
    */
   actionDelayBlocks: number;
+  /** Accounts with no short, not named by the venue's ShortOpened, valued per tick (Next up 110). */
+  coldPerTick: number;
+  /**
+   * Blocks an account the venue named in `ShortOpened` stays hot before a "no position" read may send it to the cold
+   * rotation (Next up 110): the IOC lands on HyperCore "a few seconds" later. Never below `actionDelayBlocks`.
+   * Default 120 — about two minutes at HyperEVM's ~0.98 s blocks (VERIFIED-PERPS-FACTS, 2026-11-29); a margin.
+   */
+  openSettleBlocks: number;
   /** The most of the short a de-risk rung may close in one action, bps of the size (design §5: a third). */
   deriskFractionBps: number;
   /** Margin above a rung's disarm level the plan aims for, bps. */
@@ -78,6 +86,8 @@ export const PERPS_CONFIG_DEFAULTS = {
   maxHeadAgeS: 120,
   oracleDeviationBps: 200,
   actionDelayBlocks: 10,
+  coldPerTick: 16,
+  openSettleBlocks: 120,
   deriskFractionBps: 3_333,
   planMarginBps: 50,
   healthPollMs: 30_000,
@@ -185,6 +195,8 @@ export function loadPerpsConfig(env: NodeJS.ProcessEnv = process.env): PerpsKeep
     maxHeadAgeS: num(env, "PERPS_MAX_HEAD_AGE_S", PERPS_CONFIG_DEFAULTS.maxHeadAgeS, { min: 1, integer: true }),
     oracleDeviationBps: num(env, "PERPS_ORACLE_DEVIATION_BPS", PERPS_CONFIG_DEFAULTS.oracleDeviationBps, { min: 1, max: 5000, integer: true }),
     actionDelayBlocks: num(env, "PERPS_ACTION_DELAY_BLOCKS", PERPS_CONFIG_DEFAULTS.actionDelayBlocks, { min: 1, max: 10_000, integer: true }),
+    coldPerTick: num(env, "PERPS_COLD_EVALUATIONS_PER_TICK", PERPS_CONFIG_DEFAULTS.coldPerTick, { min: 1, max: 10_000, integer: true }),
+    openSettleBlocks: num(env, "PERPS_OPEN_SETTLE_BLOCKS", PERPS_CONFIG_DEFAULTS.openSettleBlocks, { min: 10, max: 100_000, integer: true }),
     deriskFractionBps: num(env, "PERPS_DERISK_FRACTION_BPS", PERPS_CONFIG_DEFAULTS.deriskFractionBps, { min: 1, max: 10_000, integer: true }),
     planMarginBps: num(env, "KEEPER_PLAN_MARGIN_BPS", PERPS_CONFIG_DEFAULTS.planMarginBps, { min: 0, max: 2000, integer: true }),
     healthPollMs: num(env, "HEALTH_POLL_MS", PERPS_CONFIG_DEFAULTS.healthPollMs, { min: 1, integer: true }),

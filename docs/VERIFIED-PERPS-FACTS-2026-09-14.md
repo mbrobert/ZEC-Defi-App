@@ -372,3 +372,12 @@ rounds or rejects (the page says a price that breaks the rule is invalid; the sc
 answered at head − 10 and head − 100 with the same value as at the head. The perps dispatcher's replay guard
 (`agent/src/perps/dispatcher.ts`, `AUDIT-2026-11-16.md` K-M2) reads the keeper's nonce `actionDelayBlocks` back;
 the public endpoint serves that. How far back it serves was not probed beyond 100 blocks.
+
+## 2026-11-29 · HyperEVM's block rate, read for Next up 110
+
+`eth_getBlockByNumber` timestamps at `https://rpc.hyperliquid.xyz/evm` (chain id 999), head 52,592,078 at
+1,795,986,983: 1,000 blocks back 1,795,986,000 (983 s), 10,000 back 1,795,977,147 (9,836 s), 100,000 back
+1,795,888,622 (98,361 s) — **about 0.98 s per block**, steady over ~27 hours. The perps monitor keeps an account the
+venue named in `ShortOpened` hot for `PERPS_OPEN_SETTLE_BLOCKS` (default 120, about two minutes at this rate) before a
+"no position" read may send it to the cold rotation: CoreWriter order actions land "a few seconds" later (§ the
+CoreWriter row above), so 120 blocks is the keeper's margin over that, not a chain fact.

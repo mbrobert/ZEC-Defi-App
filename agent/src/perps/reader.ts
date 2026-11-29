@@ -16,7 +16,7 @@
  * A forked HyperEVM cannot execute the precompiles (facts §7; the cbZEC B20 lesson), so this reader is tested
  * against scripted doubles at the precompile addresses and proven on testnet (D3).
  */
-import type { PublicClient } from "viem";
+import { getAbiItem, type PublicClient } from "viem";
 import {
   CORE_PERP_DEX,
   HYPERCORE_PRECOMPILES,
@@ -38,6 +38,7 @@ import {
 } from "@zyo/shared";
 import { PERP_GRANT_SELECTORS, hyperliquidPerpVenueAbi, oilskinAccountAbi } from "../abi/oilskin.js";
 import type { Address, Hex } from "../types/evm.js";
+import { scanNamed } from "../services/namedScan.js";
 import { withDeadline } from "../services/deadline.js";
 
 /** The venue's deploy-time immutables, read once at startup and cross-checked against the shared facts. */
@@ -155,6 +156,8 @@ export interface PerpsGrantReads {
   };
 }
 
+const SHORT_OPENED = getAbiItem({ abi: hyperliquidPerpVenueAbi, name: "ShortOpened" });
+
 export interface PerpsReaderOptions {
   deadlineMs: number;
   onProgress?: () => void;
@@ -180,6 +183,17 @@ export class PerpsReader {
       return v;
     });
   }
+  /**
+   * Every account the venue named in `ShortOpened` over blocks [from, to], with the last block it was named in (Next
+   * up 110). `open` emits it with account = msg.sender after the owner-path check, so no one can name another account;
+   * the IOC it sends lands on HyperCore seconds later, which is why the monitor keeps a name hot past that delay.
+   */
+  async openedIn(from: bigint, to: bigint, signal?: AbortSignal): Promise<Map<string, bigint>> {
+    const got = await scanNamed(this.client, this.venue, SHORT_OPENED, from, to, { deadlineMs: this.opts.deadlineMs, label: "ShortOpened" }, signal);
+    this.opts.onProgress?.();
+    return got;
+  }
+
 
   async chainId(signal?: AbortSignal): Promise<number> {
     return this.dl("eth_chainId", () => this.client.getChainId(), signal);
@@ -257,16 +271,35 @@ export class PerpsReader {
       this.readEntry(account, bn, failures, signal),
     ]);
 
+    // The independent mark prices a position: an account holding none does not need it (its valuation is NO_POSITION
+    // before any pricing rule), and it is fetched once per block, not once per account (review of Next up 110: a flood
+    // of minted accounts turned one info-API call per account into a rate limit that blinded the real shorts).
     let independent: PerpsIndependentMark | null = null;
-    if (this.opts.independent) {
+    if (this.opts.independent && position !== null && position.szi !== 0n) {
       try {
-        independent = await this.dl(`independent mark (${this.opts.independent.name})`, () => this.opts.independent!.mark(perpPxDecimals(params.szDecimals), signal), signal);
+        independent = await this.independentAt(bn, perpPxDecimals(params.szDecimals), signal);
       } catch (e) {
         failures.push({ what: `independent mark (${this.opts.independent.name})`, reason: errMsg(e) });
         independent = null; // P3 names it
       }
     }
     return { blockNumber: bn, nowS: at.timestamp, params, position, spot, withdrawableE6, markRaw, oracleRaw, assetInfo, summary, entry, independent, readFailures: failures };
+  }
+
+  private independentCache: { bn: bigint; mark: Promise<PerpsIndependentMark> } | null = null;
+
+  /** The independent mark, fetched once per block number and shared by every account valued at it. */
+  private independentAt(bn: bigint, pxDecimals: number, signal?: AbortSignal): Promise<PerpsIndependentMark> {
+    if (this.independentCache?.bn === bn) return this.independentCache.mark;
+    const src = this.opts.independent!;
+    const mark = this.dl(`independent mark (${src.name})`, () => src.mark(pxDecimals, signal), signal);
+    this.independentCache = { bn, mark };
+    // a failed fetch (a 429, a timeout, an aborted tick) is not kept: the next account, or the next tick at the same
+    // head, asks again rather than every short reading UNKNOWN on one transient error (second review of Next up 110)
+    mark.catch(() => {
+      if (this.independentCache?.mark === mark) this.independentCache = null;
+    });
+    return mark;
   }
 
   private async readEntry(account: Address, blockNumber: bigint, failures: PerpsReadFailure[], signal?: AbortSignal): Promise<PerpsEntry | null> {

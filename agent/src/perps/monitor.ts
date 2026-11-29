@@ -26,6 +26,7 @@ import type { AccountDiscovery } from "../services/discovery.js";
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
+import { changes, DEFAULT_COLD_PER_TICK, HotColdState, scheduleAccounts } from "../monitors/hotCold.js";
 import { OBSERVE_ONLY_SENT_NOTE, type PerpsDispatchIntent, type PerpsDispatchResult, type PerpsDispatcher } from "./dispatcher.js";
 import type { PerpsEntry, PerpsReader } from "./reader.js";
 import { evaluatePerps, type PerpsValuation, type PerpsValuationParams } from "./valuation.js";
@@ -41,6 +42,17 @@ export interface PerpsMonitorConfig {
   dispatchDeadlineMs: number;
   maxRungRefires: number;
   discoveryFromBlock: bigint;
+  /**
+   * Accounts with no short (last NO_DEBT) that the venue has not named are valued at most this many per tick
+   * (Next up 110, RT-20261124-18's perps half). Default `DEFAULT_COLD_PER_TICK` (16).
+   */
+  coldPerTick?: number;
+  /**
+   * Blocks after a `ShortOpened` before a "no position" valuation may spend the venue's name: the IOC lands on HyperCore
+   * seconds after the EVM block (Next up 110). The keeper passes max(`PERPS_OPEN_SETTLE_BLOCKS`, `PERPS_ACTION_DELAY_BLOCKS`).
+   * Default 120.
+   */
+  settleBlocks?: number;
   /**
    * A record that has only waited (a send of its own still settling, another protect for the account in flight,
    * a transaction with no receipt) is not capped, so it must not be silent: past this many seconds a person is
@@ -140,6 +152,12 @@ export function perpLadderRungs(entryDistanceBps: number): LadderRung[] {
 
 export class PerpsMonitor {
   private readonly now: () => Date;
+  /** The hot/cold schedule's in-memory state (Next up 110, the perps half of RT-20261124-18). */
+  private readonly hotCold = new HotColdState();
+  /** Account bookkeeping queued for the tick's one store write (Next up 110). */
+  private pendingBook = new Map<Address, Partial<Omit<Rec, "account" | "owner">>>();
+  /** True while a tick runs: only then is bookkeeping queued; a callback after its tick (a dispatch that outlived its deadline) writes at once. */
+  private inTick = false;
 
   constructor(private readonly d: PerpsMonitorDeps) {
     validateLadder(d.floorLadder);
@@ -196,6 +214,7 @@ export class PerpsMonitor {
   async tick(handle: TickHandle): Promise<PerpsTickReport> {
     const log = this.d.log;
     const report: PerpsTickReport = { head: null, discovered: 0, resumed: 0, evaluated: 0, outcomes: [], aborted: false };
+    this.inTick = true;
     try {
       report.resumed = await this.resumePending(handle, log);
       handle.bump();
@@ -226,7 +245,24 @@ export class PerpsMonitor {
 
       const tick = await this.d.store.nextTick();
       const all = this.d.store.listAccounts();
-      const rotated = all.length ? [...all.slice(tick % all.length), ...all.slice(0, tick % all.length)] : [];
+      // Next up 110: hot accounts every tick, cold ones (no short, not named by the venue's ShortOpened) on a bounded
+      // rotation; a restart, a failed or over-long event scan values every account that tick (monitors/hotCold.ts).
+      this.hotCold.beginTick();
+      const everyone = await this.hotCold.readNames(
+        head.number,
+        new Set(all.map((a) => a.account.toLowerCase())),
+        (from, to) => this.d.reader.openedIn(from, to, handle.signal),
+        (e) => e instanceof AbortedError || handle.signal.aborted,
+        (e) => log.warn("venue ShortOpened events unreadable — valuing every account this tick", { error: errMsg(e) })
+      );
+      const { accounts: rotated, cold, coldSkipped } = scheduleAccounts(all, {
+        named: this.hotCold.named,
+        everyone,
+        seq: tick,
+        coldPerTick: this.d.config.coldPerTick ?? DEFAULT_COLD_PER_TICK,
+        lastValued: this.hotCold.lastValued,
+      });
+      if (coldSkipped > 0) log.debug("cold accounts left for a later tick", { cold, coldSkipped, valued: rotated.length });
       const outcomes = await mapBounded(
         rotated,
         this.d.config.concurrency,
@@ -244,6 +280,13 @@ export class PerpsMonitor {
       );
       report.outcomes = outcomes;
       report.evaluated = outcomes.length;
+      // a READ_FAILED or an errored outcome did not land a valuation; a name is spent only once one did, and only past
+      // the CoreWriter delay after its ShortOpened (the IOC lands on HyperCore seconds after the EVM block)
+      const valued = outcomes.flatMap((o, i) => (o.valuation !== "READ_FAILED" && o.error === undefined ? [rotated[i]!.account.toLowerCase()] : []));
+      const written = await this.flushBookkeeping(log);
+      const done = new Set(valued);
+      const failed = rotated.map((r) => r.account.toLowerCase()).filter((a) => !done.has(a));
+      this.hotCold.afterTick({ valued, failed, written, aborted: handle.signal.aborted, head: head.number, seq: tick, settleBlocks: this.d.config.settleBlocks ?? 120 });
       try {
         const pruned = await this.d.store.prune();
         if (pruned) log.info("pruned terminal dispatch records", { pruned });
@@ -259,6 +302,10 @@ export class PerpsMonitor {
       }
       throw e;
     } finally {
+      // a tick that stopped early (a failed head read after the resume pass) still writes what it queued
+      // inTick goes false first: a callback that lands during this flush writes at once instead of into the next tick
+      this.inTick = false;
+      if (this.pendingBook.size > 0) await this.flushBookkeeping(log).catch(() => false);
       handle.end();
     }
   }
@@ -356,16 +403,20 @@ export class PerpsMonitor {
       from,
       head,
       async (found, lastBlock) => {
+        // Next up 110: the window's accounts and the cursor past it in ONE store write — anyone can mint accounts
+        // with the factory; a re-scanned window (after a crash) skips the accounts already registered.
+        const added = new Set<string>(
+          await this.d.store.registerAccounts(
+            found.map((f) => ({ account: f.account, owner: f.owner, discoveredAtBlock: f.blockNumber })),
+            lastBlock,
+            this.now()
+          )
+        );
         for (const f of found) {
-          try {
-            await this.d.store.registerAccount({ account: f.account, owner: f.owner, discoveredAtBlock: f.blockNumber }, this.now());
-            registered += 1;
-            log.info("account discovered", { account: f.account, owner: f.owner, block: f.blockNumber.toString() });
-          } catch (e) {
-            if (!(e instanceof DuplicateIdError)) throw e;
-          }
+          if (!added.has(f.account.toLowerCase())) continue;
+          registered += 1;
+          log.info("account discovered", { account: f.account, owner: f.owner, block: f.blockNumber.toString() });
         }
-        await this.d.store.setCursor(lastBlock);
         handle.bump();
       },
       handle.signal
@@ -393,7 +444,7 @@ export class PerpsMonitor {
     if (valuation.kind === "UNKNOWN") {
       const streak = rec.unknownStreak + 1;
       l.warn("valuation UNKNOWN — fail closed, no action", { reasons: valuation.reasons, streak });
-      await this.bookkeep(rec.account, { lastValuation: "UNKNOWN", unknownStreak: streak, lastEvaluatedAt: nowIso, lastReasons: valuation.reasons }, l);
+      await this.bookkeep(rec.account, { lastValuation: "UNKNOWN", unknownStreak: streak, lastEvaluatedAt: nowIso, lastReasons: valuation.reasons }, l, rec);
       if (streak >= this.d.config.unknownEscalationStreak) await this.escalate(rec.account, valuation.reasons, streak);
       return { account: rec.account, valuation: "UNKNOWN", hf: null, distanceBps: null, fired: null, dispatch: null };
     }
@@ -418,7 +469,7 @@ export class PerpsMonitor {
       }
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — the short is clear of every rung", { episode: rec.episode });
-      await this.bookkeep(rec.account, patch, l);
+      await this.bookkeep(rec.account, patch, l, rec);
       return { account: rec.account, valuation: valuation.kind, hf: Number.isFinite(hf) ? hf : null, distanceBps, fired: null, dispatch: null };
     }
 
@@ -844,12 +895,38 @@ export class PerpsMonitor {
     if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" ? "grant-misconfigured" : "escalation");
   }
 
-  private async bookkeep(account: Address, patch: Partial<Omit<Rec, "account" | "owner">>, l: Logger): Promise<void> {
+  /**
+   * Queue an account's bookkeeping for the tick's one store write (Next up 110): each used to rewrite the whole store,
+   * once per account per tick, so minted accounts cost a write each, every tick. A patch that changes nothing but
+   * `lastEvaluatedAt` is not written. Dispatch records are never queued. A crash before the flush loses only this
+   * tick's re-arm / streak bookkeeping, which the next tick recomputes from what it reads.
+   */
+  private async bookkeep(account: Address, patch: Partial<Omit<Rec, "account" | "owner">>, l: Logger, current?: Rec): Promise<void> {
+    if (current && !changes(current, patch)) return;
+    if (!this.inTick) {
+      try {
+        await this.d.store.updateAccount(account, patch);
+      } catch (e) {
+        if (this.fatal(e)) throw e;
+        l.error("bookkeeping write failed", { error: errMsg(e) });
+      }
+      return;
+    }
+    this.pendingBook.set(account, { ...(this.pendingBook.get(account) ?? {}), ...patch });
+  }
+
+  /** The tick's queued bookkeeping in one store write; false when it could not be written. */
+  private async flushBookkeeping(log: Logger): Promise<boolean> {
+    if (this.pendingBook.size === 0) return true;
+    const patches = [...this.pendingBook].map(([account, patch]) => ({ account, patch }));
+    this.pendingBook = new Map();
     try {
-      await this.d.store.updateAccount(account, patch);
+      await this.d.store.updateAccounts(patches);
+      return true;
     } catch (e) {
       if (this.fatal(e)) throw e;
-      l.error("bookkeeping write failed", { error: errMsg(e) });
+      log.error("bookkeeping write failed", { accounts: patches.length, error: errMsg(e) });
+      return false;
     }
   }
 }

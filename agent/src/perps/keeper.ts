@@ -191,6 +191,10 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
       dispatchDeadlineMs: config.dispatchDeadlineMs,
       maxRungRefires: PERPS_KEEPER_DEFAULTS.maxRungRefires,
       discoveryFromBlock: config.discoveryFromBlock,
+      coldPerTick: config.coldPerTick,
+      // a ShortOpened's IOC lands on HyperCore seconds after the event: the name is kept at least as long as the
+      // dispatcher waits before judging an action, and by default about two minutes
+      settleBlocks: Math.max(config.openSettleBlocks, config.actionDelayBlocks),
     },
     valuationParams,
     notifier,

@@ -290,7 +290,7 @@ describe("Next up 33, review: a router name is never spent before its valuation 
 });
 
 describe("Next up 33, second review: names cannot be faked into growth, and a burst is read in halves", () => {
-  const pending = (m: HealthMonitor) => (m as unknown as { namedPending: Set<string> }).namedPending;
+  const pending = (m: HealthMonitor) => (m as unknown as { hotCold: { named: Map<string, bigint> } }).hotCold.named;
 
   it("a router name for an address that is not a registered account is dropped, not kept", async () => {
     const r = rig(5);

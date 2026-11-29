@@ -906,6 +906,20 @@ export const hyperliquidPerpVenueAbi = [
     ],
   },
   { type: "event", name: "EntryCleared", inputs: [{ name: "account", type: "address", indexed: true }] },
+  // Next up 110: the monitor's "a short was just opened" signal — `open` emits it with account = msg.sender, after the
+  // owner-path check, so no one can make it name another account.
+  {
+    type: "event",
+    name: "ShortOpened",
+    inputs: [
+      { name: "account", type: "address", indexed: true },
+      { name: "sz", type: "uint64", indexed: false },
+      { name: "markRaw", type: "uint64", indexed: false },
+      { name: "distanceBps", type: "uint32", indexed: false },
+      { name: "hfBps", type: "uint32", indexed: false },
+      { name: "reserveE6", type: "uint64", indexed: false },
+    ],
+  },
   // ---- every refusal `protect` can raise, so a simulation decodes to its real name
   { type: "error", name: "NotKeeperPath", inputs: [] },
   { type: "error", name: "NoPosition", inputs: [] },

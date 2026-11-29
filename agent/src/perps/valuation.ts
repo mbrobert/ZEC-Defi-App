@@ -90,6 +90,16 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
     return { kind: "UNKNOWN", reasons };
   }
 
+  // No position at all: nothing to price, so the pricing rules (P1 venue parameters, P2 mark vs oracle, P3 the
+  // independent mark) do not apply — they guard an action on a position. Judged after P0 and the head's age, which a
+  // "no position" read depends on as much as any (a stale head may not show a short just opened). Before Next up 110's
+  // review, a market-wide P2 / P3 failure made every account with no short UNKNOWN, and UNKNOWN keeps an account hot.
+  if (s.position.szi === 0n) {
+    if (s.summary.ntlPos !== 0n) reasons.push(`P5 no ${params.perpAsset} position but the account carries ${s.summary.ntlPos} of other notional — another perp was opened outside the product`);
+    if (reasons.length) return { kind: "UNKNOWN", reasons };
+    return { kind: "NO_POSITION", spotE6: spotToE6(s.spot.total, params.usdcWeiDecimals, params.usdcEvmDecimals) };
+  }
+
   // P1 venue parameters
   if (s.assetInfo.szDecimals !== params.szDecimals || s.assetInfo.maxLeverage !== params.maxLeverage) {
     reasons.push(`P1 venue parameters moved: szDecimals ${s.assetInfo.szDecimals} / maxLeverage ${s.assetInfo.maxLeverage} versus the deployed ${params.szDecimals} / ${params.maxLeverage} (protect would revert VenueParamsChanged)`);
@@ -123,13 +133,6 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   }
 
   const spotE6 = spotToE6(s.spot.total, params.usdcWeiDecimals, params.usdcEvmDecimals);
-
-  // no position at all
-  if (s.position.szi === 0n) {
-    if (s.summary.ntlPos !== 0n) reasons.push(`P5 no ${params.perpAsset} position but the account carries ${s.summary.ntlPos} of other notional — another perp was opened outside the product`);
-    if (reasons.length) return { kind: "UNKNOWN", reasons };
-    return { kind: "NO_POSITION", spotE6 };
-  }
 
   // P4 a short, cross-margined
   if (s.position.szi > 0n) reasons.push(`P4 the position is a LONG of ${s.position.szi} — not this product (design §11); the keeper does not act on it`);
