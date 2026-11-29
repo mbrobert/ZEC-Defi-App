@@ -1,5 +1,34 @@
 # Red team — 2026-11-29
 
+## Second session (97d403) — 25458aa, b21aaf9 and the carried 3b2b89c, read clean
+
+Three commits, by agreement with the cursor owner: the two money-path commits after its cursor (`4085bc9`) and the
+one its record carries as "Not reviewed". Ids reserved RT-20261129-70+; none used. HF = health factor.
+
+**`3b2b89c` (Next up 1b, the borrow-only close on Base, cbZEC on Morpho included).** Every target and amount the
+owner signs was traced to its source. The top-up is `USDC.transfer(account, topUp)` to the dashboard's
+`view.accountAddr`, which is `readAccount`'s CREATE2-checked account (the RT-1 rule, `web/lib/reads.ts:876-893`), never
+an RPC answer; the amount is re-read at the click and never above what the plan showed (`runHoldClose`), and a retry
+after a landed top-up sends no double. The close is `execWithCallback → StrategyRouter.unwind` on the pinned router
+with no ids, no band and no swap, `repayAmount = max`, and `withdrawAmount` decided by the chain after the top-up
+(max, else 0, said). The sweep is `execBatch → StrategyRouter.sweep([asset, USDC])`, which pays only the account's
+`owner()`. So a lying RPC that inflates the debt moves the owner's USDC into the owner's own account and back, and
+takes nothing. A blocked cbZEC transfer fails the sweep alone; the repay stands. With an LP open (or unreadable), only
+cbZEC gets a borrow-only Close, and an LP whose holdings sit on different venues is refused rather than repaying the
+wrong loan.
+
+**`25458aa` (Next up 25, D29's reserve top-up threshold, Solana keeper).** The margin-less repay is taken only on a
+record's first attempt, when idle USDC covers ≥ 95 % of the margined need AND reaches the bare disarm level scaled up
+by how far the keeper's own HF reads above Kamino's (`hfOverstate`), with the repay budget left; a miss costs one
+tick and the retry takes today's route. The repay is all the idle USDC up to the margined need, so at the 95 % bound
+it still lands most of the margin above disarm (about 43 of 50 bps on the test's position). A stranger's USDC donated
+to the Account to steer it onto this route only enlarges the repay.
+
+**`b21aaf9` (Next up 27, no unwind quote for a pool the route would not reach).** It refuses a quote for any curated
+engine pool other than an Aerodrome one, keyed on `protocol`. The case it could block — closing a position in a
+Uniswap engine pool — cannot arise from the web: `offerablePools` lists Aerodrome engine pools only. The router's own
+gap is queued (Next up 102).
+
 ## Tenth pass — the cursor owner
 
 Range `fa1d74f..4085bc9`. The code commits after the cursor are e118e0d (verified 2026-11-28), 0cd1b6d, 74acc32,
