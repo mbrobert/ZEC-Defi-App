@@ -63,6 +63,13 @@ export function pairStatus(baseAccount: Address | null, recipientOnBase: `0x${st
  * moves no health factor, so the rung fires again — and on that firing the idle USDC now covers the need and
  * the route is Solana, which is the repay. Without it the keeper would bridge a second time.
  */
+/**
+ * The reserve top-up threshold (D29, founder 2026-11-29): a rung whose need the Account's own USDC covers to at least
+ * this share — and to the bare disarm level — is not worth a chain crossing (or, on rung 2, a ZEC sale) for the
+ * keeper's rounding margin. `MODEL-RESERVE-2026-09-19.md` §5 item 4; `BACKLOG.md` O-7.
+ */
+export const TOPUP_SKIP_COVER_BPS = 9_500;
+
 export function bridgeDecision(input: {
   action: string;
   status: PairStatus;
@@ -71,9 +78,15 @@ export function bridgeDecision(input: {
   stallS: number;
   /** The Account's idle USDC already reaches the rung's disarm level: nothing has to cross a chain. */
   idleCoversNeed: boolean;
+  /**
+   * D29: on the record's first attempt, the idle USDC covers at least `TOPUP_SKIP_COVER_BPS` of the margined need and
+   * reaches the bare disarm level — answered on Solana without the margin. Optional: absent = false (today's route).
+   */
+  smallGap?: boolean;
 }): { route: "bridge" | "solana" | "wait"; reason: string } {
   if (input.action !== "derisk" && input.action !== "emergency-unwind") return { route: "solana", reason: `${input.action} is answered on Solana (the reserve)` };
   if (input.idleCoversNeed) return { route: "solana", reason: "the Account's own USDC reaches the disarm level — nothing needs to cross a chain" };
+  if (input.smallGap) return { route: "solana", reason: "the Account's USDC covers ≥ 95 % of the need and reaches the disarm level without the keeper's margin — not crossing for the margin (D29)" };
   if (input.status !== "linked") return { route: "solana", reason: `pair is ${input.status}: no Base leg to close` };
   if (!input.burnerAvailable) return { route: "solana", reason: "no Base burner configured (Stream C): the single-chain path" };
   if (input.inFlightAgeS !== null && input.inFlightAgeS < input.stallS) {

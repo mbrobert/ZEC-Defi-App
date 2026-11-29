@@ -30,7 +30,7 @@ const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const SIG = B58[7]!.repeat(88);
 
 /** One position at the price given: 10 ZEC, a debt that puts it in the de-risk band, no idle USDC. */
-function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; allowedRungs?: number; keeperUsdc?: bigint; keeperAtasExist?: boolean; keeperZecSystemOwned?: boolean } = {}) {
+function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; allowedRungs?: number; keeperUsdc?: bigint; keeperAtasExist?: boolean; keeperZecSystemOwned?: boolean; kaminoHfSkewBps?: number; repayPerPeriod?: bigint } = {}) {
   const zecUsd = opts.zecUsd ?? 1000;
   const collateralZec = 10n * ONE_ZEC;
   const debtUsdc = opts.debtUsdc ?? 5_909n * ONE_USDC; // HF = 6,500 / 5,909 ≈ 1.10 — under the de-risk rung (1.11), above the emergency (1.07)
@@ -46,10 +46,10 @@ function world(opts: { zecUsd?: number; debtUsdc?: bigint; idleUsdc?: bigint; al
   };
   const collateralUsd = (Number(collateralZec) / 1e8) * zecUsd;
   const debtUsd = Number(debtUsdc) / 1e6;
-  const obligation: ObligationView = { slot, stale: false, priceStatus: 63, owner: account, lendingMarket: PK.market, depositReserves: [PK.zecReserve], borrowReserves: [PK.usdcReserve], zecDepositedCtokens: collateralZec, usdcBorrowedAmountSf: debtUsdc * SF_ONE, depositedValueSf: usdSf(collateralUsd), borrowFactorAdjustedDebtValueSf: usdSf(debtUsd), borrowedAssetsMarketValueSf: usdSf(debtUsd), allowedBorrowValueSf: usdSf(collateralUsd * 0.4), unhealthyBorrowValueSf: usdSf(collateralUsd * LT), hasDebt: true };
+  const obligation: ObligationView = { slot, stale: false, priceStatus: 63, owner: account, lendingMarket: PK.market, depositReserves: [PK.zecReserve], borrowReserves: [PK.usdcReserve], zecDepositedCtokens: collateralZec, usdcBorrowedAmountSf: debtUsdc * SF_ONE, depositedValueSf: usdSf(collateralUsd), borrowFactorAdjustedDebtValueSf: usdSf(debtUsd), borrowedAssetsMarketValueSf: usdSf(debtUsd), allowedBorrowValueSf: usdSf(collateralUsd * 0.4), unhealthyBorrowValueSf: usdSf(collateralUsd * LT * (1 - (opts.kaminoHfSkewBps ?? 0) / 10_000)), hasDebt: true };
   const scope = (index: number, priceUsd: number): ScopeEntry => ({ index, value: BigInt(Math.round(priceUsd * 1e8)), exp: 8, lastUpdatedSlot: slot, unixTimestamp: nowS, priceUsd });
   const snapshot: SolanaSnapshot = { slot, nowS, obligation, zecReserve: reserve(true), usdcReserve: reserve(false), scopeZec: scope(430, zecUsd), scopeUsdc: scope(13, 1), independent: null, accountUsdc: idleUsdc, accountZec: 0n };
-  const grant: GrantView = { account, keeper: keeper.publicKey, version: 1, epoch: 0n, expiryTs: nowS + 86_400n, periodSecs: 86_400n, periodStartTs: nowS, repayUsdcPerPeriod: 10_000n * ONE_USDC, repayUsdcSpent: 0n, sellZecPerPeriod: 10n * ONE_ZEC, sellZecSpent: 0n, maxSellSlippageBps: 200, allowedRungs: opts.allowedRungs ?? 0b1111 };
+  const grant: GrantView = { account, keeper: keeper.publicKey, version: 1, epoch: 0n, expiryTs: nowS + 86_400n, periodSecs: 86_400n, periodStartTs: nowS, repayUsdcPerPeriod: opts.repayPerPeriod ?? 10_000n * ONE_USDC, repayUsdcSpent: 0n, sellZecPerPeriod: 10n * ONE_ZEC, sellZecSpent: 0n, maxSellSlippageBps: 200, allowedRungs: opts.allowedRungs ?? 0b1111 };
   const reader = {
     discover: async () => [{ account, view }],
     snapshot: async () => snapshot,
@@ -94,7 +94,7 @@ function record(account: PublicKey, over: Partial<SolanaDispatchRecord> = {}): S
   return { key: `${account.toBase58()}:1:1:derisk`, account: account.toBase58(), episode: 1, seq: 1, action: "derisk", rung: "derisk", hf: 1.1, status: "PENDING", attempts: 0, createdAt: now, updatedAt: now, ...over };
 }
 
-function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult) {
+function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number } = {}) {
   const sink = memorySink();
   const events: KeeperEvent[] = [];
   const burnerCalls: Parameters<BaseBurner["dispatch"]>[0][] = [];
@@ -111,7 +111,7 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
     programId: Keypair.generate().publicKey,
     keeper: w.keeper,
     rungs: [{ id: 0, disarmHf: 1.25 }, { id: 1, disarmHf: 1.18 }, { id: 2, disarmHf: 1.11 }, { id: 3, disarmHf: 1.07 }],
-    rungIndex: () => 2,
+    rungIndex: () => opts.rungIndex ?? 2,
     valuationParams: { priceMaxAgeS: 180, independentMaxAgeS: 120, oracleDeviationBps: 200, hfToleranceBps: 100, requireIndependent: false },
     saleDiscountBps: 0,
     keeperMaxSaleUsdc: 5_000n * ONE_USDC,
@@ -305,5 +305,66 @@ describe("the Solana dispatcher's bridge route", () => {
       assert.match(out.error, /ScopePriceStale/);
     }
     assert.equal(w.sent.length, 0);
+  });
+});
+
+// ---- Next up 25 (D29, founder 2026-11-29): the reserve top-up threshold ----
+// The world: 10 ZEC at $1,000 against $5,909 (HF ≈ 1.100) under the de-risk rung's disarm 1.11. With the keeper's
+// 50 bps margin the need is ≈ $82.3; at the bare disarm ≈ $53.1; 95 % of the margined need ≈ $78.2.
+
+describe("the reserve top-up threshold (D29): a small gap is repaid on Solana, not crossed and not sold", () => {
+  const SENT_BURN = () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }) as BurnResult;
+  const planKind = (lines: string[]) => lines.map((l) => /"msg":"plan".*"kind":"([a-z-]+)"/.exec(l)?.[1]).find(Boolean);
+
+  it("rung 3, idle at ~97 % of the need and over the bare disarm, first attempt: one repay on Solana, no burn", async () => {
+    const w = world({ idleUsdc: 80n * ONE_USDC });
+    const r = rig(w, SENT_BURN);
+    await r.d.dispatch({ record: record(w.account), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(r.burnerCalls.length, 0, "nothing crossed for the margin");
+    assert.equal(planKind(r.lines), "repay-only", r.lines.join("\n"));
+    assert.ok(w.sent.length >= 1, "the repay went out on Solana");
+  });
+
+  it("the same record on a retry (attempts 1) crosses as today: a margin-less repay refused on chain costs one tick, never the rung", async () => {
+    const w = world({ idleUsdc: 80n * ONE_USDC });
+    const r = rig(w, SENT_BURN);
+    await r.d.dispatch({ record: record(w.account, { attempts: 1 }), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(r.burnerCalls.length, 1);
+  });
+
+  it("idle under 95 % of the need crosses as today", async () => {
+    const w = world({ idleUsdc: 70n * ONE_USDC });
+    const r = rig(w, SENT_BURN);
+    await r.d.dispatch({ record: record(w.account), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(r.burnerCalls.length, 1);
+  });
+
+  it("rung 2 (answered on Solana) with a small gap repays instead of selling ZEC", async () => {
+    // 10 ZEC at $1,000 against $5,556: HF ≈ 1.170 under the repay rung's disarm 1.18. Margined need ≈ $74.9,
+    // bare ≈ $47.5, 95 % ≈ $71.2: $72 idle is a small gap. Today's code sells ZEC for the difference.
+    const w = world({ debtUsdc: 5_556n * ONE_USDC, idleUsdc: 72n * ONE_USDC });
+    const r = rig(w, SENT_BURN, { rungIndex: 1 });
+    await r.d.dispatch({ record: record(w.account, { key: `${w.account.toBase58()}:1:1:repay`, action: "repay", rung: "repay", hf: 1.17 }), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(r.burnerCalls.length, 0);
+    assert.equal(planKind(r.lines), "repay-only", r.lines.join("\n"));
+  });
+
+  it("review: when Kamino's HF reads under the keeper's own figure, the bare target is scaled by it — idle exactly at the unscaled bare need is NOT a small gap and crosses", async () => {
+    // Kamino's HF 60 bps under the recomputation (inside the valuation's 100 bps tolerance). Unscaled bare need ≈ $53.1;
+    // scaled by 1.006 it is ≈ $88 — over the margined need, so no small gap: today's route, the bridge.
+    const w = world({ idleUsdc: 80n * ONE_USDC, kaminoHfSkewBps: 60 });
+    const r = rig(w, SENT_BURN);
+    await r.d.dispatch({ record: record(w.account), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(r.burnerCalls.length, 1, "crossed: a margin-less repay here would land under disarm by Kamino's count");
+  });
+
+  it("review: a repay budget smaller than the bare need binds the margin-less repay — the program accepts an exhausted budget — and says so", async () => {
+    const w = world({ idleUsdc: 80n * ONE_USDC, repayPerPeriod: 40n * ONE_USDC });
+    const r = rig(w, SENT_BURN);
+    await r.d.dispatch({ record: record(w.account), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(r.burnerCalls.length, 0);
+    const planLine = r.lines.find((l) => /"msg":"plan"/.test(l)) ?? "";
+    assert.match(planLine, /"kind":"repay-only"/, r.lines.join("\n"));
+    assert.match(planLine, /"repayUsdc":"40000000"/, "clamped to the budget");
   });
 });

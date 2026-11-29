@@ -29,7 +29,7 @@ import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js
 import { readReserveOracles } from "./oracles.js";
 import type { CircleAttestationClient } from "./attestation.js";
 import { CCTP, decodeFeeRecipient, deliveryCostToPayer, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda, type DeliveryTxView } from "./delivery.js";
-import { bridgeDecision, unreadPair, type PairReader, type PairView } from "./pair.js";
+import { bridgeDecision, TOPUP_SKIP_COVER_BPS, unreadPair, type PairReader, type PairView } from "./pair.js";
 import { planProtect, usdcNeededFor, type ProtectPlan, type RungTarget } from "./policy.js";
 import type { SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
@@ -211,6 +211,18 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     intent.onPairRead?.(pair);
     const target = rung.disarmHf * (1 + this.d.planMarginBps / 10_000);
     const needed = usdcNeededFor(valuation, target);
+    // D29 (founder 2026-11-29): a gap the keeper's margin alone opens is not worth a crossing or a sale. First attempt
+    // only: a margin-less repay the program then refuses (interest accrued since the read) costs one tick, and the
+    // retry takes today's route — never an unanswered rung.
+    // The need is sized with the keeper's own C·P·LT/D; the program judges with Kamino's HF (`valuation.hf`), which
+    // the valuation lets differ by up to `hfToleranceBps`. Without the margin to absorb that, the bare target is
+    // scaled by how far the keeper's figure sits ABOVE Kamino's (review of the D29 change), so a repay sized here
+    // still lands at disarm by Kamino's own count.
+    const recomputedHf = (Number(valuation.collateralZec) / 1e8) * valuation.zecUsd * (valuation.liquidationThresholdBps / 10_000) / (Number(valuation.debtUsdc) / 1e6);
+    const overstate = valuation.hf > 0 && Number.isFinite(recomputedHf) ? Math.max(1, recomputedHf / valuation.hf) : Number.POSITIVE_INFINITY;
+    const bareNeeded = Number.isFinite(overstate) ? usdcNeededFor(valuation, rung.disarmHf * overstate) : needed + 1n;
+    const smallGap =
+      record.attempts === 0 && needed > 0n && valuation.idleUsdc < needed && valuation.idleUsdc >= bareNeeded && valuation.idleUsdc * 10_000n >= needed * BigInt(TOPUP_SKIP_COVER_BPS);
     const decision = bridgeDecision({
       action: record.action,
       status: pair.status,
@@ -220,6 +232,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       // What makes the five-step sequence end: once a delivery has landed, the Account's own USDC covers the
       // need and this rung is answered by the Solana repay instead of a second burn (§14.6, step 5).
       idleCoversNeed: valuation.idleUsdc >= needed,
+      smallGap,
     });
     log.info("route", { route: decision.route, reason: decision.reason, pair: pair.status, baseAccount: pair.baseAccount });
     if (decision.route === "wait") return { status: "REFUSED", reason: decision.reason };
@@ -275,6 +288,9 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       keeperUsdc,
       saleDiscountBps: this.d.saleDiscountBps,
       marginBps: this.d.planMarginBps,
+      // Only when this tick routed on Solana because of the small gap (not after a refused Base leg).
+      marginless: smallGap && decision.route === "solana",
+      hfOverstate: overstate,
     });
     if (plan.kind === "refused") {
       const why = !saleOraclesOk && grant.sellZecPerPeriod > 0n

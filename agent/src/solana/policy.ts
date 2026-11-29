@@ -42,6 +42,18 @@ export interface PlanInput {
   saleDiscountBps: number;
   /** Fraction of margin above the disarm level to aim for, bps (rounding safety). */
   marginBps: number;
+  /**
+   * D29 (founder 2026-11-29): a small gap, on a record's first attempt. The repay-only check is made at the BARE
+   * disarm level, and the repay is all the idle USDC the margined target could use, so HF lands as far above disarm
+   * as the reserve allows. Never a sale: if idle cannot reach the bare level this returns `refused` and the caller
+   * keeps today's route.
+   */
+  marginless?: boolean;
+  /**
+   * With `marginless`: the factor by which the keeper's own C·P·LT/D sits above Kamino's HF (≥ 1). The bare target is
+   * `disarmHf × hfOverstate`, so the repay reaches disarm by the program's count. Default 1.
+   */
+  hfOverstate?: number;
 }
 
 export type ProtectPlan =
@@ -82,6 +94,17 @@ export function planProtect(i: PlanInput): ProtectPlan {
   const P = v.zecUsd;
   const LT = v.liquidationThresholdBps;
   const T = i.rung.disarmHf * (1 + i.marginBps / 10_000);
+  if (i.marginless) {
+    const Tbare = i.rung.disarmHf * Math.max(1, i.hfOverstate ?? 1);
+    const bareNeed = Math.max(0, D - (C * P * (LT / 10_000)) / Tbare);
+    const marginNeed = Math.max(0, D - (C * P * (LT / 10_000)) / T);
+    const idleNow = Number(v.idleUsdc) / USDC_UNIT;
+    if (Number(i.grant.repayLeft) <= 0) return { kind: "refused", reason: "repay budget for this period is exhausted", permanent: false };
+    if (idleNow < bareNeed) return { kind: "refused", reason: `marginless: idle ${idleNow.toFixed(2)} USDC does not reach the bare disarm level (${bareNeed.toFixed(2)} needed)`, permanent: false };
+    const repayUsdc = minBig(v.idleUsdc, BigInt(Math.ceil(marginNeed * USDC_UNIT)), i.grant.repayLeft);
+    const repaid = Number(repayUsdc) / USDC_UNIT;
+    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `D29 small gap: ${repaid.toFixed(2)} of ${marginNeed.toFixed(2)} USDC with the margin, ${bareNeed.toFixed(2)} without — repaid on Solana, not crossed or sold for the margin` };
+  }
   // Repay needed with no collateral change: (D − R) × T ≤ C × P × LT
   const needUsd = Math.max(0, D - (C * P * (LT / 10_000)) / T);
   const idle = Number(v.idleUsdc) / USDC_UNIT;
