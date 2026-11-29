@@ -1,0 +1,2651 @@
+{
+ "readAt": {
+  "first": "2026-11-29T18:08:16.581Z",
+  "last": "2026-11-29T18:13:18.705Z"
+ },
+ "purpose": "Next up 87(a), D39: honest 1Click dry quotes (USDC on Solana and on Base -> native ZEC) against Kamino's Scope ZEC price (OraclePrices 3t4JZcueEzTbVP6kLxXrL3VpWx45jDer4eqysweBchNH, index 430), to set the bridge-out's price band from data.",
+ "method": "10 rounds 30 s apart; each round reads Scope (getAccountInfo, confirmed, api.mainnet-beta.solana.com; DatedPrice at 8+32+idx*56: value u64, exp u64, slot u64, unix_ts u64) then asks POST https://1click.chaindefuser.com/v0/quote with dry:true, slippageTolerance 100, for 100, 800 and 5,000 USDC from each origin. Unauthenticated; no deposit address issued; nothing signed or sent. Recipient and refund addresses are the 2026-11-23 reads' test addresses.",
+ "script": "kept outside the repo (session scratchpad); its request body is buildExitQuoteRequest's shape with dry:true",
+ "rows": [
+  {
+   "round": 0,
+   "readAt": "2026-11-29T18:08:16.581Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475453530,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 506,
+    "timestamp": "2026-11-29T18:08:16.938Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.970600000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13302937",
+     "amountOutFormatted": "0.13302937",
+     "amountOutUsd": "99.635007248900",
+     "minAmountOut": "13169907",
+     "timeEstimate": 135,
+     "refundFee": "191218",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.7137005159086,
+   "gapBpsVsScope430": 76.53
+  },
+  {
+   "round": 0,
+   "readAt": "2026-11-29T18:08:16.581Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475453530,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 555,
+    "timestamp": "2026-11-29T18:08:17.453Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.764800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106646775",
+     "amountOutFormatted": "1.06646775",
+     "amountOutUsd": "798.752350717500",
+     "minAmountOut": "105580307",
+     "timeEstimate": 135,
+     "refundFee": "191218",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.1398893684315,
+   "gapBpsVsScope430": 55.44
+  },
+  {
+   "round": 0,
+   "readAt": "2026-11-29T18:08:16.581Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475453530,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 481,
+    "timestamp": "2026-11-29T18:08:17.969Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.530000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "666673414",
+     "amountOutFormatted": "6.66673414",
+     "amountOutUsd": "4993.183868835800",
+     "minAmountOut": "660006679",
+     "timeEstimate": 137,
+     "refundFee": "191191",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.9924093268252,
+   "gapBpsVsScope430": 53.46
+  },
+  {
+   "round": 0,
+   "readAt": "2026-11-29T18:08:16.581Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475453530,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 471,
+    "timestamp": "2026-11-29T18:08:18.443Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.970600000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13308042",
+     "amountOutFormatted": "0.13308042",
+     "amountOutUsd": "99.673242167400",
+     "minAmountOut": "13174961",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.4253411583762,
+   "gapBpsVsScope430": 72.67
+  },
+  {
+   "round": 0,
+   "readAt": "2026-11-29T18:08:16.581Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475453530,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 463,
+    "timestamp": "2026-11-29T18:08:18.913Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.764800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106687640",
+     "amountOutFormatted": "1.0668764",
+     "amountOutUsd": "799.058417308000",
+     "minAmountOut": "105620763",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.8525602403428,
+   "gapBpsVsScope430": 51.58
+  },
+  {
+   "round": 0,
+   "readAt": "2026-11-29T18:08:16.581Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475453530,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 494,
+    "timestamp": "2026-11-29T18:08:19.389Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.530000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "666603259",
+     "amountOutFormatted": "6.66603259",
+     "amountOutUsd": "4992.658428932300",
+     "minAmountOut": "659937226",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.0713404102934,
+   "gapBpsVsScope430": 54.52
+  },
+  {
+   "round": 1,
+   "readAt": "2026-11-29T18:08:49.748Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475453683,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 520,
+    "timestamp": "2026-11-29T18:08:50.037Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.971000000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13326598",
+     "amountOutFormatted": "0.13326598",
+     "amountOutUsd": "99.653634524400",
+     "minAmountOut": "13193332",
+     "timeEstimate": 135,
+     "refundFee": "191217",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.3790539791175,
+   "gapBpsVsScope430": 58.64
+  },
+  {
+   "round": 1,
+   "readAt": "2026-11-29T18:08:49.748Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475453683,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 879,
+    "timestamp": "2026-11-29T18:08:50.583Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.768000000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106836135",
+     "amountOutFormatted": "1.06836135",
+     "amountOutUsd": "798.899250303000",
+     "minAmountOut": "105767773",
+     "timeEstimate": 135,
+     "refundFee": "191191",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 748.8103159104361,
+   "gapBpsVsScope430": 37.61
+  },
+  {
+   "round": 1,
+   "readAt": "2026-11-29T18:08:49.748Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475453683,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 480,
+    "timestamp": "2026-11-29T18:08:51.405Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.550000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "667657787",
+     "amountOutFormatted": "6.67657787",
+     "amountOutUsd": "4992.611399628599",
+     "minAmountOut": "660981209",
+     "timeEstimate": 137,
+     "refundFee": "191217",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 748.8866448284232,
+   "gapBpsVsScope430": 38.64
+  },
+  {
+   "round": 1,
+   "readAt": "2026-11-29T18:08:49.748Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475453683,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 505,
+    "timestamp": "2026-11-29T18:08:51.882Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.971000000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13326481",
+     "amountOutFormatted": "0.13326481",
+     "amountOutUsd": "99.652759621800",
+     "minAmountOut": "13193216",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.3856419410345,
+   "gapBpsVsScope430": 58.73
+  },
+  {
+   "round": 1,
+   "readAt": "2026-11-29T18:08:49.748Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475453683,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 571,
+    "timestamp": "2026-11-29T18:08:52.379Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.768000000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106835149",
+     "amountOutFormatted": "1.06835149",
+     "amountOutUsd": "798.891877192200",
+     "minAmountOut": "105766797",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 748.817226809877,
+   "gapBpsVsScope430": 37.71
+  },
+  {
+   "round": 1,
+   "readAt": "2026-11-29T18:08:49.748Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475453683,
+    "zec430": {
+     "price": 746.00441288,
+     "slot": 475453470,
+     "unixTs": 1795975682
+    },
+    "zecTwap429": {
+     "price": 743.4076080735008,
+     "slot": 475453383,
+     "unixTs": 1795975664
+    },
+    "usdc13": {
+     "price": 0.99985267,
+     "slot": 475453385,
+     "unixTs": 1795975665
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 477,
+    "timestamp": "2026-11-29T18:08:52.956Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.550000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "667420284",
+     "amountOutFormatted": "6.67420284",
+     "amountOutUsd": "4990.835399695200",
+     "minAmountOut": "660746081",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.1531378150322,
+   "gapBpsVsScope430": 42.21
+  },
+  {
+   "round": 2,
+   "readAt": "2026-11-29T18:09:23.306Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475453840,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.4497027867586,
+     "slot": 475453678,
+     "unixTs": 1795975727
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 1146,
+    "timestamp": "2026-11-29T18:09:24.052Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.971000000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13314591",
+     "amountOutFormatted": "0.13314591",
+     "amountOutUsd": "99.563848579800",
+     "minAmountOut": "13181445",
+     "timeEstimate": 137,
+     "refundFee": "191191",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.0557402777148,
+   "gapBpsVsScope430": 76.69
+  },
+  {
+   "round": 2,
+   "readAt": "2026-11-29T18:09:23.306Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475453840,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.4497027867586,
+     "slot": 475453678,
+     "unixTs": 1795975727
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 526,
+    "timestamp": "2026-11-29T18:09:25.188Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.768000000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106794154",
+     "amountOutFormatted": "1.06794154",
+     "amountOutUsd": "798.585324781200",
+     "minAmountOut": "105726212",
+     "timeEstimate": 135,
+     "refundFee": "191217",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.1046747746135,
+   "gapBpsVsScope430": 50.52
+  },
+  {
+   "round": 2,
+   "readAt": "2026-11-29T18:09:23.306Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475453840,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.4497027867586,
+     "slot": 475453678,
+     "unixTs": 1795975727
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 494,
+    "timestamp": "2026-11-29T18:09:25.662Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.550000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "667395672",
+     "amountOutFormatted": "6.67395672",
+     "amountOutUsd": "4990.651356081599",
+     "minAmountOut": "660721715",
+     "timeEstimate": 137,
+     "refundFee": "191191",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.1807648402012,
+   "gapBpsVsScope430": 51.54
+  },
+  {
+   "round": 2,
+   "readAt": "2026-11-29T18:09:23.306Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475453840,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.4497027867586,
+     "slot": 475453678,
+     "unixTs": 1795975727
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 506,
+    "timestamp": "2026-11-29T18:09:26.161Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.971000000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13321799",
+     "amountOutFormatted": "0.13321799",
+     "amountOutUsd": "99.617748562200",
+     "minAmountOut": "13188581",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.6493680020243,
+   "gapBpsVsScope430": 71.24
+  },
+  {
+   "round": 2,
+   "readAt": "2026-11-29T18:09:23.306Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475453840,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.4497027867586,
+     "slot": 475453678,
+     "unixTs": 1795975727
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 483,
+    "timestamp": "2026-11-29T18:09:26.671Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.768000000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106800707",
+     "amountOutFormatted": "1.06800707",
+     "amountOutUsd": "798.634326804600",
+     "minAmountOut": "105732699",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.0587117555318,
+   "gapBpsVsScope430": 49.9
+  },
+  {
+   "round": 2,
+   "readAt": "2026-11-29T18:09:23.306Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475453840,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.4497027867586,
+     "slot": 475453678,
+     "unixTs": 1795975727
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 464,
+    "timestamp": "2026-11-29T18:09:27.138Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.550000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "667437272",
+     "amountOutFormatted": "6.67437272",
+     "amountOutUsd": "4990.962432561600",
+     "minAmountOut": "660762899",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.134069935489,
+   "gapBpsVsScope430": 50.91
+  },
+  {
+   "round": 3,
+   "readAt": "2026-11-29T18:09:57.482Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454004,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 518,
+    "timestamp": "2026-11-29T18:09:58.349Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.971000000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13323163",
+     "amountOutFormatted": "0.13323163",
+     "amountOutUsd": "99.627948281400",
+     "minAmountOut": "13189931",
+     "timeEstimate": 135,
+     "refundFee": "191191",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.5725179523812,
+   "gapBpsVsScope430": 70.21
+  },
+  {
+   "round": 3,
+   "readAt": "2026-11-29T18:09:57.482Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454004,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 536,
+    "timestamp": "2026-11-29T18:09:58.885Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.768000000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106807115",
+     "amountOutFormatted": "1.06807115",
+     "amountOutUsd": "798.682244547000",
+     "minAmountOut": "105739043",
+     "timeEstimate": 135,
+     "refundFee": "191137",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.0137712267577,
+   "gapBpsVsScope430": 49.3
+  },
+  {
+   "round": 3,
+   "readAt": "2026-11-29T18:09:57.482Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454004,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 485,
+    "timestamp": "2026-11-29T18:09:59.361Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.550000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "667437591",
+     "amountOutFormatted": "6.67437591",
+     "amountOutUsd": "4990.964817979800",
+     "minAmountOut": "660763215",
+     "timeEstimate": 137,
+     "refundFee": "191137",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.1337118888767,
+   "gapBpsVsScope430": 50.91
+  },
+  {
+   "round": 3,
+   "readAt": "2026-11-29T18:09:57.482Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454004,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 614,
+    "timestamp": "2026-11-29T18:09:59.841Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.971000000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13323097",
+     "amountOutFormatted": "0.13323097",
+     "amountOutUsd": "99.627454746600",
+     "minAmountOut": "13189866",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.5762361408913,
+   "gapBpsVsScope430": 70.26
+  },
+  {
+   "round": 3,
+   "readAt": "2026-11-29T18:09:57.482Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454004,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 731,
+    "timestamp": "2026-11-29T18:10:00.502Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.736800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106808078",
+     "amountOutFormatted": "1.06808078",
+     "amountOutUsd": "798.251532548600",
+     "minAmountOut": "105739997",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.0070179897816,
+   "gapBpsVsScope430": 49.21
+  },
+  {
+   "round": 3,
+   "readAt": "2026-11-29T18:09:57.482Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454004,
+    "zec430": {
+     "price": 745.33952723,
+     "slot": 475453766,
+     "unixTs": 1795975746
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99983,
+     "slot": 475453701,
+     "unixTs": 1795975732
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 1048,
+    "timestamp": "2026-11-29T18:10:01.191Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.355000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "667477527",
+     "amountOutFormatted": "6.67477527",
+     "amountOutUsd": "4988.526793539900",
+     "minAmountOut": "660802751",
+     "timeEstimate": 1950,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.0888902990738,
+   "gapBpsVsScope430": 50.3
+  },
+  {
+   "round": 4,
+   "readAt": "2026-11-29T18:10:32.116Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454159,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99986121,
+     "slot": 475453975,
+     "unixTs": 1795975791
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 513,
+    "timestamp": "2026-11-29T18:10:32.749Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.967100000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13319028",
+     "amountOutFormatted": "0.13319028",
+     "amountOutUsd": "99.542419563600",
+     "minAmountOut": "13185837",
+     "timeEstimate": 135,
+     "refundFee": "191737",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.8055392630754,
+   "gapBpsVsScope430": 79.08
+  },
+  {
+   "round": 4,
+   "readAt": "2026-11-29T18:10:32.116Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454159,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99986121,
+     "slot": 475453975,
+     "unixTs": 1795975791
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 507,
+    "timestamp": "2026-11-29T18:10:33.260Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.736800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106762738",
+     "amountOutFormatted": "1.06762738",
+     "amountOutUsd": "797.912674990600",
+     "minAmountOut": "105695110",
+     "timeEstimate": 135,
+     "refundFee": "191737",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.3251062931713,
+   "gapBpsVsScope430": 59.2
+  },
+  {
+   "round": 4,
+   "readAt": "2026-11-29T18:10:32.116Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454159,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99986121,
+     "slot": 475453975,
+     "unixTs": 1795975791
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 473,
+    "timestamp": "2026-11-29T18:10:33.737Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.355000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "666998050",
+     "amountOutFormatted": "6.6699805",
+     "amountOutUsd": "4984.943326285001",
+     "minAmountOut": "660328069",
+     "timeEstimate": 137,
+     "refundFee": "191737",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.6273789705981,
+   "gapBpsVsScope430": 63.26
+  },
+  {
+   "round": 4,
+   "readAt": "2026-11-29T18:10:32.116Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454159,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99986121,
+     "slot": 475453975,
+     "unixTs": 1795975791
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 476,
+    "timestamp": "2026-11-29T18:10:34.200Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.967100000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13314298",
+     "amountOutFormatted": "0.13314298",
+     "amountOutUsd": "99.507068962600",
+     "minAmountOut": "13181155",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.0722683238727,
+   "gapBpsVsScope430": 82.66
+  },
+  {
+   "round": 4,
+   "readAt": "2026-11-29T18:10:32.116Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454159,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99986121,
+     "slot": 475453975,
+     "unixTs": 1795975791
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 467,
+    "timestamp": "2026-11-29T18:10:34.678Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.736800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106736257",
+     "amountOutFormatted": "1.06736257",
+     "amountOutUsd": "797.714763940900",
+     "minAmountOut": "105668894",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.5110119891126,
+   "gapBpsVsScope430": 61.7
+  },
+  {
+   "round": 4,
+   "readAt": "2026-11-29T18:10:32.116Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454159,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5080860124983,
+     "slot": 475453973,
+     "unixTs": 1795975790
+    },
+    "usdc13": {
+     "price": 0.99986121,
+     "slot": 475453975,
+     "unixTs": 1795975791
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 488,
+    "timestamp": "2026-11-29T18:10:35.154Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.355000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "666889422",
+     "amountOutFormatted": "6.66889422",
+     "amountOutUsd": "4984.131473201401",
+     "minAmountOut": "660220527",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.7494839556774,
+   "gapBpsVsScope430": 64.9
+  },
+  {
+   "round": 5,
+   "readAt": "2026-11-29T18:11:05.513Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454317,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 512,
+    "timestamp": "2026-11-29T18:11:05.858Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.967100000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13307184",
+     "amountOutFormatted": "0.13307184",
+     "amountOutUsd": "99.453901060800",
+     "minAmountOut": "13174112",
+     "timeEstimate": 135,
+     "refundFee": "191737",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.4737903977281,
+   "gapBpsVsScope430": 88.05
+  },
+  {
+   "round": 5,
+   "readAt": "2026-11-29T18:11:05.513Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454317,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 632,
+    "timestamp": "2026-11-29T18:11:06.365Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.736800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106645577",
+     "amountOutFormatted": "1.06645577",
+     "amountOutUsd": "797.037048824900",
+     "minAmountOut": "105579121",
+     "timeEstimate": 137,
+     "refundFee": "191145",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.1483160431492,
+   "gapBpsVsScope430": 70.25
+  },
+  {
+   "round": 5,
+   "readAt": "2026-11-29T18:11:05.513Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454317,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 483,
+    "timestamp": "2026-11-29T18:11:06.977Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.355000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "666666914",
+     "amountOutFormatted": "6.66666914",
+     "amountOutUsd": "4982.468515161800",
+     "minAmountOut": "660000244",
+     "timeEstimate": 137,
+     "refundFee": "191145",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 749.9997217501033,
+   "gapBpsVsScope430": 68.26
+  },
+  {
+   "round": 5,
+   "readAt": "2026-11-29T18:11:05.513Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454317,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 489,
+    "timestamp": "2026-11-29T18:11:07.453Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.967100000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13306593",
+     "amountOutFormatted": "0.13306593",
+     "amountOutUsd": "99.449484104100",
+     "minAmountOut": "13173527",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.5071664099142,
+   "gapBpsVsScope430": 88.5
+  },
+  {
+   "round": 5,
+   "readAt": "2026-11-29T18:11:05.513Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454317,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 476,
+    "timestamp": "2026-11-29T18:11:07.942Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.736800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106630024",
+     "amountOutFormatted": "1.06630024",
+     "amountOutUsd": "796.920810368800",
+     "minAmountOut": "105563723",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.2577322874841,
+   "gapBpsVsScope430": 71.72
+  },
+  {
+   "round": 5,
+   "readAt": "2026-11-29T18:11:05.513Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454317,
+    "zec430": {
+     "price": 744.91502547,
+     "slot": 475454056,
+     "unixTs": 1795975809
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 554,
+    "timestamp": "2026-11-29T18:11:08.410Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.355000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "666582988",
+     "amountOutFormatted": "6.66582988",
+     "amountOutUsd": "4981.841277415600",
+     "minAmountOut": "659917158",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.0941503175595,
+   "gapBpsVsScope430": 69.53
+  },
+  {
+   "round": 6,
+   "readAt": "2026-11-29T18:11:38.840Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454472,
+    "zec430": {
+     "price": 745.293301518555,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 525,
+    "timestamp": "2026-11-29T18:11:39.228Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.966800000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13286872",
+     "amountOutFormatted": "0.13286872",
+     "amountOutUsd": "99.033700452000",
+     "minAmountOut": "13154003",
+     "timeEstimate": 135,
+     "refundFee": "190502",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.6225886724882,
+   "gapBpsVsScope430": 98.34
+  },
+  {
+   "round": 6,
+   "readAt": "2026-11-29T18:11:38.840Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454472,
+    "zec430": {
+     "price": 745.293301518555,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 517,
+    "timestamp": "2026-11-29T18:11:39.745Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.734400000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106489291",
+     "amountOutFormatted": "1.06489291",
+     "amountOutUsd": "793.717930468500",
+     "minAmountOut": "105424398",
+     "timeEstimate": 137,
+     "refundFee": "191119",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.2492500302213,
+   "gapBpsVsScope430": 79.91
+  },
+  {
+   "round": 6,
+   "readAt": "2026-11-29T18:11:38.840Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454472,
+    "zec430": {
+     "price": 745.293301518555,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 477,
+    "timestamp": "2026-11-29T18:11:40.219Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.340000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "665457922",
+     "amountOutFormatted": "6.65457922",
+     "amountOutUsd": "4959.990621627000",
+     "minAmountOut": "658803342",
+     "timeEstimate": 135,
+     "refundFee": "191092",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.3623077733832,
+   "gapBpsVsScope430": 81.43
+  },
+  {
+   "round": 6,
+   "readAt": "2026-11-29T18:11:38.840Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454472,
+    "zec430": {
+     "price": 745.293301518555,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 469,
+    "timestamp": "2026-11-29T18:11:40.693Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.966800000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13286144",
+     "amountOutFormatted": "0.13286144",
+     "amountOutUsd": "99.028274304000",
+     "minAmountOut": "13153282",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.6638278194185,
+   "gapBpsVsScope430": 98.89
+  },
+  {
+   "round": 6,
+   "readAt": "2026-11-29T18:11:38.840Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454472,
+    "zec430": {
+     "price": 745.293301518555,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 480,
+    "timestamp": "2026-11-29T18:11:41.174Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.734400000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106471919",
+     "amountOutFormatted": "1.06471919",
+     "amountOutUsd": "793.588448266500",
+     "minAmountOut": "105407199",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.3718241520565,
+   "gapBpsVsScope430": 81.56
+  },
+  {
+   "round": 6,
+   "readAt": "2026-11-29T18:11:38.840Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454472,
+    "zec430": {
+     "price": 745.293301518555,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "zecTwap429": {
+     "price": 743.5694939168834,
+     "slot": 475454264,
+     "unixTs": 1795975853
+    },
+    "usdc13": {
+     "price": 0.99986985,
+     "slot": 475454268,
+     "unixTs": 1795975854
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 468,
+    "timestamp": "2026-11-29T18:11:41.643Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.340000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "665504106",
+     "amountOutFormatted": "6.65504106",
+     "amountOutUsd": "4960.334854071000",
+     "minAmountOut": "658849064",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.3101654702638,
+   "gapBpsVsScope430": 80.73
+  },
+  {
+   "round": 7,
+   "readAt": "2026-11-29T18:12:11.988Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454625,
+    "zec430": {
+     "price": 746.0126989,
+     "slot": 475454359,
+     "unixTs": 1795975874
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 646,
+    "timestamp": "2026-11-29T18:12:12.304Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.966800000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13290177",
+     "amountOutFormatted": "0.13290177",
+     "amountOutUsd": "99.058334269500",
+     "minAmountOut": "13157275",
+     "timeEstimate": 137,
+     "refundFee": "191119",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.4354265560195,
+   "gapBpsVsScope430": 86.09
+  },
+  {
+   "round": 7,
+   "readAt": "2026-11-29T18:12:11.988Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454625,
+    "zec430": {
+     "price": 746.0126989,
+     "slot": 475454359,
+     "unixTs": 1795975874
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 808,
+    "timestamp": "2026-11-29T18:12:12.935Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.734400000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106539067",
+     "amountOutFormatted": "1.06539067",
+     "amountOutUsd": "794.088935884500",
+     "minAmountOut": "105473676",
+     "timeEstimate": 137,
+     "refundFee": "191119",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.898259696605,
+   "gapBpsVsScope430": 65.49
+  },
+  {
+   "round": 7,
+   "readAt": "2026-11-29T18:12:11.988Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454625,
+    "zec430": {
+     "price": 746.0126989,
+     "slot": 475454359,
+     "unixTs": 1795975874
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 496,
+    "timestamp": "2026-11-29T18:12:13.718Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.340000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "665887723",
+     "amountOutFormatted": "6.65887723",
+     "amountOutUsd": "4963.194143380500",
+     "minAmountOut": "659228845",
+     "timeEstimate": 137,
+     "refundFee": "191119",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.877336718821,
+   "gapBpsVsScope430": 65.21
+  },
+  {
+   "round": 7,
+   "readAt": "2026-11-29T18:12:11.988Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454625,
+    "zec430": {
+     "price": 746.0126989,
+     "slot": 475454359,
+     "unixTs": 1795975874
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 479,
+    "timestamp": "2026-11-29T18:12:14.209Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.966800000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13288002",
+     "amountOutFormatted": "0.13288002",
+     "amountOutUsd": "99.042122907000",
+     "minAmountOut": "13155121",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.558586309665,
+   "gapBpsVsScope430": 87.74
+  },
+  {
+   "round": 7,
+   "readAt": "2026-11-29T18:12:11.988Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454625,
+    "zec430": {
+     "price": 746.0126989,
+     "slot": 475454359,
+     "unixTs": 1795975874
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 491,
+    "timestamp": "2026-11-29T18:12:14.696Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.734400000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106527257",
+     "amountOutFormatted": "1.06527257",
+     "amountOutUsd": "794.000910049500",
+     "minAmountOut": "105461984",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.9815070146789,
+   "gapBpsVsScope430": 66.6
+  },
+  {
+   "round": 7,
+   "readAt": "2026-11-29T18:12:11.988Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454625,
+    "zec430": {
+     "price": 746.0126989,
+     "slot": 475454359,
+     "unixTs": 1795975874
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 476,
+    "timestamp": "2026-11-29T18:12:15.169Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.340000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "665849690",
+     "amountOutFormatted": "6.6584969",
+     "amountOutUsd": "4962.910664415001",
+     "minAmountOut": "659191193",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 750.920226455313,
+   "gapBpsVsScope430": 65.78
+  },
+  {
+   "round": 8,
+   "readAt": "2026-11-29T18:12:45.521Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454782,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 512,
+    "timestamp": "2026-11-29T18:12:45.876Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.966800000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13280320",
+     "amountOutFormatted": "0.1328032",
+     "amountOutUsd": "98.984865120000",
+     "minAmountOut": "13147516",
+     "timeEstimate": 137,
+     "refundFee": "191119",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.9939037613551,
+   "gapBpsVsScope430": 85.73
+  },
+  {
+   "round": 8,
+   "readAt": "2026-11-29T18:12:45.521Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454782,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 528,
+    "timestamp": "2026-11-29T18:12:46.399Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.734400000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106467737",
+     "amountOutFormatted": "1.06467737",
+     "amountOutUsd": "793.557277729500",
+     "minAmountOut": "105403059",
+     "timeEstimate": 137,
+     "refundFee": "191119",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.4013376653248,
+   "gapBpsVsScope430": 64.4
+  },
+  {
+   "round": 8,
+   "readAt": "2026-11-29T18:12:45.521Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454782,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 507,
+    "timestamp": "2026-11-29T18:12:46.869Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.340000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "665508255",
+     "amountOutFormatted": "6.65508255",
+     "amountOutUsd": "4960.365778642500",
+     "minAmountOut": "658853172",
+     "timeEstimate": 137,
+     "refundFee": "191119",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.3054815525917,
+   "gapBpsVsScope430": 63.11
+  },
+  {
+   "round": 8,
+   "readAt": "2026-11-29T18:12:45.521Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454782,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 471,
+    "timestamp": "2026-11-29T18:12:47.388Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.966800000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13280345",
+     "amountOutFormatted": "0.13280345",
+     "amountOutUsd": "98.985051457500",
+     "minAmountOut": "13147541",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.9924862644758,
+   "gapBpsVsScope430": 85.71
+  },
+  {
+   "round": 8,
+   "readAt": "2026-11-29T18:12:45.521Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454782,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 497,
+    "timestamp": "2026-11-29T18:12:47.854Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.734400000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106457225",
+     "amountOutFormatted": "1.06457225",
+     "amountOutUsd": "793.478926537500",
+     "minAmountOut": "105392652",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.4755339527213,
+   "gapBpsVsScope430": 65.39
+  },
+  {
+   "round": 8,
+   "readAt": "2026-11-29T18:12:45.521Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454782,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.6799466749251,
+     "slot": 475454556,
+     "unixTs": 1795975916
+    },
+    "usdc13": {
+     "price": 0.99988544,
+     "slot": 475454564,
+     "unixTs": 1795975918
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 482,
+    "timestamp": "2026-11-29T18:12:48.343Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.340000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "665480710",
+     "amountOutFormatted": "6.6548071",
+     "amountOutUsd": "4960.160471985000",
+     "minAmountOut": "658825902",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 751.3365789370514,
+   "gapBpsVsScope430": 63.53
+  },
+  {
+   "round": 9,
+   "readAt": "2026-11-29T18:13:18.705Z",
+   "origin": "usdcSolana",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454935,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.7975024733266,
+     "slot": 475454851,
+     "unixTs": 1795975979
+    },
+    "usdc13": {
+     "price": 0.99985604,
+     "slot": 475454862,
+     "unixTs": 1795975982
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 500,
+    "timestamp": "2026-11-29T18:13:19.011Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.967100000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13268718",
+     "amountOutFormatted": "0.13268718",
+     "amountOutUsd": "98.983309408200",
+     "minAmountOut": "13136030",
+     "timeEstimate": 135,
+     "refundFee": "191764",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 753.6523121525381,
+   "gapBpsVsScope430": 94.55
+  },
+  {
+   "round": 9,
+   "readAt": "2026-11-29T18:13:18.705Z",
+   "origin": "usdcSolana",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454935,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.7975024733266,
+     "slot": 475454851,
+     "unixTs": 1795975979
+    },
+    "usdc13": {
+     "price": 0.99985604,
+     "slot": 475454862,
+     "unixTs": 1795975982
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 498,
+    "timestamp": "2026-11-29T18:13:19.503Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.736800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106345366",
+     "amountOutFormatted": "1.06345366",
+     "amountOutUsd": "793.325795823400",
+     "minAmountOut": "105281912",
+     "timeEstimate": 137,
+     "refundFee": "191764",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.2659708557494,
+   "gapBpsVsScope430": 75.98
+  },
+  {
+   "round": 9,
+   "readAt": "2026-11-29T18:13:18.705Z",
+   "origin": "usdcSolana",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454935,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.7975024733266,
+     "slot": 475454851,
+     "unixTs": 1795975979
+    },
+    "usdc13": {
+     "price": 0.99985604,
+     "slot": 475454862,
+     "unixTs": 1795975982
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 468,
+    "timestamp": "2026-11-29T18:13:19.966Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.355000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "664804576",
+     "amountOutFormatted": "6.64804576",
+     "amountOutUsd": "4959.375656502400",
+     "minAmountOut": "658156530",
+     "timeEstimate": 137,
+     "refundFee": "191764",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.1007195955282,
+   "gapBpsVsScope430": 73.76
+  },
+  {
+   "round": 9,
+   "readAt": "2026-11-29T18:13:18.705Z",
+   "origin": "usdcBase",
+   "usdcIn": 100,
+   "scope": {
+    "contextSlot": 475454935,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.7975024733266,
+     "slot": 475454851,
+     "unixTs": 1795975979
+    },
+    "usdc13": {
+     "price": 0.99985604,
+     "slot": 475454862,
+     "unixTs": 1795975982
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 465,
+    "timestamp": "2026-11-29T18:13:20.435Z",
+    "quote": {
+     "amountIn": "100000000",
+     "amountInFormatted": "100.0",
+     "amountInUsd": "99.967100000000",
+     "minAmountIn": "100000000",
+     "amountOut": "13269546",
+     "amountOutFormatted": "0.13269546",
+     "amountOutUsd": "98.989486205400",
+     "minAmountOut": "13136850",
+     "timeEstimate": 150,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 753.6052853654527,
+   "gapBpsVsScope430": 93.92
+  },
+  {
+   "round": 9,
+   "readAt": "2026-11-29T18:13:18.705Z",
+   "origin": "usdcBase",
+   "usdcIn": 800,
+   "scope": {
+    "contextSlot": 475454935,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.7975024733266,
+     "slot": 475454851,
+     "unixTs": 1795975979
+    },
+    "usdc13": {
+     "price": 0.99985604,
+     "slot": 475454862,
+     "unixTs": 1795975982
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 468,
+    "timestamp": "2026-11-29T18:13:20.898Z",
+    "quote": {
+     "amountIn": "800000000",
+     "amountInFormatted": "800.0",
+     "amountInUsd": "799.736800000000",
+     "minAmountIn": "800000000",
+     "amountOut": "106345445",
+     "amountOutFormatted": "1.06345445",
+     "amountOutUsd": "793.326385155500",
+     "minAmountOut": "105281990",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.2654120258748,
+   "gapBpsVsScope430": 75.97
+  },
+  {
+   "round": 9,
+   "readAt": "2026-11-29T18:13:18.705Z",
+   "origin": "usdcBase",
+   "usdcIn": 5000,
+   "scope": {
+    "contextSlot": 475454935,
+    "zec430": {
+     "price": 746.59354885,
+     "slot": 475454652,
+     "unixTs": 1795975937
+    },
+    "zecTwap429": {
+     "price": 743.7975024733266,
+     "slot": 475454851,
+     "unixTs": 1795975979
+    },
+    "usdc13": {
+     "price": 0.99985604,
+     "slot": 475454862,
+     "unixTs": 1795975982
+    }
+   },
+   "q": {
+    "httpStatus": 201,
+    "ms": 463,
+    "timestamp": "2026-11-29T18:13:21.366Z",
+    "quote": {
+     "amountIn": "5000000000",
+     "amountInFormatted": "5000.0",
+     "amountInUsd": "4998.355000000000",
+     "minAmountIn": "5000000000",
+     "amountOut": "664762256",
+     "amountOutFormatted": "6.64762256",
+     "amountOutUsd": "4959.059953534400",
+     "minAmountOut": "658114633",
+     "timeEstimate": 152,
+     "refundFee": "2400",
+     "withdrawFee": "32000"
+    }
+   },
+   "impliedUsdPerZec": 752.1485997243501,
+   "gapBpsVsScope430": 74.41
+  }
+ ]
+}

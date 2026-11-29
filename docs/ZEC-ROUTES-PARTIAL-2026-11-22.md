@@ -248,3 +248,32 @@ deposit followed to completion, the confirmations the bridge waits for, a refund
 backs the Solana token, and what screening does to a held deposit. What is left needs either a real transfer (questions 4, 7 and 8,
 and the deposit-address shape for question 1) or a source that names the signers (question 3).
 
+
+## 7 · Out-direction quotes against an independent ZEC price, read 2026-11-29  [api] [chain]
+
+For Next up 87(a) (D39: the bridge-out's price check uses Kamino's Scope ZEC price, with a band "as close to 0.1 % as
+the data allows"). Raw data: `docs/research/near-intents-exit-vs-scope-2026-11-29.json` (60 dry quotes, 18:08:16Z to
+18:13:18Z UTC). Ten rounds, 30 s apart. Each round:
+- reads Scope's `OraclePrices` (index 430, the ZEC price Kamino lends against; VERIFIED-SOLANA-FACTS) at `confirmed`;
+- then asks 1Click for dry quotes of 100, 800 and 5,000 USDC from Solana and from Base to the same t1. All 60 quotes
+  answered 201.
+
+Gap = (USDC in ÷ ZEC quoted) ÷ Scope's ZEC price − 1. A positive gap means the holder pays more per ZEC than Scope's
+price.
+
+| Origin, size | Gap with the stated withdraw fee (min / median / max) | Gap before the fee (min / median / max) |
+|---|---|---|
+| USDC on Solana, 100 | 0.59 % / 0.82 % / 0.98 % | 0.35 % / 0.58 % / 0.74 % |
+| USDC on Solana, 800 | 0.38 % / 0.62 % / 0.80 % | 0.35 % / 0.59 % / 0.77 % |
+| USDC on Solana, 5,000 | 0.39 % / 0.63 % / 0.81 % | 0.38 % / 0.63 % / 0.81 % |
+| USDC on Base, 100 | 0.59 % / 0.84 % / 0.99 % | 0.35 % / 0.60 % / 0.75 % |
+| USDC on Base, 800 | 0.38 % / 0.64 % / 0.82 % | 0.35 % / 0.61 % / 0.79 % |
+| USDC on Base, 5,000 | 0.42 % / 0.64 % / 0.81 % | 0.42 % / 0.64 % / 0.80 % |
+
+What the table shows:
+- Every honest quote was worse than Scope's price, by 0.35 % to 0.81 % before the fee. That is the bridge's spread, not
+  a fee it states.
+- The fee was 32,000 zatoshi on every quote. On 100 USDC it adds about 0.24 percentage points.
+- Over the five minutes Scope's ZEC price moved between $744.92 and $746.59, and was read 7 s old in the trial round.
+- A 0.1 % band would have refused all 60.
+- This is one five-minute sample in one market state. A calmer or a busier market may differ.
