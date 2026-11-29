@@ -96,6 +96,10 @@ floor. Recorded on its row in AUDIT-2026-11-26.
 | RT-20261129-6 | Low | Open | `323079d`: any fresh positive Scope value is trusted (`exit.ts:162`, `solana/reads.ts:296`) — Kamino's own heuristic band for the reserve ($400–$2,000, read 2026-11-29) and its TWAP divergence (1,000 bps from index 429) are not applied, so a price 10 % high lets a 9 % lowball through and a u64-max price passes any quote · an oracle outlier, with the solver lowball of RT-20261128-6. Latent | same `c572378` (C3) | — |
 | RT-20261129-7 | Low | Open | `c9142ac`: the exit's least deposit window is now 10 minutes (`exit.ts:229`), but after the last re-check (`:329`) the Base transfer waits on a wallet prompt with no time limit (`guardedWrite`, `:333`) and a plain ERC-20 transfer has no deadline, so a prompt held past the window lands after the deposit deadline (1Click: funds "may be lost"); the window ignores the bridge's own `timeEstimate` (100–152 s) and confirmation counts, still open questions · a slow phone / WalletConnect prompt · a deposit past the deadline. Latent | by reading: with 10:30 left and `timeEstimateS` 152 a send is allowed today; a fix gates on window + timeEstimate and names the approve-by time | — |
 | RT-20261129-8 | Low | Open | `3874d14`: the registry owner's `setLpEntriesClosed(bool, string note)` (`CollateralRegistry.sol:322-324`) puts free text on the site instantly, with no timelock (`web/lib/plan.ts:1078-1086` renders it on `/new`, in `runOpen`'s reason and the loop arrival's error, attributed to "the registry owner"); the sanitiser caps length and strips control/bidi characters but not addresses or URLs · a compromised registry-owner key, or a lying read RPC answering that note · social engineering ("send your USDC to 0x…") — no contract path moves money | by reading: a web test where the read answers a note with an address or a URL must render only the fixed copy; the fix maps a `uint8` reason code to fixed copy | — |
+| RT-20261129-9 | Low | Open | `3250c8b`: `AaveReader.readUntrackedCollateral` (`agent/src/services/chain.ts:401`, `:421-472`) reads three legs (configuration, user data, price) for EVERY collateral bit outside the tracked reserves on every account, every tick — whether or not the pool shows any gap to explain · anyone: `supply(asset, dust, onBehalfOf = victim)` sets the bit for good (gas only; the owner can clear it, the attacker re-sets it) · per-account reads grow 5 → 5 + 3k (the rig: 41 at k = 12, 54 on first sight; on chain today only 3 untracked reserves take a new collateral bit — LTV > 0 and not frozen — so 5 → 14), fleet-wide; on a rate-limited RPC accounts go UNKNOWN. The commit's residual says this needs a gift over 1 %; dust is enough | local `redteam/RT-20261129-9` @ 747d42ea438578e34149d730bdf58927ffef76fc, `… --test test/redteam-untracked-dust-amplify.test.ts` (from `agent/`; 0 pass, 2 fail) | — |
+| RT-20261129-10 | Medium | Open | `8124add` with RT-20261126-20's dead end: when the user's real Base LP position is NOT staked (it is then not "own"; the gauge off — Aero's Safe, no timelock — or a short-gas open, item 73), dust ids minted ahead of it fill the 24-probe budget — each dust probe itself reverts, because the probe plans with `maxFeeBps 0` and `feeFor(0) = 1` (`keeperDispatcher.ts:1325-1327`, `policy.ts:402`) against a cap of 0 — and the capped cross-chain close (`closeLpAndBurn`, `policy.ts:275`) carries 18 dust ids with maxFee 1 against a ~54-unit burn: the router reverts `MaxFeeTooLarge(1, 0)` (`StrategyRouter.sol:702-704`), FAILED not REFUSED (`keeperDispatcher.ts:897`), so the Solana reserve / sale never runs (`solana/dispatcher.ts:249-250`); the same plan fails every attempt until the record is ABANDONED (5 attempts) · an outsider with ~$0.50 of mints and the extra condition above · a Kamino loan left to liquidation with the Base LP unused. Latent: `KeeperBaseBurner` is not wired (`solana/keeper.ts:161`). Before 8124add the last resort carried every id and closed the real one. Item 42's fix (REFUSED on a simulation revert) closes the dead end; the starvation is -11 | local `redteam/RT-20261129-10` @ bbe90f7c2b6502ee5c493048999329e064f7951e, `… --test test/redteam-capped-burn-fee-stall.test.ts` (from `agent/`; 1 pass control, 4 fail; the router's two fee checks are copied — the mock router lacks them — and were checked line by line) | — |
+| RT-20261129-11 | Medium | Open | `8124add`: "own" is only the venue's staked record (`keeperDispatcher.ts:1188-1221`), so an unstaked real position sits in NPM enumeration behind dust minted before it; probes walk enumeration order (budget 24), the cap takes 18, and ERC-721 swap-and-pop refills the freed slots from the tail so the real id keeps its index: with 24 ahead it misses the first emergency send, with 42 ahead every rung's first send (repay and derisk too), with 60 (24 + 36) it outlasts the Base episode's emergency sends · an outsider, cents per dust id, the same unstaked condition as -10 · the user's real LP is never closed while the account falls. Sharpens item 107 (`96fe191` landed during the pass: a capped close no longer spends a refire — re-check next pass) | local `redteam/RT-20261129-11` @ a937e414af91acc043ab2f8d0d974a4df037ef66, `… --test test/redteam-unstaked-own-starved.test.ts` (from `agent/`; 1 pass control, 5 fail) | — |
+| RT-20261129-12 | Medium | Open | pre-existing: `PerpsMonitor.resumePending` (`agent/src/perps/monitor.ts:277-279`) supersedes a record when the account's episode ended, before asking whether its send may still be out (`sendMayBeOut`); the record leaves the in-flight view and the rung fires again for the same need beside the pooled send · one position read showing no short (a lying RPC), or a real bounce above the disarm level and back while the first send is unmined · two whole-reserve top-ups mined (the rig: spot −348,979,462, the grant's top-up budget charged twice) — bounded by the grant, the user's own reserve moved twice. Found attacking the fifth RT-20261128-1 design; reproduced on main | local `redteam/RT-20261129-12` @ c9e7cabc36c403872e637c0da12280ef5c204016 (on the pooled node, 01bffa3), `… --test test/redteam-perps-episode-end-pooled.test.ts` (from `agent/`; 0 pass, 1 fail) | — |
 
 ## Facts checked (bb4335d, 9e83360) — clean apart from RT-20261129-2
 
@@ -147,6 +151,38 @@ a base fee, explicit mining, pending = latest + pooled, the +10 % replacement ru
 CoreWriter delay — and the reviewer's four scenes, before a fifth design. Re-issued proofs: A and B @ 27b81a5, the
 wedge @ 5fb7606 (it also shows 21c6135's own proof passed on filler self-transfers alone: no protect was ever sent).
 
-Not reviewed: 8124add Next up 32 (a keeper closes at most 18 LP ids): landed during the pass
-Not reviewed: 3250c8b Next up 106: only its effect on RT-20261124-9's window was checked
-Red team reviewed through: `33bd1019dc5ff608cd1e0b5a713bec9149b7591d`
+## Twelfth pass (2026-11-29, evening) — the cursor owner
+
+Range `33bd101..6b64bbd67a6ddf6a468e7d2c6320c4adf5b8164d`, plus the two carried commits. Read by attackers on read-only exports, each candidate re-run here
+and the 8124add ones put to three refuters (code path, preconditions, proof fidelity):
+
+- `8124add` (Next up 32): -10 and -11. The refuters confirmed every link of -10's chain and both proofs' rigs; one
+  argued it down from High (latent, shares RT-20261126-20's dead end, the launch gauge stakes today), which the
+  severity takes. Clean: a stranger's id cannot be made "own", own ids cannot be made non-own, the 18 / 0-own edges,
+  and the cap does not widen the grant.
+- `3250c8b` (Next up 106): -9. Killed by reading (Base block 63,948,816): a named reserve whose read always reverts —
+  the PoolDataProvider `0x0F43…C73A` answers `getUserReserveData` and AaveOracle `0x2Cc0…e156` prices all 12 untracked
+  reserves. Clean: eMode (nothing sets it; a third party cannot), isolation, LT-0 reserves, the bitmap, the slot cache,
+  a stranger repaying debt.
+- `4bf10ac` (Next up 105, test only): clean.
+
+**RT-20261124-9 is Low on chain today.** Read at block 63,948,816 (`getReserveConfigurationData`): the untracked
+reserves that take a new collateral bit (LTV > 0, not frozen) are `0x2Ae3…Ec22` (LT 7900), `0xc1CB…e452` (LT 7900) and
+`0x04C0…150A` (LT 7700); none is above cbBTC's and WETH's 8400, so the window cannot be reached until one is listed.
+Recorded on the row.
+
+**RT-20261128-1 stays Reopened.** The fifth design (`fix/rt-20261128-1-v5` @ 22ce4f4, a journal of signed sends; the
+pending nonce never read) passed its own scenes, but two reviews broke it:
+- the second session 3198d1db proved a Critical: one lying "nonce too low: next nonce N" raises the journal's floor
+  and wedges the last resort (`redteam/RT-20261128-1-v5-c1` @ 047f5fa220eddd5849bfd65b111c5003186c1de8), plus Highs
+  for an unbounded wait and the last resort skipping a nonce;
+- an attacker here proved seven more, 9 tests, 0 pass (local `review/rt-20261128-1-v5-attacks` @
+  e257343863b81c54b81734d3112132571402433f): the journal never pruned on the normal path (every send refused after
+  512), an unaffordable bump wedging a nonce, one read moving the floor, the last resort planning beside a pooled
+  protect, a capped record blocking other accounts, the receipt scan's cost, and -12.
+- 10 of the 15 pooled-node scenes served no lie on that design (they lie on `pending`).
+The founder approved v5.1 (2026-11-29): the floor rises only on a readable receipt; a nonce is left only on a receipt
+or an at-block read; fees follow the market (no fixed ceiling, the founder's choice); a fresh journal flushes before
+any protect; the monitor never supersedes a record whose send may be out (-12).
+
+Red team reviewed through: `6b64bbd67a6ddf6a468e7d2c6320c4adf5b8164d`
