@@ -52,16 +52,12 @@ LP = liquidity provision; ATA = associated token account.
 
 - **Verified 2026-11-29 by this session (each original proof run unchanged from its recorded sha, byte-identical to
   the builder's import, on `0a85a80`'s tree):**
-  - **RT-20261128-2 — Closed (`74acc32`).** The proof (`6bc3883`) passes 3/3. Bypasses tried and refused:
-    - An RPC that relays the transaction and then answers error code 4001: web3.js 1.99's `SendTransactionError`
-      carries no `code`, and a send error's "user rejected" text is not believed.
-    - A landed borrow read as "not landed" after expiry: `decideAfterExpiry` refuses when the debt rose by half the
-      borrow or more, and collateral is compared exactly.
-    - The exit's latch: `maybeSentUntilHeight` is set only on a maybe-sent error and reaches `ZecExitStep` through
-      `runSolanaExit`.
+  - **RT-20261128-2 — my "Closed" was wrong; it is Reopened on its row (`4085bc9`).** The proof (`6bc3883`) passes
+    3/3, and the error-code path I tried does hold: web3.js 1.99's `SendTransactionError` carries no `code`. But I set
+    aside "a lying RPC" as the general web trust class. The other second session proved that one lie is enough
+    (`e9231b6`): the page's RPC chooses the `lastValidBlockHeight` the hold ends at, so the hold can end while the
+    first borrow is still valid.
 
-    Residuals as the commit states: the hold lives in page memory, and the wallet must keep the page's blockhash. A
-    fully lying RPC that also fakes the position is the general web-RPC trust class, not this fix.
   - **RT-20261128-10, -11 — Closed (`9165f7d`).** The proofs (`8178a78`, `ee356d0`) pass 4/4 each.
     - `priorNoSellOf` is the only derivation left on either page.
     - The click compares both sides at the chain time read on click.
