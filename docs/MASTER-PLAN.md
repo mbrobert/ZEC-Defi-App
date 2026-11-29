@@ -61,6 +61,7 @@ possible, or bring closer to a real ZEC holder?**
 | D36 | **The user signs every move of borrowed USDC into the pool; the keeper never deploys it** (founder, 2026-11-26). | A grant names tokens and actions, not a pool or a range, so an automatic deploy would let the keeper choose where a user's money goes. The keeper protects; it does not invest. Settles `SOLANA-ARCHITECTURE.md` §14's open question on an automatic `openLpOnly`. |
 | D37 | **The Aero venue keeps the 5,000-tick width cap (presets up to about ±28 %), all eight Aerodrome engine pools and the old direct cbZEC entry leave the menu, and 7b lands in three stages with the new pool off the menu until they and Next up item 9 are done** (founder, 2026-11-26, answering the 7b plan). | The plan is `SlipstreamLpVenue` changed in place to Aero's gauge shape (no second venue, no router change). Widths are chosen from `VERIFIED-BASE-FACTS.md` Addendum 26 §6. |
 | D38 | **The Aero preset boxes show the forecast over both one year and 30 days** (founder, 2026-11-27, answering §6). | One year is what a holder who never touches the range faces; 30 days is nearer how long a range lasted in the pool's history. The 30-day figure is a 30-day return, not annualised. `services/yield` serves both per preset (`scripts/aero-mc.py`, `VERIFIED-BASE-FACTS.md` Addendum 29); 7b-3 shows both, each with its horizon named. |
+| D39 | **The bridges: an unreadable status never sends, on the bridge-out and the bridge-in; a Solana ZEC → ZEC withdrawal fee above 1 % of the amount is allowed only with the holder's explicit acceptance** (founder, 2026-11-28 and 2026-11-29, answering Next up 87(c) and (d)). | In his words (2026-11-29): "keep 87(c) on the bridge-in; set 87(d) at 1%, but a user should have the ability to withdraw regardless of the fee size, as long as they are willing to pay. ex. its an emergency and they really need to withdraw, theyd be willing to pay more". A fee at or under 1 % of `amountIn` proceeds as before; above it the fee is shown in plain words (amount and %) before the button and Send needs a separate acknowledgement, reset by any new quote. Built under item 87(d). |
 
 Decisions D1–D13 (`BUILD-PLAN-2026-09-12.md` §1) stand except where D18–D36
 replace them. The risk slider, the ladder, the forecast-not-a-gate rule, the hard
@@ -1257,6 +1258,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    ZEC → ZEC quote may state (item 96 holds `out ≥ in − withdrawFee` and the fee under what arrives, so a quote can
    still deliver as little as half the coin behind an inflated fee until this is set; the 2026-11-23 read's fee was
    32,000 zatoshi on 1 ZEC). Money path, plan mode. touches: `packages/shared`, `web/lib/exit.ts`, `web/components`.
+   **Founder, 2026-11-29 (D39):** (c) kept, and on the bridge-in too (built: item 96 round two, item 101); (d) 1 % of
+   `amountIn`, but a holder may withdraw above it if they accept the fee ("a user should have the ability to withdraw
+   regardless of the fee size, as long as they are willing to pay"). [~ 2026-11-29 red team] (d) being built.
 88. [x] b34c977 **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
    (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
