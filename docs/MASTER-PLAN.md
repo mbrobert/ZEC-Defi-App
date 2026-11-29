@@ -448,7 +448,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    issues; `CollateralVenues.t.sol` shows it working) would still land the collateral in the account with no
    floor. Consider refusing `withdraw` from a keeper in `AaveV3Venue` and `MorphoBlueVenue` too. Money path.
    touches: `contracts/src/venues`.
-98. [ ] **A test of the router's keeper-withdraw backstop** (fresh-eyes review of `afbc3bb`, Low): since item 22 the
+98. [~ 2026-11-29 builder] **A test of the router's keeper-withdraw backstop** (fresh-eyes review of `afbc3bb`, Low): since item 22 the
    venues refuse a keeper withdraw first, so `StrategyRouter.unwind`'s own `KeeperCannotWithdraw` (`:512`) is no longer
    reached by any test; deleting it would leave every suite green. Keep it (a venue the registry later points at may
    lack the check) and prove it with a mock `ICollateralVenue` that has no keeper check, registered through the
