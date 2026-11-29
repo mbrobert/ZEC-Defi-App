@@ -69,7 +69,15 @@ export class MempoolNode {
   queuesGaps: boolean;
   coreWriterDelay: number | null;
   blockSeconds: bigint;
-  backend: { latest?: (honest: number) => number; pending?: (honest: number) => number; at?: (honest: number, block: bigint) => number } = {};
+  backend: {
+    latest?: (honest: number) => number;
+    pending?: (honest: number) => number;
+    at?: (honest: number, block: bigint) => number;
+    /** A lagging receipt backend: return false to answer "not found" for a mined transaction's receipt. */
+    receipt?: (hash: Hex) => boolean;
+  } = {};
+  /** Take the next N accepted sends into the pool but lose the reply (the caller sees a transport error). */
+  loseReplies = 0;
   script: { latest: number[]; pending: number[] } = { latest: [], pending: [] };
   /** A node-side refusal before the pool rules (e.g. "insufficient funds"): return the message, or null to admit. */
   refuse: ((tx: PooledTx) => string | null) | null = null;
@@ -98,6 +106,11 @@ export class MempoolNode {
           return numberToHex(this.tipEstimate);
         case "eth_gasPrice":
           return numberToHex(this.baseFee + this.tipEstimate);
+        case "eth_getTransactionReceipt": {
+          const h = String(p[0]) as Hex;
+          if (this.backend.receipt && !this.backend.receipt(h)) return null;
+          return inner(args);
+        }
         case "eth_getBlockByNumber": {
           const b = (await inner(args)) as Record<string, unknown> | string;
           return typeof b === "object" && b !== null ? { ...b, baseFeePerGas: numberToHex(this.baseFee) } : b;
@@ -125,6 +138,19 @@ export class MempoolNode {
     const p = this.pool.get(a);
     while (p?.has(n)) n++;
     return n;
+  }
+
+  /** The node forgets a pooled transaction (eviction, a restart, a pool limit). */
+  drop(hash: Hex): boolean {
+    for (const p of this.pool.values()) {
+      for (const [n, tx] of p) {
+        if (tx.hash === hash) {
+          p.delete(n);
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   pooled(sender?: string): PooledTx[] {
@@ -190,6 +216,10 @@ export class MempoolNode {
     if (nonce > run && !this.queuesGaps) refuse(`nonce too high: next nonce ${run}, tx nonce ${nonce}`);
     p.set(nonce, tx);
     this.submissions.push({ tx, outcome: nonce > run ? "queued" : "pooled" });
+    if (this.loseReplies > 0) {
+      this.loseReplies--;
+      throw Object.assign(new Error("fetch failed: the connection closed before a reply (the node took the transaction)"), { code: -32603 });
+    }
     return hash;
   }
 

@@ -280,7 +280,7 @@ function dispatcherRig() {
   const mempool = { held: 0 };
   const hooks: { onLatestRead?: () => void } = {};
   /**
-   * A barrier on `pending` nonce reads: a reader waits (up to 100 ms) for a second one to arrive before either is
+   * A barrier on `latest` nonce reads (the allocation's, since the journal design): a reader waits (up to 100 ms) for a second one to arrive before either is
    * answered. Two dispatches that are not serialised both arrive and both read the same count; serialised ones
    * never overlap, the first times out alone, and the second reads after the first send.
    */
@@ -312,8 +312,10 @@ function dispatcherRig() {
     const p = (args.params ?? []) as unknown[];
     if (args.method === "eth_getTransactionCount" && String(p[0]).toLowerCase() === KEEPER) {
       const tag = String(p[1] ?? "latest");
-      if (tag === "pending") await barrier();
       if (tag === "pending") return `0x${(latest() + mempool.held).toString(16)}`;
+      // the allocation reads the LATEST nonce since RT-20261128-1's journal design: the barrier sits there (an
+      // unserialised allocation would let two dispatches read the same count)
+      if (tag === "latest") await barrier();
       hooks.onLatestRead?.();
       return `0x${latest().toString(16)}`;
     }
@@ -377,7 +379,7 @@ describe("PK-2 · a dropped or replaced send is noticed", () => {
     evm.chain.receipts.set(other.toLowerCase(), { status: "0x1", blockNumber: evm.chain.blockNumber } as never);
     const replaced = await d.confirm(lost);
     assert.equal(replaced.status, "SUPERSEDED");
-    assert.match((replaced as { reason: string }).reason, /nonce 0 was taken by the-emergency-record protect/);
+    assert.match((replaced as { reason: string }).reason, /nonce 0 was taken by the-emergency-record's protect for this account/);
   });
 
   it("RV-send-3: a receipt that appears between the first read and the nonce read is not called a drop", async () => {

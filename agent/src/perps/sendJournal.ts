@@ -41,26 +41,44 @@ export interface PerpSendJournalState {
 export interface PerpSendJournal {
   /** null before the keeper has ever signed (the first allocation seeds from the node's latest nonce). */
   state(): PerpSendJournalState | null;
-  /** Persist one signed version before it is broadcast; `next` moves past its nonce. Rejecting fails the send closed. */
-  add(v: PerpSendVersion): Promise<void>;
-  /** Every nonce below `floor` is mined: prune what is below it (never lowers it). */
+  /**
+   * Persist one signed version before it is broadcast; `next` moves past its nonce. Rejecting fails the send closed.
+   * `exempt`: the last resort, never refused by the cap.
+   */
+  add(v: PerpSendVersion, o?: { exempt?: boolean }): Promise<void>;
+  /**
+   * Every nonce below `floor` is mined. Only ever called with n + 1 where a journaled version under n has a receipt the
+   * keeper read (EVM nonces mine in order) — never on a node's word alone (RT-20261128-1 v5.1, review C1).
+   */
   raiseFloor(floor: number): Promise<void>;
-  /** At startup, before any send: an empty journal starts at the node's latest nonce (no-op once it has state). */
+  /** Move `next` (never the floor) up to `n`: the holes between stay above the floor, so they stay fillable. */
+  advanceNext(n: number): Promise<void>;
+  /** At startup, before any send: an empty journal starts at `next`, floor 0 (no-op once it has state). */
   seed(next: number): Promise<void>;
 }
 
 /** Cap on stored versions: past it the oldest entries above the floor are kept and the record refuses to grow. */
 export const MAX_JOURNAL_VERSIONS = 512;
 
-export function applyAdd(s: PerpSendJournalState | null, v: PerpSendVersion): PerpSendJournalState {
+export function applyAdd(s: PerpSendJournalState | null, v: PerpSendVersion, o: { exempt?: boolean } = {}): PerpSendJournalState {
   // unseeded: nothing below the first send is known mined (floor 0); holes are only ever filled from the node's latest up
   const st: PerpSendJournalState = s ? { next: s.next, floor: s.floor, sends: [...s.sends] } : { next: v.nonce, floor: 0, sends: [] };
-  if (st.sends.length >= MAX_JOURNAL_VERSIONS) throw new Error(`the perps send journal holds ${st.sends.length} versions above nonce ${st.floor} — refusing to sign more until they are judged`);
+  // the cap counts only what is unjudged — versions at or above the floor (attacker #1: on the normal path the floor rises
+  // with every receipt read, so ordinary use never reaches it); the last resort is never refused by it
+  const live = st.sends.filter((x) => x.nonce >= st.floor).length;
+  if (!o.exempt && live >= MAX_JOURNAL_VERSIONS) throw new Error(`the perps send journal holds ${live} unjudged versions above nonce ${st.floor} — refusing to sign more until they are judged`);
   if (v.nonce < st.floor) throw new Error(`refusing to journal a send under nonce ${v.nonce}: every nonce below ${st.floor} is mined`);
-  // (versions kept below the floor for late judgement stay; nothing new is signed there)
+  // only the newest version under a nonce is ever re-broadcast: the older ones keep their hash and fees (a receipt may
+  // name any of them) and drop their bytes
+  st.sends = st.sends.map((x) => (x.nonce === v.nonce && x.raw !== "0x" ? { ...x, raw: "0x" as Hex } : x));
   st.sends.push(v);
   if (v.nonce + 1 > st.next) st.next = v.nonce + 1;
   return st;
+}
+
+export function applyNext(s: PerpSendJournalState | null, n: number): PerpSendJournalState | null {
+  if (!s || n <= s.next) return s;
+  return { ...s, next: n, sends: [...s.sends] };
 }
 
 /** Versions are kept this many nonces below the floor, so a record judged a few ticks late still finds its own. */
@@ -77,14 +95,17 @@ export class MemoryPerpSendJournal implements PerpSendJournal {
   state(): PerpSendJournalState | null {
     return this.s && { next: this.s.next, floor: this.s.floor, sends: [...this.s.sends] };
   }
-  async add(v: PerpSendVersion): Promise<void> {
-    this.s = applyAdd(this.s, v);
+  async add(v: PerpSendVersion, o?: { exempt?: boolean }): Promise<void> {
+    this.s = applyAdd(this.s, v, o);
   }
   async raiseFloor(floor: number): Promise<void> {
     this.s = applyFloor(this.s, floor);
   }
+  async advanceNext(n: number): Promise<void> {
+    this.s = applyNext(this.s, n);
+  }
   async seed(next: number): Promise<void> {
-    this.s ??= { next, floor: next, sends: [] };
+    this.s ??= { next, floor: 0, sends: [] };
   }
 }
 
@@ -95,18 +116,23 @@ export function storePerpSendJournal(store: {
 }): PerpSendJournal {
   return {
     state: () => store.snapshotPerpSends(),
-    add: (v) =>
+    add: (v, o) =>
       store.mutate((s) => {
-        s.perpSends = applyAdd(s.perpSends ?? null, v);
+        s.perpSends = applyAdd(s.perpSends ?? null, v, o);
       }),
     raiseFloor: (floor) =>
       store.mutate((s) => {
         const next = applyFloor(s.perpSends ?? null, floor);
         if (next) s.perpSends = next;
       }),
+    advanceNext: (n) =>
+      store.mutate((s) => {
+        const next = applyNext(s.perpSends ?? null, n);
+        if (next) s.perpSends = next;
+      }),
     seed: (next) =>
       store.mutate((s) => {
-        s.perpSends ??= { next, floor: next, sends: [] };
+        s.perpSends ??= { next, floor: 0, sends: [] };
       }),
   };
 }
