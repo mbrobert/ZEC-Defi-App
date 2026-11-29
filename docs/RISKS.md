@@ -1208,6 +1208,29 @@ mainnet.
 * **replace the venue an asset points at** after the delay, and that
   replacement receives every calling account's peripheral rights on every
   subsequent router call.
+* **close new liquidity positions instantly** (D26, MASTER-PLAN Next up 24,
+  added 2026-11-29): `CollateralRegistry.setLpEntriesClosed(closed, note)`, one
+  owner transaction with no delay in either direction, emitting
+  `LpEntriesClosed(closed, note)`. While it is set, the router refuses its two
+  LP entries, `openLeveragedLp` and `openLpOnly` (`LpEntriesClosed()`), before
+  anything moves. Nothing else reads it (`_requireLpEntryOpen` has exactly
+  those two call sites), so a borrow-only open, `unwind`, `closeLpAndBurn`,
+  `burnToPerp`, `sweep`, a venue's own close or claim and every keeper action
+  run whatever it says. `contracts/test/audit-regressions/LpEntrySwitch.t.sol`
+  pins it for a borrow-only open, the owner's `unwind` with and without ids,
+  `closeLpAndBurn`, `sweep` and a keeper `unwind`. The site reads it
+  with the deployment, failing closed (an unreadable switch reads as closed), offers
+  no pool card while it is set, shows the owner's note, and re-reads it just
+  before an LP open is signed. The consequences to state: a cross-chain arrival
+  whose `openLpOnly` would be refused is not encoded (`encodeLoopArrival`
+  refuses); the site's delivery-only batch (`encodeLoopDeliveryOnly`: Circle's
+  message and, on a first loop, the return address — plain calls) brings the
+  bridged USDC into the user's own account instead, and anyone may deliver the
+  message (destination caller zero). Until it is put to work or sent home, that
+  USDC sits idle on Base while the Solana loan behind it keeps accruing;
+  and the switch binds the router only, so the owner of an account can still
+  call a venue directly by a raw transaction from their own wallet, outside the
+  product (the founder's answer, 2026-11-29).
 
 **The delay and the events are a warning, not a prohibition.** A user who is
 asleep, whose watcher is down, or who does not read chain events is not
@@ -1581,7 +1604,9 @@ is a keeper knob, not a venue rule.
    in two steps) for which assets are offered, the entry floor, and which venue
    contract each asset points at. It cannot move existing funds directly, but
    the venue it names receives peripheral rights on every subsequent router
-   call, and only the venue replacement is timelocked (§16). The entry floor
+   call, and only the venue replacement is timelocked (§16): disabling an asset,
+   the entry floor and the switch that closes new liquidity positions (D26) all
+   take effect at once. The entry floor
    takes effect at once and was, until 2026-11-26, the only bound on a
    keeper's collateral withdraw: with the keeper key it could pull every
    protected account to HF ~1.0 (RT-20261126-12, fixed by refusing the keeper's

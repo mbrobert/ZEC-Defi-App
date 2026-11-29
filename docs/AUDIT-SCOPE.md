@@ -82,7 +82,9 @@ bands (informational), `contracts/test/mocks` (test doubles).
   why `allowCallback` exists and defaults to false. Budgets are per grant, not
   per account. The owner kills one grant with `revoke` or all with `revokeAll`.
 - **The registry owner is an owner.** It can disable any asset **instantly**,
-  set the entry HF floor **instantly** within (1, 10], and replace the venue
+  set the entry HF floor **instantly** within (1, 10], close new liquidity
+  positions **instantly** (`setLpEntriesClosed`, D26: `openLeveragedLp` and
+  `openLpOnly` refuse; nothing else reads it), and replace the venue
   contract an asset points at **after an immutable timelock** (2 days as
   deployed) — and the replacement inherits every calling account's peripheral
   rights on every subsequent router call. Propose / accept / cancel each emit,

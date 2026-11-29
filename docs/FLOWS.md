@@ -39,6 +39,12 @@ belong to, whether or not it has been deployed.
 
 ## 1 · Deposit — leveraged LP
 
+**Closed state (D26, 2026-11-29).** While the registry owner has set
+`CollateralRegistry.lpEntriesClosed`, the router refuses this flow and the loop's
+`openLpOnly` (row 4 below) with `LpEntriesClosed()`. The site offers no pool card, shows the
+owner's `lpEntriesNote` (or a default line), and re-reads the switch before any prompt.
+Borrow and hold, unwind, claim, the burns and every exit are unaffected.
+
 ```mermaid
 sequenceDiagram
     actor U as Wallet
@@ -452,6 +458,10 @@ launch pool (D19, USDC/cbZEC on Aero) has no venue yet.
 - `deposit_for_burn`.
 - On Base: `receiveMessage`, `openLpOnly`, `setSolanaRecipient` (first loop only) and the
   `closeLpAndBurn` grant (if cross-chain protection is chosen).
+- While new LP entries are closed (D26), `encodeLoopArrival` refuses: the batch would revert
+  on `openLpOnly`. `encodeLoopDeliveryOnly` is the same batch without the open (delivery and, on a
+  first loop, the return address — plain calls): the bridged USDC lands in the account, idle while
+  the Solana loan keeps accruing.
 
 Both burns name `destinationCaller` zero. The user's own account can therefore deliver
 the message inside the same `execBatch` / `createAccountAndExec` as `openLpOnly` and

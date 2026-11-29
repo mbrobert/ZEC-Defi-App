@@ -157,7 +157,12 @@ export const KNOWN_REASONS: readonly string[] = Object.keys(REASON_TEXT);
  * Permit2 message, and only the band quote refused ("no direct Slipstream venue"). Engine-pool
  * verdicts pass through untouched; nothing else about the view changes.
  */
-export function gateForDeployment(gate: GateView, deployment: { lpVenueDirect: `0x${string}` | null } | null): GateView {
+export function gateForDeployment(
+  gate: GateView,
+  deployment: { lpVenueDirect: `0x${string}` | null; lpEntriesClosed?: boolean } | null,
+): GateView {
+  // D26: while the registry owner has closed new liquidity positions, no pool is offered at all.
+  if (deployment?.lpEntriesClosed) return gate.verdicts.length === 0 ? gate : { ...gate, verdicts: [] };
   if (deployment?.lpVenueDirect) return gate;
   const verdicts = gate.verdicts.filter((v) => v.pool.protocol !== "DIRECT");
   return verdicts.length === gate.verdicts.length ? gate : { ...gate, verdicts };

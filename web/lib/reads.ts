@@ -422,6 +422,7 @@ export function pinsFor(
  * read is owner-mutable registry state (venueOf, the entry floor) and the venue's ENGINE, none of which
  * is ever a target the owner signs over.
  */
+
 export async function readDeployment(
   client: ReadClient,
   factory: Address,
@@ -461,11 +462,14 @@ export async function readDeployment(
     mustBePinned("LP_VENUE_DIRECT", directAnswer ?? "unreadable", pins.lpVenueDirect);
   }
   const lpVenueDirect = pins.lpVenueDirect;
-  const [aaveVenue, engine, floorWad] = await safeMulticall(client, [
+  const [aaveVenue, engine, floorWad, lpClosedRaw, lpNoteRaw] = await safeMulticall(client, [
     { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [BASE_TOKENS.cbBTC.address] },
     { address: lpVenue as Address, abi: LP_VENUE_ABI, functionName: "ENGINE" },
     // The one on-chain floor the slider cannot go under (BUILD-PLAN-2026-09-12 D7): read, never assumed.
     { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "entryHfFloorWad" },
+    // D26: the owner's switch over new liquidity positions, and the reason it gives.
+    { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesClosed" },
+    { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesNote" },
   ]);
   if (typeof aaveVenue !== "string" || isZeroAddress(aaveVenue)) throw new Error("registry has no venue for cbBTC");
   if (typeof engine !== "string" || isZeroAddress(engine)) throw new Error("LP venue has no engine");
@@ -487,8 +491,23 @@ export async function readDeployment(
     registryEnabled: support.enabled,
     entryHfFloor: hfFloorFromWad(floorWad), // a FLOOR rounds up, so the slider never offers past the chain (SY-3)
     entryHfFloorWad: floorWad,
+    // Fails closed (D26): only a read that answers `false` offers liquidity positions.
+    lpEntriesClosed: lpClosedRaw !== false,
+    lpEntriesNote: typeof lpNoteRaw === "string" ? lpNoteRaw : "",
     demo: false,
   };
+}
+
+/**
+ * D26: the registry owner's switch over new liquidity positions, read fresh (sign time). Fails closed: only a read
+ * that answers `false` opens; an unreadable switch reads as closed.
+ */
+export async function readLpEntries(client: ReadClient, registry: Address): Promise<{ closed: boolean; note: string }> {
+  const [closed, note] = await safeMulticall(client, [
+    { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesClosed" },
+    { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesNote" },
+  ]);
+  return { closed: closed !== false, note: typeof note === "string" ? note : "" };
 }
 
 /**

@@ -764,7 +764,9 @@ venue's immutable `performanceBps` on realised yield only.
 
 **The registry owner is a real owner, and the product does not claim
 otherwise.** It can disable any asset **instantly**, move the entry
-health-factor floor **instantly** anywhere in (1.0, 10.0], and replace the
+health-factor floor **instantly** anywhere in (1.0, 10.0], close new liquidity
+positions **instantly** (D26: the router's two LP entries refuse; exits are
+never gated), and replace the
 venue contract an asset points at **after `TIMELOCK_DELAY`** (2 days in the
 deploy script) — and that replacement receives every calling account's
 peripheral rights on every subsequent router call. The delay and the events are

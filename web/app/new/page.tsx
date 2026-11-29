@@ -16,7 +16,7 @@ import { gateForDeployment } from "@/lib/gate";
 import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { fromAtomic } from "@/lib/math";
-import { buildOpenPlan, deadlineFromNow, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
+import { buildOpenPlan, deadlineFromNow, lpEntriesClosedLine, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
 import { cbZecCapNeeded, cbZecGrantPriceUsd, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
@@ -121,7 +121,8 @@ function Wizard() {
   // or spot only in stage 1 (MASTER-PLAN Next up 1): no pool cards for it.
   const forecast = useMemo(
     () =>
-      state.collateral === "cbZEC"
+      // D26: while the registry owner has closed new liquidity positions, no pool card is offered at all.
+      state.collateral === "cbZEC" || deployment?.lpEntriesClosed
         ? { ...servedForecast, cells: [] }
         : deployment?.lpVenueDirect
           ? servedForecast
@@ -176,6 +177,7 @@ function Wizard() {
         floor,
         entryRefusal(entryCheck),
         effective.collateral === "cbZEC" ? { lane, registryEnabled: deployment?.registryEnabled?.cbZEC, b20: b20ForReview, floorWad: deployment?.entryHfFloorWad } : null,
+        deployment ? { closed: deployment.lpEntriesClosed, note: deployment.lpEntriesNote } : null,
       ),
     [effective, pricedMarket, gate, forecast, floor, entryCheck, lane, deployment, b20ForReview],
   );
@@ -467,6 +469,11 @@ function Wizard() {
               keeperProtection={state.keeperProtection}
               positionHf={review?.positionHf}
             />
+          )}
+          {step === 2 && deployment?.lpEntriesClosed && (
+            <div className="note note-brass mb-4 text-[12.5px] text-oil-ink2" data-testid="lp-entries-closed">
+              {lpEntriesClosedLine(deployment.lpEntriesNote)}
+            </div>
           )}
           {step === 2 && (
             <StrategyStep forecast={forecast} state={state} ltvBps={review?.loan.ltvBps ?? 0} borrowAprPct={pricedMarket.usdcBorrowAprPct} onChange={patch} unsupportedVenues={deployment?.unsupportedVenues ?? []} />

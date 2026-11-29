@@ -919,6 +919,7 @@ const OIL_CONTRACTS = Object.freeze({
     ownerCanStill: [
       "disable any asset instantly, with no delay — new positions in it stop; exits are never gated on the asset flag",
       "change the entry health-factor floor instantly, anywhere in (1.00, 10.00] — it cannot move funds you already have, but it changes what the next transaction you sign is allowed to do",
+      "close new liquidity positions instantly, with a note saying why — Oilskin's router opens no new pool position; existing positions, closing and every exit are never gated on it",
       "replace the lending contract an asset points at, after the fixed on-chain delay and only after the change has been announced on chain",
     ],
     ownerCannot: [

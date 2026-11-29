@@ -26,9 +26,10 @@ import {ICollateralRegistry} from "../interfaces/ICollateralRegistry.sol";
 ///      new venue, so an off-chain watcher sees a pending change before it can take effect. First
 ///      registration of an asset is immediate (no position exists to redirect) and `setEnabled` is
 ///      immediate in BOTH directions (turning an asset off is the ops safety valve and must not
-///      wait; turning it on redirects nothing). A timelocked owner is still an owner: it can still
-///      disable an asset, still change the entry floor within its bounds, and still replace a venue
-///      after the delay. Until that owner is a multisig with a published delay, the product must not
+///      wait; turning it on redirects nothing). `setLpEntriesClosed` (D26) is immediate in both
+///      directions too: it closes new liquidity positions, never an exit. A timelocked owner is still
+///      an owner: it can still disable an asset, still change the entry floor within its bounds, still
+///      close new liquidity positions, and still replace a venue after the delay. Until that owner is a multisig with a published delay, the product must not
 ///      claim "no operator custody" — see docs.
 contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     struct AssetConfig {
@@ -92,11 +93,18 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     bool public bootstrapClosed;
     /// @notice Earliest second a post-bootstrap registration takes effect; 0 for a launch asset.
     mapping(address => uint40) public activeFrom;
+    /// @notice D26: the owner's switch that closes NEW liquidity positions — every LP entry the
+    ///         router offers (`openLeveragedLp`, `openLpOnly`). Entry only: borrow-only opens,
+    ///         unwinds, closes, burns, sweeps and every keeper action are never gated by it.
+    bool public lpEntriesClosed;
+    /// @notice The reason users see while LP entries are closed ("" = the site's default line).
+    string public lpEntriesNote;
 
     event AssetRegistered(
         address indexed asset, address indexed venue, uint8 decimals, address priceFeed, bool enabled
     );
     event AssetEnabled(address indexed asset, bool enabled, string note);
+    event LpEntriesClosed(bool closed, string note);
     event BootstrapClosed();
     /// @notice A previous venue was proposed for removal from `asset`'s exit list; `eta` is the
     ///         earliest second it may be removed. Anyone still holding a position on it has until
@@ -305,6 +313,16 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         c.enabled = enabled;
         c.note = note;
         emit AssetEnabled(asset, enabled, note);
+    }
+
+    /// @notice Close (or reopen) new liquidity positions for every account, with the reason users see.
+    /// @dev Invariant: owner-only; immediate in both directions, like `setEnabled`. An owner power with
+    ///      no timelock: it can stop new LP entries at once, never an exit — the router checks it in
+    ///      its two LP entries only, so every close, unwind, burn and sweep runs whatever it says.
+    function setLpEntriesClosed(bool closed, string calldata note) external onlyOwner {
+        lpEntriesClosed = closed;
+        lpEntriesNote = note;
+        emit LpEntriesClosed(closed, note);
     }
 
     /// @notice Set the entry health-factor floor (WAD, 1.10 ≤ floor ≤ 10.0; 1.10 is the keeper's lowest ladder entry, RT-20261126-13).

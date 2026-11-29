@@ -120,6 +120,18 @@ test("deriveReview (lp): a pool the model forecasts at a loss is priced, flagged
   assert.ok(Math.abs(d.yieldPlan!.userNetPct - expected) < 0.01, `${d.yieldPlan!.userNetPct} vs ${expected}`);
 });
 
+test("deriveReview (D26): an LP choice is refused while new liquidity positions are closed, with the owner's note; hold is not", () => {
+  const gate = demoGate();
+  const forecast = demoForecast();
+  const entry = gate.verdicts.find((e) => e.poolId === "aero-cbbtc-usdc" && e.setting === "sheltered" && e.collateral === "cbBTC")!;
+  const lp = { ...defaultWizardState("cbBTC"), entryHf: 1.95, strategy: { kind: "lp" as const, entry } };
+  const closed = deriveReview(lp, DEMO_MARKET, gate, forecast, undefined, null, null, { closed: true, note: "gauge stopped" })!;
+  assert.ok(closed.problems.some((p) => /closed by the registry owner: gauge stopped\. Holding, spot, closing and every exit are unaffected/.test(p)));
+  assert.deepEqual(deriveReview(lp, DEMO_MARKET, gate, forecast, undefined, null, null, { closed: false, note: "" })!.problems, []);
+  const hold = { ...defaultWizardState("cbBTC"), entryHf: 1.95, strategy: { kind: "hold" as const } };
+  assert.deepEqual(deriveReview(hold, DEMO_MARKET, gate, null, undefined, null, null, { closed: true, note: "" })!.problems, []);
+});
+
 test("deriveReview: the acknowledgment starts un-ticked, and the liquidity hard-refusal names the pool's balance", () => {
   assert.equal(defaultWizardState("cbBTC").acknowledged, false);
   const gate = demoGate();

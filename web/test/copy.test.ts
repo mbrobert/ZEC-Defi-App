@@ -86,6 +86,8 @@ test("C-L2 (AUDIT-2026-11-16): the operator-powers disclosure names every power 
   assert.match(d!.body, /cannot move funds or force a repayment/);
   assert.match(d!.body, /replace the lending contract an asset points at after a fixed on-chain delay/);
   assert.match(d!.body, /a warning, not a prohibition/);
+  // D26: the switch over new liquidity positions, immediate, entry only.
+  assert.match(d!.body, /close new liquidity positions immediately \(existing positions, closing and every exit are unaffected\)/);
   assert.ok(risksFor("review").some((r) => r.id === "operator-powers"), "shown on the review screen, before the button");
 });
 

@@ -55,6 +55,9 @@ function ctx(over: { chainId?: number; signFails?: boolean; allowance?: bigint }
       if (c.functionName === "allowance" && over.allowance !== undefined) return over.allowance;
       // The entry guard (MASTER-PLAN D18): the registry names a venue whose code has no `entryGuardOf`.
       if (c.functionName === "venueOf") return "0x00000000000000000000000000000000000a4e01";
+      // D26 (Next up 24): the registry's switch over new liquidity positions, open — runOpen re-reads it at sign time.
+      if (c.functionName === "lpEntriesClosed") return false;
+      if (c.functionName === "lpEntriesNote") return "";
       throw new Error(`unexpected ${c.functionName}`);
     },
     async getCode() {

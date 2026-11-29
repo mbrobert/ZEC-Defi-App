@@ -26,6 +26,7 @@ import {
   encodeGrantWrite,
   encodeHoldCloseWrites,
   holdCloseTopUp,
+  lpEntriesClosedLine,
   type HoldCloseInput,
   encodeOpenWrite,
   encodeRevokeAllWrite,
@@ -42,7 +43,7 @@ import {
   UNWIND_SELECTOR,
 } from "./plan";
 import { MAX_QUOTE_DIVERGENCE, poolPriceToken0InToken1, QuoteRefused, quoteUnwindSwap } from "./quote";
-import { readKeeperGrant, safeMulticall, type MarketRead, type ReadClient } from "./reads";
+import { readKeeperGrant, readLpEntries, safeMulticall, type MarketRead, type ReadClient } from "./reads";
 import { grantCoversOpen, mergeGrantLines, type KeeperGrantRead } from "./keeper";
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
 import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tickmath";
@@ -283,6 +284,15 @@ export async function runOpen(
   // failed transaction after an approval and a signature. Fails closed when the check cannot be made.
   // cbZEC's lane (and, for every collateral, a suspect lane) is re-read here; its entry check is asked of the pinned
   // venue there, so the registry-routed check below is for cbBTC / WETH.
+  // D26: the owner's switch over new liquidity positions, re-read now — the page's read may be minutes old, and the
+  // router would refuse the open anyway (`LpEntriesClosed`) after an approval and a signature.
+  if (input.strategy === "lp") {
+    const lp = await readLpEntries(ctx.read, d.registry);
+    if (lp.closed) {
+      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `${lpEntriesClosedLine(lp.note)} Nothing was signed.` });
+      return null;
+    }
+  }
   const laneRefusal = await cbZecSignTimeRefusal(ctx, input, d);
   if (laneRefusal) {
     emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: laneRefusal });

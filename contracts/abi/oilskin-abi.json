@@ -5801,6 +5801,16 @@
           "stateMutability": "view",
           "outputs": "bool"
         },
+        "lpEntriesClosed()": {
+          "selector": "0xdb29c95f",
+          "stateMutability": "view",
+          "outputs": "bool"
+        },
+        "lpEntriesNote()": {
+          "selector": "0x5358bc1c",
+          "stateMutability": "view",
+          "outputs": "string"
+        },
         "maxOfferedLtvBps(address)": {
           "selector": "0x370f8b5c",
           "stateMutability": "view",
@@ -5861,6 +5871,11 @@
           "stateMutability": "nonpayable",
           "outputs": ""
         },
+        "setLpEntriesClosed(bool,string)": {
+          "selector": "0x7c3d8b3a",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        },
         "transferOwnership(address)": {
           "selector": "0xf2fde38b",
           "stateMutability": "nonpayable",
@@ -5913,6 +5928,13 @@
         "EntryHfFloorSet(uint256)": {
           "topic0": "0x98b6d9d90ed0aab4cd025fb677f8e7af1c24b775dac4a17e3a5894a2f1cf97a2",
           "indexed": [
+            false
+          ]
+        },
+        "LpEntriesClosed(bool,string)": {
+          "topic0": "0xfbcc18da33948bed00bed9ae0451a49599a9b2a69be57e111e21b24cae45feba",
+          "indexed": [
+            false,
             false
           ]
         },
@@ -6386,6 +6408,32 @@
         },
         {
           "type": "function",
+          "name": "lpEntriesClosed",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "lpEntriesNote",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "string",
+              "internalType": "string"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
           "name": "maxOfferedLtvBps",
           "inputs": [
             {
@@ -6634,6 +6682,24 @@
         },
         {
           "type": "function",
+          "name": "setLpEntriesClosed",
+          "inputs": [
+            {
+              "name": "closed",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "note",
+              "type": "string",
+              "internalType": "string"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
           "name": "transferOwnership",
           "inputs": [
             {
@@ -6785,6 +6851,25 @@
               "type": "uint256",
               "indexed": false,
               "internalType": "uint256"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "LpEntriesClosed",
+          "inputs": [
+            {
+              "name": "closed",
+              "type": "bool",
+              "indexed": false,
+              "internalType": "bool"
+            },
+            {
+              "name": "note",
+              "type": "string",
+              "indexed": false,
+              "internalType": "string"
             }
           ],
           "anonymous": false
@@ -10148,6 +10233,9 @@
         "KeeperSlippageAboveCap(uint16,uint16)": {
           "selector": "0xe454562b"
         },
+        "LpEntriesClosed()": {
+          "selector": "0x392df2a5"
+        },
         "MaxFeeNotBelowAmount(uint256,uint256)": {
           "selector": "0x78b7d035"
         },
@@ -11831,6 +11919,11 @@
               "internalType": "uint16"
             }
           ]
+        },
+        {
+          "type": "error",
+          "name": "LpEntriesClosed",
+          "inputs": []
         },
         {
           "type": "error",

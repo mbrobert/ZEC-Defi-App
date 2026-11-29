@@ -889,7 +889,7 @@ button:focus-visible,[tabindex]:focus-visible,a:focus-visible,input:focus-visibl
         <h2>FAQ</h2>
         <h3>Does my collateral get sold?</h3><p>Leveraged LP, hold and supply-only: never — it sits on Aave and comes back to your wallet. Spot: yes, that mode explicitly swaps it.</p>
         <h3>Where is my position if I switch browsers?</h3><p>On Base, under your account. Connect the same wallet anywhere and the dashboard reads it from chain (our indexer is a cache, never the authority). This demo stores state in your browser and validates it on every load.</p>
-        <h3>Can Oilskin freeze or redirect a position I already have?</h3><p>No. Your account has no admin and no upgrade, the router asserts it ends every call holding exactly what it started with, and the keeper's permission is one function, bounded, expiring and revocable — you can always exec from your own account. What Oilskin <i>can</i> still do is choose which lending contract each asset uses for <b>new</b> positions, disable an asset immediately, and move the entry health floor. Changing a venue takes a fixed on-chain delay and is announced first. The full list is under Ownership &amp; the keeper — we would rather write it down than claim it does not exist.</p>
+        <h3>Can Oilskin freeze or redirect a position I already have?</h3><p>No. Your account has no admin and no upgrade, the router asserts it ends every call holding exactly what it started with, and the keeper's permission is one function, bounded, expiring and revocable — you can always exec from your own account. What Oilskin <i>can</i> still do is choose which lending contract each asset uses for <b>new</b> positions, disable an asset immediately, close new liquidity positions immediately, and move the entry health floor. Changing a venue takes a fixed on-chain delay and is announced first. The full list is under Ownership &amp; the keeper — we would rather write it down than claim it does not exist.</p>
         <h3>Why is cbZEC greyed out as collateral?</h3><p id="docCbzecWhy"></p>
         <h3>Is this live?</h3><p>No — demo status. Every number, address and transaction here is simulated. Unaudited. Independent audit precedes mainnet.</p>
       </div>
@@ -1251,6 +1251,7 @@ const OIL_CONTRACTS = Object.freeze({
     ownerCanStill: [
       "disable any asset instantly, with no delay — new positions in it stop; exits are never gated on the asset flag",
       "change the entry health-factor floor instantly, anywhere in (1.00, 10.00] — it cannot move funds you already have, but it changes what the next transaction you sign is allowed to do",
+      "close new liquidity positions instantly, with a note saying why — Oilskin's router opens no new pool position; existing positions, closing and every exit are never gated on it",
       "replace the lending contract an asset points at, after the fixed on-chain delay and only after the change has been announced on chain",
     ],
     ownerCannot: [

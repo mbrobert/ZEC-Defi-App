@@ -339,6 +339,8 @@ contract StrategyRouter is Peripheral {
     ///         and leave that loan without its keeper's remedy; the Base keeper protects it instead (Next up 10, the
     ///         founder's rule of 2026-11-27; RT-20261127-4). The owner's own burn is unchanged.
     error KeeperBurnWithBaseDebt(address account, address venue, uint256 owed);
+    /// @notice D26: the registry owner has closed new liquidity positions (`REGISTRY.lpEntriesNote` says why).
+    error LpEntriesClosed();
 
     constructor(
         CollateralRegistry registry,
@@ -391,6 +393,7 @@ contract StrategyRouter is Peripheral {
         external
         returns (uint256 positionId, uint256 healthFactor)
     {
+        _requireLpEntryOpen();
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         if (p.borrowAmount == 0) revert ZeroBorrow();
         ICollateralVenue venue = _entryVenueFor(p.collateralAsset);
@@ -627,6 +630,7 @@ contract StrategyRouter is Peripheral {
     /// @dev Invariant: the pool contains USDC; the account holds at least `usdcAmount`; the id is
     ///      minted to the account; the router's balance of every token involved is unchanged.
     function openLpOnly(LpOnlyParams calldata p) external returns (uint256 positionId) {
+        _requireLpEntryOpen();
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         if (p.usdcAmount == 0) revert ZeroAmount();
         (ILpVenue lp, address t0, address t1) = _lpVenueForPool(p.poolId);
@@ -1321,6 +1325,12 @@ contract StrategyRouter is Peripheral {
                 if (hf < worst) worst = hf;
             } catch {}
         }
+    }
+
+    /// @dev D26: the registry owner's switch, checked first in the two LP entries and nowhere else —
+    ///      an exit never reads it.
+    function _requireLpEntryOpen() internal view {
+        if (REGISTRY.lpEntriesClosed()) revert LpEntriesClosed();
     }
 
     /// @dev Next up 10: refuse when the account owes more than dust (`LoanDust`) on any venue any registered asset names

@@ -40,7 +40,8 @@ const WANT = {
   // The venue-aware account read (lib/reads.ts readVenueHealth) talks to WHATEVER venue the registry
   // names through this interface — the Aave venue, the Morpho venue, a future one (audit wave 2, M-HIGH-2).
   ICollateralVenue: { functions: ["healthFactor", "liquidationThresholdBps", "maxLtvBps", "debt", "collateral", "borrowRateRay", "enabled"], events: [], errors: false },
-  CollateralRegistry: { functions: ["maxOfferedLtvBps", "entryHfForLtv", "entryHfFloorWad", "config", "isEnabled", "venueOf", "previousVenues", "assets", "pendingVenue", "TIMELOCK_DELAY"], events: ["VenueChangeProposed", "VenueChangeAccepted", "VenueChangeCancelled"], errors: true },
+  // lpEntriesClosed / lpEntriesNote: D26, the owner's switch over new liquidity positions (readDeployment, runOpen).
+  CollateralRegistry: { functions: ["maxOfferedLtvBps", "entryHfForLtv", "entryHfFloorWad", "config", "isEnabled", "venueOf", "previousVenues", "assets", "pendingVenue", "TIMELOCK_DELAY", "lpEntriesClosed", "lpEntriesNote"], events: ["VenueChangeProposed", "VenueChangeAccepted", "VenueChangeCancelled", "LpEntriesClosed"], errors: true },
   AerodromeSwapAdapter: { functions: ["minOutFor", "MAX_SLIPPAGE_BPS", "BPS", "ROUTER"], events: ["Swapped"], errors: true },
   IPermit2: { functions: ["permitTransferFrom", "DOMAIN_SEPARATOR"], events: [], errors: false },
   IAerodromeCLPool: { functions: ["slot0", "tickSpacing", "token0", "token1", "fee"], events: [], errors: false },

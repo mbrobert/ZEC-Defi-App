@@ -86,6 +86,13 @@ export interface Deployment {
   entryHfFloor: number;
   /** The same floor exactly as read, WAD — what a cbZEC borrow is sized against. Absent in demo mode. */
   entryHfFloorWad?: bigint;
+  /**
+   * D26: the registry owner has closed new liquidity positions (`CollateralRegistry.lpEntriesClosed`). True when
+   * the read did not answer (fails closed). Hold, spot, closing and every exit are unaffected.
+   */
+  lpEntriesClosed: boolean;
+  /** The reason the owner gave (`lpEntriesNote`), "" when none or unread. */
+  lpEntriesNote: string;
   /** True for the synthetic demo deployment (never signable). */
   demo: boolean;
 }
@@ -1061,6 +1068,24 @@ export function deadlineFromNow(nowMs = Date.now(), minutes = DEADLINE_MINUTES):
 }
 
 /** Synthetic addresses for demo mode — obviously fake, never signable. */
+/** D26: what the site says while new liquidity positions are closed — the owner's note, or this default. */
+export const LP_ENTRIES_CLOSED_DEFAULT =
+  "New liquidity positions are closed by the registry owner; holding, spot, closing and every exit are unaffected.";
+
+/** The longest owner note the site shows; the rest is cut (the note is read from chain, and the RPC may lie). */
+export const LP_ENTRIES_NOTE_MAX = 200;
+
+export function lpEntriesClosedLine(note: string): string {
+  // The note comes from chain through an RPC that may lie (RT-20261124-8): bound it first, drop control and
+  // bidirectional-override characters (which could reorder the fixed sentence after it), then trim trailing dots
+  // and whitespace with a linear scan — a regex anchored at the end backtracks quadratically on a long dot run.
+  let n = String(note).slice(0, LP_ENTRIES_NOTE_MAX).replace(/[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, " ").trim();
+  let end = n.length;
+  while (end > 0 && (n[end - 1] === "." || /\s/.test(n[end - 1]))) end--;
+  n = n.slice(0, end);
+  return n ? `New liquidity positions are closed by the registry owner: ${n}. Holding, spot, closing and every exit are unaffected.` : LP_ENTRIES_CLOSED_DEFAULT;
+}
+
 export const DEMO_DEPLOYMENT: Deployment = {
   factory: "0x3333333333333333333333333333333333333333",
   router: "0x4444444444444444444444444444444444444444",
@@ -1074,5 +1099,7 @@ export const DEMO_DEPLOYMENT: Deployment = {
   unsupportedVenues: [],
   registryEnabled: {},
   entryHfFloor: ENTRY_HF_FLOOR,
+  lpEntriesClosed: false,
+  lpEntriesNote: "",
   demo: true,
 };

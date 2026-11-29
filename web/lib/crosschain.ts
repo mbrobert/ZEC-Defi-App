@@ -19,7 +19,7 @@ import { CCTP_V2_BASE, HYPERLIQUID } from "@zyo/shared";
 import { ACCOUNT_ABI, FACTORY_ABI, PERP_VENUE_ABI, ROUTER_ABI } from "./abi/oilskin";
 import { BASE_TOKENS, CHAIN_ID } from "./chain";
 import { ERC20_ABI } from "./abi/aave";
-import { peripheralCall, plainCall, type AccountCall, type Deployment, type WriteSpec } from "./plan";
+import { lpEntriesClosedLine, peripheralCall, plainCall, type AccountCall, type Deployment, type WriteSpec } from "./plan";
 import type { PriceBand } from "./tickmath";
 
 /** `MessageTransmitterV2.receiveMessage(bytes,bytes)`; selector pinned in packages/shared/src/cctp.ts (0x57ecfd28). */
@@ -54,17 +54,13 @@ export interface LoopArrivalInput {
   messageTransmitter?: Address;
 }
 
-/** One owner transaction: deliver (plain, unless already delivered) → record the recipient (plain, first loop only) → openLpOnly (callback). */
-export function encodeLoopArrival(i: LoopArrivalInput): WriteSpec {
-  const d = i.deployment;
-  if (!d || d.demo || !i.account) throw new Error("no live deployment / account — the arrival cannot be encoded");
-  if (i.lpOnly.usdcAmount <= 0n) throw new Error("no USDC to put in the pool");
+/** The plain calls an arrival starts with: deliver (unless already delivered), then the return address (first loop only). */
+function arrivalPlainCalls(i: LoopArrivalInput, d: Deployment): AccountCall[] {
   if (i.deliver) {
     if (!/^0x[0-9a-fA-F]{2,}$/.test(i.message)) throw new Error("no CCTP message to deliver");
     if (!/^0x[0-9a-fA-F]{2,}$/.test(i.attestation)) throw new Error("no attestation — Circle has not signed this message yet");
   }
   if (i.solanaRecipient !== null && !/^0x[0-9a-fA-F]{64}$/.test(i.solanaRecipient)) throw new Error("the Solana recipient must be 32 bytes (a token account address)");
-
   const calls: AccountCall[] = [];
   if (i.deliver) {
     if (!i.messageTransmitter && CHAIN_ID !== 8453) throw new Error(`no MessageTransmitterV2 is pinned for chain ${CHAIN_ID} — pass the testnet transmitter explicitly`);
@@ -74,6 +70,28 @@ export function encodeLoopArrival(i: LoopArrivalInput): WriteSpec {
   if (i.solanaRecipient !== null) {
     calls.push(plainCall(d.router, encodeFunctionData({ abi: ROUTER_ABI, functionName: "setSolanaRecipient", args: [i.solanaRecipient] })));
   }
+  return calls;
+}
+
+/** One owner transaction around `calls`: through the factory for a first-time user, the account's execBatch otherwise. */
+function asOwnerBatch(i: LoopArrivalInput, d: Deployment, calls: AccountCall[]): WriteSpec {
+  const args = [calls] as const;
+  if (!i.accountDeployed) {
+    return { address: d.factory, abi: FACTORY_ABI, functionName: "createAccountAndExec", args, data: encodeFunctionData({ abi: FACTORY_ABI, functionName: "createAccountAndExec", args }) };
+  }
+  return { address: i.account as Address, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };
+}
+
+/** One owner transaction: deliver (plain, unless already delivered) → record the recipient (plain, first loop only) → openLpOnly (callback). */
+export function encodeLoopArrival(i: LoopArrivalInput): WriteSpec {
+  const d = i.deployment;
+  if (!d || d.demo || !i.account) throw new Error("no live deployment / account — the arrival cannot be encoded");
+  if (i.lpOnly.usdcAmount <= 0n) throw new Error("no USDC to put in the pool");
+  // D26: the router refuses `openLpOnly` while the registry owner has closed new liquidity positions, and the whole
+  // batch with it. The screen that signs this must re-read the switch (`readLpEntries`) just before, and offer
+  // `encodeLoopDeliveryOnly` instead while it is closed: the bridged USDC is the user's either way.
+  if (d.lpEntriesClosed) throw new Error(`${lpEntriesClosedLine(d.lpEntriesNote)} The bridged USDC can still be brought into your account without opening a position.`);
+  const calls = arrivalPlainCalls(i, d);
   const p = i.lpOnly;
   calls.push(
     peripheralCall(
@@ -85,13 +103,21 @@ export function encodeLoopArrival(i: LoopArrivalInput): WriteSpec {
       }),
     ),
   );
+  return asOwnerBatch(i, d, calls);
+}
 
-  if (!i.accountDeployed) {
-    const args = [calls] as const;
-    return { address: d.factory, abi: FACTORY_ABI, functionName: "createAccountAndExec", args, data: encodeFunctionData({ abi: FACTORY_ABI, functionName: "createAccountAndExec", args }) };
-  }
-  const args = [calls] as const;
-  return { address: i.account, abi: ACCOUNT_ABI, functionName: "execBatch", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "execBatch", args }) };
+/**
+ * The arrival without the pool (D26 review L1, 2026-11-29): deliver Circle's message and, on a first loop, record the
+ * return address — plain calls only, nothing with rights over the account. For when new liquidity positions are closed
+ * (or the user would rather hold): the USDC lands in the account, where it is the user's, and the Solana loan is
+ * unchanged. `lpOnly` is ignored.
+ */
+export function encodeLoopDeliveryOnly(i: LoopArrivalInput): WriteSpec {
+  const d = i.deployment;
+  if (!d || d.demo || !i.account) throw new Error("no live deployment / account — the delivery cannot be encoded");
+  const calls = arrivalPlainCalls(i, d);
+  if (calls.length === 0) throw new Error("nothing to send: the message is already delivered and the return address is recorded");
+  return asOwnerBatch(i, d, calls);
 }
 
 /**

@@ -93,7 +93,8 @@ owner can switch on.
 **Oilskin does have one privileged role, and says so.** The `CollateralRegistry`
 owner chooses which asset is offered at which venue. It can disable any asset
 **instantly**, move the entry health-factor floor **instantly** within (1.0,
-10.0], and replace a venue **after an immutable on-chain delay** — after which
+10.0], close new liquidity positions **instantly** (entry only; exits are never
+gated), and replace a venue **after an immutable on-chain delay** — after which
 the new contract receives every calling account's peripheral rights. The delay
 and its events are a warning, not a prohibition. So the product makes no claim
 to be free of operator powers: the phrasings that used to say otherwise are in a
