@@ -728,3 +728,32 @@ no klend Rust source is in the repo.
 **Not established:** whether klend also checks a passed oracle account's OWNER (beyond comparing its key with the
 config); the exact rules that raise `InvalidPythPriceAccount` (6054) and `InvalidSwitchboardAccount` (6055) (the
 IDL's text says "does not match configuration"); how klend prices a multi-link Scope chain.
+
+## Addendum 11 (2026-11-29) · Kamino Farms: who may harvest a reward, and where it is paid (Next up 30)
+
+Read for Next up 30 (review of `6ae2a76`): could rewards on a farm attached to an Oilskin obligation be claimed? Sources:
+`@kamino-finance/farms-sdk` 3.2.26 and `@kamino-finance/klend-sdk` (installed under `solana/readers/node_modules`), and
+the farms program's Rust source, `github.com/Kamino-Finance/kfarms` branch `master`, read 2026-11-29 through GitHub's
+rendered view — **no commit pinned**, so the last three rows hold for that branch on that day, not for the deployed
+program's exact build.
+
+| Subject | What was read | Source |
+|---|---|---|
+| `harvest_reward` accounts | discriminator `[68,200,228,233,184,32,226,188]`, arg `rewardIndex` u64; accounts: payer (w), user state (w), farm state (w), global config, reward mint, user reward token account (w), rewards vault (w), rewards treasury vault (w), farm vaults authority, Scope prices, token program. No owner account | farms-sdk `dist/@codegen/farms/instructions/harvestReward.js` |
+| The SDK's own claim | pays to `getAssociatedTokenAddress(user, rewardMint, rewardTokenProgram)`, `user` being the claimer, creating that account first if missing; a delegated farm's user states are looked up by delegatee | farms-sdk `dist/Farms.js` `claimForUserForFarmRewardIx` |
+| Who owns an obligation's farm user state | klend passes `obligationOwner: obligation.state.owner` when it creates the user state — for an Oilskin obligation, **the Account PDA** | klend-sdk `dist/classes/action.js` (the farm-init helper near :2675) |
+| Who must sign `harvest_reward` | only `payer`, with `check_owner_harvesting_permissionless`: when the farm's `is_harvesting_permissionless == 0`, `payer` must equal `user_state.owner`; otherwise any payer | kfarms `programs/kfarms/src/handlers/handler_harvest_reward.rs` |
+| Where the reward is paid | `user_reward_token_account` has `token::authority = user_state.owner`, and when payer ≠ owner it must be the owner's associated token account (`UserRewardTokenAccountMustBeAta`); `delegatee` is not checked | same file |
+| The user state's `owner` for a delegated farm | `initialize_user` takes `owner` as "the owner of the delegatee in case of delegated farms"; the PDA is seeded by the delegatee (the obligation) | kfarms `handler_initialize_user.rs` |
+
+**What it means for Oilskin.**
+1. On a farm whose harvesting is **not** permissionless, the payer must be the Account PDA, which only the Oilskin
+   program can sign for, and the program has no harvest instruction: the rewards would be **unclaimable** (lost
+   yield, never principal).
+2. On a **permissionless** farm anyone may crank the harvest into the Account PDA's reward-mint associated token
+   account, and the owner takes it home with `transfer_out` — which moves any classic SPL-Token mint the Account
+   holds (`transfer_out.rs`), but not a Token-2022 mint (it takes `Program<'info, Token>`).
+3. No farm is on for the ZCASH reserves today (Addendum 9; the keeper says when one switches on).
+
+**Not established:** a farm's `is_harvesting_permissionless` value (no farm exists to read); whether any other kfarms
+instruction lets the farm's delegate authority redirect or harvest rewards; the deployed farms program's exact build.
