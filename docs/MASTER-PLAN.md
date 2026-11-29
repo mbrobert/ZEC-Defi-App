@@ -1273,7 +1273,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    **Item 20 (bridge-out) landed 2026-11-27, built dark** (`359a48b`..`fff77af`): Solana ZEC, Solana USDC (after the
    close) and Base USDC (after a finished unwind and a sweep) out to a t1/t3 through 1Click, browser-direct; both locks
    shut. Left from its two fresh-eyes reviews:
-87. [ ] **Founder numbers for the bridge-out's send** (item 20 review, 2026-11-27): (a) a USDC quote's ZEC out has no
+87. [x] 323079d **Founder numbers for the bridge-out's send** (item 20 review, 2026-11-27): (a) a USDC quote's ZEC out has no
    bound against an independent price (review M2): choose the price source (the keeper's ZEC/USD feed, or the dashboard's
    read from item 1) and the band (e.g. within 10 % of `amountIn × price`) and refuse outside it; (b) the least time a
    deposit address must have left at the click — today `ENTRY_MIN_DEPOSIT_WINDOW_MS` (30 min), a placeholder; (c)
@@ -1288,7 +1288,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    source is Kamino's Scope ZEC price (index 430, the fresher of Pyth Lazer and Chainlink; VERIFIED-SOLANA-FACTS), and the
    band is set from a measurement of honest dry quotes against it (his choice: "measure, then set"), as close to 0.1 % as
    the data allows; (b) "30min seems like alot, lets do 10min" — 10 minutes for the bridge-out only (his choice), the
-   bridge-in keeps 30 until the bridge's Zcash confirmation count is read. (b) built: `c9142ac`. [~ 2026-11-29 red team] (a): measuring.
+   bridge-in keeps 30 until the bridge's Zcash confirmation count is read. (b) built: `c9142ac`. (a) built: `323079d` (1.0 % band from 60 measured quotes; the D39 fee line now covers USDC origins too). Item 87 is done.
 88. [x] b34c977 **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
    (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
