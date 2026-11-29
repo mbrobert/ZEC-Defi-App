@@ -7,7 +7,7 @@ import {IPoolAddressesProvider, IAavePoolDataProvider} from "../src/interfaces/I
 import {TickMath} from "../src/libraries/TickMath.sol";
 import {MockB20} from "../test/mocks/MockB20.sol";
 import {MockERC20} from "../test/mocks/MockERC20.sol";
-import {MockCLPool} from "../test/mocks/MockCLPool.sol";
+import {MockCLPool, MockCLFactory} from "../test/mocks/MockCLPool.sol";
 import {MockSnuggleVault} from "../test/mocks/MockSnuggleVault.sol";
 import {MockAerodromeSwapRouter} from "../test/mocks/MockAerodromeSwapRouter.sol";
 
@@ -257,7 +257,11 @@ contract DeploySepolia is Deploy {
         s.swapRouter = new MockAerodromeSwapRouter();
         // Next up 102: the engine venue is built with the swap router's `factory()` and refuses an engine pool from any
         // other factory, so the mock router answers the factory its mock pool reports — as Base's does (CLFactory).
-        s.swapRouter.setFactory(s.cbzecUsdcPool.factory());
+        // Next up 116: and the venue asks that factory whether the pool is its own, so Sepolia gets a factory that
+        // answers `getPool` (on Base the CLFactory does, VERIFIED-BASE-FACTS Addendum 35).
+        MockCLFactory clFactory = new MockCLFactory();
+        s.cbzecUsdcPool.setFactory(address(clFactory));
+        s.swapRouter.setFactory(address(clFactory));
         s.swapRouter.setRate(BaseSepoliaAddresses.USDC, address(s.cbzec), sqrtP2, Q192);
         s.swapRouter.setRate(address(s.cbzec), BaseSepoliaAddresses.USDC, Q192, sqrtP2);
     }

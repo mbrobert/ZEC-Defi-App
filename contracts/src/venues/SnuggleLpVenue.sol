@@ -141,6 +141,10 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
     /// @notice `open` named an engine pool whose `factory()` is not SWAP_FACTORY (`factory` = 0 when the pool did
     ///         not answer one): the unwind's swap could not reach it, so a position there would have no swap close.
     error PoolNotOnSwapFactory(bytes32 poolId, address pool, address factory);
+    /// @notice `open` named an engine pool that claims SWAP_FACTORY but is not the pool that factory maps its own
+    ///         (token0, token1, tickSpacing) to — `factoryPool` is the factory's answer, 0 when it names none or a read
+    ///         failed (MASTER-PLAN Next up 116): the swap would reach `factoryPool`, not this pool.
+    error PoolNotTheFactorysPool(bytes32 poolId, address pool, address factoryPool);
     error BandRequired();
     error PriceUnreadable(address pool);
     error PriceOutOfBand(uint256 sqrtPriceX96, uint160 min, uint160 max);
@@ -728,12 +732,30 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
 
     /// @dev Next up 102: the pool must answer `factory()` = SWAP_FACTORY. A bounded staticcall; a revert, a short or
     ///      long answer, or no code all refuse (fails closed). Entry only — `increase` and every exit never call it.
+    ///      Next up 116: and the factory itself must name this pool for the pool's own (token0, token1, tickSpacing) —
+    ///      the triple the router binds a leg's swap route to and the swap router resolves on that factory — so a pool
+    ///      that merely claims the factory is refused (`PoolNotTheFactorysPool`).
     function _requireOnSwapFactory(bytes32 poolId, address pool) internal view {
-        (bool ok, bytes memory r) = pool.staticcall{gas: 30_000}(abi.encodeWithSignature("factory()"));
-        // One word, read as a number: an answer with bits above an address is no factory (named, not a bare revert).
-        uint256 w = ok && r.length == 32 ? uint256(bytes32(r)) : 0;
-        address f = w >> 160 == 0 ? address(uint160(w)) : address(0);
+        address f = _readAddress(pool, abi.encodeWithSignature("factory()"));
         if (f != SWAP_FACTORY) revert PoolNotOnSwapFactory(poolId, pool, f);
+        address a = _readAddress(pool, abi.encodeWithSignature("token0()"));
+        address b = _readAddress(pool, abi.encodeWithSignature("token1()"));
+        (bool ok, bytes memory r) = pool.staticcall{gas: 30_000}(abi.encodeWithSignature("tickSpacing()"));
+        // An int24 answer, sign-extended to one word: anything outside int24 is no spacing (the factory is not asked).
+        int256 s = ok && r.length == 32 ? int256(uint256(bytes32(r))) : int256(type(int256).max);
+        address known;
+        if (a != address(0) && b != address(0) && s >= type(int24).min && s <= type(int24).max) {
+            known = _readAddress(SWAP_FACTORY, abi.encodeWithSignature("getPool(address,address,int24)", a, b, int24(s)));
+        }
+        if (known != pool) revert PoolNotTheFactorysPool(poolId, pool, known);
+    }
+
+    /// @dev A bounded staticcall read of one address: a revert, no code, a wrong length or bits above an address all
+    ///      read as 0 (so a check against a nonzero value fails closed).
+    function _readAddress(address target, bytes memory data) internal view returns (address) {
+        (bool ok, bytes memory r) = target.staticcall{gas: 30_000}(data);
+        uint256 w = ok && r.length == 32 ? uint256(bytes32(r)) : 0;
+        return w >> 160 == 0 ? address(uint160(w)) : address(0);
     }
 
     function _validate(uint24 width, uint64 delay, uint256 deadline) internal view {

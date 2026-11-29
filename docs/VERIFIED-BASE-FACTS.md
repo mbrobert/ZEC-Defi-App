@@ -2116,3 +2116,22 @@ source (`github.com/aave-dao/aave-v3-origin`, branch `main`, read 2026-11-29; no
 
 **Not established:** a live account with a set collateral bit was not read here (the layout is the source's; the mapping
 was checked against the reserve list only).
+
+## Addendum 35 — 2026-11-29: the Slipstream CLFactory's `getPool` names each engine pool the product opens in (Next up 116)
+
+Read-only `cast call` on `https://base-rpc.publicnode.com` at Base blocks 63,964,638 (the first three rows) and 63,978,525
+(the pool rows). `getPool(address,address,int24)` on the CLFactory `0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A` (the
+factory the Slipstream SwapRouter resolves on, Addendum 2026-09-06). Before this, `getPool` was on record only for the
+second factory `0xf8f2…61Ef` (the Aero section above).
+
+| Read | Answer |
+|---|---|
+| `getPool(WETH, USDC, 100)` | `0xb2cc224c1c9feE385f8ad6a55b4d94E92359DC59` (`ENGINE_POOL_WETH_USDC`) |
+| `getPool(USDC, WETH, 100)` — arguments reversed | the same pool: the lookup is symmetric in the two tokens |
+| `getPool(WETH, USDC, 7)` — a spacing the factory has no pool for | `0x0000000000000000000000000000000000000000` |
+| `ENGINE_POOL_CBBTC_USDC` `0x4e96…E778`: `token0` / `token1` / `tickSpacing` → `getPool` | USDC / cbBTC / 100 → `0x4e962BB3889Bf030368F56810A9c96B83CB3E778` (itself) |
+| `ENGINE_POOL_WETH_USDC` `0xb2cc…DC59` | WETH / USDC / 100 → itself |
+| `ENGINE_POOL_USDT_USDC` `0xa41B…fcD1` | USDC / USDT `0xfde4…9bb2` / 1 → `0xa41Bc0AFfbA7Fd420d186b84899d7ab2aC57fcD1` (itself) |
+
+So, for each pool the product opens in through the engine, `getPool(pool.token0(), pool.token1(), pool.tickSpacing())`
+returns the pool itself. That is the identity `SnuggleLpVenue.open` now requires (`PoolNotTheFactorysPool`).

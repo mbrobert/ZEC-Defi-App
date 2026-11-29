@@ -4594,6 +4594,9 @@
         "PoolNotOnSwapFactory(bytes32,address,address)": {
           "selector": "0xabd3fcbe"
         },
+        "PoolNotTheFactorysPool(bytes32,address,address)": {
+          "selector": "0xd2a5056c"
+        },
         "PriceOutOfBand(uint256,uint160,uint160)": {
           "selector": "0xd92331cf"
         },
@@ -5690,6 +5693,27 @@
             },
             {
               "name": "factory",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "PoolNotTheFactorysPool",
+          "inputs": [
+            {
+              "name": "poolId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "factoryPool",
               "type": "address",
               "internalType": "address"
             }

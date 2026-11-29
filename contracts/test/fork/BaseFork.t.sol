@@ -40,6 +40,9 @@ import {ChainlinkOracleAdapter} from "../../src/oracle/ChainlinkOracleAdapter.so
 /// fixture mirrors from VERIFIED-BASE-FACTS and which change.
 interface IFactoryOf {
     function factory() external view returns (address);
+    function token0() external view returns (address);
+    function token1() external view returns (address);
+    function tickSpacing() external view returns (int24);
 }
 
 contract BaseForkTest is Test {
@@ -552,6 +555,18 @@ contract BaseForkTest is Test {
         SnuggleLpVenue shapeVenue = new SnuggleLpVenue(
             ISnuggleVault(BaseAddresses.SNUGGLE_ENGINE), BaseAddresses.AERODROME_AERO, treasury, 1000, abi.decode(fRet, (address))
         );
+        // Next up 116: the venue also asks its factory `getPool(address,address,int24)` (token0, token1, tickSpacing).
+        // Uniswap v3's factory has only `getPool(address,address,uint24 fee)`, so that call reverts there and the venue
+        // reads 0. (The product's venue refuses this entry earlier, by its factory — pinned by
+        // test_fork_venueRefusesAnEngineEntryOffTheSwapFactory.) This test measures the ENGINE, so the stand-in
+        // factory's answer for exactly this one call is mocked.
+        {
+            address uniFactory = abi.decode(fRet, (address));
+            bytes memory q = abi.encodeWithSignature(
+                "getPool(address,address,int24)", IFactoryOf(e.pool).token0(), IFactoryOf(e.pool).token1(), IFactoryOf(e.pool).tickSpacing()
+            );
+            vm.mockCall(uniFactory, q, abi.encode(e.pool));
+        }
         uint256 amount = 500e6;
         deal(BaseAddresses.USDC, address(acct), amount);
         uint256 price = shapeVenue.poolSqrtPriceX96(e.poolId);

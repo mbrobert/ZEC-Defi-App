@@ -10,6 +10,39 @@ import {ICLSwapCallback} from "../../src/interfaces/ISlipstream.sol";
 ///      "on the swap's factory" unless a test moves it (`setFactory`, MASTER-PLAN Next up 102).
 address constant MOCK_SWAP_FACTORY = address(0x5aF5Fac7);
 
+/// @dev A CL factory's `getPool` (Next up 116): symmetric in the two tokens, keyed by spacing, first registration
+///      wins — so a later pool with the same tokens and spacing (a "twin") is not the factory's pool, as on Base. Tests
+///      etch this at MOCK_SWAP_FACTORY (`Fixture.setUp`); every MockCLPool registers itself there when it has code.
+contract MockCLFactory {
+    mapping(address => mapping(address => mapping(int24 => address))) public getPool;
+    /// @dev Who may `unregister`: the deployer (Sepolia's script). Zero for a factory a test etched (no constructor
+    ///      ran), where the test itself is the only caller.
+    address public immutable deployer;
+
+    constructor() {
+        deployer = msg.sender;
+    }
+
+    /// @dev A pool registers ITSELF (`msg.sender`), first-wins per triple — no one can register another address.
+    function register(address a, address b, int24 spacing) external {
+        if (getPool[a][b][spacing] != address(0)) return;
+        getPool[a][b][spacing] = msg.sender;
+        getPool[b][a][spacing] = msg.sender;
+    }
+
+    /// @dev Test-only: forget `pool` (a pool the factory never made, or a pool "moved" after it was opened in). Only the
+    ///      deployer, so on Sepolia no stranger can swap the real pool out (review of Next up 116).
+    function unregister(address pool) external {
+        require(deployer == address(0) || msg.sender == deployer, "MockCLFactory: deployer only");
+        MockCLPool p = MockCLPool(pool);
+        (address a, address b, int24 s) = (p.token0(), p.token1(), p.tickSpacing());
+        if (getPool[a][b][s] == pool) {
+            delete getPool[a][b][s];
+            delete getPool[b][a][s];
+        }
+    }
+}
+
 /// @notice Test double for an Aerodrome Slipstream (CL) pool: the verified surface (FACT 5) —
 ///         `slot0()`, `liquidity()`, `token0()`, `token1()`, `tickSpacing()`, `fee()` — plus a
 ///         UniV3-style `observe()` for the TWAP breaker, switches that make `slot0()` revert or
@@ -74,6 +107,7 @@ contract MockCLPool {
         fee = fee_;
         sqrtPriceX96 = sqrtPrice;
         liquidity = 15_382_171_343_960; // the live cbZEC/USDC figure, for realism only
+        if (MOCK_SWAP_FACTORY.code.length != 0) MockCLFactory(MOCK_SWAP_FACTORY).register(t0, t1, spacing);
     }
 
     // ------------------------------------------------------------ test hooks
@@ -110,6 +144,9 @@ contract MockCLPool {
 
     function setFactory(address factory_) external {
         factory = factory_;
+        // Registers with a mock factory that has code (Next up 116); an address without code (a stand-in for another
+        // factory) is only answered back, as before.
+        if (factory_.code.length != 0) MockCLFactory(factory_).register(token0, token1, tickSpacing);
     }
 
     function setGaugeAndNft(address gauge_, address nft_, address factory_) external {

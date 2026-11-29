@@ -781,10 +781,14 @@ position, is left ungated too (the founder's answer, 2026-11-29: opens only), so
 a position opened outside the product, straight at the engine, in such a pool
 can still be topped up by its owner (pinned by
 `contracts/test/audit-regressions/EngineSwapFactoryGate.t.sol`; on the live
-engine by `test_fork_venueRefusesAnEngineEntryOffTheSwapFactory`). The residual
-is the engine's own trust: a pool contract that claims the Slipstream factory
-without being one is the engine admin's listing, not Oilskin's, and the
-router's tokens-and-spacing route binding (RT-20261124-6) still holds the swap.
+engine by `test_fork_venueRefusesAnEngineEntryOffTheSwapFactory`). A pool that
+merely *claims* the factory is refused too (Next up 116): the venue asks the
+factory itself, `getPool(pool.token0(), pool.token1(), pool.tickSpacing())`,
+the same triple the router binds the swap route to, and requires the answer to
+be the pool (`PoolNotTheFactorysPool`, naming the factory's pool; read on Base,
+`VERIFIED-BASE-FACTS.md` Addendum 35). A factory maps only pools it created, so
+a passing open is in a pool the swap's own factory made, and the swap resolves
+to it.
 
 **Measured 2026-09-10 (fork at block 51,127,409; `VERIFIED-BASE-FACTS.md`
 Addendum 3).** The live engine's end-of-list revert is *empty*:

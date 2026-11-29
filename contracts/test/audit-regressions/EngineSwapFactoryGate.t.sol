@@ -6,7 +6,7 @@ import {ILpVenue, LpOpenParams, PriceBand} from "../../src/interfaces/ILpVenue.s
 import {ISnuggleVault} from "../../src/interfaces/ISnuggleVault.sol";
 import {SnuggleLpVenue} from "../../src/venues/SnuggleLpVenue.sol";
 import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
-import {MockCLPool, MOCK_SWAP_FACTORY} from "../mocks/MockCLPool.sol";
+import {MockCLPool, MockCLFactory, MOCK_SWAP_FACTORY} from "../mocks/MockCLPool.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 
 /// @dev A "pool" an engine admin listed that answers no `factory()` at all.
@@ -128,6 +128,7 @@ contract EngineSwapFactoryGateTest is RedTeamBase {
 
     function test_theSwapFactorysPoolOpensAsBefore() public {
         assertEq(poolWethUsdc.factory(), lpVenue.SWAP_FACTORY());
+        assertEq(MockCLFactory(MOCK_SWAP_FACTORY).getPool(address(usdc), address(weth), 100), address(poolWethUsdc), "the factory's own pool");
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.openLeveragedLp, (_openParams(POOL_WETH_USDC, poolWethUsdc, 1))));
         assertEq(lpVenue.positionsOf(address(acct)).length, 1);
     }
@@ -142,6 +143,7 @@ contract EngineSwapFactoryGateTest is RedTeamBase {
         // The pool "moves" off the swap factory after the position exists: no exit may refuse, and `increase` (an entry
         // left ungated by choice) does not either.
         poolWethUsdc.setFactory(uniFactory);
+        MockCLFactory(MOCK_SWAP_FACTORY).unregister(address(poolWethUsdc)); // and the factory forgets it (Next up 116)
         usdc.mint(address(acct), 500e6);
         _ownerExec(address(lpVenue), abi.encodeCall(ILpVenue.increase, (id, 0, 500e6, _band(poolWethUsdc, 1000), block.timestamp + 60)));
         uint256[] memory ids = lpVenue.positionsOf(address(acct));
@@ -151,6 +153,54 @@ contract EngineSwapFactoryGateTest is RedTeamBase {
         u.band = _band(poolWethUsdc, 1000);
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.unwind, (u)));
         assertEq(lpVenue.positionsOf(address(acct)).length, 0, "both positions closed");
+    }
+
+    // ------------------------------------------------ Next up 116: the factory's own answer, not the pool's word
+
+    /// A twin of the WETH/USDC pool (same tokens and spacing) that CLAIMS the swap factory: the factory maps that pair to
+    /// the original, so the twin is refused by name — through the router and a raw call — naming the factory's pool.
+    function test_aPoolClaimingTheFactoryButNotItsPool_isRefused() public {
+        MockCLPool twin = new MockCLPool(address(weth), address(usdc), 100, 871, TickMath.getSqrtRatioAtTick(TICK_WETH_USDC));
+        twin.setTick(TICK_WETH_USDC);
+        assertEq(twin.factory(), lpVenue.SWAP_FACTORY(), "it claims the swap factory");
+        bytes32 id = keccak256("twin-WETH-USDC");
+        engine.addPool(id, address(twin), address(weth), address(usdc), 871);
+        bytes memory want = abi.encodeWithSelector(SnuggleLpVenue.PoolNotTheFactorysPool.selector, id, address(twin), address(poolWethUsdc));
+        assertEq(_try(abi.encodeCall(StrategyRouter.openLeveragedLp, (_openParams(id, twin, 1)))), want);
+        usdc.mint(address(acct), 1_000e6);
+        bytes memory data = _venueOpen(id, _band(twin, 1000));
+        vm.prank(alice);
+        vm.expectRevert(want);
+        acct.exec(address(lpVenue), 0, data);
+    }
+
+    /// A pool the factory has no record of at all (its tokens and spacing map to nothing): `factoryPool` is 0.
+    function test_aPoolTheFactoryDoesNotKnow_isRefusedWithZero() public {
+        MockCLPool odd = new MockCLPool(address(weth), address(usdc), 7, 871, TickMath.getSqrtRatioAtTick(TICK_WETH_USDC));
+        odd.setTick(TICK_WETH_USDC);
+        MockCLFactory(MOCK_SWAP_FACTORY).unregister(address(odd));
+        bytes32 id = keccak256("odd-spacing-WETH-USDC");
+        engine.addPool(id, address(odd), address(weth), address(usdc), 871);
+        usdc.mint(address(acct), 1_000e6);
+        bytes memory data = _venueOpen(id, _band(odd, 1000));
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(SnuggleLpVenue.PoolNotTheFactorysPool.selector, id, address(odd), address(0)));
+        acct.exec(address(lpVenue), 0, data);
+    }
+
+    /// The Sepolia factory (a deployed MockCLFactory): a pool registers only itself, and only the deployer may forget one.
+    function test_aDeployedMockFactory_cannotBeRewrittenByAStranger() public {
+        vm.prank(alice);
+        MockCLFactory f = new MockCLFactory();
+        vm.prank(address(poolWethUsdc));
+        f.register(address(weth), address(usdc), 100);
+        assertEq(f.getPool(address(usdc), address(weth), 100), address(poolWethUsdc));
+        vm.prank(mallory);
+        vm.expectRevert(bytes("MockCLFactory: deployer only"));
+        f.unregister(address(poolWethUsdc));
+        vm.prank(mallory);
+        f.register(address(weth), address(usdc), 100); // first-wins: a stranger cannot take the triple
+        assertEq(f.getPool(address(weth), address(usdc), 100), address(poolWethUsdc));
     }
 
     function test_aFactoryAnswerWithStrayHighBitsIsRefusedByName() public {

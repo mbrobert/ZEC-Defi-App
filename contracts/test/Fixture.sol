@@ -25,7 +25,7 @@ import {MockB20} from "./mocks/MockB20.sol";
 import {MockAave} from "./mocks/MockAave.sol";
 import {MockIrm, MockMorpho, MockMorphoOracle} from "./mocks/MockMorpho.sol";
 import {MockPermit2} from "./mocks/MockPermit2.sol";
-import {MockCLPool, MOCK_SWAP_FACTORY} from "./mocks/MockCLPool.sol";
+import {MockCLPool, MockCLFactory, MOCK_SWAP_FACTORY} from "./mocks/MockCLPool.sol";
 import {MockSnuggleVault} from "./mocks/MockSnuggleVault.sol";
 import {MockAerodromeSwapRouter} from "./mocks/MockAerodromeSwapRouter.sol";
 import {MockCLGauge, MockSlipstreamNpm, MockVoter} from "./mocks/MockSlipstream.sol";
@@ -130,6 +130,8 @@ abstract contract Fixture is Test {
     address registryOwner = makeAddr("registryOwner");
 
     function setUp() public virtual {
+        // Next up 116: a CL factory at the address every mock pool reports, before any pool exists, so each registers.
+        vm.etch(MOCK_SWAP_FACTORY, address(new MockCLFactory()).code);
         alice = vm.addr(aliceKey);
 
         usdc = new MockERC20("USD Coin", "USDC", 6);
