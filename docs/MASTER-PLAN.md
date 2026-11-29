@@ -585,7 +585,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    eight pools are off the menu (D37), so only positions opened before that can hold engine ids. A fork measurement
    like `contracts/test/fork/AeroCloseGas.t.sol`, then either confirm 18 or count engine ids by their own bound.
    touches: `contracts/test/fork`, `docs/VERIFIED-BASE-FACTS.md`, maybe `agent/src/dispatch/policy.ts`.
-33. [ ] **Factory-made accounts flood the Base keeper's store** (RT-20261124-18, Medium, red team 2026-11-24; proof:
+33. [~ 2026-11-29 builder] **Factory-made accounts flood the Base keeper's store** (RT-20261124-18, Medium, red team 2026-11-24; proof:
    local `redteam/RT-20261124-18` @ `91b38d76`): anyone may create an account for any owner
    (`contracts/src/account/OilskinAccountFactory.sol:47-58`). The keeper registers each one in its own store write
    (`discover`, `agent/src/monitors/healthMonitor.ts:591-619`), then values every account on every tick (`:371`)
