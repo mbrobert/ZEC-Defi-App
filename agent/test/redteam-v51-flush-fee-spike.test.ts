@@ -78,20 +78,20 @@ const record = (account: Address, rung: HfRungId, over: Partial<PerpsDispatchRec
 
 const go = (r: ReturnType<typeof rig>, rec: PerpsDispatchRecord) => r.d.dispatch({ record: rec, persistBeforeSend: async () => {} });
 
-async function scene(rise: boolean) {
+async function scene(rise: boolean, accounts = 0, blocks = 40) {
   const r = rig({ seed: 10 });
   // a previous process's stale send at nonce 10, priced under today's base fee; the store that knew it is gone
   const w = createWalletClient({ account: keeperAccount, chain: hyperEvm, transport: r.evm.chain.transport() });
   const stale = await w.signTransaction({ to: KEEPER, value: 0n, nonce: 10, gas: 21_000n, maxFeePerGas: 500_000n, maxPriorityFeePerGas: 1_000n, chainId: hyperEvm.id, type: "eip1559" } as never);
   await r.evm.chain.onSendRawTransaction!(stale);
   assert.equal(r.node.pending(KEEPER), 11, "the stale send is pooled");
-  await r.d.init();
+  await r.d.init(undefined, { accounts });
   const fillers = r.node.pooled(KEEPER).filter((t) => t.kind === "self");
   assert.ok(fillers.length >= 8, `the flush went out (${fillers.length})`);
   if (rise) r.node.baseFee = (r.node.baseFee * 125n) / 100n; // a 25 % rise before the fillers are included (viem signs maxFee ≈ 1.2 × base + tip)
   r.evm.scene(PERP_ACCOUNT_A, 40);
   let last = "";
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < blocks; i++) {
     const res = await r.d.dispatch({ record: record(PERP_ACCOUNT_A, "emergency", { attempts: i }), persistBeforeSend: async () => {}, replaceInFlight: true });
     last = JSON.stringify(res);
     await r.node.mine(1);
@@ -108,6 +108,17 @@ describe("RT-20261128-1 v5.1: the flush gate under a base-fee rise", () => {
   });
   it("control: with no fee rise the last resort's protect mines", async () => {
     const { r, last } = await scene(false);
+    assert.ok(r.node.protects(PERP_ACCOUNT_A).length > 0, last);
+  });
+});
+
+describe("RT-20261128-1 v5.1: the flush gate re-prices every priced-out filler at once (second session, on a619f6a)", () => {
+  it("a 128-send flush (120 accounts) priced out by a 25 % rise: the last resort's protect mines within 10 blocks", async () => {
+    const { r, last } = await scene(true, 120, 10);
+    assert.ok(r.node.protects(PERP_ACCOUNT_A).length > 0, `no protect mined in 10 blocks (a619f6a re-prices one filler per attempt: 130 measured); the last dispatch said ${last}`);
+  });
+  it("control: the same 128-send flush with no fee rise mines a protect within 10 blocks", async () => {
+    const { r, last } = await scene(false, 120, 10);
     assert.ok(r.node.protects(PERP_ACCOUNT_A).length > 0, last);
   });
 });
