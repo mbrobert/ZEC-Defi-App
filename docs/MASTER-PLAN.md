@@ -477,7 +477,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 26. [x] 8ca6c72 (drafted; the founder's signature is his) **Beta scope redraft** (unblocked 2026-11-26 by D36): redraft
    `BETA-SCOPE-2026-09-13.md` against §4 of this file for the founder to sign (answer 19, 2026-11-26).
    touches: `docs/BETA-SCOPE-2026-09-13.md`.
-27. [ ] **D35 sweep** (rule 6): the code comments and docs that still name a "devnet ↔ Sepolia run" as the
+27. [~ 2026-11-29 builder] **D35 sweep** (rule 6): the code comments and docs that still name a "devnet ↔ Sepolia run" as the
    loop's gate — `agent/src/solana/{attestation,circleFees,config}.ts`, `web/lib/solana/env.ts:24`,
    `docs/ROADMAP.md` §1 item 4 and §3, `docs/CROSSCHAIN-RUNBOOK-2026-09-13.md` — say the first mainnet
    crossing after the audit instead. Dated records (`BUILD-PLAN`, `PERPS-FEASIBILITY`, `MODEL-RESERVE`, the
