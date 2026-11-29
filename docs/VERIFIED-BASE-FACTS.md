@@ -1952,7 +1952,7 @@ Morpho") before any code or copy depends on these figures (rule 3). Read-only `c
 (Base blocks 63,192,860 and 63,192,966). LTV = loan-to-value; LT = liquidation threshold; HF = health factor;
 LLTV = liquidation loan-to-value (Morpho's single number).
 
-### 1 · Aave v3 on Base: the reserves moved since this file's table (block 63,191,981, 2026-11-27 22:39:31 UTC)
+### 1 · Aave v3 on Base: the reserves moved since this file's table (block 63,191,981, 2026-11-28 01:19:31 UTC — the block's timestamp 1795828771, corrected 2026-11-29 by RT-20261129-2)
 
 `PoolDataProvider 0x0F43731EB8d45A581f4a36DD74F5f358bc90C73A`.`getReserveConfigurationData`:
 
@@ -2055,6 +2055,10 @@ Worst fall from a window's start reading (starts every 60 s; the feed held as a 
 
 The worst 5-minute to 4-hour windows all sit in one event, 2026-11-10 ~13:00–17:00 UTC (≈ $1,196 → $997.71). Within
 it, a position entered at HF 1.25 crossed the 1.05 emergency rung at round 6108 (16:33:30Z, $1,045.24) and HF 1.0
-at round 6111 (16:35:59Z, $1,005.72): **149 s**. Tails above p99 rest on few independent windows and are not a
+at round 6111 (16:35:59Z, $1,005.72): **149 s**. That position was entered before the event, at about $1,257 (an HF
+of 1.0 at $1,005.72 means an entry price of $1,005.72 × 1.25); one opened at the event's start (~$1,196) never
+reached HF 1.0. 149 s is the shortest 1.05 → 1.0 fall over EVERY entry in the series, which is why the speed gate
+rests on it (the replay of every entry at every poll phase, `agent/test/emergency-reaction.test.ts`, finds the same
+worst case; clarified 2026-11-29, RT-20261129-2). Tails above p99 rest on few independent windows and are not a
 stress bound. This is ZEC only; BTC/USD and ETH/USD (Aave's cbBTC/WETH triggers), Morpho's own oracle proxy and
 Kamino's Scope price were not measured.
