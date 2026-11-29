@@ -49,7 +49,7 @@ import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tick
 import { toAtomic } from "./math";
 import { entryRefusal, readEntryCheck } from "./entryGuard";
 import { COLLATERAL_REGISTRY_ABI } from "./abi/oilskin";
-import { cbZecBorrowAtomic, cbZecOpenProblems, cbZecOracleUsd, readCbZecLane } from "./cbzec";
+import { cbZecBorrowAtomic, cbZecOpenProblems, cbZecOracleUsd, readCbZecLane, readCbZecPinnedOraclePrice } from "./cbzec";
 import type { CbzecPins } from "./env";
 import type { B20ProbeVerdict } from "@zyo/shared";
 
@@ -813,9 +813,11 @@ export async function poolImpliedUsdPrices(read: ReadClient, pools: readonly { p
  * one-block push on the pool can widen that line until the next re-grant. Either price missing refuses by name.
  */
 export async function cbZecGrantPriceUsd(read: ReadClient, opts: { registry: Address; pins: CbzecPins }): Promise<number | Error> {
-  const lane = await readCbZecLane(read, { registry: opts.registry, pins: opts.pins, account: null });
-  if (lane.status !== "open") return new Error(`cbZEC's market price could not be read (${lane.reason})`);
-  const oracle = cbZecOracleUsd(lane.oraclePrice1e36);
+  // RT-20261128-9: priced for an EXISTING loan — the pinned venue and market, not the open-only gates (a venue change
+  // pending, or the registry now naming another venue, must not stop a grant renewal on a loan already open).
+  const price1e36 = await readCbZecPinnedOraclePrice(read, { registry: opts.registry, pins: opts.pins });
+  if (price1e36 instanceof Error) return new Error(`cbZEC's market price could not be read (${price1e36.message})`);
+  const oracle = cbZecOracleUsd(price1e36);
   const pool = AERO_DEX.pools.USDC_cbZEC;
   let spot: number | undefined;
   try {

@@ -143,3 +143,21 @@ test("the dashboard prices cbZEC from ZEC/USD (founder answer a): collateralPric
   assert.ok(Number.isNaN(collateralPriceUsd({ ...m, zecUsd: null }, "cbZEC")), "no ZEC/USD read: unpriced, which the page already reads as unreadable");
   assert.ok(Number.isNaN(collateralPriceUsd({ ...DEMO_MARKET, reserves: { ...DEMO_MARKET.reserves, cbBTC: null } }, "cbBTC")));
 });
+
+test("RT-20261128-9 review: the re-grant price skips only the registry's open gates — a wrong venue wiring, market or oracle answer is still refused", async () => {
+  const { readCbZecPinnedOraclePrice } = await import("../lib/cbzec");
+  const { ATK: X, M: MKT, PINS: P, PRICE_1E36: PRICE, REGISTRY: R, chain: c } = await import("./support/cbzecChain");
+  assert.equal(await readCbZecPinnedOraclePrice(c().client, { registry: R, pins: P }), PRICE, "the honest chain prices it");
+  for (const over of [
+    { "venue.MORPHO": X },
+    { "venue.REGISTRY": X },
+    { "venue.LOAN_TOKEN": X },
+    { "venue.marketIdOf": "0x" + "11".repeat(32) },
+    { "venue.marketParamsOf": { loanToken: MKT.loanToken, collateralToken: MKT.collateralToken, oracle: X, irm: MKT.irm, lltv: MKT.lltv } },
+    { "venue.oraclePrice": 0n },
+  ]) {
+    const r = await readCbZecPinnedOraclePrice(c(over as never).client, { registry: R, pins: P });
+    assert.ok(r instanceof Error, `${Object.keys(over)[0]} answered wrongly must refuse, got ${String(r)}`);
+  }
+  assert.ok((await readCbZecPinnedOraclePrice(c().client, { registry: R, pins: { status: "none" } })) instanceof Error);
+});

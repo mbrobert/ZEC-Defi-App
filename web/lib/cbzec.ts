@@ -28,6 +28,17 @@ export const CBZEC_PRICE_MAX_AGE_S = 90_000;
 /** The guard's gap to Morpho's oracle, D21 (founder, 2026-11-23): the deploy's default, and the only value accepted. */
 export const CBZEC_ORACLE_GAP_BPS = 50n;
 
+/**
+ * The guard's other decided numbers, D21 (founder, 2026-11-23; `Deploy.s.sol` takes them as its defaults and only
+ * range-checks them): the peg bound, the pool average's window and the wait after a sequencer restart. RT-20261128-8:
+ * a guard deployed with other values does not refuse what the copy says it refuses, so it closes the lane.
+ */
+export const CBZEC_GUARD_PEG_BPS = 300n;
+export const CBZEC_GUARD_TWAP_WINDOW_S = 1_800;
+export const CBZEC_GUARD_GRACE_S = 3_600n;
+/** Chainlink's L2 sequencer uptime feed on Base (VERIFIED-BASE-FACTS Addendum 22, read 2026-11-22), the guard's `SEQUENCER_FEED`. */
+export const CHAINLINK_BASE_SEQUENCER_UPTIME = "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433" as Address;
+
 const ZERO = "0x0000000000000000000000000000000000000000" as Address;
 const CBZEC = BASE_TOKENS.cbZEC.address as Address;
 
@@ -63,6 +74,55 @@ const shut = (reason: string, suspect = false): CbZecLane => ({ status: "shut", 
 const same = (a: unknown, b: string) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a) && isAddressEqual(a as Address, b as Address);
 const field = <T>(v: unknown, name: string, i: number): T => (Array.isArray(v) ? v[i] : (v as Record<string, unknown>)?.[name]) as T;
 
+type Read = (address: Address, abi: readonly unknown[], functionName: string, args?: readonly unknown[]) => Promise<unknown>;
+
+/** Steps 2-3 of the lane read: the pinned venue's immutable wiring, and the pinned market behind it. */
+async function checkPinnedMarket(read: Read, venue: Address, registry: Address): Promise<{ marketId: Hex } | { shut: CbZecLane }> {
+  // 2. The venue's immutable wiring: another Morpho, registry or loan token means the answers are not the deploy's.
+  const [morpho, venueRegistry, loanToken] = await Promise.all([read(venue, GUARDED_VENUE_ABI, "MORPHO"), read(venue, GUARDED_VENUE_ABI, "REGISTRY"), read(venue, GUARDED_VENUE_ABI, "LOAN_TOKEN")]);
+  if (!same(morpho, MORPHO_BLUE.address) || !same(venueRegistry, registry) || !same(loanToken, BASE_TOKENS.USDC.address)) {
+    return { shut: shut("The chain's answers about Oilskin's cbZEC lending venue do not match the deployment this site has on record. Nothing can be signed until they do.", true) };
+  }
+
+  // 3. The market behind cbZEC: the pinned id, and params that hash to it.
+  const marketId = await read(venue, GUARDED_VENUE_ABI, "marketIdOf", [CBZEC]);
+  if (typeof marketId !== "string" || marketId.toLowerCase() !== MORPHO_BLUE.marketIds.cbZEC_USDC.toLowerCase()) {
+    return { shut: shut("Oilskin's cbZEC venue does not lend on the Morpho market this site has on record, so the cbZEC lane is closed.") };
+  }
+  const params = await read(venue, GUARDED_VENUE_ABI, "marketParamsOf", [CBZEC]);
+  const p = { loanToken: field<string>(params, "loanToken", 0), collateralToken: field<string>(params, "collateralToken", 1), oracle: field<string>(params, "oracle", 2), irm: field<string>(params, "irm", 3), lltv: field<bigint>(params, "lltv", 4) };
+  const m = MORPHO_BLUE.cbZecMarket;
+  const paramsMatch = same(p.loanToken, m.loanToken) && same(p.collateralToken, m.collateralToken) && same(p.oracle, m.oracle) && same(p.irm, m.irm) && p.lltv === m.lltv;
+  const idOf = paramsMatch
+    ? keccak256(encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "address" }, { type: "address" }, { type: "uint256" }], [p.loanToken as Address, p.collateralToken as Address, p.oracle as Address, p.irm as Address, p.lltv]))
+    : null;
+  if (!paramsMatch || idOf?.toLowerCase() !== MORPHO_BLUE.marketIds.cbZEC_USDC.toLowerCase()) {
+    return { shut: shut("The Morpho market behind Oilskin's cbZEC venue is not the one this site has on record (its oracle, interest model or liquidation level differs), so the cbZEC lane is closed.") };
+  }
+  return { marketId: marketId as Hex };
+}
+
+/**
+ * The cbZEC market oracle's price for an EXISTING loan's keeper grant (RT-20261128-9): the pinned venue's wiring and
+ * the pinned market are checked exactly as for an open, but not the registry's current or pending venue — those gate
+ * new loans only, and a grant for a loan already open must stay renewable while a venue change waits or after one.
+ * USDC base units per cbZEC base unit × 1e36, or an Error saying why not.
+ */
+export async function readCbZecPinnedOraclePrice(client: ReadClient, opts: { registry: Address; pins: CbzecPins }): Promise<bigint | Error> {
+  const { pins, registry } = opts;
+  if (pins.status !== "pinned") return new Error("this site has no record of Oilskin's cbZEC lending venue");
+  const read: Read = (address, abi, functionName, args) => client.readContract({ address, abi, functionName, ...(args ? { args } : {}) } as never) as Promise<unknown>;
+  try {
+    const pinned = await checkPinnedMarket(read, pins.venue, registry);
+    if ("shut" in pinned) return new Error(pinned.shut.status === "shut" ? pinned.shut.reason : "the cbZEC market does not match");
+    const price = await read(pins.venue, GUARDED_VENUE_ABI, "oraclePrice", [CBZEC]);
+    if (typeof price !== "bigint" || price <= 0n) return new Error("the cbZEC market's oracle price could not be read");
+    return price;
+  } catch {
+    return new Error("Oilskin's cbZEC venue could not be read");
+  }
+}
+
 /** Read the cbZEC lane for `account` (null before the account exists): pins first, then numbers, then the entry check. */
 export async function readCbZecLane(client: ReadClient, opts: { registry: Address; pins: CbzecPins; account: Address | null }): Promise<CbZecLane> {
   const { pins, registry, account } = opts;
@@ -85,27 +145,10 @@ export async function readCbZecLane(client: ReadClient, opts: { registry: Addres
       return shut("A change of lending venue is waiting in the registry for cbZEC, so a new cbZEC loan is not opened until it settles.");
     }
 
-    // 2. The venue's immutable wiring: another Morpho, registry or loan token means the answers are not the deploy's.
-    const [morpho, venueRegistry, loanToken] = await Promise.all([read(pins.venue, GUARDED_VENUE_ABI, "MORPHO"), read(pins.venue, GUARDED_VENUE_ABI, "REGISTRY"), read(pins.venue, GUARDED_VENUE_ABI, "LOAN_TOKEN")]);
-    if (!same(morpho, MORPHO_BLUE.address) || !same(venueRegistry, registry) || !same(loanToken, BASE_TOKENS.USDC.address)) {
-      return shut("The chain's answers about Oilskin's cbZEC lending venue do not match the deployment this site has on record. Nothing can be signed until they do.", true);
-    }
-
-    // 3. The market behind cbZEC: the pinned id, and params that hash to it.
-    const marketId = await read(pins.venue, GUARDED_VENUE_ABI, "marketIdOf", [CBZEC]);
-    if (typeof marketId !== "string" || marketId.toLowerCase() !== MORPHO_BLUE.marketIds.cbZEC_USDC.toLowerCase()) {
-      return shut("Oilskin's cbZEC venue does not lend on the Morpho market this site has on record, so the cbZEC lane is closed.");
-    }
-    const params = await read(pins.venue, GUARDED_VENUE_ABI, "marketParamsOf", [CBZEC]);
-    const p = { loanToken: field<string>(params, "loanToken", 0), collateralToken: field<string>(params, "collateralToken", 1), oracle: field<string>(params, "oracle", 2), irm: field<string>(params, "irm", 3), lltv: field<bigint>(params, "lltv", 4) };
-    const m = MORPHO_BLUE.cbZecMarket;
-    const paramsMatch = same(p.loanToken, m.loanToken) && same(p.collateralToken, m.collateralToken) && same(p.oracle, m.oracle) && same(p.irm, m.irm) && p.lltv === m.lltv;
-    const idOf = paramsMatch
-      ? keccak256(encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "address" }, { type: "address" }, { type: "uint256" }], [p.loanToken as Address, p.collateralToken as Address, p.oracle as Address, p.irm as Address, p.lltv]))
-      : null;
-    if (!paramsMatch || idOf?.toLowerCase() !== MORPHO_BLUE.marketIds.cbZEC_USDC.toLowerCase()) {
-      return shut("The Morpho market behind Oilskin's cbZEC venue is not the one this site has on record (its oracle, interest model or liquidation level differs), so the cbZEC lane is closed.");
-    }
+    // 2-3. The venue's wiring and the market behind it (shared with the re-grant price, RT-20261128-9).
+    const pinned = await checkPinnedMarket(read, pins.venue, registry);
+    if ("shut" in pinned) return pinned.shut;
+    const marketId = pinned.marketId;
 
     // 4. The guard: the pinned one, on the pinned feed and pool, at D21's gap.
     const [guard, gap] = await Promise.all([read(pins.venue, GUARDED_VENUE_ABI, "entryGuardOf", [CBZEC]), read(pins.venue, GUARDED_VENUE_ABI, "MAX_ORACLE_GAP_BPS")]);
@@ -117,6 +160,12 @@ export async function readCbZecLane(client: ReadClient, opts: { registry: Addres
     }
     if (maxAge !== BigInt(CBZEC_PRICE_MAX_AGE_S)) {
       return shut("The cbZEC price check accepts a different price age than the one decided for it (25 hours), so the cbZEC lane is closed.");
+    }
+    // RT-20261128-8: the rest of D21 — a guard with another peg bound, average window, restart wait or sequencer feed
+    // does not refuse what this site says it refuses.
+    const [pegBps, twapWindow, grace, sequencer] = await Promise.all([read(pins.guard, CHAINLINK_ORACLE_ADAPTER_ABI, "maxDeviationBps"), read(pins.guard, CHAINLINK_ORACLE_ADAPTER_ABI, "twapWindow"), read(pins.guard, CHAINLINK_ORACLE_ADAPTER_ABI, "gracePeriod"), read(pins.guard, CHAINLINK_ORACLE_ADAPTER_ABI, "SEQUENCER_FEED")]);
+    if (pegBps !== CBZEC_GUARD_PEG_BPS || Number(twapWindow) !== CBZEC_GUARD_TWAP_WINDOW_S || typeof twapWindow !== "number" || grace !== CBZEC_GUARD_GRACE_S || !same(sequencer, CHAINLINK_BASE_SEQUENCER_UPTIME)) {
+      return shut("The cbZEC price check is set differently from the one decided for it (its peg bound, price average, restart wait or sequencer feed), so the cbZEC lane is closed.");
     }
 
     // 5. The numbers, now that every address is the pinned one.
@@ -147,7 +196,7 @@ export async function readCbZecLane(client: ReadClient, opts: { registry: Addres
       venue: pins.venue,
       guard: pins.guard,
       marketId: marketId as Hex,
-      lltvWad: m.lltv,
+      lltvWad: MORPHO_BLUE.cbZecMarket.lltv,
       oraclePrice1e36: price,
       liquidityAtomic: totalSupplyAssets > totalBorrowAssets ? totalSupplyAssets - totalBorrowAssets : 0n,
       totalBorrowAssets,

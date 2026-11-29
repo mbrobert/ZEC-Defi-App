@@ -6837,6 +6837,19 @@ export const CHAINLINK_ORACLE_ADAPTER_ABI = [
   },
   {
     "type": "function",
+    "name": "SEQUENCER_FEED",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IChainlinkAggregator"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "gracePeriod",
     "inputs": [],
     "outputs": [
@@ -7408,6 +7421,7 @@ export const SELECTORS = {
     "FEED()": "0x0beaf38c",
     "POOL()": "0x7535d246",
     "QUOTE_TOKEN()": "0x78892cea",
+    "SEQUENCER_FEED()": "0xf9405e63",
     "gracePeriod()": "0xa06db7dc",
     "maxAge()": "0x687043c5",
     "maxDeviationBps()": "0x3ee7a701",

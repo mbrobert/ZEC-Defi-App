@@ -69,6 +69,15 @@ export function chain(over: Record<string, unknown> = {}) {
         return AERO_DEX.pools.USDC_cbZEC.address;
       case "guard.maxAge":
         return 90_000n;
+      // the rest of D21 (RT-20261128-8), as Deploy.s.sol's defaults deploy them; the sequencer feed is Addendum 22's
+      case "guard.maxDeviationBps":
+        return 300n;
+      case "guard.twapWindow":
+        return 1_800; // uint32 → a number in viem
+      case "guard.gracePeriod":
+        return 3_600n;
+      case "guard.SEQUENCER_FEED":
+        return "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433";
       case "morpho.market":
         return [3_606_824_640_991n, 3_564_351_999_964_586_930n, 3_087_063_867_389n, 3_046_659_289_337_916_574n, 1_795_810_061n, 0n];
       case "morpho.position":
