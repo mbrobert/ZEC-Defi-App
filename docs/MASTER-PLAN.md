@@ -482,12 +482,18 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `docs/ROADMAP.md` §1 item 4 and §3, `docs/CROSSCHAIN-RUNBOOK-2026-09-13.md` — say the first mainnet
    crossing after the audit instead. Dated records (`BUILD-PLAN`, `PERPS-FEASIBILITY`, `MODEL-RESERVE`, the
    changelog) stay as written. touches: those files.
-27. [~ 2026-11-29 builder] **The web still quotes an unwind for the four Uniswap v3 entries** (Low, fresh-eyes review of
+27. [x] b21aaf9 **The web still quotes an unwind for the four Uniswap v3 entries** (Low, fresh-eyes review of
    `e2b2931`, pre-existing): `curatedPoolByAddress` returns them (pinned 10 / 60), the router's route check
    passes for a Uniswap LP pool, and the Slipstream swap adapter then resolves a *different* pool from
    (tokens, spacing); the minimum output and price band cap the loss at the slippage. No product path opens a
    Uniswap position (`offerablePools` is Aerodrome only). Refuse a non-Slipstream entry in `quoteUnwindSwap`
    (or quote only `dex === "AERODROME"`). Money path. touches: `web/lib/quote.ts`, `web/test`.
+102. [ ] **The router accepts a Uniswap engine pool at open** (fresh-eyes review of `b21aaf9`, Low, latent): `enginePools()`
+   still lists the four Uniswap v3 entries and the router does not refuse their `poolId` at open, while since `b21aaf9`
+   the web builds no unwind swap for them — such a position (none can be opened from the web today) would have no
+   swap close, and the dashboard offers a "Quote again" that cannot work. Refuse non-Aerodrome engine pools at open
+   (router or registry), and hide the retry for this refusal. Money path, plan first. touches: `contracts/src/router`,
+   `web/app/dashboard`.
 29. [ ] **The Solana open and close report a farm init under the next step's number** (Low, review of `6ae2a76`):
    `createFarmStatesFirst` calls `sendStep` with the borrow's or close's index, so the step can show "done" with the
    init's signature, or "declined" when the init lost a race the re-read then forgave. Give the init its own
