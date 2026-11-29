@@ -490,6 +490,9 @@ export function validateState<Id extends string = Address, Tx extends string = H
     const hex = (v: unknown, len?: number) => typeof v === "string" && /^0x[0-9a-fA-F]*$/.test(v) && (len === undefined || v.length === 2 + len * 2);
     const dec = (v: unknown) => typeof v === "string" && /^\d+$/.test(v);
     if (!isRecord(j) || !isNonNegInt(j.next) || !isNonNegInt(j.floor) || j.next < j.floor || !Array.isArray(j.sends)) throw new StoreError("perpSends malformed");
+    if (j.flush !== undefined && !(isRecord(j.flush) && Array.isArray(j.flush.nonces) && (j.flush.nonces as unknown[]).every(isNonNegInt) && (j.flush.doneAt === undefined || dec(j.flush.doneAt)))) {
+      throw new StoreError("perpSends.flush malformed");
+    }
     for (const v of j.sends as unknown[]) {
       if (
         !isRecord(v) ||

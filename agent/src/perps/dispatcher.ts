@@ -236,8 +236,6 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
   private readonly minedSeen = new Map<number, { block: bigint; v: PerpSendVersion }>();
   /** A record's nonce below the floor with none of its versions kept: the head when that was first seen. */
   private readonly floorSeenAt = new Map<number, bigint>();
-  /** The startup flush on a fresh journal: no protect until the node is past `upto` and actionDelayBlocks after. */
-  private flushGate: { nonces: number[]; doneAt?: bigint } | null = null;
   constructor(private readonly d: KeeperPerpsDispatcherDeps) {
     this.now = d.now ?? (() => new Date());
     this.journal = d.journal ?? new MemoryPerpSendJournal();
@@ -474,7 +472,11 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     const log = this.d.log.child({ key: record.key, account: record.account });
     const head = await this.d.reader.head(signal);
     const r = await this.resolve(record, head.number, signal, log, true);
-    if (r && "pinTo" in r) await this.serialised(() => this.sendCanceller(r.pinTo, r.minFees, record, head.number, signal, log));
+    if (!r || !("pinTo" in r)) return;
+    // never cancel another record's replacement at the shared nonce (the last resort's): only this record's own send
+    const newest = (this.journal.state()?.sends ?? []).filter((v) => v.nonce === r.pinTo).at(-1);
+    if (newest && newest.key !== record.key) return;
+    await this.serialised(() => this.sendCanceller(r.pinTo, r.minFees, record, head.number, signal, log));
   }
 
   /** The receipt of `hash`, or null when the node has none (yet). Any other failure throws. */
@@ -614,16 +616,25 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       return { error: `a send may be out under nonce ${sent} and its fate cannot be read (fail closed): ${errMsg(e)}`, waiting: false };
     }
     const newest = all[all.length - 1]!;
+    if (act) await this.advanceFloor(signal);
+    if (act) await this.checkFloor(latest, headNumber, signal, log);
     if (act) await this.serialised(() => this.unstick(Math.min(latest, sent), sent, headNumber, signal, log));
     const base = await this.baseFee(signal);
     if (this.underpriced(newest, base)) {
       const why = this.verdict.get(newest.hash) === "underpriced" ? "the node refused its newest version as underpriced" : `its maxFee ${newest.maxFee} is under the base fee ${base}`;
       return { pinTo: sent, minFees: this.feesOver(all) ?? { maxFee: 0n, tip: 0n }, why };
     }
+    // the newest bytes cost more than the keeper holds (V51-5): re-sign at the node's estimate — never above an affordable
+    // version still pooled there (if one is, the node refuses this as underpriced and the next attempt bumps from it)
+    if (this.verdict.get(newest.hash) === "funds" && latest <= sent) {
+      return { pinTo: sent, minFees: { maxFee: 0n, tip: 0n }, why: "the node refused its newest version for funds" };
+    }
     if (latest > sent) {
       // both: the node refused the keeper's own bytes as spent, AND its count actionDelayBlocks back passes the nonce
       if (this.verdict.get(newest.hash) === "too-low" && (await this.consumedLongAgo(sent, headNumber, signal))) {
         log.warn("the persisted nonce is spent and was spent at least the CoreWriter delay ago — planning from the world, which includes any action that landed", { sentNonce: sent, latest });
+        // left on evidence: its bytes are never re-broadcast again (v5.1 review F6)
+        if (act) await this.journal.dropBytes(sent);
         return null;
       }
       return { error: `the node says nonce ${sent} is spent (latest ${latest}) but no version the keeper signed under it has a receipt it can read — not read as consumed until the node refuses the keeper's own bytes as spent and its count ${this.d.actionDelayBlocks} block(s) back passes it; waiting (fail closed)`, waiting: true };
@@ -656,6 +667,8 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       if (e instanceof AbortedError) throw e;
       return { error: `the keeper's nonce could not be read before the last resort's send (${errMsg(e)})`, waiting: false };
     }
+    await this.advanceFloor(signal);
+    await this.checkFloor(latest, headNumber, signal, log);
     for (const n of nonces) {
       if (this.broadcasting.has(n)) return { error: `another rung's broadcast under nonce ${n} is still on its way from this keeper — the last resort replaces it once it is out`, waiting: true };
       let mined;
@@ -674,7 +687,10 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       const at = st.sends.filter((v) => v.nonce === n);
       const newest = at[at.length - 1]!;
       if (latest > n) {
-        if (this.verdict.get(newest.hash) === "too-low" && (await this.consumedLongAgo(n, headNumber, signal))) continue;
+        if (this.verdict.get(newest.hash) === "too-low" && (await this.consumedLongAgo(n, headNumber, signal))) {
+          await this.journal.dropBytes(n);
+          continue;
+        }
         if (this.verdict.get(newest.hash) === "too-low") {
           return { error: `the node refused the keeper's own bytes under nonce ${n} as spent; the last resort waits until the count ${this.d.actionDelayBlocks} block(s) back confirms it`, waiting: true };
         }
@@ -691,53 +707,19 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    * not mined and settled, no nonce is given. Never the node's pending count.
    */
   private async allocate(headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<number | { wait: string }> {
-    if (this.flushGate) {
-      // each flush nonce is settled by a receipt for its filler, or by the node refusing the filler's own bytes as spent —
-      // never by a latest read (a lagging backend would hold the gate shut for good)
-      const st0 = this.journal.state();
-      let open: number | null = null;
-      for (const n of this.flushGate.nonces) {
-        const at = (this.journal.state()?.sends ?? []).filter((v) => v.nonce === n);
-        let f = at.at(-1);
-        if (!f) continue;
-        if (this.verdict.get(f.hash) !== "too-low" && !(await this.minedAt(n, signal))) {
-          // a filler priced out by a fee rise is replaced at its nonce, as a record's send is (second session, v5.1
-          // review: re-broadcasting the same bytes left the gate shut for as long as the base fee stayed up)
-          const base = await this.baseFee(signal);
-          if (this.underpriced(f, base)) {
-            const floorFee = base !== null ? (base * 11n + 9n) / 10n + 1n : 0n;
-            const over = this.feesOver(at);
-            const min = { maxFee: over && over.maxFee > floorFee ? over.maxFee : floorFee, tip: over && over.tip > floorFee ? over.tip : floorFee };
-            try {
-              const g = await this.sign(n, { to: this.d.keeper }, { kind: "filler" }, min, headNumber, signal);
-              await this.journal.add(g.version);
-              f = g.version;
-            } catch (e) {
-              if (e instanceof AbortedError) throw e;
-              log.warn("re-pricing a startup flush send failed — the next attempt tries again", { nonce: n, error: errMsg(e) });
-            }
-          }
-          if (f.raw !== "0x") await this.broadcastVersion(f, signal).catch((e: unknown) => { if (e instanceof AbortedError) throw e; });
-          if (this.verdict.get(f.hash) !== "too-low") {
-            open = n;
-            break;
-          }
-        }
-      }
-      if (open !== null) return { wait: `the startup flush has not settled at nonce ${open} — no protect beside a send a previous process may have left` };
-      this.flushGate.doneAt ??= headNumber;
-      if (headNumber < this.flushGate.doneAt + BigInt(this.d.actionDelayBlocks)) return { wait: `the startup flush settled at block ${this.flushGate.doneAt}; waiting ${this.d.actionDelayBlocks} block(s) for any action it displaced to land` };
-      // nonces the node refused as spent are spent: the journal's next moves past the highest (its own bytes' verdict)
-      const spent = this.flushGate.nonces.filter((n) => st0?.sends.some((v) => v.nonce === n && this.verdict.get(v.hash) === "too-low"));
-      if (spent.length) await this.journal.advanceNext(Math.max(...spent) + 1);
-      this.flushGate = null;
-    }
+    const gate = await this.flushGateOpen(headNumber, signal, log);
+    if (gate) return { wait: gate };
     const latest = await this.latestNonce(signal);
-    const st = this.journal.state();
+    let st = this.journal.state();
     if (!st) {
-      await this.journal.seed(latest);
-      return latest;
+      const seed = await this.boundedSeed(headNumber, latest, signal);
+      if (seed === null) return { wait: "the send journal is empty and the node's count at the head could not be read — not seeding it from one latest read" };
+      await this.journal.seed(seed);
+      return seed;
     }
+    await this.advanceFloor(signal);
+    await this.checkFloor(latest, headNumber, signal, log);
+    st = this.journal.state()!;
     const next = Math.max(st.next, st.floor);
     if (latest <= next) return next;
     if (latest - next > MAX_LATEST_JUMP) {
@@ -745,6 +727,116 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       return next;
     }
     return latest;
+  }
+
+  /**
+   * The startup flush's gate (persisted in the journal, so a restart keeps it — v5.1 review F4). Every flush nonce is
+   * worked in ONE pass (review: one per attempt took 130 attempts for 128 fillers): a nonce with no filler gets one
+   * (F5), a filler a fee rise priced out is replaced at its nonce, the newest is re-broadcast. A nonce settles on a
+   * receipt for a filler, or on the node refusing the filler's own bytes as spent — never on a latest read (nor on an
+   * at-block count, which a lagging backend holds back as it does latest). Then actionDelayBlocks more. Returns why it is shut, or null.
+   */
+  private async flushGateOpen(headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<string | null> {
+    const flush = this.journal.state()?.flush;
+    if (!flush) return null;
+    if (flush.doneAt === undefined) {
+      const base = await this.baseFee(signal);
+      const floorFee = base !== null ? (base * 11n + 9n) / 10n + 1n : 0n;
+      const open: number[] = [];
+      for (const n of flush.nonces) {
+        const at = (this.journal.state()?.sends ?? []).filter((v) => v.nonce === n);
+        let f = at.filter((v) => v.raw !== "0x").at(-1);
+        if (at.length && (await this.minedAt(n, signal))) continue;
+        const newest = at.at(-1);
+        // the node refusing the keeper's own flush bytes as spent settles the nonce: a lagging backend's at-block count
+        // must not hold the gate shut (review F8 traded for that; RISKS: a node lying "nonce too low" on the flush)
+        if (newest && this.verdict.get(newest.hash) === "too-low") continue;
+        if (!f || this.underpriced(f, base)) {
+          const over = this.feesOver(at);
+          const min = { maxFee: over && over.maxFee > floorFee ? over.maxFee : floorFee, tip: over && over.tip > floorFee ? over.tip : floorFee };
+          try {
+            const g = await this.sign(n, { to: this.d.keeper }, { kind: "filler" }, min, headNumber, signal);
+            await this.journal.add(g.version);
+            f = g.version;
+          } catch (e) {
+            if (e instanceof AbortedError) throw e;
+            log.warn("a startup flush send could not be signed or journaled — the next attempt tries again", { nonce: n, error: errMsg(e) });
+          }
+        }
+        if (f) await this.broadcastVersion(f, signal).catch((e: unknown) => { if (e instanceof AbortedError) throw e; });
+        open.push(n);
+      }
+      if (open.length) return `the startup flush has not settled at nonce(s) ${open.slice(0, 8).join(", ")}${open.length > 8 ? " …" : ""} — no protect beside a send a previous process may have left`;
+      await this.journal.setFlush({ nonces: flush.nonces, doneAt: headNumber.toString() });
+      return `the startup flush settled at block ${headNumber}; waiting ${this.d.actionDelayBlocks} block(s) for any action it displaced to land`;
+    }
+    if (headNumber < BigInt(flush.doneAt) + BigInt(this.d.actionDelayBlocks)) return `the startup flush settled at block ${flush.doneAt}; waiting ${this.d.actionDelayBlocks} block(s) for any action it displaced to land`;
+    const st = this.journal.state();
+    const spent = flush.nonces.filter((n) => st?.sends.some((v) => v.nonce === n && this.verdict.get(v.hash) === "too-low"));
+    if (spent.length) await this.journal.advanceNext(Math.max(...spent) + 1);
+    await this.journal.setFlush(null);
+    return null;
+  }
+
+  /**
+   * The seed for an empty journal: the node's latest nonce, but never more than MAX_LATEST_JUMP past its count AT the
+   * head; null (fail closed) when that count cannot be read (v5.1 review F1: one high latest with a failed at-head read
+   * seeded the journal a million nonces ahead of the chain).
+   */
+  private async boundedSeed(headNumber: bigint, latest: number, signal: AbortSignal | undefined): Promise<number | null> {
+    try {
+      const atHead = await this.call("getTransactionCount(at head)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockNumber: headNumber }));
+      return Math.min(latest, atHead + MAX_LATEST_JUMP);
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return null;
+    }
+  }
+
+  /**
+   * The floor follows the keeper's own receipts upward from where it is (fillers included), so the cap counts only what
+   * is really unjudged (v5.1 review F1: filler receipts were never read and 512 live versions stopped the journal).
+   */
+  private async advanceFloor(signal: AbortSignal | undefined): Promise<void> {
+    for (let i = 0; i < 32; i++) {
+      const st = this.journal.state();
+      if (!st) return;
+      // the lowest nonce the keeper journaled at or above the floor: a receipt there proves every nonce below it mined
+      const n = st.sends.filter((v) => v.nonce >= st.floor).reduce((m, v) => Math.min(m, v.nonce), Number.POSITIVE_INFINITY);
+      if (!Number.isFinite(n)) return;
+      let mined;
+      try {
+        mined = await this.minedAt(n, signal);
+      } catch (e) {
+        if (e instanceof AbortedError) throw e;
+        return;
+      }
+      if (!mined) return;
+    }
+  }
+
+  /**
+   * A floor the chain does not reach is unproven (v5.1 review F2: one fabricated receipt raised it past a nonce the
+   * node never mined, and nothing below it was ever re-sent or filled again). When latest is below the floor and the
+   * node's count actionDelayBlocks back is too, the floor comes down to that count; what lies between is then the
+   * keeper's own journaled bytes or holes, re-sent or filled as anywhere else.
+   */
+  private async checkFloor(latest: number, headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<void> {
+    const st = this.journal.state();
+    if (!st || latest >= st.floor) return;
+    const at = headNumber - BigInt(this.d.actionDelayBlocks);
+    if (at < 0n) return;
+    let then: number;
+    try {
+      then = await this.call("getTransactionCount(at block)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockNumber: at }));
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return;
+    }
+    if (then < st.floor && latest < st.floor) {
+      log.warn("the journal's floor is past what the chain shows, now and the CoreWriter delay ago — lowering it to the chain's count", { floor: st.floor, latest, then });
+      await this.journal.lowerFloor(Math.max(then, latest));
+    }
   }
 
   /**
@@ -777,18 +869,15 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    * allocated until the flush has mined and actionDelayBlocks has passed (review M2).
    */
   async init(signal?: AbortSignal, o: { accounts?: number } = {}): Promise<void> {
-    if (this.journal.state()) return;
+    if (this.journal.state()) return; // a persisted flush (`flush`) keeps its gate across a restart
     const log = this.d.log.child({ svc: "perps-journal" });
     const head = await this.d.reader.head(signal);
     const latest = await this.latestNonce(signal);
-    let atHead = latest;
-    try {
-      atHead = await this.call("getTransactionCount(at head)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockNumber: head.number }));
-    } catch (e) {
-      if (e instanceof AbortedError) throw e;
+    const seed = await this.boundedSeed(head.number, latest, signal);
+    if (seed === null) {
+      log.warn("the node's count at the head could not be read at startup — the journal is seeded at the first allocation instead");
+      return;
     }
-    const seed = Math.min(latest, atHead + MAX_LATEST_JUMP);
-    await this.journal.seed(seed);
     // One read decides whether there is anything to flush: sends pooled above the latest nonce (a previous process's,
     // the lost-store case) — or the read fails. A wrong answer either way costs a needless flush, or leaves the lost-store
     // residual for a node that both hides its pool and lies about it.
@@ -798,24 +887,16 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     } catch (e) {
       if (e instanceof AbortedError) throw e;
     }
+    await this.journal.seed(seed);
     if (pending !== null && pending <= seed) return;
-    const base = (await this.baseFee(signal)) ?? 0n;
-    const fee = (base * 11n + 9n) / 10n + 1n;
     const count = Math.min(Math.max(MAX_LATEST_JUMP + Math.max(0, o.accounts ?? 0), (pending ?? 0) - seed), MAX_FLUSH);
-    log.warn("a fresh send journal: flushing the nonces a previous process may have left", { from: seed, count, fee: fee.toString() });
+    const nonces = Array.from({ length: count }, (_, i) => seed + i);
+    // the gate is persisted BEFORE any flush send, so a restart mid-flush keeps it shut (F4)
+    await this.journal.setFlush({ nonces });
+    log.warn("a fresh send journal: flushing the nonces a previous process may have left", { from: seed, count });
     await this.serialised(async () => {
-      for (let n = seed; n < seed + count; n++) {
-        try {
-          const f = await this.sign(n, { to: this.d.keeper }, { kind: "filler" }, { maxFee: fee, tip: fee }, head.number, signal);
-          await this.journal.add(f.version);
-          await this.broadcastVersion(f.version, signal);
-        } catch (e) {
-          if (e instanceof AbortedError) throw e;
-          log.warn("a flush send was not taken — whatever holds that nonce mines first", { nonce: n, error: nodeMsg(e) });
-        }
-      }
+      await this.flushGateOpen(head.number, signal, log);
     });
-    this.flushGate = { nonces: Array.from({ length: count }, (_, i) => seed + i) };
   }
 
   /** Prepare and sign (nothing is broadcast): fees at least `minFees` on both fields. */
@@ -872,7 +953,24 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     if (!st) return;
     let holes = 0;
     for (let n = Math.max(from, st.floor); n <= upto; n++) {
-      const newest = st.sends.filter((v) => v.nonce === n && v.raw !== "0x").at(-1);
+      let newest = st.sends.filter((v) => v.nonce === n && v.raw !== "0x").at(-1);
+      if (newest && newest.kind === "filler" && !newest.key) {
+        // a hole filler a fee rise priced out is replaced at its nonce like any send (V51-1): nothing above it can mine
+        const base = await this.baseFee(signal);
+        if (this.underpriced(newest, base)) {
+          const floorFee = base !== null ? (base * 11n + 9n) / 10n + 1n : 0n;
+          const over = this.feesOver(st.sends.filter((v) => v.nonce === n));
+          const min = { maxFee: over && over.maxFee > floorFee ? over.maxFee : floorFee, tip: over && over.tip > floorFee ? over.tip : floorFee };
+          try {
+            const g = await this.sign(n, { to: this.d.keeper }, { kind: "filler" }, min, headNumber, signal);
+            await this.journal.add(g.version);
+            newest = g.version;
+          } catch (e) {
+            if (e instanceof AbortedError) throw e;
+            log.warn("re-pricing a hole filler failed — the next attempt tries again", { nonce: n, error: errMsg(e) });
+          }
+        }
+      }
       if (newest) {
         try {
           await this.broadcastVersion(newest, signal);
@@ -934,7 +1032,12 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     }
     // A receipt read raises the journal's floor (attacker #1 on v5: on the normal path nothing else did, so ordinary
     // use filled the journal's cap and every send was refused).
-    if (receipt && record.sentNonce !== undefined) await this.journal.raiseFloor(record.sentNonce + 1);
+    if (receipt && record.sentNonce !== undefined) {
+      // and where it mined: the last resort waits out this protect's CoreWriter delay (V51-3)
+      const v = this.journal.state()?.sends.find((x) => x.hash.toLowerCase() === txHash.toLowerCase());
+      if (v) this.minedSeen.set(record.sentNonce, { block: receipt.blockNumber, v });
+      await this.journal.raiseFloor(record.sentNonce + 1);
+    }
     if (!receipt && record.sentNonce !== undefined) {
       // RT-20261128-1, fifth design: no receipt for the hash on the record. Which journaled version under its nonce
       // mined (a replacement of this record, the last resort's, a canceller) is read from their receipts; with none,
