@@ -468,7 +468,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    prompt shows before any readable status, forgets a seen transfer, and stays until the deadline itself. The red
    team fixes them (logic lifted into `web/lib`, proved there); money path, plan first. touches: `web/lib/exit.ts`,
    `web/lib/entry.ts`, `web/components/ZecExitStep.tsx`, `web/components/ZecBridgeIn.tsx`, `web/test`.
-24. [~ 2026-11-29 builder] **A registry switch that closes new LP entries** (D26): the registry owner can stop `openLeveragedLp`,
+24. [x] 3874d14 **A registry switch that closes new LP entries** (D26): the registry owner can stop `openLeveragedLp`,
    `openLpOnly` and any other LP entry; closes, unwinds and exits stay open. Disclosed in `RISKS.md` and the
    copy. Money path, plan mode. touches: `contracts/src/router`, `contracts/src/registry`, `contracts/test`,
    `docs/RISKS.md`.
@@ -517,6 +517,11 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    build it before the audit (more audited scope for yield that does not exist yet) or only when a farm appears.
    Money path, plan mode. touches: `solana/programs/oilskin`, `solana/tests`, `web/lib/solana`.
 104. [~ 2026-11-29 red team RT-20261128-2] **RT-20261128-2 reopened: the Solana `borrow` takes the most debt the owner expects after it** (Medium; bypass `redteam/RT-20261128-2-bypass` @ e9231b6 — the page's RPC chooses the block height the hold ends at). `borrow(amount_usdc, max_debt_after_usdc)` refuses `DebtAboveExpected` when the refreshed debt exceeds it; the web passes the debt read at signing + the borrow + 0.1 % (floor 1 USDC), the founder's slack (2026-11-29). A duplicate borrow then fails on chain whatever the RPC says. Money path (program, IDL, web); plan approved 2026-11-29. touches: `solana/programs/oilskin`, `solana/idl`, `solana/tests`, `web/lib/solana`, `web/test`.
+105. [ ] **The LP-entry switch's exit pins, the rest** (item 24 review, 2026-11-29): `LpEntrySwitch.t.sol` pins a
+   borrow-only open, the owner's `unwind`, `closeLpAndBurn`, `sweep` and a keeper `unwind` while closed; add `burnToPerp`
+   and a keeper `closeLpAndBurn` (both ungated by construction: `_requireLpEntryOpen` has two call sites). And when
+   stage 3 wires the loop's Base arrival to a screen, it re-reads `readLpEntries` at sign time and offers
+   `encodeLoopDeliveryOnly` while closed. Low. touches: `contracts/test`, (later) the loop screen.
 31. [~ 2026-11-29 builder] **A cent of donated Aave collateral switches an account's protection off** (RT-20261124-9, Medium, red team
    2026-11-24; proof: local `redteam/RT-20261124-9` @ `8a5ea75e`): anyone can supply dust of an Aave reserve the
    keeper does not track (loan-to-value above 0, not isolated, under its supply cap) on the victim's behalf.
