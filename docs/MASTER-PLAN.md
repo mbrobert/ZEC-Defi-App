@@ -573,13 +573,16 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    on a fork), the account's own staked ids first, ids probed at 0 ranked last and never dropped. Not built: reading
    the account's `LpMinted` events to probe its UNSTAKED ids first (an unbounded log scan; an unstaked own position
    is item 73's gap) — items 107 and 108 carry what the review left.
-107. [~ 2026-11-29 builder] **A capped close must not spend a refire** (review of `8124add`, F2's second half, Medium while padding is
+107. [x] 96fe191 **A capped close must not spend a refire** (review of `8124add`, F2's second half, Medium while padding is
    possible): a rung whose plan left ids for a later tick (`plan.leftOver > 0`) reports CONFIRMED, and
    `reArmIneffective` (`agent/src/monitors/healthMonitor.ts`) gives an episode only `maxRungRefires` (2) more sends, so
    an account padded past 3 × 18 ids by a stranger can still run out of sends with a non-own real position open (one
    that was never staked, or whose stake was lost). Carry `leftOver` into the record and let a capped CONFIRMED re-fire
    without counting against the budget while the HF is still under the rung. Money path, plan mode. touches:
    `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
+   Built: the leftover goes on the record before the broadcast; a capped CONFIRMED re-arms uncounted while it falls
+   below every earlier one, for at most ⌈first leftover / 18⌉ sends, never when `maxRungRefires` is 0 (Base, and the
+   Solana monitor's Base burns). Items 113–115 carry what the review left.
 108. [ ] **Measure the engine venue's close gas** (review of `8124add`, Low): `SnuggleLpVenue` ids count against the
    same `MAX_CLOSE_IDS_PER_TX` = 18, which was derived from the direct Aero venue's close only (Addendum 33 §5). Its
    eight pools are off the menu (D37), so only positions opened before that can hold engine ids. A fork measurement
@@ -618,6 +621,22 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Also named by the review: spam accounts that borrow 1 wei through the router are real debt and stay hot — the
    flood fix raises the attacker's cost, it does not bound it. Contracts change: plan mode, founder decision on
    whether to refuse. touches: `contracts/src/router`, `contracts/test`.
+113. [ ] **The Solana monitor re-arms a counted rung on a confirmation from the same tick** (review of `96fe191`, L4's
+   older half, Low): the Base monitor skips a record its own tick confirmed (`handledThisTick`); the Solana monitor
+   does so only for 107's free re-arm (`confirmedThisTick`). A crossing a resume confirms and the RPC has not yet shown
+   delivered can be re-armed (counted) and answered with a second burn in the same tick. Applying the guard to the
+   counted path changes `solana-monitor.test.ts`'s S-1 test, which leans on that same-tick re-arm: decide what that
+   test means first. Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
+114. [ ] **The Base keeper's last resort is abandoned after its refires** (noticed building 107): the Solana and perps
+   monitors re-arm their last-resort rung past `maxRungRefires` while the account is still under it; the Base
+   `reArmIneffective` does not, so an emergency unwind that confirmed and did not clear the rung latches after two
+   more sends. Make the Base last resort never abandoned, the same rule as its twins. Money path, plan mode. touches:
+   `agent/src/monitors`, `agent/test`.
+115. [ ] **Pruning erases the history 107's free re-arm reads** (review of `96fe191`, L3, Low): `cappedRearm` rescans
+   the rung's records this episode, and the store keeps 50 terminal records per account, so a long episode can lose
+   the earliest capped records and grant one more free re-arm per prune. Bounded, but the docstring's "cannot spin"
+   argument assumes the history is whole: keep the lowest leftover and the free-send count on the account record,
+   reset at episode end. touches: `agent/src/monitors`, `agent/src/solana`, `agent/src/store`, `agent/test`.
 34. [ ] **Sybil last-resort records push a victim's emergency retry out** (RT-20261126-11, Medium, red team 2026-11-26;
    proof: local `redteam/RT-20261126-11` @ `b1eefb4e`): the Base resume pass sorts records by insertion and slides
    its window of `maxResumePerTick` (25) by one record per tick (`resumePending`,
