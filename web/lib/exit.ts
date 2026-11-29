@@ -281,7 +281,38 @@ export async function runBaseExit(
   // A 404, a mismatch or a seen transfer that arrived while the sweep ran stops the transfer too.
   const stop = recheck ? await recheck() : null;
   if (stop) throw new Error(`${stop} Your USDC is in your own wallet.`);
-  const hash = await guardedWrite(ctx, 2, baseExitTransferSpec(q), emit);
+  let hash: Hex | null;
+  try {
+    hash = await guardedWrite(ctx, 2, baseExitTransferSpec(q), emit);
+  } catch (e) {
+    // RT-20261128-61: the wallet's call threw. A refusal sent nothing; anything else (a WalletConnect request that timed
+    // out while the phone wallet sent, a relay that answered an error) may have gone out, so it is marked and Send stays
+    // shut for this address, as after a broadcast (the Base twin of the Solana send's `maybeSentUntilHeight`).
+    if (isEvmWalletRefusal(e)) throw new Error("You declined the transfer in your wallet. Nothing was sent to the bridge; your USDC is in your own wallet.");
+    throw Object.assign(new Error("Your wallet did not say whether the transfer went out, so it may already be on its way. Do not send again; the status below follows the bridge."), { exitMaybeSent: true as const, cause: e });
+  }
   if (!hash) throw new Error(stopped ?? "The transfer did not complete.");
   return hash;
+}
+
+/**
+ * An EVM wallet's refusal: EIP-1193's 4001, or viem's `UserRejectedRequestError`, anywhere on the error's cause chain
+ * (viem wraps the wallet's error). Anything else may have been broadcast (RT-20261128-61).
+ */
+export function isEvmWalletRefusal(e: unknown): boolean {
+  let x: unknown = e;
+  for (let depth = 0; depth < 8 && x !== null && typeof x === "object"; depth++) {
+    const o = x as { name?: unknown; code?: unknown; cause?: unknown };
+    if (o.code === 4001 || o.name === "UserRejectedRequestError") return true;
+    x = o.cause;
+  }
+  return false;
+}
+
+/**
+ * Whether a failed exit send may still have gone out, so Send must stay shut for this address: the Solana send's
+ * `maybeSentUntilHeight` (RT-20261128-2) or the Base transfer's `exitMaybeSent` (RT-20261128-61).
+ */
+export function exitSendMayHaveGone(e: unknown): boolean {
+  return e !== null && typeof e === "object" && ("maybeSentUntilHeight" in e || (e as { exitMaybeSent?: unknown }).exitMaybeSent === true);
 }

@@ -25,10 +25,14 @@
  * their own Zcash wallet, to a deposit address shown in full.
  */
 import {
+  ENTRY_MIN_DEPOSIT_WINDOW_MS,
   buildEntryQuoteRequest,
+  oneClickBridgeNowMs,
+  oneClickSendByMs,
   readEntryQuote,
   readEntryStatus,
   zecEntryReadiness,
+  type EntryQuote,
   type EntryQuoteRead,
   type EntryStatusRead,
   type ZecEntryReadiness,
@@ -132,6 +136,36 @@ export async function requestEntryQuote(input: EntryQuoteInput, deps: Deps = {})
 
 /** The issued transfer a status is checked against: the request this page sent and the floor it showed (item 88). */
 export type IssuedTransfer = { depositAddress: string; recipient: string; refundTo: string; zatoshiIn: string; minZecOut: string; requestDeadline: string };
+
+/**
+ * What, in a status read, takes the "send exactly…" prompt away for good, until the quote is discarded
+ * (RT-20261128-62 (b), the exit's `stopReason`): a 404, a mismatch, or a status past PENDING_DEPOSIT — the bridge has
+ * seen a deposit, and a later PENDING_DEPOSIT (a stale cache, a flip) does not undo that.
+ */
+export function entryStopReason(s: EntryStatusRead): string | null {
+  if (s.kind === "not-found" || s.kind === "mismatch") return s.reason;
+  if (s.kind === "status" && s.status !== "PENDING_DEPOSIT") return "The bridge has seen a deposit to this address. Do not send to it again.";
+  return null;
+}
+
+/**
+ * Why the bridge-in's "send exactly…" prompt is hidden, or null when it may show (RT-20261128-62, the exit's
+ * `exitSendRefusal` for a send the holder makes from their own wallet): a stop latched since the quote was issued
+ * (b); no readable PENDING_DEPOSIT yet, or an unreadable latest read (a); or less than the least deposit window left
+ * before the earlier of the address's and the request's deadlines, on the latest the bridge's clock can be (c).
+ */
+export function entryPromptRefusal(g: { quote: EntryQuote; status: EntryStatusRead | null; stopped: string | null; nowMs: number; monoNowMs?: number }): string | null {
+  if (g.stopped) return g.stopped;
+  if (g.status === null) return "Checking this address with the bridge before you send anything to it…";
+  if (g.status.kind === "not-found" || g.status.kind === "mismatch") return g.status.reason;
+  if (g.status.kind === "unreadable") return "The bridge's status for this address cannot be read right now, so do not send to it yet. This page keeps asking.";
+  if (g.status.status !== "PENDING_DEPOSIT") return "The bridge has seen a deposit to this address. Do not send to it again.";
+  const bridgeNow = g.monoNowMs === undefined ? oneClickBridgeNowMs(g.quote, g.nowMs) : oneClickBridgeNowMs(g.quote, g.nowMs, g.monoNowMs);
+  const left = oneClickSendByMs(g.quote) - bridgeNow;
+  if (!(left > 0)) return "This address's deadline has passed. Do not send to it. If you already sent before the deadline, the status below is still being checked.";
+  if (left < ENTRY_MIN_DEPOSIT_WINDOW_MS) return "This address is too close to its deadline for a Zcash transfer to be sure to reach it. Do not send to it; ask for a new quote.";
+  return null;
+}
 
 /**
  * Ask the bridge where an issued transfer stands. Reading only. Behind the flag, but not the service:

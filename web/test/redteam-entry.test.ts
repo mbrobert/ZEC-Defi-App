@@ -236,7 +236,17 @@ test("the component holds a worse real quote's address back, and withdraws the s
   // Pinned by reading the source: these are the conditions under which the page tells someone to send real ZEC.
   const src = readFileSync(join(__dirname, "..", "components", "ZecBridgeIn.tsx"), "utf8");
   assert.match(src, /const revealed = issued !== null && \(!worse \|\| acknowledgedReal\);/);
-  assert.match(src, /const sendPrompt = revealed && !expired && !disowned && !seen;/);
+  // RT-20261128-62 (2026-11-29): the prompt's conditions live in `entryPromptRefusal` (lib/entry.ts), proved by
+  // redteam-entry-prompt.test.ts; the component asks it, with the latched stop, and nothing else.
+  assert.match(src, /entryPromptRefusal\(\{ quote: issued, status, stopped, nowMs: now \}\)/);
+  assert.match(src, /const sendPrompt = revealed && promptRefusal === null;/);
+  // the latch is wired: set from every status read, cleared only when the quote is discarded (fresh-eyes review of item 101)
+  assert.match(src, /const stop = entryStopReason\(s\);\s*if \(stop\) setStopped\(stop\);/);
+  const discardBody = src.slice(src.indexOf("const discard = () => {"), src.indexOf("};", src.indexOf("const discard = () => {")));
+  assert.match(discardBody, /setStopped\(null\);/);
+  // and the bridge-out's Send latch asks the one shared test, which knows the Base transfer's marker (RT-20261128-61)
+  const exitSrc = readFileSync(join(__dirname, "..", "components", "ZecExitStep.tsx"), "utf8");
+  assert.match(exitSrc, /if \(exitSendMayHaveGone\(e\)\) \{/);
   assert.match(src, /\{revealed && \(/, "the address is inside the revealed block");
   assert.ok(src.indexOf('data-testid="zec-in-deposit-address"') > src.indexOf("{revealed && ("));
   assert.match(src, /<Figures q=\{issued\} testId="zec-in-real-figures" \/>/, "the binding quote's own numbers are always shown");

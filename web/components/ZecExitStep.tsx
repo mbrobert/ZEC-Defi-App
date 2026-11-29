@@ -34,7 +34,7 @@ import {
 } from "@zyo/shared";
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
-import { exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered } from "@/lib/exit";
+import { exitSendMayHaveGone, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered } from "@/lib/exit";
 
 const POLL_FIRST_MS = 5_000;
 const POLL_MS = 30_000;
@@ -274,7 +274,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       setSendError(e instanceof Error ? e.message : "The transfer was not sent.");
       // The wallet signed but could not say whether the transfer reached the network: it may still land, so Send stays
       // shut for this address, as after a broadcast (RT-20261128-2, the exit's half).
-      if (e !== null && typeof e === "object" && "maybeSentUntilHeight" in e) {
+      if (exitSendMayHaveGone(e)) {
         fateUnknown = true;
         setMaybeSent("A transfer to this address may already be on its way. Do not send again; the status below follows the bridge.");
       }

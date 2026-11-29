@@ -29,8 +29,6 @@ import {
   checkZecExitDestination,
   entryQuoteWorseThan,
   formatZatoshi,
-  oneClickBridgeNowMs,
-  oneClickSendByMs,
   type EntryQuote,
   type EntryQuoteRead,
   type EntryStatusRead,
@@ -39,7 +37,7 @@ import {
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
-import { fetchEntryReadiness, fetchEntryStatus, parseZecAmount, requestEntryQuote, zecEntryOffered } from "@/lib/entry";
+import { entryPromptRefusal, entryStopReason, fetchEntryReadiness, fetchEntryStatus, parseZecAmount, requestEntryQuote, zecEntryOffered } from "@/lib/entry";
 
 /** First status check comes quickly; after that, every 30 s, slowing to 5 min while the bridge cannot be read. */
 const POLL_FIRST_MS = 5_000;
@@ -92,6 +90,7 @@ function ZecBridgeInOpen() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<EntryStatusRead | null>(null);
   const [lastGood, setLastGood] = useState<EntryStatusRead | null>(null);
+  const [stopped, setStopped] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -123,6 +122,7 @@ function ZecBridgeInOpen() {
     setAcknowledgedReal(false);
     setStatus(null);
     setLastGood(null);
+    setStopped(null);
     setCopied(false);
     setConfirmDiscard(false);
   };
@@ -150,6 +150,9 @@ function ZecBridgeInOpen() {
       const s = await fetchEntryStatus(transfer);
       if (!live) return;
       setStatus(s);
+      // RT-20261128-62 (b): a 404, a mismatch or a seen deposit is latched until the quote is discarded.
+      const stop = entryStopReason(s);
+      if (stop) setStopped(stop);
       if (s.kind === "status") {
         setLastGood(s);
         delay = POLL_MS;
@@ -202,14 +205,9 @@ function ZecBridgeInOpen() {
   const failure = [real, preview].find((r) => r && r.kind !== "quote");
   const worse = issued && shown ? entryQuoteWorseThan(issued, shown) : false;
   const revealed = issued !== null && (!worse || acknowledgedReal);
-  // The earlier of the address's deadline and the request's refund deadline (RT-20261128-60's twin, rule 6).
-  const deadlineMs = issued ? oneClickSendByMs(issued) : NaN;
-  // On the latest the bridge's clock can be, like the exit's gate (RT-20261128-17, the exit's -4): a page clock running
-  // slow, or set back after the quote was read, does not keep the address on show past the bridge's deadline.
-  const expired = issued !== null && Number.isFinite(deadlineMs) && oneClickBridgeNowMs(issued, now) >= deadlineMs;
-  const disowned = status?.kind === "not-found" || status?.kind === "mismatch";
-  const seen = lastGood?.kind === "status" && lastGood.status !== "PENDING_DEPOSIT";
-  const sendPrompt = revealed && !expired && !disowned && !seen;
+  // RT-20261128-62: one rule, in lib — a readable PENDING_DEPOSIT, nothing latched, and more than the least deposit window left.
+  const promptRefusal = issued ? entryPromptRefusal({ quote: issued, status, stopped, nowMs: now }) : "no quote";
+  const sendPrompt = revealed && promptRefusal === null;
 
   return (
     <section className="card p-5" data-testid="zec-bridge-in" data-state={issued ? "issued" : "open"}>
@@ -344,11 +342,7 @@ function ZecBridgeInOpen() {
                 </p>
               ) : (
                 <p className="note note-warn text-[13.5px]" data-testid="zec-in-do-not-send">
-                  {status && (status.kind === "not-found" || status.kind === "mismatch")
-                    ? status.reason
-                    : seen
-                      ? "The bridge has seen a deposit to this address. Do not send to it again."
-                      : "This address's deadline has passed. Do not send to it. If you already sent before the deadline, the status below is still being checked."}
+                  {promptRefusal}
                 </p>
               )}
               {/* In full, never shortened: this is where the coin goes. */}
