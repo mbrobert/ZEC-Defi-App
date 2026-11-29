@@ -16,6 +16,12 @@ import { BlurFade } from "@/components/magicui/BlurFade";
 import Chip from "@/components/Chip";
 import ZecExitStep from "@/components/ZecExitStep";
 import { runSolanaExit, solanaExitForbidden } from "@/lib/solana/exit";
+import { SOLANA_FARM_SETUP } from "@/lib/solana/copy";
+
+/** "Step N", or for the Kamino farm-state init sent before step N its own label (Next up 29): never the step itself. */
+function stepLabel(e: SolanaStepEvent): string {
+  return e.setup ? `Before step ${e.step + 1}, Kamino setup` : `Step ${e.step + 1}`;
+}
 
 /** The Solana positions page: the connected wallet's account, or the way to open one; the exit hatch is one button. */
 export default function SolanaPage() {
@@ -65,7 +71,9 @@ export default function SolanaPage() {
   };
   const eventCount = useRef(0);
   const emit = (e: SolanaStepEvent) => {
-    eventCount.current++;
+    // a setup line's progress says nothing about why a later read failed: only its failure counts as said (review of
+    // Next up 29 — an init that landed, then an oracle read that threw before the close's prompt, was dropped silently)
+    if (!e.setup || e.type === "failed") eventCount.current++;
     setEvents((xs) => [...xs, e]);
   };
   const programId = s.configured ? new PublicKey(SOLANA_ENV.programId) : null;
@@ -169,10 +177,10 @@ export default function SolanaPage() {
         <ol className="card p-4 space-y-1 text-[13px]" data-testid="sol-events">
           {events.map((e, i) => (
             <li key={i}>
-              {e.type === "signing" && `Step ${e.step + 1}: waiting for your wallet…`}
-              {e.type === "submitted" && `Step ${e.step + 1}: submitted ${e.signature.slice(0, 12)}…`}
-              {e.type === "done" && `Step ${e.step + 1}: confirmed.`}
-              {e.type === "failed" && <span className="text-oil-crit">Step {e.step + 1}: {e.error}</span>}
+              {e.type === "signing" && `${stepLabel(e)}: waiting for your wallet…`}
+              {e.type === "submitted" && `${stepLabel(e)}: submitted ${e.signature.slice(0, 12)}…`}
+              {e.type === "done" && (e.setup && !e.signature ? `${stepLabel(e)}: ${SOLANA_FARM_SETUP.already}` : `${stepLabel(e)}: confirmed.`)}
+              {e.type === "failed" && <span className="text-oil-crit">{stepLabel(e)}: {e.error}</span>}
             </li>
           ))}
         </ol>

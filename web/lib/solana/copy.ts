@@ -112,6 +112,22 @@ export const SOLANA_SEND_DECLINED = "You declined the transaction in your wallet
 export const SOLANA_SEND_UNCERTAIN =
   "Your wallet or the network reported an error while sending this transaction, so it may still go through. Do not sign it again until about a minute has passed and your position shows what happened.";
 
+/**
+ * The line under a step for the Kamino farm-state init sent before it (Next up 29): its own wallet prompt, so the
+ * page says so rather than showing it as the step. `already`: the init lost a race and the state exists anyway.
+ */
+export const SOLANA_FARM_SETUP = {
+  title: "First, a Kamino setup for this loan: one extra wallet prompt",
+  already: "Already set up by another transaction. Nothing more to sign.",
+  /**
+   * A setup send that may have gone out. Unlike a step, signing it again cannot do anything twice: the init creates
+   * one account, so if both land the second fails on chain, costing only its network fee, and is then forgiven by
+   * the re-read that finds the state (`createFarmStatesFirst`).
+   */
+  uncertain:
+    "Your wallet or the network reported an error while sending this setup, so it may still go through. Trying again is fine: only one setup can go through, and a second one is refused and costs only its network fee.",
+} as const;
+
 export function solanaErrorPlain(name: string | null): string {
   switch (name) {
     case "EntryHfTooLow":

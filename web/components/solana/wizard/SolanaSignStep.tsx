@@ -3,30 +3,14 @@
 import type { OpenStep } from "@/lib/solana/plan";
 import type { OpenProgress, SolanaEmit, SolanaStepEvent } from "@/lib/solana/execute";
 import { explorerTx } from "@/lib/solana/env";
+import { SOLANA_FARM_SETUP } from "@/lib/solana/copy";
 import Chip from "@/components/Chip";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
 
-type State = "pending" | "signing" | "submitted" | "done" | "failed";
-type StepState = { state: State; signature?: string; lastValidBlockHeight?: number; error?: string; refused?: true };
-/**
- * Everything the sign step knows about this open, held by the PAGE (fresh-eyes review of Next up 18): the step can
- * unmount and mount again (the page renders it only while it has a plan to show), and what landed must survive that.
- */
-export interface SignState {
-  states: Record<number, StepState>;
-  frozen: OpenStep[] | null;
-  running: boolean;
-  finished: boolean;
-  problem: string | null;
-}
-export const EMPTY_SIGN: SignState = { states: {}, frozen: null, running: false, finished: false, problem: null };
-/**
- * Something was sent once a step has landed, carries a signature, or failed in a way that may have sent it (any
- * failure but a wallet refusal, RT-20261128-2); from then on the open resumes, never restarts.
- */
-export function signSentAny(s: SignState): boolean {
-  return Object.values(s.states).some((x) => x.state === "done" || !!x.signature || (x.state === "failed" && !x.refused));
-}
+import { applySignEvent, progressOf as progressFrom, signSentAny, type SignState, type StepState } from "@/lib/solana/signState";
+
+// The sign state and its reducer live in lib (Next up 29), so the resume's inputs are tested without a page.
+export { EMPTY_SIGN, signSentAny, type SignState } from "@/lib/solana/signState";
 
 /**
  * Step 5: one wallet prompt per step, each introduced by one sentence. In demo mode nothing runs and the page says
@@ -38,51 +22,21 @@ export function signSentAny(s: SignState): boolean {
  * attempts cannot rewrite what is on screen.
  */
 export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDone, onSettled, riskLine, sign, onSign }: { riskLine: string; steps: OpenStep[]; afterwards?: { id: string; title: string; sentence: string }[]; mode: "demo" | "live"; run: (emit: SolanaEmit, progress: OpenProgress) => Promise<string[]>; onDone?: () => void; onSettled?: () => void; sign: SignState; onSign: (f: (s: SignState) => SignState) => void }) {
-  const { states, frozen, running, finished, problem } = sign;
+  const { states, setup, frozen, running, finished, problem } = sign;
   // An attempt that sent nothing (declined in the wallet, refused before any prompt) leaves the next one a fresh
   // start; once something was sent, the list is frozen and the next attempt resumes.
   const sentAny = signSentAny(sign);
   const shown = sentAny && frozen ? frozen : steps;
-  const setStates = (f: (s: Record<number, StepState>) => Record<number, StepState>) => onSign((x) => ({ ...x, states: f(x.states) }));
-  const emit: SolanaEmit = (e: SolanaStepEvent) => {
-    setStates((s) => ({
-      ...s,
-      [e.step]:
-        e.type === "signing" ? { state: "signing" }
-        : e.type === "submitted" ? { state: "submitted", signature: e.signature, lastValidBlockHeight: e.lastValidBlockHeight }
-        : e.type === "done" ? { state: "done", signature: e.signature }
-        // a refusal keeps the signature a sent step already had: it was sent, and the chain refused it. A send that
-        // threw with no signature keeps the height until which it may still land (RT-20261128-2); a wallet refusal
-        // is marked so the next attempt can sign it again at once.
-        : {
-            ...s[e.step],
-            state: "failed",
-            error: e.error,
-            ...(e.refused ? { refused: true as const } : {}),
-            ...(!s[e.step]?.signature && e.lastValidBlockHeight !== undefined ? { lastValidBlockHeight: e.lastValidBlockHeight } : {}),
-          },
-    }));
-  };
-  const progressOf = (list: OpenStep[]): OpenProgress => {
-    const p: OpenProgress = {};
-    list.forEach((st, i) => {
-      const x = states[i];
-      if (!x) return;
-      if (x.state === "done") p[st.id] = { state: "done", signature: x.signature };
-      else if (x.state === "submitted") p[st.id] = { state: "submitted", signature: x.signature, lastValidBlockHeight: x.lastValidBlockHeight };
-      else if (x.state === "failed" && x.signature) p[st.id] = { state: "submitted", signature: x.signature, lastValidBlockHeight: x.lastValidBlockHeight };
-      // a wallet refusal sent nothing: left out, so it is signed again; any other failure may have gone out (RT-20261128-2)
-      else if (x.state === "failed" && !x.refused) p[st.id] = { state: "failed", lastValidBlockHeight: x.lastValidBlockHeight };
-    });
-    return p;
-  };
+  const emit: SolanaEmit = (e: SolanaStepEvent) => onSign((x) => applySignEvent(x, e));
+  const progressOf = (list: OpenStep[]): OpenProgress => progressFrom(sign, list);
   const landedCount = shown.filter((_, i) => states[i]?.state === "done").length;
   const firstOpen = shown.findIndex((_, i) => states[i]?.state !== "done");
   const start = async () => {
     if (running) return;
     const list = sentAny && frozen ? frozen : steps;
     const progress = sentAny ? progressOf(list) : {};
-    onSign((x) => ({ ...x, states: sentAny ? x.states : {}, frozen: list, running: true, problem: null }));
+    // a setup line belongs to the attempt that sent it: the next attempt reads the farms again and says its own
+    onSign((x) => ({ ...x, states: sentAny ? x.states : {}, setup: {}, frozen: list, running: true, problem: null }));
     try {
       await run(emit, progress);
       onSign((x) => ({ ...x, finished: true }));
@@ -122,6 +76,7 @@ export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDo
                 </p>
               )}
               {states[i]?.error && <p className="mt-1 text-[13px] text-oil-crit">{states[i]!.error}</p>}
+              {setup[i] && <SetupLine line={setup[i]!} mode={mode} />}
             </li>
           );
         })}
@@ -158,6 +113,28 @@ export default function SolanaSignStep({ steps, afterwards = [], mode, run, onDo
           <span className="text-[12.5px] text-oil-ink3">Connect a Solana wallet to sign.</span>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The farm-state init sent before a step (Next up 29): its own chip, signature and error, apart from the step's. */
+function SetupLine({ line, mode }: { line: StepState; mode: "demo" | "live" }) {
+  const already = line.state === "done" && line.already === true;
+  return (
+    <div className="mt-2 border-t border-oil-line pt-2 text-[12.5px]" data-testid="sol-step-setup" data-state={line.state}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-oil-ink2">{SOLANA_FARM_SETUP.title}</span>
+        <Chip kind={line.state === "done" ? "good" : line.state === "failed" ? "crit" : "info"}>{mode === "demo" ? "simulated" : line.state}</Chip>
+      </div>
+      {already && <p className="mt-1 text-oil-ink3">{SOLANA_FARM_SETUP.already}</p>}
+      {line.signature && (
+        <p className="mt-1">
+          <a className="underline" href={explorerTx(line.signature)} target="_blank" rel="noreferrer">
+            {line.signature.slice(0, 12)}… on the explorer
+          </a>
+        </p>
+      )}
+      {line.error && <p className="mt-1 text-oil-crit">{line.error}</p>}
     </div>
   );
 }

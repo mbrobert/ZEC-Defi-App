@@ -257,8 +257,9 @@ test("the debt farm's init, sent on the borrow's step, never reports as the borr
     /429/
   );
   assert.equal(r.sent.length, 1, "only the farm init was sent");
-  const onBorrow = events.filter((e) => e.step === 1);
-  assert.ok(onBorrow.some((e) => e.type === "signing"), "its prompt is shown on the borrow's step");
+  // Next up 29: the init's events are tagged `setup` and said on their own line under the borrow, never as the borrow
+  const onBorrow = events.filter((e) => e.step === 1 && !e.setup);
+  assert.ok(events.some((e) => e.step === 1 && e.setup === "farms" && e.type === "signing"), "its prompt is shown on its own line under the borrow");
   assert.deepEqual(onBorrow.filter((e) => e.type === "submitted" || e.type === "done"), [], "no signature of the farm init is ever recorded as the borrow's");
 });
 

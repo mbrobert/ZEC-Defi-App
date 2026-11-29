@@ -10,7 +10,7 @@ import { readReserveOracles, type ReserveOracles } from "./oracles";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
 import { DEFAULT_GRANT_CHOICE, grantParamsFor, NOTHING_ADDED, openSteps, remainingPlan, SolanaGrantUnsizedError, type OpenStepId, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
-import { SOLANA_SEND_DECLINED, SOLANA_SEND_UNCERTAIN, solanaErrorPlain } from "./copy";
+import { SOLANA_FARM_SETUP, SOLANA_SEND_DECLINED, SOLANA_SEND_UNCERTAIN, solanaErrorPlain } from "./copy";
 
 /** The compute budget every Kamino-touching instruction carries on localnet and mainnet alike (the specs' value). */
 export const SOLANA_CU_LIMIT = 1_400_000;
@@ -19,7 +19,12 @@ export interface SolanaWalletLike {
   publicKey: PublicKey;
   sendTransaction: (tx: Transaction, connection: Connection) => Promise<string>;
 }
-export type SolanaStepEvent =
+/**
+ * `setup: "farms"` (Next up 29): the event is klend's farm-state init, a transaction of its own sent BEFORE `step`
+ * (`createFarmStatesFirst`), never `step` itself. A reader shows it on its own line under that step and never lets it
+ * change the step's state: a landed init is not a landed borrow, and an init that may have gone out does not hold one.
+ */
+export type SolanaStepEvent = (
   | { type: "signing"; step: number }
   | { type: "submitted"; step: number; signature: string; lastValidBlockHeight?: number }
   | { type: "done"; step: number; signature: string }
@@ -27,7 +32,8 @@ export type SolanaStepEvent =
    * `refused`: the wallet refused, nothing was sent. `lastValidBlockHeight` on a failure with no signature: the send
    * threw in a way that may have sent it (RT-20261128-2), so it may land until that block height passes.
    */
-  | { type: "failed"; step: number; error: string; errorName: string | null; refused?: true; lastValidBlockHeight?: number };
+  | { type: "failed"; step: number; error: string; errorName: string | null; refused?: true; lastValidBlockHeight?: number }
+) & { setup?: "farms" };
 export type SolanaEmit = (e: SolanaStepEvent) => void;
 
 export class SolanaStepError extends Error {
@@ -248,21 +254,22 @@ export interface OpenRun {
  */
 async function createFarmStatesFirst(conn: Connection, wallet: SolanaWalletLike, inits: TransactionInstruction[], obligation: PublicKey, step: number, emit: SolanaEmit): Promise<void> {
   if (inits.length === 0) return;
-  // This transaction is sent on the step it precedes, but it is NOT that step: its "submitted" and "done" are never
-  // reported there, or a landed init would read as a landed borrow on a resume (fresh-eyes review of Next up 18).
-  // Its prompt and its refusal are shown on the step, with no signature.
-  const quiet: SolanaEmit = (e) => {
-    if (e.type === "signing") emit(e);
-    // the init's failure is said on the step, but the STEP's own transaction was never sent (fresh-eyes review of
-    // RT-20261128-2: a height here froze the borrow for good)
-    else if (e.type === "failed") emit({ type: "failed", step: e.step, error: e.error, errorName: e.errorName, refused: true });
-  };
+  // This transaction is sent before the step it precedes, but it is NOT that step (Next up 29): every event of it —
+  // its prompt, its signature, its failure and the height until which a failed send may still land — is tagged
+  // `setup` and said on its own line under that step. Untagged, a landed init would read as a landed borrow on a
+  // resume (fresh-eyes review of Next up 18), and a height on the borrow froze it for good (review of RT-20261128-2).
+  // A setup send that may have gone out is said in its own words: unlike a step's, signing it again cannot do anything twice.
+  const tagged: SolanaEmit = (e) => emit(e.type === "failed" && e.error === SOLANA_SEND_UNCERTAIN ? { ...e, error: SOLANA_FARM_SETUP.uncertain, setup: "farms" } : { ...e, setup: "farms" });
   try {
-    await sendStep(conn, wallet, inits, step, quiet);
+    await sendStep(conn, wallet, inits, step, tagged);
   } catch (e) {
     const again = await readObligationFarms(conn, obligation).catch(() => null);
     const ready = (s: ObligationFarms["zec"]) => s.farm === null || s.userExists;
-    if (again && ready(again.zec) && ready(again.usdc)) return;
+    if (again && ready(again.zec) && ready(again.usdc)) {
+      // someone else's init landed first: the state is there, so nothing is left to sign on this line
+      emit({ type: "done", step, signature: "", setup: "farms" });
+      return;
+    }
     throw e;
   }
 }
