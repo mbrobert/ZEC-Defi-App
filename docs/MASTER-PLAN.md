@@ -448,7 +448,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    issues; `CollateralVenues.t.sol` shows it working) would still land the collateral in the account with no
    floor. Consider refusing `withdraw` from a keeper in `AaveV3Venue` and `MorphoBlueVenue` too. Money path.
    touches: `contracts/src/venues`.
-24. [ ] **A registry switch that closes new LP entries** (D26): the registry owner can stop `openLeveragedLp`,
+24. [~ 2026-11-29 builder] **A registry switch that closes new LP entries** (D26): the registry owner can stop `openLeveragedLp`,
    `openLpOnly` and any other LP entry; closes, unwinds and exits stay open. Disclosed in `RISKS.md` and the
    copy. Money path, plan mode. touches: `contracts/src/router`, `contracts/src/registry`, `contracts/test`,
    `docs/RISKS.md`.
