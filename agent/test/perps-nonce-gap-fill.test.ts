@@ -325,4 +325,21 @@ describe("RT-20261128-1, fifth design: the journal of signed sends", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("the startup flush is worked in ONE pass: 128 fillers priced out by a 25 % fee rise still let a protect mine within 5 blocks", async () => {
+    const r = rig({ seed: 10 });
+    const w = createWalletClient({ account: keeperAccount, chain: hyperEvm, transport: r.evm.chain.transport() });
+    // a previous process's stale send at 10, priced under the base fee; the store that knew it is gone
+    await r.evm.chain.onSendRawTransaction!((await w.signTransaction({ to: KEEPER, value: 0n, nonce: 10, gas: 21_000n, maxFeePerGas: 500_000n, maxPriorityFeePerGas: 1_000n, chainId: hyperEvm.id, type: "eip1559" } as never)) as Hex);
+    await r.d.init(undefined, { accounts: 120 });
+    assert.equal(r.journal.state()!.flush!.nonces.length, 128);
+    r.node.baseFee = (r.node.baseFee * 125n) / 100n;
+    r.evm.scene(PERP_ACCOUNT_A, 40);
+    const em = record(PERP_ACCOUNT_A, "emergency");
+    for (let i = 0; i < 5 && r.node.protects(PERP_ACCOUNT_A).length === 0; i++) {
+      await r.d.dispatch({ record: em, persistBeforeSend: async () => {}, replaceInFlight: true });
+      await r.node.mine();
+    }
+    assert.ok(r.node.protects(PERP_ACCOUNT_A).length > 0, `no protect within 5 blocks; still pooled ${r.node.pooled(KEEPER).length}`);
+  });
 });

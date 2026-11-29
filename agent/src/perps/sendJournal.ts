@@ -36,6 +36,11 @@ export interface PerpSendJournalState {
   next: number;
   floor: number;
   sends: PerpSendVersion[];
+  /**
+   * The startup flush still to settle (persisted, so a restart mid-flush keeps its gate — v5.1 review F4): the nonces
+   * flushed, and the head block at which every one had settled (decimal string), once it had.
+   */
+  flush?: { nonces: number[]; doneAt?: string };
 }
 
 export interface PerpSendJournal {
@@ -55,6 +60,12 @@ export interface PerpSendJournal {
   advanceNext(n: number): Promise<void>;
   /** At startup, before any send: an empty journal starts at `next`, floor 0 (no-op once it has state). */
   seed(next: number): Promise<void>;
+  /** Lower the floor to `n` (never raises it): the node's own count, read actionDelayBlocks back, is below it. */
+  lowerFloor(n: number): Promise<void>;
+  /** Drop the bytes of every version under `nonce` (the keeper left it: nothing there is ever re-broadcast). */
+  dropBytes(nonce: number): Promise<void>;
+  /** Record (or clear) the startup flush still to settle. */
+  setFlush(f: PerpSendJournalState["flush"] | null): Promise<void>;
 }
 
 /** Cap on stored versions: past it the oldest entries above the floor are kept and the record refuses to grow. */
@@ -62,7 +73,7 @@ export const MAX_JOURNAL_VERSIONS = 512;
 
 export function applyAdd(s: PerpSendJournalState | null, v: PerpSendVersion, o: { exempt?: boolean } = {}): PerpSendJournalState {
   // unseeded: nothing below the first send is known mined (floor 0); holes are only ever filled from the node's latest up
-  const st: PerpSendJournalState = s ? { next: s.next, floor: s.floor, sends: [...s.sends] } : { next: v.nonce, floor: 0, sends: [] };
+  const st: PerpSendJournalState = s ? { ...s, sends: [...s.sends] } : { next: v.nonce, floor: 0, sends: [] };
   // the cap counts only what is unjudged — versions at or above the floor (attacker #1: on the normal path the floor rises
   // with every receipt read, so ordinary use never reaches it); the last resort is never refused by it
   const live = st.sends.filter((x) => x.nonce >= st.floor).length;
@@ -76,6 +87,24 @@ export function applyAdd(s: PerpSendJournalState | null, v: PerpSendVersion, o: 
   return st;
 }
 
+export function applyLowerFloor(s: PerpSendJournalState | null, n: number): PerpSendJournalState | null {
+  if (!s || n >= s.floor) return s;
+  return { ...s, floor: Math.max(0, n), sends: [...s.sends] };
+}
+
+export function applyDropBytes(s: PerpSendJournalState | null, nonce: number): PerpSendJournalState | null {
+  if (!s) return s;
+  return { ...s, sends: s.sends.map((x) => (x.nonce === nonce && x.raw !== "0x" ? { ...x, raw: "0x" as Hex } : x)) };
+}
+
+export function applyFlush(s: PerpSendJournalState | null, f: PerpSendJournalState["flush"] | null): PerpSendJournalState | null {
+  if (!s) return s;
+  const out: PerpSendJournalState = { ...s, sends: [...s.sends] };
+  if (f) out.flush = { nonces: [...f.nonces], ...(f.doneAt !== undefined ? { doneAt: f.doneAt } : {}) };
+  else delete out.flush;
+  return out;
+}
+
 export function applyNext(s: PerpSendJournalState | null, n: number): PerpSendJournalState | null {
   if (!s || n <= s.next) return s;
   return { ...s, next: n, sends: [...s.sends] };
@@ -86,14 +115,14 @@ export const JOURNAL_KEEP_BELOW_FLOOR = 64;
 
 export function applyFloor(s: PerpSendJournalState | null, floor: number): PerpSendJournalState | null {
   if (!s || floor <= s.floor) return s;
-  return { next: Math.max(s.next, floor), floor, sends: s.sends.filter((x) => x.nonce >= floor - JOURNAL_KEEP_BELOW_FLOOR) };
+  return { ...s, next: Math.max(s.next, floor), floor, sends: s.sends.filter((x) => x.nonce >= floor - JOURNAL_KEEP_BELOW_FLOOR) };
 }
 
 /** In process only — a restart forgets it (the lost-store residual). The default for tests and observe-only wiring. */
 export class MemoryPerpSendJournal implements PerpSendJournal {
   private s: PerpSendJournalState | null = null;
   state(): PerpSendJournalState | null {
-    return this.s && { next: this.s.next, floor: this.s.floor, sends: [...this.s.sends] };
+    return this.s && { next: this.s.next, floor: this.s.floor, sends: [...this.s.sends], ...(this.s.flush ? { flush: { nonces: [...this.s.flush.nonces], ...(this.s.flush.doneAt !== undefined ? { doneAt: this.s.flush.doneAt } : {}) } } : {}) };
   }
   async add(v: PerpSendVersion, o?: { exempt?: boolean }): Promise<void> {
     this.s = applyAdd(this.s, v, o);
@@ -106,6 +135,15 @@ export class MemoryPerpSendJournal implements PerpSendJournal {
   }
   async seed(next: number): Promise<void> {
     this.s ??= { next, floor: 0, sends: [] };
+  }
+  async lowerFloor(n: number): Promise<void> {
+    this.s = applyLowerFloor(this.s, n);
+  }
+  async dropBytes(nonce: number): Promise<void> {
+    this.s = applyDropBytes(this.s, nonce);
+  }
+  async setFlush(f: PerpSendJournalState["flush"] | null): Promise<void> {
+    this.s = applyFlush(this.s, f);
   }
 }
 
@@ -133,6 +171,21 @@ export function storePerpSendJournal(store: {
     seed: (next) =>
       store.mutate((s) => {
         s.perpSends ??= { next, floor: 0, sends: [] };
+      }),
+    lowerFloor: (n) =>
+      store.mutate((s) => {
+        const next = applyLowerFloor(s.perpSends ?? null, n);
+        if (next) s.perpSends = next;
+      }),
+    dropBytes: (nonce) =>
+      store.mutate((s) => {
+        const next = applyDropBytes(s.perpSends ?? null, nonce);
+        if (next) s.perpSends = next;
+      }),
+    setFlush: (f) =>
+      store.mutate((s) => {
+        const next = applyFlush(s.perpSends ?? null, f);
+        if (next) s.perpSends = next;
       }),
   };
 }
