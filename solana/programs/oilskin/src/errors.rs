@@ -78,4 +78,6 @@ pub enum OilskinError {
     OracleAccountMissing,
     #[msg("The ZEC reserve is priced by an oracle besides its Scope feed (Pyth or Switchboard); the keeper's sale floor reads only Scope")]
     SaleOracleNotScopeOnly,
+    #[msg("The debt after this borrow is above what the owner signed for: another borrow landed first, or interest beyond the slack")]
+    DebtAboveExpected,
 }

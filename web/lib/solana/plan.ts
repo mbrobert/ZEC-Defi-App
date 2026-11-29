@@ -268,6 +268,19 @@ export function protectionShort(p: Pick<SolanaPosition, "exists" | "user" | "gra
  * (`version` not 0) with a zero sell budget, live or lapsed. A "no" holds after its grant lapsed — a resize or a
  * top-up never turns selling on by itself; the owner turns it on in Advanced mode.
  */
+/**
+ * RT-20261128-2: the most debt the owner signs for after a borrow — the debt read at signing, the borrow, and a slack for
+ * the interest that accrues before it lands. The founder's numbers (2026-11-29): 0.1 % of the debt read (the accrual
+ * tolerance `positionMoved` already uses), at least 1 USDC. The program refuses a borrow that leaves more
+ * (`DebtAboveExpected`), so a duplicate borrow fails on chain whatever the page's RPC said.
+ */
+export const BORROW_BOUND_SLACK_BPS = 10n;
+export const BORROW_BOUND_SLACK_FLOOR_UNITS = 1_000_000n;
+export function borrowDebtBound(debtBeforeUnits: bigint, borrowUnits: bigint): bigint {
+  const slack = (debtBeforeUnits * BORROW_BOUND_SLACK_BPS + 9_999n) / 10_000n;
+  return debtBeforeUnits + borrowUnits + (slack > BORROW_BOUND_SLACK_FLOOR_UNITS ? slack : BORROW_BOUND_SLACK_FLOOR_UNITS);
+}
+
 export function priorNoSellOf(p: { grant?: { version: number; sellZecPerPeriod: bigint } | null } | null | undefined): boolean {
   const g = p?.grant;
   return !!g && g.version !== 0 && g.sellZecPerPeriod === 0n;

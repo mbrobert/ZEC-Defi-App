@@ -46,7 +46,7 @@ test("RT-20261127-2: with the ZEC reserve moved to another feed, every owner ins
   const oracles = await readReserveOracles(conn as never);
   const cases: [string, TransactionInstruction][] = [
     ["deposit", ixDeposit(k, 1n, none, oracles)],
-    ["borrow", ixBorrow(k, 1n, none, oracles)],
+    ["borrow", ixBorrow(k, 1n, 1n, none, oracles)],
     ["repay", ixRepay(k, 1n, none, oracles)],
     ["withdraw", ixWithdraw(k, 1n, none, oracles)],
     ["close_position", ixClosePosition(k, { zec: none, usdc: none }, oracles)],

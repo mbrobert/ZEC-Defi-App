@@ -97,9 +97,10 @@ export function ixDeposit(k: AccountKeys, amountZec: bigint, zecFarm: FarmSlot, 
   });
 }
 
-export function ixBorrow(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {
+/** `maxDebtAfterUsdc`: the most debt the owner signs for after this borrow (RT-20261128-2; `borrowDebtBound`). */
+export function ixBorrow(k: AccountKeys, amountUsdc: bigint, maxDebtAfterUsdc: bigint, usdcFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(usdcFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("borrow"), u64le(amountUsdc)) });
+  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(usdcFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("borrow"), u64le(amountUsdc), u64le(maxDebtAfterUsdc)) });
 }
 
 export function ixRepay(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {

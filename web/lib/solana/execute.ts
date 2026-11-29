@@ -8,7 +8,7 @@ import { grantPda, obligationPda, PK } from "./addresses";
 import { FARM_MODE, initFarmIxs, NO_FARMS, readObligationFarms, type ObligationFarms } from "./farms";
 import { readReserveOracles, type ReserveOracles } from "./oracles";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
-import { DEFAULT_GRANT_CHOICE, grantParamsFor, NOTHING_ADDED, openSteps, remainingPlan, SolanaGrantUnsizedError, type OpenStepId, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
+import { borrowDebtBound, DEFAULT_GRANT_CHOICE, grantParamsFor, NOTHING_ADDED, openSteps, remainingPlan, SolanaGrantUnsizedError, type OpenStepId, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
 import { SOLANA_FARM_SETUP, SOLANA_SEND_DECLINED, SOLANA_SEND_UNCERTAIN, solanaErrorPlain } from "./copy";
 
@@ -295,7 +295,9 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
     // RT-20261127-2 review: the borrow comes one or two wallet prompts after the read at signing, so its oracles are
     // read again right before it (as the close does); if that read fails, the read at signing is used — a stale one
     // is refused by the program by name (OracleAccountMissing), never a lock. The deposit uses the read at signing.
-    if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, f.usdc, await readReserveOracles(r.conn).catch(() => r.oracles))];
+    // RT-20261128-2: the borrow carries the most debt the owner expects after it — the debt read at signing (the landed
+    // steps' plan added: a deposit adds none), this borrow, and the founder's slack — so a duplicate fails on chain.
+    if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, borrowDebtBound(r.existing?.debtUsdcUnits ?? 0n, r.plan.borrowUnits), f.usdc, await readReserveOracles(r.conn).catch(() => r.oracles))];
     return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(left, r.nowS, choice, r.existing))];
   };
   // A step the page does not show has nowhere honest to go: refuse before any prompt.

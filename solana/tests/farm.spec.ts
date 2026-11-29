@@ -185,7 +185,7 @@ describe("RT-20261124-27 (localnet): the farm accounts are checked against the r
   const deposit = (zecFarm: any, pre: TransactionInstruction[] = [], amount = ONE_ZEC) =>
     ownerCall(program.methods.deposit(new BN(amount.toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata: metadataOf(account), rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID, zecFarm } as any), pre);
   const borrow = (usdcFarm: any, pre: TransactionInstruction[] = [], amount = 10n * ONE_USDC) =>
-    ownerCall(program.methods.borrow(new BN(amount.toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino, usdcFarm } as any), pre);
+    ownerCall(program.methods.borrow(new BN(amount.toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino, usdcFarm } as any), pre);
   const repay = (usdcFarm: any, pre: TransactionInstruction[] = [], amount = ONE_USDC) =>
     ownerCall(program.methods.repay(new BN(amount.toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino, usdcFarm } as any), pre);
   const withdraw = (zecFarm: any, pre: TransactionInstruction[] = [], amount = ONE_ZEC / 10n) =>

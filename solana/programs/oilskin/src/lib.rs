@@ -39,8 +39,8 @@ pub mod oilskin {
     }
 
     /// Borrow USDC into the Account; refused unless HF ≥ the entry floor and LTV ≤ the offer afterwards.
-    pub fn borrow<'info>(ctx: Context<'info, Borrow<'info>>, amount_usdc: u64) -> Result<()> {
-        instructions::borrow::handler(ctx, amount_usdc)
+    pub fn borrow<'info>(ctx: Context<'info, Borrow<'info>>, amount_usdc: u64, max_debt_after_usdc: u64) -> Result<()> {
+        instructions::borrow::handler(ctx, amount_usdc, max_debt_after_usdc)
     }
 
     /// Repay USDC from the Account (`u64::MAX` = all).

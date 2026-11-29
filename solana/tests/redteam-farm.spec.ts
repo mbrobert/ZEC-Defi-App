@@ -277,7 +277,7 @@ describe("red team RT-20261124-27 (localnet): a Kamino farm on the ZCASH reserve
     await ownerCall(program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata: metadataOf(account), rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID, zecFarm: zd.group } as any), zd.inits);
     await stamp();
     const ub = await usdcFarmFor(owner.publicKey);
-    await ownerCall(program.methods.borrow(new BN((2_000n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino, usdcFarm: ub.group } as any), ub.inits);
+    await ownerCall(program.methods.borrow(new BN((2_000n * ONE_USDC).toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino, usdcFarm: ub.group } as any), ub.inits);
     // Enough idle USDC in the Account to repay everything and close (interest included).
     await provider.sendAndConfirm(new Transaction().add(createMintToInstruction(USDC_MINT, accountUsdc, usdcAuthority.publicKey, 500n * ONE_USDC)), [usdcAuthority]);
     const l = ladderBpsFor(Number((await program.account.userAccount.fetch(account)).entryHfBps));

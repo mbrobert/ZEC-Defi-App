@@ -65,7 +65,7 @@ test("every owner instruction encodes to the IDL: accounts, flags, fixed address
   // RT-20261124-27: no farm on either reserve (today's mainnet) — Anchor's None (the program's id, read-only) in each slot
   const none = { farm: null } as const;
   check("deposit", ixDeposit(k, 10n * 100_000_000n, none, TODAY_ORACLES));
-  check("borrow", ixBorrow(k, 3_990_000_000n, none, TODAY_ORACLES));
+  check("borrow", ixBorrow(k, 3_990_000_000n, 3_990_000_000n, none, TODAY_ORACLES));
   check("repay", ixRepay(k, 1n, none, TODAY_ORACLES));
   check("withdraw", ixWithdraw(k, 1n, none, TODAY_ORACLES));
   check("close_position", ixClosePosition(k, { zec: none, usdc: none }, TODAY_ORACLES));
@@ -98,7 +98,7 @@ test("RT-20261124-27: with farms on, each farm slot carries the farm and THIS ob
   const cases: [string, ReturnType<typeof ixInitAccount>, ("zec" | "usdc")[]][] = [
     ["deposit", ixDeposit(k, 1n, zec, TODAY_ORACLES), ["zec"]],
     ["withdraw", ixWithdraw(k, 1n, zec, TODAY_ORACLES), ["zec"]],
-    ["borrow", ixBorrow(k, 1n, usdc, TODAY_ORACLES), ["usdc"]],
+    ["borrow", ixBorrow(k, 1n, 1n, usdc, TODAY_ORACLES), ["usdc"]],
     ["repay", ixRepay(k, 1n, usdc, TODAY_ORACLES), ["usdc"]],
     ["close_position", ixClosePosition(k, { zec, usdc }, TODAY_ORACLES), ["zec", "usdc"]],
   ];
