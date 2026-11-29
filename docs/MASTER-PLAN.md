@@ -1267,7 +1267,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    32,000 zatoshi on 1 ZEC). Money path, plan mode. touches: `packages/shared`, `web/lib/exit.ts`, `web/components`.
    **Founder, 2026-11-29 (D39):** (c) kept, and on the bridge-in too (built: item 96 round two, item 101); (d) 1 % of
    `amountIn`, but a holder may withdraw above it if they accept the fee ("a user should have the ability to withdraw
-   regardless of the fee size, as long as they are willing to pay"). [~ 2026-11-29 red team] (d) being built.
+   regardless of the fee size, as long as they are willing to pay"). (d) built: `c5e72ff`. Still open: (a) the USDC quote's price bound and (b) the least deposit window, both the founder's numbers.
 88. [x] b34c977 **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
    (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
