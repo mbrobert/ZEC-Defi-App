@@ -499,7 +499,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `createFarmStatesFirst` calls `sendStep` with the borrow's or close's index, so the step can show "done" with the
    init's signature, or "declined" when the init lost a race the re-read then forgave. Give the init its own
    status line. touches: `web/lib/solana/execute.ts`, the Solana wizard's step list.
-30. [ ] **Kamino farm rewards on a program-owned obligation may be unclaimable** (Low, not verified; review of
+30. [~ 2026-11-29 builder] **Kamino farm rewards on a program-owned obligation may be unclaimable** (Low, not verified; review of
    `6ae2a76`): if Kamino Farms makes the obligation's owner (the Account PDA) the reward owner and requires it to sign
    `harvest_reward`, Oilskin has no instruction that does. Lost yield, not principal; no farm is on today. Read the
    Farms harvest rules into VERIFIED-SOLANA-FACTS first (rule 3), then decide. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
