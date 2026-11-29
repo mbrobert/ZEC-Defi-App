@@ -1076,14 +1076,19 @@ export class HealthMonitor {
       // guard within its window; a wait that outlasts twice that is a market still running, and a person is told
       // on every tick it goes on (the owner can close without the guard). A capped wait is governed by its cap.
       const waitedS = Math.floor((this.now().getTime() - Date.parse(record.createdAt)) / 1000);
+      // Next up 106: collateral the keeper counts as zero still counts at the pool, which is usually why the gate
+      // reads the account as healthy — say so, rather than leave the hold unexplained.
+      const untrackedNote = this.untrackedTold.has(record.account.toLowerCase())
+        ? " (this account also holds collateral Oilskin does not value: the keeper counts it as zero, the pool counts it — likely why the gate reads the account as healthy)"
+        : "";
       if (result.status === "REFUSED" && result.escalateNow) {
         // once per dispatch record: the hold is told at once, not on every tick it lasts
         if (!this.heldByGateTold.has(record.key)) {
           this.heldByGateTold.add(record.key);
-          await this.escalate(record.account, [`dispatch ${record.key} is held by the router's health gate: ${result.reason}`], record.attempts);
+          await this.escalate(record.account, [`dispatch ${record.key} is held by the router's health gate: ${result.reason}${untrackedNote}`], record.attempts);
         }
       } else if (waitedS >= 2 * KEEPER_TWAP_WINDOW_S) {
-        await this.escalate(record.account, [`dispatch ${record.key} has waited ${waitedS} s on a guard that holds the keeper's LP close: ${result.reason}`], record.attempts);
+        await this.escalate(record.account, [`dispatch ${record.key} has waited ${waitedS} s on a guard that holds the keeper's LP close: ${result.reason}${untrackedNote}`], record.attempts);
       }
     }
     try {

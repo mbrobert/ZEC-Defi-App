@@ -76,6 +76,15 @@ export interface AccountSnapshot {
   unreadableReserves: { symbol: ReserveSymbol; reason: string }[];
   /** Block the snapshot was read at (for logging only). */
   blockNumber: bigint;
+  /**
+   * Next up 106: the reserves OUTSIDE the tracked list that the pool's own user configuration marks as collateral for
+   * this account (`getUserConfiguration`, slots mapped by `getReserveAddressById`), each with its LT and its value at
+   * Aave's own price. A collateral gap is counted as untracked only when these named reserves ACCOUNT for it (review of
+   * Next up 106: a dust donation must not cover a later fault). Absent = none named.
+   */
+  untrackedCollateral?: { asset: Address; liquidationThresholdBps: bigint; valueBase: bigint }[];
+  /** Set when those reads failed: a collateral gap is then a fault (fail closed). */
+  untrackedUnreadable?: string;
 }
 
 export interface ValuationParams {
@@ -338,13 +347,46 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
   // closed on it let an outsider switch protection off. It is counted as worth zero instead: extra collateral only
   // raises the pool's health, so the tracked-only HF is a lower bound and a rung fires early, never late. The
   // other direction (the keeper values MORE than the pool sees) stays an accounting fault.
+  // Next up 106: the gap is untracked collateral only when the pool itself NAMES a collateral reserve outside the
+  // tracked list; otherwise it is a fault (a tracked reserve misread as 0, a reserve missing from the list).
   let untrackedCollateralBase: bigint | undefined;
+  const named = s.untrackedCollateral ?? [];
   if (!withinBps(collateralSum, s.totalCollateralBase, p.hfToleranceBps)) {
-    if (s.totalCollateralBase > collateralSum) untrackedCollateralBase = s.totalCollateralBase - collateralSum;
-    else reasons.push(`G3 Σ reserve collateral ${collateralSum} ≠ pool totalCollateralBase ${s.totalCollateralBase}`);
+    // With no debt there is nothing to protect, and an Aave verdict that failed closed would poison the account's other
+    // venues (a Morpho-only account): the gap is recorded as untracked, unnamed or not (RT-20261124-9's case (a), (b)).
+    if (s.totalCollateralBase > collateralSum && !hasDebt) {
+      untrackedCollateralBase = s.totalCollateralBase - collateralSum;
+    } else if (s.totalCollateralBase > collateralSum && s.untrackedUnreadable) {
+      reasons.push(`G3 Σ reserve collateral ${collateralSum} < pool totalCollateralBase ${s.totalCollateralBase}, and the reserves outside the tracked list could not be read (fail closed): ${s.untrackedUnreadable}`);
+    } else if (s.totalCollateralBase > collateralSum && named.length > 0) {
+      // Aave counts a reserve with LT 0 as no collateral at all, so it is worth nothing here either.
+      const namedSum = named.reduce((acc, n) => acc + (n.liquidationThresholdBps > 0n ? n.valueBase : 0n), 0n);
+      if (withinBps(collateralSum + namedSum, s.totalCollateralBase, p.hfToleranceBps)) {
+        untrackedCollateralBase = s.totalCollateralBase - collateralSum;
+      } else {
+        reasons.push(`G3 Σ reserve collateral ${collateralSum} + the named untracked reserves ${namedSum} ≠ pool totalCollateralBase ${s.totalCollateralBase} — the untracked collateral does not account for the gap (a tracked reserve misread?)`);
+      }
+    } else if (s.totalCollateralBase > collateralSum) {
+      reasons.push(`G3 Σ reserve collateral ${collateralSum} < pool totalCollateralBase ${s.totalCollateralBase} and no reserve outside the tracked list is enabled as collateral — a tracked reserve was misread or is missing`);
+    } else {
+      reasons.push(`G3 Σ reserve collateral ${collateralSum} ≠ pool totalCollateralBase ${s.totalCollateralBase}`);
+    }
   }
-  // With untracked collateral the pool's LT is a blend that includes it, so it cannot be compared: skipped.
-  if (untrackedCollateralBase === undefined && collateralSum > 0n) {
+  // With named untracked collateral the pool's LT is the blend of the tracked AND the named reserves, each at its value
+  // (Next up 106 — a tracked LT misread no longer hides behind a donation). With nothing owed it protects nothing here.
+  if (untrackedCollateralBase !== undefined && hasDebt) {
+    let wNamed = 0n;
+    let vNamed = 0n;
+    for (const n of named) {
+      if (n.liquidationThresholdBps === 0n) continue;
+      wNamed += n.valueBase * n.liquidationThresholdBps;
+      vNamed += n.valueBase;
+    }
+    const blend = collateralSum + vNamed > 0n ? (weightedLt + wNamed) / (collateralSum + vNamed) : 0n;
+    if (absDiff(blend, s.currentLiquidationThresholdBps) > BigInt(p.hfToleranceBps)) {
+      reasons.push(`G3 weighted LT with the untracked reserves ${blend} ≠ pool LT ${s.currentLiquidationThresholdBps}`);
+    }
+  } else if (untrackedCollateralBase === undefined && collateralSum > 0n) {
     const ltLocal = weightedLt / collateralSum;
     if (absDiff(ltLocal, s.currentLiquidationThresholdBps) > BigInt(p.hfToleranceBps)) {
       reasons.push(`G3 weighted LT ${ltLocal} ≠ pool LT ${s.currentLiquidationThresholdBps}`);

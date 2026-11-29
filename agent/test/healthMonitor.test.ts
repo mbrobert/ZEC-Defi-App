@@ -493,6 +493,24 @@ describe("health monitor — idempotency across crash-restart", () => {
     await r.store.close();
   });
 
+  it("Next up 106: a gate hold on an account holding untracked collateral says the pool counts it — the likely reason the gate reads it healthy", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    // a third party's donation of the mock's untracked reserve (LT 79 %), worth 2 % of the collateral
+    const [coll, debt, , lt] = r.chain.accountData(ACCOUNT_A);
+    const donated = (coll * 2n) / 100n;
+    const total = coll + donated;
+    const poolLt = (coll * lt + donated * 7900n) / total;
+    r.chain.overrides.set(ACCOUNT_A.toLowerCase(), { totalCollateralBase: total, currentLiquidationThreshold: poolLt, healthFactor: (total * poolLt * 10n ** 18n) / (debt * 10_000n) });
+    r.dispatcher.default = () => ({ status: "REFUSED", waiting: true, escalateNow: true, reason: "the router holds the keeper's LP close (KeeperAccountHealthy)" });
+    await r.tick();
+    const told = r.escalations.filter((e) => /is held by the router's health gate/.test(e.reasons[0]!));
+    assert.equal(told.length, 1, JSON.stringify(r.escalations));
+    assert.match(told[0]!.reasons[0]!, /also holds collateral Oilskin does not value: the keeper counts it as zero, the pool counts it/);
+    await r.store.close();
+  });
+
   it("a WAITING refusal (the venue's price guard) is retried every tick and never spends an attempt — it is not abandoned, and it escalates once it outlasts twice the guard's window", async () => {
     const r = await rig();
     r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);

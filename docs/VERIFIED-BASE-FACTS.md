@@ -2094,3 +2094,20 @@ past any gas limit). Read-only throughout; nothing was signed.
    `agent/test/policy-dust-cap.test.ts`; `AeroCloseGas.t.sol` `test_fork_closeGas_keeperBoundHolds` fails if a
    re-measure puts 18 × per-id above half the limit. Not measured: the engine venue's (`SnuggleLpVenue`) close, whose
    ids count against the same 18 — its eight pools left the menu (D37), so no new position can be opened there.
+
+## Addendum 34 — 2026-11-29: which reserves an Aave account uses as collateral, from the pool's own bitmap (Next up 106)
+
+Read so the keeper can NAME collateral it does not track before counting it as worth zero (RT-20261124-9's fix,
+`4756149`, and its review). Read-only `cast call` on `https://mainnet.base.org` at block **63,929,790**, plus Aave's
+source (`github.com/aave-dao/aave-v3-origin`, branch `main`, read 2026-11-29; not pinned to a commit).
+
+| Subject | What was read | Source |
+|---|---|---|
+| Pool `0xA238Dd80C259a72e81d7e4664a9801593F98d1c5` | code present; `getReservesList()` returns 15 assets: WETH `0x4200…0006`, `0x2Ae3…Ec22`, `0xd9aA…b6CA`, `0xc1CB…e452`, USDC `0x8335…2913`, `0x04C0…150A`, cbBTC `0xcbB7…33Bf`, `0x2416…Eea5`, `0x6Bb7…10Ee`, `0xEDfa…BEA0`, `0xecAc…11c1`, `0x60a3…db42`, `0x6370…814b`, `0x236a…794b`, `0x6609…00f5` | `cast call getReservesList()` |
+| `getReserveAddressById(uint16)` | ids 0–14 return exactly the list above, in that order; id 15 returns `address(0)` (no gap in the list today) | `cast call` per id |
+| `getUserConfiguration(address)` | answers a `uint256` bitmap (`0` for an address with no position) | `cast call` |
+| The bitmap's layout | reserve slot `i`: bit `2i` = borrowing (`(data >> (i << 1)) & 1`), bit `2i + 1` = used as collateral (`(data >> ((i << 1) + 1)) & 1`) | `UserConfiguration.sol` `isBorrowing`, `isUsingAsCollateral` |
+| Slot ↔ asset | `getReserveAddressById(id)` returns `_reservesList[id]`, the slot the bitmap indexes; `getReservesList()` compacts out empty slots, so its array index can differ from the slot once a reserve is dropped — map bits by `getReserveAddressById`, never by list position | `Pool.sol` |
+
+**Not established:** a live account with a set collateral bit was not read here (the layout is the source's; the mapping
+was checked against the reserve list only).

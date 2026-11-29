@@ -19,6 +19,23 @@ export const aavePoolAbi = [
       { name: "healthFactor", type: "uint256" },
     ],
   },
+  // Next up 106 (VERIFIED-BASE-FACTS Addendum 34): the user's reserve bitmap — bit 2i+1 = slot i used as collateral.
+  // Aave returns it as a one-field struct `{ uint256 data }`, which ABI-encodes exactly as a uint256.
+  {
+    type: "function",
+    name: "getUserConfiguration",
+    stateMutability: "view",
+    inputs: [{ name: "user", type: "address" }],
+    outputs: [{ name: "data", type: "uint256" }],
+  },
+  // …and a bitmap slot's asset (`_reservesList[id]`; address(0) for an empty slot).
+  {
+    type: "function",
+    name: "getReserveAddressById",
+    stateMutability: "view",
+    inputs: [{ name: "id", type: "uint16" }],
+    outputs: [{ name: "", type: "address" }],
+  },
 ] as const;
 
 export const aavePoolDataProviderAbi = [

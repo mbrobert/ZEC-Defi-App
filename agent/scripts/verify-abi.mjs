@@ -226,6 +226,9 @@ for (const [name, sel] of Object.entries(KEEPER_SELECTORS ?? {})) {
 // VERIFIED-BASE-FACTS confirmed live (computed with `cast sig`).
 const PINNED = {
   "getUserAccountData(address)": "0xbf92857c",
+  // Next up 106, VERIFIED-BASE-FACTS Addendum 34 (both answered live at block 63,929,790)
+  "getUserConfiguration(address)": "0x4417a583",
+  "getReserveAddressById(uint16)": "0x52751797",
   "getReserveConfigurationData(address)": "0x3e150141",
   "getUserReserveData(address,address)": "0x28dd2d01",
   "getAssetPrice(address)": "0xb3596f07",

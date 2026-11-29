@@ -4,7 +4,7 @@ import type { ChainTable, CollateralAsset, CollateralSymbol, TokenInfo, TokenSym
 import { aaveOracleAbi, aavePoolAbi, aavePoolDataProviderAbi, chainlinkAggregatorAbi } from "../abi/aave.js";
 import type { AccountSnapshot, ChainlinkRead, ReserveRow } from "../engine/valuation.js";
 import type { Address } from "../types/evm.js";
-import { withDeadline } from "./deadline.js";
+import { AbortedError, withDeadline } from "./deadline.js";
 
 /**
  * Read side of the keeper, on viem.
@@ -133,6 +133,8 @@ class ContextError extends Error {
 }
 
 export class AaveReader {
+  /** Next up 106: bitmap slot → asset, read once per slot (`getReserveAddressById`); reserves are added rarely. */
+  private readonly slotAsset = new Map<number, Address>();
   constructor(
     private readonly client: PublicClient,
     private readonly addresses: AaveAddresses,
@@ -396,6 +398,7 @@ export class AaveReader {
     );
 
     reserves.sort((a, b) => a.symbol.localeCompare(b.symbol));
+    const untracked = await this.readUntrackedCollateral(account, signal);
     return {
       account,
       totalCollateralBase,
@@ -405,6 +408,67 @@ export class AaveReader {
       reserves,
       unreadableReserves,
       blockNumber,
+      ...untracked,
     };
+  }
+
+  /**
+   * Next up 106 (VERIFIED-BASE-FACTS Addendum 34): the reserves OUTSIDE the tracked list that the pool marks as this
+   * account's collateral, each with its LT — so a collateral gap is counted as untracked only when the pool names one.
+   * Bits are mapped by `getReserveAddressById`, never by list position. Any failed read is returned as
+   * `untrackedUnreadable` and the gap is then a fault (fail closed).
+   */
+  private async readUntrackedCollateral(account: Address, signal?: AbortSignal): Promise<{ untrackedCollateral: { asset: Address; liquidationThresholdBps: bigint; valueBase: bigint }[]; untrackedUnreadable?: string }> {
+    const tracked = new Set(this.reserves.map((r) => r.asset.toLowerCase()));
+    try {
+      const bitmap = await this.call(`getUserConfiguration(${account})`, signal, () =>
+        this.client.readContract({ address: this.addresses.pool, abi: aavePoolAbi, functionName: "getUserConfiguration", args: [account] })
+      );
+      const untrackedSlots: { slot: number; asset: Address }[] = [];
+      for (let i = 0; i < 128 && bitmap >> BigInt(2 * i + 1) !== 0n; i++) {
+        if (((bitmap >> BigInt(2 * i + 1)) & 1n) === 0n) continue;
+        let asset = this.slotAsset.get(i);
+        if (!asset) {
+          const a = await this.call(`getReserveAddressById(${i})`, signal, () =>
+            this.client.readContract({ address: this.addresses.pool, abi: aavePoolAbi, functionName: "getReserveAddressById", args: [i] })
+          );
+          if (/^0x0{40}$/i.test(a)) throw new Error(`collateral bit set for empty reserve slot ${i}`);
+          asset = a as Address;
+          this.slotAsset.set(i, asset);
+        }
+        if (tracked.has(asset.toLowerCase())) continue;
+        untrackedSlots.push({ slot: i, asset });
+      }
+      // Each named reserve valued at Aave's own price, read in parallel (review of Next up 106: the named reserves must
+      // ACCOUNT for the gap). A slot whose asset this account does not hold as collateral is a stale cache entry (a
+      // dropped reserve's slot reused): dropped from the cache, and the read fails closed.
+      const out = await Promise.all(
+        untrackedSlots.map(async ({ slot, asset }) => {
+          const [cfg, user, price] = await Promise.all([
+            this.call(`getReserveConfigurationData(${asset})`, signal, () =>
+              this.client.readContract({ address: this.addresses.dataProvider, abi: aavePoolDataProviderAbi, functionName: "getReserveConfigurationData", args: [asset] })
+            ),
+            this.call(`getUserReserveData(${asset},${account})`, signal, () =>
+              this.client.readContract({ address: this.addresses.dataProvider, abi: aavePoolDataProviderAbi, functionName: "getUserReserveData", args: [asset, account] })
+            ),
+            this.call(`getAssetPrice(${asset})`, signal, () =>
+              this.client.readContract({ address: this.addresses.oracle, abi: aaveOracleAbi, functionName: "getAssetPrice", args: [asset] })
+            ),
+          ]);
+          const aTokenBalance = user[0];
+          const usingAsCollateral = user[8];
+          if (!usingAsCollateral || aTokenBalance === 0n) {
+            this.slotAsset.delete(slot);
+            throw new Error(`collateral bit for slot ${slot} names ${asset}, which this account does not hold as collateral (stale slot?)`);
+          }
+          const valueBase = (aTokenBalance * price) / 10n ** cfg[0];
+          return { asset, liquidationThresholdBps: cfg[2], valueBase };
+        })
+      );
+      return { untrackedCollateral: out };
+    } catch (e) {
+      if (e instanceof AbortedError || signal?.aborted) throw e;
+      return { untrackedCollateral: [], untrackedUnreadable: errMsg(e) };
+    }
   }
 }

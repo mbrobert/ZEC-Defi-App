@@ -178,6 +178,8 @@ describe("valuation — the four guards, each alone forces UNKNOWN", () => {
     let s = consistent(base());
     const tracked = evaluateSnapshot(s, PARAMS);
     s.totalCollateralBase = s.totalCollateralBase * 2n; // an unlisted collateral asset — anyone can supply one
+    // …which the pool's own user configuration names (Next up 106), at the same LT so the pool's blend is unchanged.
+    s.untrackedCollateral = [{ asset: "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22", liquidationThresholdBps: s.currentLiquidationThresholdBps, valueBase: s.totalCollateralBase / 2n }];
     // RT-20261124-9: counted as worth zero, not a fault — the HF is the tracked reserves' alone, a lower bound.
     const withUntracked = evaluateSnapshot(s, PARAMS);
     assert.equal(withUntracked.kind, "OK");
@@ -513,3 +515,74 @@ describe("valuation — properties over adversarial account states", () => {
 function bigintJson(_: string, v: unknown): unknown {
   return typeof v === "bigint" ? v.toString() : v;
 }
+
+// ── Next up 106 (review of 4756149): the gap is accepted as untracked only when the pool NAMES the reserve ──
+describe("untracked collateral must be named by the pool before it is counted as zero", () => {
+  const ONE = 100_000_000n;
+  const rows = () => [row({ symbol: "cbBTC", aTokenBalance: ONE, usingAsCollateral: true }), row({ symbol: "USDC", debt: 30_000n * 1_000_000n })];
+  const WSTETH = "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22" as const;
+  /** The pool's view after `u` of a reserve at `ltU` was supplied onto the account. */
+  const donated = (s: AccountSnapshot, u: bigint, ltU: bigint, named: boolean): AccountSnapshot => {
+    const wlt = s.totalCollateralBase * s.currentLiquidationThresholdBps + u * ltU;
+    const total = s.totalCollateralBase + u;
+    return {
+      ...s,
+      totalCollateralBase: total,
+      currentLiquidationThresholdBps: wlt / total,
+      healthFactorWad: (wlt * WAD) / (s.totalDebtBase * BPS),
+      untrackedCollateral: named ? [{ asset: WSTETH, liquidationThresholdBps: ltU, valueBase: u }] : [],
+    };
+  };
+
+  it("a tracked reserve that reads 0 while the pool counts it is a fault, not untracked collateral (no reserve outside the list is named)", () => {
+    const s = consistent(rows());
+    const misread = { ...s, untrackedCollateral: [], reserves: s.reserves.map((r) => (r.symbol === "cbBTC" ? { ...r, aTokenBalance: 0n, usingAsCollateral: false } : r)) };
+    const v = evaluateSnapshot(misread, PARAMS);
+    assert.equal(v.kind, "UNKNOWN", JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
+    if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /no reserve outside the tracked list is enabled as collateral/);
+  });
+
+  it("a donation the pool names is counted as worth zero, and its LT is checked inside the pool's blend", () => {
+    const s = consistent(rows());
+    const tracked = evaluateSnapshot(s, PARAMS);
+    const v = evaluateSnapshot(donated(s, s.totalCollateralBase / 10n, 7900n, true), PARAMS);
+    assert.equal(v.kind, "OK");
+    if (v.kind === "OK" && tracked.kind === "OK") {
+      assert.equal(v.hfWad, tracked.hfWad);
+      assert.equal(v.untrackedCollateralBase, s.totalCollateralBase / 10n);
+    }
+  });
+
+  it("the same gap with nothing named is a fault", () => {
+    const s = consistent(rows());
+    assert.equal(evaluateSnapshot(donated(s, s.totalCollateralBase / 10n, 7900n, false), PARAMS).kind, "UNKNOWN");
+  });
+
+  it("an untracked configuration that could not be read fails closed", () => {
+    const s = consistent(rows());
+    const v = evaluateSnapshot({ ...donated(s, s.totalCollateralBase / 10n, 7900n, true), untrackedUnreadable: "getUserConfiguration: timeout" }, PARAMS);
+    assert.equal(v.kind, "UNKNOWN");
+  });
+
+  it("review: a dust donation does not cover a later fault — the named reserves must ACCOUNT for the gap", () => {
+    const s = donated(consistent(rows()), 1_000n, 7900n, true); // $0.00001 of wstETH, named and valued
+    const misread = { ...s, reserves: s.reserves.map((r) => (r.symbol === "cbBTC" ? { ...r, aTokenBalance: 0n, usingAsCollateral: false } : r)) };
+    const v = evaluateSnapshot(misread, PARAMS);
+    assert.equal(v.kind, "UNKNOWN", "a whole cbBTC position read as 0 hid behind a cent of wstETH");
+    if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /does not account for the gap/);
+  });
+
+  it("review: a named reserve with LT 0 counts as nothing, as Aave counts it", () => {
+    const s = consistent(rows());
+    const v = evaluateSnapshot({ ...donated(s, s.totalCollateralBase / 10n, 7900n, true), untrackedCollateral: [{ asset: WSTETH, liquidationThresholdBps: 0n, valueBase: s.totalCollateralBase / 10n }] }, PARAMS);
+    assert.equal(v.kind, "UNKNOWN", "an LT-0 reserve cannot account for a gap the pool counts");
+  });
+
+  it("a tracked LT read too HIGH is caught again behind a donation (the blend check)", () => {
+    const s = donated(consistent(rows()), 100_000n * 100_000_000n, 7900n, true); // a large donation
+    const wrongLt = { ...s, reserves: s.reserves.map((r) => (r.symbol === "cbBTC" ? { ...r, liquidationThresholdBps: r.liquidationThresholdBps + 500n } : r)) };
+    const v = evaluateSnapshot(wrongLt, PARAMS);
+    assert.equal(v.kind, "UNKNOWN", "a 5 pp LT misread hid behind the donation");
+    if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /weighted LT/);
+  });
+});

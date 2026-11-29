@@ -99,6 +99,39 @@ export class MockChain {
     readonly accountCreatedEvent: AbiEvent
   ) {}
 
+  /**
+   * Next up 106: one reserve the keeper does NOT track (Base's wstETH, LT 79 %), in the slot after the tracked ones.
+   * Collateral the pool reports above the positions this mock models — a `totalCollateralBase` override, which is how
+   * tests stand for a third party's donation — is this reserve's, so the pool's bitmap marks it as collateral.
+   */
+  readonly untrackedReserve = { asset: "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22" as Address, liquidationThresholdBps: 7900n, decimals: 18, aavePrice: 4_000_00000000n };
+
+  /** The untracked reserve's aToken balance a donation implies: the collateral reported above the modelled positions. */
+  untrackedBalance(account: Address): bigint {
+    const reported = this.overrides.get(account.toLowerCase())?.totalCollateralBase;
+    const modelled = this.accountData(account, true)[0];
+    if (reported === undefined || reported <= modelled) return 0n;
+    return ((reported - modelled) * 10n ** BigInt(this.untrackedReserve.decimals) + this.untrackedReserve.aavePrice - 1n) / this.untrackedReserve.aavePrice;
+  }
+
+  /** The pool's reserve slots, in order: the tracked reserves as added, then the untracked one. */
+  reserveSlots(): Address[] {
+    return [...[...this.reserves.values()].map((r) => r.asset), this.untrackedReserve.asset];
+  }
+
+  /** The pool's user configuration bitmap: bit 2i+1 = slot i used as collateral (VERIFIED-BASE-FACTS Addendum 34). */
+  userConfiguration(account: Address): bigint {
+    const m = this.users.get(account.toLowerCase()) ?? new Map<string, MockUserReserve>();
+    const slots = this.reserveSlots();
+    let bits = 0n;
+    slots.forEach((asset, i) => {
+      const u = m.get(asset.toLowerCase());
+      if (u && u.aTokenBalance > 0n && u.usingAsCollateral) bits |= 1n << BigInt(2 * i + 1);
+    });
+    if (this.untrackedBalance(account) > 0n) bits |= 1n << BigInt(2 * (slots.length - 1) + 1);
+    return bits;
+  }
+
   // ---- setup helpers ---------------------------------------------------------
 
   addReserve(r: MockReserve): void {
@@ -131,7 +164,7 @@ export class MockChain {
   }
 
   /** Aave-style derived totals for an account (unless overridden). */
-  accountData(account: Address): [bigint, bigint, bigint, bigint, bigint, bigint] {
+  accountData(account: Address, modelledOnly = false): [bigint, bigint, bigint, bigint, bigint, bigint] {
     const m = this.users.get(account.toLowerCase()) ?? new Map<string, MockUserReserve>();
     let collateral = 0n;
     let debt = 0n;
@@ -150,7 +183,7 @@ export class MockChain {
     }
     const lt = collateral > 0n ? weightedLt / collateral : 0n;
     const hf = debt === 0n ? MAX_UINT256 : (collateral * lt * 10n ** 18n) / (debt * 10_000n);
-    const o = this.overrides.get(account.toLowerCase()) ?? {};
+    const o = modelledOnly ? {} : (this.overrides.get(account.toLowerCase()) ?? {});
     return [
       o.totalCollateralBase ?? collateral,
       o.totalDebtBase ?? debt,
@@ -287,6 +320,23 @@ export class MockChain {
         if (f) return f;
         return encodeFunctionResult({ abi: aavePoolAbi, functionName, result: this.accountData(user) });
       }
+      if (functionName === "getUserConfiguration") {
+        const [user] = args as [Address];
+        const label = `getUserConfiguration(${user.toLowerCase()})`;
+        this.calls.push({ method: "eth_call", label });
+        const f = await this.applyFault(label);
+        if (f) return f;
+        return encodeFunctionResult({ abi: aavePoolAbi, functionName, result: this.userConfiguration(user) });
+      }
+      if (functionName === "getReserveAddressById") {
+        const [id] = args as [number];
+        const label = `getReserveAddressById(${id})`;
+        this.calls.push({ method: "eth_call", label });
+        const f = await this.applyFault(label);
+        if (f) return f;
+        const slots = this.reserveSlots();
+        return encodeFunctionResult({ abi: aavePoolAbi, functionName, result: slots[id] ?? "0x0000000000000000000000000000000000000000" });
+      }
     }
     if (to === dataProvider.toLowerCase()) {
       const { functionName, args } = decodeFunctionData({ abi: aavePoolDataProviderAbi, data: tx.data });
@@ -297,6 +347,10 @@ export class MockChain {
         this.calls.push({ method: "eth_call", label });
         const f = await this.applyFault(label);
         if (f) return f;
+        if (!r && asset.toLowerCase() === this.untrackedReserve.asset.toLowerCase()) {
+          const lt = this.untrackedReserve.liquidationThresholdBps;
+          return encodeFunctionResult({ abi: aavePoolDataProviderAbi, functionName, result: [18n, 0n, lt, 0n, 0n, true, true, false, true, false] });
+        }
         if (!r) return encodeFunctionResult({ abi: aavePoolDataProviderAbi, functionName, result: [0n, 0n, 0n, 0n, 0n, false, false, false, false, false] });
         return encodeFunctionResult({
           abi: aavePoolDataProviderAbi,
@@ -311,6 +365,10 @@ export class MockChain {
         this.calls.push({ method: "eth_call", label });
         const f = await this.applyFault(label);
         if (f) return f;
+        if (!r && asset.toLowerCase() === this.untrackedReserve.asset.toLowerCase()) {
+          const bal = this.untrackedBalance(user);
+          return encodeFunctionResult({ abi: aavePoolDataProviderAbi, functionName, result: [bal, 0n, 0n, 0n, 0n, 0n, 0n, 0, bal > 0n] });
+        }
         const u = this.users.get(user.toLowerCase())?.get(asset.toLowerCase()) ?? {
           aTokenBalance: 0n,
           stableDebt: 0n,
@@ -333,7 +391,8 @@ export class MockChain {
         this.calls.push({ method: "eth_call", label });
         const f = await this.applyFault(label);
         if (f) return f;
-        return encodeFunctionResult({ abi: aaveOracleAbi, functionName, result: r?.aavePrice ?? 0n });
+        const price = !r && asset.toLowerCase() === this.untrackedReserve.asset.toLowerCase() ? this.untrackedReserve.aavePrice : (r?.aavePrice ?? 0n);
+        return encodeFunctionResult({ abi: aaveOracleAbi, functionName, result: price });
       }
     }
     for (const r of [...this.reserves.values(), ...this.feedOnly.values()]) {
