@@ -132,8 +132,11 @@ describe("BYPASS-B counted streak while gap-pinned: a persisted nonce above the 
       await tick();
     }
 
-    assert.ok(evm.sent.length >= 1, `no protect was ever sent once the RPC was honest — the account is wedged (${JSON.stringify(store.listDispatches().map((r) => [r.rung, r.status, r.sentNonce, r.attempts]))})`);
-    const held = store.listDispatches().filter((r) => /another protect for this account is in flight/.test(r.error ?? ""));
-    assert.equal(held.length, 0, "a deeper rung is held behind a record whose nonce the node can never reach");
+    // re-issued 2026-11-29 (agreed with the cursor owner): a filler self-transfer (rung -1) is not a protect
+    assert.ok(evm.sent.some((x) => x.rung >= 0), `no protect was ever sent once the RPC was honest — the account is wedged (${JSON.stringify(store.listDispatches().map((r) => [r.rung, r.status, r.sentNonce, r.attempts]))})`);
+    // re-issued 2026-11-29: the attack is the LAST-RESORT rung held behind the gap-pinned record; a milder rung waiting
+    // behind an in-flight emergency send is the ordinary one-protect-in-flight rule (PK-8), not this finding
+    const held = store.listDispatches().filter((r) => r.rung === "emergency" && /another protect for this account is in flight/.test(r.error ?? ""));
+    assert.equal(held.length, 0, "the emergency rung is held behind a record whose nonce the node can never reach");
   });
 });

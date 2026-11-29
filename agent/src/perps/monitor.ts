@@ -539,15 +539,7 @@ export class PerpsMonitor {
     // may never settle on its own; it holds every re-arm but the last resort's, which never waits on it.
     let onlyLastResort = false;
     for (const d of this.d.store.listDispatches({ account: rec.account }).filter((x) => x.status === "PENDING" || sendMayBeOut(x))) {
-      let gap = false;
-      if (d.status !== "SENT" && d.status !== "PENDING" && this.d.dispatcher.gapPinned) {
-        try {
-          gap = await this.d.dispatcher.gapPinned(d);
-        } catch (e) {
-          if (e instanceof AbortedError) throw e;
-          gap = false;
-        }
-      }
+      const gap = d.status !== "SENT" && d.sentNonce !== undefined && (await this.gapPastFill(d));
       if (!gap) return { ladder: rec.ladder, refires, rearmedIds };
       onlyLastResort = true;
     }
@@ -620,6 +612,8 @@ export class PerpsMonitor {
     return {
       record,
       sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs,
+      // RT-20261128-1, fourth design: this keeper's sends that may be on their way, across every account (the key is shared)
+      unjudgedSends: this.d.store.listDispatches().filter((d) => d.key !== record.key && sendMayBeOut(d)).length,
       persistBeforeSend: async ({ nonce, perp }) => {
         await this.d.store.mutate((s) => {
           // checked inside the write, so the check and the write are one step in the store's queue
@@ -708,22 +702,29 @@ export class PerpsMonitor {
    * snapshot that send has not changed counts the reserve twice and charges budget for a top-up HyperCore then
    * rejects (PK-8). Wait — not an attempt — until `confirm` has judged it.
    */
+  /**
+   * RT-20261128-1, fourth design: a record pinned more than MAX_NONCE_GAP_FILL above the node's pending nonce. Its gap
+   * is filled one chunk per attempt, so meanwhile the last-resort rung does not wait on it; a smaller gap is cancelled
+   * within one attempt, and the others wait for that (review of the third design, #2). Unreadable = false (they wait).
+   */
+  private async gapPastFill(d: Disp, signal?: AbortSignal): Promise<boolean> {
+    if (!this.d.dispatcher.pinGap) return false;
+    try {
+      const gap = await withDeadline(`gap ${d.key}`, this.d.config.dispatchDeadlineMs, signal ?? new AbortController().signal, () => this.d.dispatcher.pinGap!(d, signal));
+      return gap !== null && gap > MAX_NONCE_GAP_FILL;
+    } catch (e) {
+      if (e instanceof AbortedError || signal?.aborted) throw e;
+      return false;
+    }
+  }
+
   private async otherInFlight(rec: Disp, signal: AbortSignal): Promise<PerpsDispatchResult | null> {
     if (rec.action === "notify") return null;
     for (const other of this.d.store.listDispatches({ account: rec.account }).filter((d) => d.key !== rec.key && sendMayBeOut(d))) {
       // RT-20261128-1: the last-resort rung is never held behind a record whose replay is pinned above the node's pending
       // nonce — that record may never settle (a gap over the bound, fillers that keep failing), and the emergency rung
       // waiting on it is the wedge the finding names. Only a send actually broadcast and unjudged (SENT) holds it then.
-      if (rec.rung === this.lastResortRung.id && other.status !== "SENT" && this.d.dispatcher.gapPinned) {
-        let gap = false;
-        try {
-          gap = await withDeadline(`gap ${other.key}`, this.d.config.dispatchDeadlineMs, signal, () => this.d.dispatcher.gapPinned!(other, signal));
-        } catch (e) {
-          if (e instanceof AbortedError || signal.aborted) throw e;
-          gap = false;
-        }
-        if (gap) continue;
-      }
+      if (rec.rung === this.lastResortRung.id && other.status !== "SENT" && (await this.gapPastFill(other, signal))) continue;
       return { status: "FAILED", waiting: true, error: `another protect for this account is in flight (${other.key}) — waiting for it to be judged before planning this one` };
     }
     return null;

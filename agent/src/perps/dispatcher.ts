@@ -71,6 +71,12 @@ export interface PerpsDispatchIntent {
   /** Persist the nonce and the intent BEFORE the broadcast (audit C-MED-1's rule). Rejecting fails closed. */
   persistBeforeSend?: (info: { nonce?: number; perp: PerpIntent; plan: PerpProtectPlan }) => Promise<void>;
   onGrantRead?: (g: PerpsGrantSnapshot) => void;
+  /**
+   * RT-20261128-1 (fourth design): how many of this keeper's sends, across every account it protects, may be on their
+   * way unjudged (the monitor's `sendMayBeOut` records). A fresh nonce more than this ahead of the node's latest is
+   * refused: one wrong pending read must not create a gap.
+   */
+  unjudgedSends?: number;
 }
 
 export interface PerpsDispatcher {
@@ -95,6 +101,8 @@ export interface PerpsDispatcher {
    * false (the existing holds stay).
    */
   gapPinned?(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean>;
+  /** The gap below a pinned replay (pin − the node's pending nonce), or null when the record is not gap-pinned. */
+  pinGap?(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<number | null>;
 }
 
 /** ABI for the `execAsKeeper` simulation and send: the account's functions plus every error the venue can bubble. */
@@ -110,6 +118,12 @@ const SUPERSEDING = new Set(["RungNotCrossed", "NoPosition"]);
  * accounts; a larger gap is a counted failure for a person to look at.
  */
 export const MAX_NONCE_GAP_FILL = 8;
+/**
+ * RT-20261128-1, fourth design (the founder, 2026-11-29): a larger gap is filled in chunks of MAX_NONCE_GAP_FILL, one
+ * chunk per attempt, up to this many nonces in all; past it the pin is given up and the record re-planned under the
+ * node's own nonce (the residual: an original queued that far ahead lands only once 64 sends have filled the gap).
+ */
+export const MAX_NONCE_GAP_TOTAL = 64;
 /** A bound that binds this tick and may not next: the plan is re-sized on the next tick. */
 const TRANSIENT_REFUSALS = new Set(["TopUpBudgetExceeded", "ReduceBudgetExceeded", "ReserveShort", "ReduceExceedsPosition", "NothingToDo", "OtherPositionsOpen", "OrderBelowMinimum"]);
 
@@ -250,18 +264,22 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     const inFlight = await this.replayGuard(record, head.number, signal, log);
     if (inFlight && "error" in inFlight) return { status: "FAILED", error: inFlight.error, waiting: inFlight.waiting };
     // A replay of a send that never reached the node goes out under THAT nonce or not at all (review of the races fix).
-    const pinTo = inFlight?.pinTo;
+    let pinTo = inFlight?.pinTo;
     // RT-20261128-1 (third design, approved 2026-11-29): a pin ABOVE the node's pending nonce is resolved here, before
     // the account is valued — the gap and the pin itself are filled with zero-value self-transfers, so the pinned nonce
     // is consumed (by the canceller, or by a queued original the fill makes minable), and the next attempt's guard sees
     // it consumed and re-plans from a fresh read under a new nonce. No replay is ever sent under a gap.
+    let replanUnpinned = false;
     if (inFlight && "gap" in inFlight && inFlight.gap === true && pinTo !== undefined) {
       const gap = pinTo - (inFlight.pending ?? pinTo);
-      if (gap > MAX_NONCE_GAP_FILL) {
-        return { status: "FAILED", error: `the keeper's persisted nonce ${pinTo} is ${gap} ahead of the node's pending nonce — more than the ${MAX_NONCE_GAP_FILL} this keeper fills on its own; nothing sent, a person must look` };
-      }
-      return this.serialised(() => this.cancelPin(pinTo, signal, log));
+      // Fourth design: a gap within the bound is cancelled now; a larger one is filled one chunk per attempt (a wait);
+      // past MAX_NONCE_GAP_TOTAL the pin is given up and the record re-planned under the node's own nonce.
+      const pin = pinTo;
+      if (gap <= MAX_NONCE_GAP_TOTAL) return this.serialised(() => this.cancelPin(pin, signal, log, intent.sendByMs));
+      log.warn("the gap below the pinned nonce is past the bound — re-planning under the node's own nonce (the stated residual)", { pinTo, gap });
+      replanUnpinned = true;
     }
+    if (replanUnpinned) pinTo = undefined;
     // An owner action (addMargin, reduce, withdrawToEvm) sent in the last `actionDelayBlocks` may not have landed on
     // HyperCore: the precompiles still show the position before it, and a plan sized against that closes more of
     // the short (or moves more reserve) than the owner left (K-3). The same delay `confirm` waits after a keeper send.
@@ -352,6 +370,21 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       if (pinTo !== undefined && nonce !== pinTo) {
         return { status: "FAILED", waiting: true, error: `the persisted nonce ${pinTo} was taken while this replay was planned (pending is now ${nonce}) — not sent; the next attempt judges what landed` };
       }
+      // RT-20261128-1, fourth design: a FRESH nonce is used only when it is no further ahead of the node's latest than
+      // this keeper's own sends that may be on their way — one wrong pending read must not create a gap.
+      if (pinTo === undefined) {
+        let latest: number;
+        try {
+          latest = await this.call("getTransactionCount(latest)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "latest" }));
+        } catch (e) {
+          if (e instanceof AbortedError) throw e;
+          return { status: "FAILED", error: `refusing to send: the keeper's latest nonce could not be read to check the pending one (${errMsg(e)})` };
+        }
+        const own = this.broadcasting.size + (intent.unjudgedSends ?? 0);
+        if (nonce > latest + own) {
+          return { status: "FAILED", error: `refusing to send: the node's pending nonce ${nonce} is ${nonce - latest} ahead of its latest ${latest}, more than this keeper's own ${own} send(s) on their way — one of the reads is wrong; nothing sent` };
+        }
+      }
       // A request from this process still on its way under this nonce (a filler whose deadline passed) is waited on,
       // never sent beside (RT-20261128-1 review).
       if (this.broadcasting.has(nonce)) {
@@ -420,7 +453,7 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    * an original is queued there or the nonce is consumed — information, not a failure: the fill makes a queued original
    * minable, so the nonce resolves either way. The result always waits: the next attempt judges what landed.
    */
-  private async cancelPin(pinTo: number, signal: AbortSignal | undefined, log: Logger): Promise<PerpsDispatchResult> {
+  private async cancelPin(pinTo: number, signal: AbortSignal | undefined, log: Logger, sendByMs?: number): Promise<PerpsDispatchResult> {
     let pending: number;
     try {
       pending = await this.call("getTransactionCount", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "pending" }));
@@ -429,16 +462,29 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       return { status: "FAILED", error: `the keeper's pending nonce could not be read to fill the gap below ${pinTo} (${errMsg(e)})` };
     }
     if (pending > pinTo) return { status: "FAILED", waiting: true, error: `the pinned nonce ${pinTo} is consumed (pending is ${pending}) — the next attempt judges what landed` };
-    if (pinTo - pending > MAX_NONCE_GAP_FILL) {
-      return { status: "FAILED", error: `the keeper's persisted nonce ${pinTo} is ${pinTo - pending} ahead of the node's pending nonce ${pending} — more than the ${MAX_NONCE_GAP_FILL} this keeper fills on its own; nothing sent, a person must look` };
-    }
-    log.warn("cancelling a pinned nonce above the node's pending nonce: filling the gap and the pin with zero-value self-transfers", { pinTo, pending });
+    // Within the bound the gap AND the pin are filled (the pin cancelled); above it, one chunk of the gap per attempt.
+    const cancels = pinTo - pending <= MAX_NONCE_GAP_FILL;
+    const last = cancels ? pinTo : pending + MAX_NONCE_GAP_FILL - 1;
+    log.warn(cancels ? "cancelling a pinned nonce above the node's pending nonce: the gap and the pin filled with zero-value self-transfers" : "filling one chunk of a large gap below a pinned nonce", { pinTo, pending, last });
     const taken = /underpriced|already known|nonce too low/i;
-    for (let k = pending; k <= pinTo; k++) {
+    for (let k = pending; k <= last; k++) {
       if (this.broadcasting.has(k)) return { status: "FAILED", waiting: true, error: `a request from this keeper under nonce ${k} is still on its way — waiting rather than sending beside it` };
+      // one live attempt: a fill the caller has given up on stops between transfers (the review's #4)
+      if (sendByMs !== undefined && this.now().getTime() > sendByMs) return { status: "FAILED", waiting: true, error: `the dispatch deadline passed while filling the gap below ${pinTo} (at nonce ${k}) — the next attempt continues` };
+      // The canceller is sent with fees above the network's current estimate, so it can replace an original stuck in a
+      // pool under an old fee (the review's #3); an estimate that cannot be read leaves the wallet's own fees.
+      let fees: { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint } = {};
+      if (k === pinTo) {
+        try {
+          const est = await this.d.client.estimateFeesPerGas();
+          if (est.maxFeePerGas !== undefined && est.maxPriorityFeePerGas !== undefined) fees = { maxFeePerGas: (est.maxFeePerGas * 5n) / 4n, maxPriorityFeePerGas: (est.maxPriorityFeePerGas * 5n) / 4n };
+        } catch {
+          fees = {};
+        }
+      }
       try {
         await this.call(k === pinTo ? "sendTransaction (pin canceller)" : "sendTransaction (nonce gap filler)", signal, () =>
-          this.tracked(k, () => this.d.wallet.sendTransaction({ to: this.d.keeper, value: 0n, nonce: k, account: this.d.wallet.account, chain: this.d.wallet.chain }))
+          this.tracked(k, () => this.d.wallet.sendTransaction({ to: this.d.keeper, value: 0n, nonce: k, account: this.d.wallet.account, chain: this.d.wallet.chain, ...fees } as Parameters<typeof this.d.wallet.sendTransaction>[0]))
         );
       } catch (e) {
         if (e instanceof AbortedError) throw e;
@@ -448,7 +494,21 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
         return { status: "FAILED", error: `filling the keeper's nonce gap failed at nonce ${k} (${errMsg(e)}) — nothing was sent under the pinned nonce ${pinTo}; the next attempt judges again` };
       }
     }
-    return { status: "FAILED", waiting: true, error: `the gap below the pinned nonce ${pinTo} is filled and the pin cancelled — the next attempt re-plans from a fresh read once it settles` };
+    return cancels
+      ? { status: "FAILED", waiting: true, error: `the gap below the pinned nonce ${pinTo} is filled and the pin cancelled — the next attempt re-plans from a fresh read once it settles` }
+      : { status: "FAILED", waiting: true, error: `filled nonces ${pending}-${last} of the gap below the pinned nonce ${pinTo} — the next attempt continues` };
+  }
+
+  async pinGap(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<number | null> {
+    if (record.sentNonce === undefined || this.broadcasting.has(record.sentNonce)) return null;
+    try {
+      const head = await this.d.reader.head(signal);
+      const g = await this.replayGuard(record, head.number, signal, this.d.log.child({ key: record.key, account: record.account }));
+      return g !== null && !("error" in g) && g.gap === true ? record.sentNonce - (g.pending ?? record.sentNonce) : null;
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return null;
+    }
   }
 
   async gapPinned(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean> {
