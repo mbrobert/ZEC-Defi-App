@@ -22,7 +22,7 @@
  */
 import {
   BASE_TOKENS,
-  ENTRY_MIN_DEPOSIT_WINDOW_MS,
+  EXIT_MIN_DEPOSIT_WINDOW_MS,
   buildExitQuoteRequest,
   exitFeeAboveLine,
   formatZatoshi,
@@ -181,7 +181,7 @@ export type SendGate = {
 
 /**
  * Too close to the deposit deadline to send: the same least window the quote had to leave when it was read
- * (`ENTRY_MIN_DEPOSIT_WINDOW_MS`, a placeholder pending the founder's number), measured again at the click.
+ * (`EXIT_MIN_DEPOSIT_WINDOW_MS`, 10 minutes: D39), measured again at the click.
  */
 export function exitDeadlineRefusal(q: ExitQuote, nowMs: number, monoNowMs?: number): string | null {
   if (!q.depositDeadline) return "This is a preview; it has no deposit address. Ask for the real quote first.";
@@ -190,7 +190,7 @@ export function exitDeadlineRefusal(q: ExitQuote, nowMs: number, monoNowMs?: num
   // hold Send open past the bridge's deadline. A bridge clock ahead of the page's can only shut Send early.
   const left = oneClickSendByMs(q) - (monoNowMs === undefined ? oneClickBridgeNowMs(q, nowMs) : oneClickBridgeNowMs(q, nowMs, monoNowMs));
   if (!(left > 0)) return "This quote is past the bridge's deadline: a transfer now could be refunded instead of swapped, or lost. Ask for a new quote. Nothing has been sent.";
-  if (left < ENTRY_MIN_DEPOSIT_WINDOW_MS) return "This deposit address is too close to its deadline for a transfer to be sure to reach it. Ask for a new quote. Nothing has been sent.";
+  if (left < EXIT_MIN_DEPOSIT_WINDOW_MS) return "This deposit address is too close to its deadline for a transfer to be sure to reach it. Ask for a new quote. Nothing has been sent.";
   return null;
 }
 

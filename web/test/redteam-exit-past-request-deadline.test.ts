@@ -4,7 +4,7 @@
  * The request asks for `deadline` = now + 2 h (`buildExitQuoteRequest`, ENTRY_REQUEST_DEADLINE_MS). 1Click's
  * specification (docs/ZEC-ROUTES-PARTIAL-2026-11-22.md:224) defines the REQUEST deadline as "when the user refund begins
  * if the swap isn't completed by then"; the QUOTE's `deadline` is when the deposit address goes inactive. The reader
- * (`packages/shared/src/nearIntentsExit.ts:216-227`) bounds the quote's deadline only from BELOW (now + 30 min), never
+ * (`packages/shared/src/nearIntentsExit.ts:216-227`) bounds the quote's deadline only from BELOW (now + the least deposit window (10 min since D39)), never
  * from above by the request's deadline, and the send gate (`web/lib/exit.ts:173-179`) measures only the quote's
  * deadline. So a quote whose deposit window outlives the request (e.g. 24 h) is accepted, and Send stays enabled
  * after the request's deadline has passed — a transfer the bridge's own rules say is refunded, not swapped (less the

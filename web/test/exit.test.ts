@@ -230,3 +230,9 @@ test("87(d), D39: a fee above 1 % shuts Send until the holder ticks that they ac
   assert.match(discard, /setFeeAccepted\(false\)/);
   assert.match(src.slice(src.indexOf("const gateAt"), src.indexOf("const recheckNow")), /feeAccepted/);
 });
+
+test("87(b), D39: Send works with 15 minutes left on the bridge-out and refuses inside 10", () => {
+  const q = realQuote("zecSolana", DEPOSIT.toBase58());
+  assert.equal(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 45 * 60 * 1000 }), null, "15 minutes left");
+  assert.match(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 51 * 60 * 1000 })!, /too close to its deadline/, "9 minutes left");
+});

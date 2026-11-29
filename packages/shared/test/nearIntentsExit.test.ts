@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   BASE_TOKENS,
   ENTRY_MIN_DEPOSIT_WINDOW_MS,
+  EXIT_MIN_DEPOSIT_WINDOW_MS,
   ENTRY_SLIPPAGE_BPS,
   ONECLICK_ASSET,
   ONECLICK_EXIT_ORIGIN,
@@ -172,7 +173,7 @@ test("a real quote with a memo, no deadline, too short a window, or an address a
   assert.match((readExitQuote(201, memo.body, memo.sent, NOW, forbidden) as { reason: string }).reason, /memo/);
   const noDl = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT, { deadline: undefined });
   assert.equal(readExitQuote(201, noDl.body, noDl.sent, NOW, forbidden).kind, "unreadable");
-  const short = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT, { deadline: new Date(NOW + ENTRY_MIN_DEPOSIT_WINDOW_MS - 1).toISOString() });
+  const short = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT, { deadline: new Date(NOW + EXIT_MIN_DEPOSIT_WINDOW_MS - 1).toISOString() }); // the bridge-out's window (D39)
   assert.equal(readExitQuote(201, short.body, short.sent, NOW, forbidden).kind, "unreadable");
   const cold = real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT, { timeWhenInactive: new Date(NOW - 1).toISOString() });
   assert.equal(readExitQuote(201, cold.body, cold.sent, NOW, forbidden).kind, "unreadable");
@@ -319,4 +320,15 @@ test("87(d), D39: a Solana ZEC → ZEC withdrawal fee above 1 % of the amount ne
   assert.equal(above!(q("32000")), null, "the 2026-11-23 read's fee, 0.032 %");
   assert.equal(above!(q(null)), null, "no fee stated: the reader already refuses that for ZEC → ZEC");
   assert.equal(above!(q("50000000", "usdcBase")), null, "USDC origins: fee in ZEC, amount in USDC — 87(a), not this line");
+});
+
+test("87(b), D39: the bridge-out's least deposit window is 10 minutes; the bridge-in keeps 30", async () => {
+  const shared = (await import("../dist/index.js")) as Record<string, unknown>;
+  assert.equal(shared.EXIT_MIN_DEPOSIT_WINDOW_MS, 10 * 60 * 1000, "the founder's 10 minutes, for the bridge-out");
+  assert.equal(ENTRY_MIN_DEPOSIT_WINDOW_MS, 30 * 60 * 1000, "the bridge-in keeps 30 until the Zcash confirmation count is read");
+  const at = (minutes: number) => real("out: 1 Solana ZEC -> ZEC at t1", SOL_DEPOSIT, { deadline: new Date(NOW + minutes * 60_000).toISOString() });
+  const fifteen = at(15);
+  assert.equal(readExitQuote(201, fifteen.body, fifteen.sent, NOW, { addresses: [] }).kind, "quote", "15 minutes left is enough for a bridge-out");
+  const nine = at(9);
+  assert.equal(readExitQuote(201, nine.body, nine.sent, NOW, { addresses: [] }).kind, "unreadable", "9 minutes is not");
 });

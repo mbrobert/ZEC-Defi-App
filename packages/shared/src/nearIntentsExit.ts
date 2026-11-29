@@ -17,7 +17,6 @@
 import { BASE_TOKENS } from "./base.js";
 import { isSameAddress, isValidAddress, isZeroAddress } from "./evm.js";
 import {
-  ENTRY_MIN_DEPOSIT_WINDOW_MS,
   ENTRY_REQUEST_DEADLINE_MS,
   ENTRY_SLIPPAGE_BPS,
   NEAR_INTENTS_VERIFIED_IN,
@@ -235,13 +234,13 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
     if (q.depositMemo !== undefined) return { kind: "unreadable", reason: `The bridge asked for a deposit memo, which this page does not support. ${NOTHING}` };
     const dl = isoTime(q.deadline);
     if (dl === null) return { kind: "unreadable", reason: `The bridge returned no usable deposit deadline. ${NOTHING}` };
-    if (dl - nowMs < ENTRY_MIN_DEPOSIT_WINDOW_MS || dl - stamped < ENTRY_MIN_DEPOSIT_WINDOW_MS) {
+    if (dl - nowMs < EXIT_MIN_DEPOSIT_WINDOW_MS || dl - stamped < EXIT_MIN_DEPOSIT_WINDOW_MS) {
       return { kind: "unreadable", reason: `The bridge returned a deposit address that would stop being watched too soon for a transfer to reach it. It is not shown. ${NOTHING}` };
     }
     if (q.timeWhenInactive !== undefined) {
       // The address goes cold no sooner than the least deposit window, as its deadline must.
       const cold = isoTime(q.timeWhenInactive);
-      if (cold === null || cold - nowMs < ENTRY_MIN_DEPOSIT_WINDOW_MS) return { kind: "unreadable", reason: UNREADABLE };
+      if (cold === null || cold - nowMs < EXIT_MIN_DEPOSIT_WINDOW_MS) return { kind: "unreadable", reason: UNREADABLE };
     }
     depositAddress = a;
     depositDeadline = q.deadline as string;
@@ -280,6 +279,13 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
  * fee size, as long as they are willing to pay". The reader's outer limit stays (a fee above what arrives is no quote).
  */
 export const EXIT_ZEC_FEE_ACCEPT_BPS = 100;
+
+/**
+ * The least time a bridge-out deposit address must have left, when the quote is read and again at the click (D39,
+ * founder 2026-11-29: "30min seems like alot, lets do 10min"). The bridge-out only: a send from Solana or Base lands in
+ * seconds, while the bridge-in keeps `ENTRY_MIN_DEPOSIT_WINDOW_MS` (30 min) for a Zcash transfer to confirm.
+ */
+export const EXIT_MIN_DEPOSIT_WINDOW_MS = 10 * 60 * 1000;
 
 /**
  * The fee of a Solana ZEC → ZEC quote above `EXIT_ZEC_FEE_ACCEPT_BPS` of `amountIn`, or null at or under it. Other
