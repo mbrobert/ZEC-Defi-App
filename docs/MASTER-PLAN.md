@@ -549,7 +549,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    untracked collateral, say so in the hold's escalation. The mock chain needs the user configuration (the red team's
    donation test must keep passing). Money path, plan mode. touches: `agent/src/services`, `agent/src/engine`,
    `agent/src/monitors`, `agent/test`.
-32. [~ 2026-11-29 builder] **Dust LP positions minted to an account block the emergency unwind** (RT-20261124-23, Medium, red team
+32. [x] 8124add **Dust LP positions minted to an account block the emergency unwind** (RT-20261124-23, Medium, red team
    2026-11-24; proof: local `redteam/RT-20261124-23` @ `52fc3ff1`): anyone can mint up to 512 dust Slipstream LP
    (liquidity provision) positions in the victim's pool to the victim's account (the position manager's `mint`
    takes any recipient). `positionsOf` lists them (`contracts/src/venues/SlipstreamLpVenue.sol:354-382`), the
@@ -565,6 +565,22 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    positions or the short branch. Which gas cap binds on Base (EIP-7825, the RPC (remote procedure call) node's
    `eth_call` cap, the block) is not pinned in this repo: read it into `VERIFIED-BASE-FACTS.md` before choosing
    K (rule 3). Money path, plan mode. touches: `agent/src/dispatch`, `agent/test`, `docs/VERIFIED-BASE-FACTS.md`.
+   Built as K = 18 (Addendum 33: Base's 2^24 per transaction since Azul, 442,988 gas per staked Aero close measured
+   on a fork), the account's own staked ids first, ids probed at 0 ranked last and never dropped. Not built: reading
+   the account's `LpMinted` events to probe its UNSTAKED ids first (an unbounded log scan; an unstaked own position
+   is item 73's gap) — items 107 and 108 carry what the review left.
+107. [ ] **A capped close must not spend a refire** (review of `8124add`, F2's second half, Medium while padding is
+   possible): a rung whose plan left ids for a later tick (`plan.leftOver > 0`) reports CONFIRMED, and
+   `reArmIneffective` (`agent/src/monitors/healthMonitor.ts`) gives an episode only `maxRungRefires` (2) more sends, so
+   an account padded past 3 × 18 ids by a stranger can still run out of sends with a non-own real position open (one
+   that was never staked, or whose stake was lost). Carry `leftOver` into the record and let a capped CONFIRMED re-fire
+   without counting against the budget while the HF is still under the rung. Money path, plan mode. touches:
+   `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
+108. [ ] **Measure the engine venue's close gas** (review of `8124add`, Low): `SnuggleLpVenue` ids count against the
+   same `MAX_CLOSE_IDS_PER_TX` = 18, which was derived from the direct Aero venue's close only (Addendum 33 §5). Its
+   eight pools are off the menu (D37), so only positions opened before that can hold engine ids. A fork measurement
+   like `contracts/test/fork/AeroCloseGas.t.sol`, then either confirm 18 or count engine ids by their own bound.
+   touches: `contracts/test/fork`, `docs/VERIFIED-BASE-FACTS.md`, maybe `agent/src/dispatch/policy.ts`.
 33. [ ] **Factory-made accounts flood the Base keeper's store** (RT-20261124-18, Medium, red team 2026-11-24; proof:
    local `redteam/RT-20261124-18` @ `91b38d76`): anyone may create an account for any owner
    (`contracts/src/account/OilskinAccountFactory.sol:47-58`). The keeper registers each one in its own store write
