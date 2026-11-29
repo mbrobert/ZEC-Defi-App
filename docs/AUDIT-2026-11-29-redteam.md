@@ -90,6 +90,12 @@ floor. Recorded on its row in AUDIT-2026-11-26.
 |---|---|---|---|---|---|
 | RT-20261129-1 | Low | Open | Next up 22 (`afbc3bb`) stopped a keeper WITHDRAWING from a venue, but nothing stops it BORROWING: with a grant on `router.openBorrowOnly` (one the product never issues), a keeper key calls it with `collateralAmount = 0`; `_supplyAndBorrow` (`StrategyRouter.sol` about `:808-834`) borrows on the owner's account and re-records `entryHfWad` from the HF the keeper chose — the ladder it is judged against — although `_rerecordEntryHf` (`:541-543`) deliberately skips the keeper. The venues' `borrow` / `borrowAgainst` have no keeper-path check either; their only bound is the registry's entry floor · a stolen keeper key plus a grant the product never issues (the class Next up 22 treated as in scope) · the owner's HF pushed toward the floor (1.25, or 1.10 with the registry owner's lever) with the keeper's protection loosened to match; the borrowed USDC stays in the account (`_requireNoBaseDebt` blocks a burn) | local `redteam/RT-20261129-1` @ 659e37e147927eba23437555634dafc970479c39, `forge test --match-path test/redteam/RedTeamKeeperBorrow.t.sol` (0 pass, 1 fail: "a keeper borrowed on the owner's account through openBorrowOnly") | — |
 | RT-20261129-2 | Low | Open | Two facts errors in the material item 89 (lowering the floor) rests on. (a) `docs/VERIFIED-BASE-FACTS.md` Addendum 31 (about `:1955`) dates block 63,191,981 "2026-11-27 22:39:31 UTC"; its timestamp is 1795828771 = 2026-11-28 01:19:31 UTC (every Addendum 31 block falls 01:19-01:22 UTC on 2026-11-28; the figures read at it are right). (b) Addendum 32 (about `:2055-2057`) says "a position entered at HF 1.25 crossed" 1.05 → 1.0 in 149 s without naming the entry: it needs an entry of about $1,257 (between 2026-10-26 and 11-08), and 149 s is the MINIMUM over every entry in the history — a fair basis for the speed gate, but the sentence reads as one event's position · rule 3 (dated, sourced facts) · a misread of the gate item 89 rests on | the reads: `cast block 63191981 --rpc-url https://mainnet.base.org` (timestamp 1795828771); Addendum 32's own CSV, rounds 6108-6111 | `7bb2ff1` (awaiting the second session's verification) |
+| RT-20261129-3 | Low | Open | `924dfc0`: on the Solana dashboard's Close, a farm-setup failure that is then forgiven ("already set up") is counted as "said" (`web/app/solana/page.tsx:73-78`, `if (!e.setup \|\| e.type === "failed") eventCount.current++`), so a later error before the close's prompt (an oracle read that throws, `execute.ts:403`) is swallowed by `act()`: the last line says setup is done, the close silently never happened, and no reason is shown (a top-up before it may already have moved USDC) · an RPC 429 · the owner believes they closed · honesty and liveness, no funds | local `redteam/RT-20261129-3` @ 4a4eaa163aedda2f7020a1fba547625633348822, `… --test test/redteam-solana-close-reason-dropped.test.ts` (from `web/`; 0 pass, 1 fail; it copies the page's predicate — the fix should lift it into `web/lib`) | — |
+| RT-20261129-4 | Low | Open | `323079d`: the bridge-out's USDC → ZEC quote is checked against Kamino's Scope ZEC price once, at the quote (`web/lib/exit.ts:150`); the Send gate (`recheckNow`, `runBaseExit`, `runSolanaExit`) never re-reads it, and Send stays open up to ~110 min (a 2 h request, a 10 min floor) · ZEC moving after the quote (Scope 430 moved +1.76 % in ~20 min on 2026-11-29) · the holder is guaranteed only the zatoshi floor fixed at the quote. Latent: the exit is switched off | local `redteam/RT-20261129-4` @ c572378000d84274463d3e29c5162a46d96bbd91, `… --test test/redteam-exit-price-band.test.ts` (from `web/`; C1, a source pin; 0 pass, 3 fail for -4/-5/-6) | — |
+| RT-20261129-5 | Low | Open | `323079d`: the 1 % band is measured with the withdraw fee added back (`nearIntentsExit.ts:308`) and a fee of up to 1 % passes silently (`:331`), so a quote 0.999 % worse than Scope plus a 1 % fee delivers ~1.98 % under Scope (floor ~2.96 %) with no refusal and no tick. The 2026-11-23 reads had the fee at 32,000 zatoshi on all 60 quotes; the 1 % fee line for USDC origins is an extension of D39's ZEC → ZEC line · whoever sets `withdrawFee` (1Click) · ~1 % of every USDC bridge-out. Latent | same `c572378` (C2) | — |
+| RT-20261129-6 | Low | Open | `323079d`: any fresh positive Scope value is trusted (`exit.ts:162`, `solana/reads.ts:296`) — Kamino's own heuristic band for the reserve ($400–$2,000, read 2026-11-29) and its TWAP divergence (1,000 bps from index 429) are not applied, so a price 10 % high lets a 9 % lowball through and a u64-max price passes any quote · an oracle outlier, with the solver lowball of RT-20261128-6. Latent | same `c572378` (C3) | — |
+| RT-20261129-7 | Low | Open | `c9142ac`: the exit's least deposit window is now 10 minutes (`exit.ts:229`), but after the last re-check (`:329`) the Base transfer waits on a wallet prompt with no time limit (`guardedWrite`, `:333`) and a plain ERC-20 transfer has no deadline, so a prompt held past the window lands after the deposit deadline (1Click: funds "may be lost"); the window ignores the bridge's own `timeEstimate` (100–152 s) and confirmation counts, still open questions · a slow phone / WalletConnect prompt · a deposit past the deadline. Latent | by reading: with 10:30 left and `timeEstimateS` 152 a send is allowed today; a fix gates on window + timeEstimate and names the approve-by time | — |
+| RT-20261129-8 | Low | Open | `3874d14`: the registry owner's `setLpEntriesClosed(bool, string note)` (`CollateralRegistry.sol:322-324`) puts free text on the site instantly, with no timelock (`web/lib/plan.ts:1078-1086` renders it on `/new`, in `runOpen`'s reason and the loop arrival's error, attributed to "the registry owner"); the sanitiser caps length and strips control/bidi characters but not addresses or URLs · a compromised registry-owner key, or a lying read RPC answering that note · social engineering ("send your USDC to 0x…") — no contract path moves money | by reading: a web test where the read answers a note with an address or a URL must render only the fixed copy; the fix maps a `uint8` reason code to fixed copy | — |
 
 ## Facts checked (bb4335d, 9e83360) — clean apart from RT-20261129-2
 
@@ -113,5 +119,34 @@ Read at the cited blocks and at the latest block on mainnet.base.org:
   not covered). Its `TICK_S = 3` ("one tick's reads and simulation") is a modelling assumption, not a measurement.
 - **dcff6dc (Next up 98):** the router backstop's test proves the check with the venue blinded. Clean.
 
-Not reviewed: 3b2b89c Next up 1b (the borrow-only close on Base): its attacker stopped at the usage limit; carried to the next pass
-Red team reviewed through: `4085bc9b564dce414579582996e7c4ca9fab33d4`
+## Eleventh pass (2026-11-29, later) — the cursor owner
+
+Range `4085bc9..33bd1019dc5ff608cd1e0b5a713bec9149b7591d`. Read by the second sessions: 25458aa, b21aaf9, c5e72ff, 3b2b89c (97d403, clean); 8669139
+(3198d1db, -61/-62 closed). Read here, by three attackers on a read-only export of main (cb73fef): `924dfc0` (one Low,
+-3), `323079d` (-4, -5, -6), `c9142ac` (-7), `3874d14` (-8), `adc9c6c` (comments only; the attestation default and the
+loop flag are unchanged — clean), `3a69dfa` (Solana Addendum 11: the harvest instruction, the claim's ATA and "no farm
+today" re-read at slot 475,459,738 — clean; no code depends on it), `8ca6c72` (docs only). RT-20261124-9 is
+Reopened (below). `8124add` and the rest of `3250c8b` landed during the pass and carry to the next one.
+
+**RT-20261124-9 reopened (narrowed).** `4756149` counts a donated untracked Aave reserve as worth zero only when the
+gap is over the 1 % tolerance; below it the two-sided recomputed-HF check (G4) still fails when the donated reserve's
+LT is above the victim's, so a donation in that window (≈ V·L/(99·Ld) < d ≤ V/99) turns the account UNKNOWN and no
+rung fires. `3250c8b` (item 106) names the reserve from the pool's configuration and blends its LT, but the window
+survives it: re-issued with the reserve named, the proof still fails on G4 (`redteam/RT-20261124-9-window-named` @
+4d12642d78b8699bf4fa42eb999f3844015a2166, 2 fail; the 0.5 % and 1.5 % controls pass). Needs an Aave Base reserve
+outside {cbBTC, WETH, USDC} with LTV > 0, not isolated, under its cap and an LT above the victim's (84 % for cbBTC and
+WETH, Addendum 31) — not read today (rule 3); the row keeps its Medium.
+
+**RT-20261128-1 (Medium) stays Reopened; its fix is not on main.** Two further designs were reviewed by the second
+session 3198d1db and broken: the third (cancel the pin; branch `fix/rt-20261128-1-v3`) by bypass C
+(`redteam/RT-20261128-1-bypass` @ a66563d: one wrong pending read of 20 at the last resort's own allocation), the
+fourth (an allocation check plus a chunked fill; `fix/rt-20261128-1-v4` @ 32b2e9d) by a High (dropping a pin past 64
+doubles a protect on one wrong LOW read) and three Mediums. None of those could show on the test node, which mines at
+once and answers pending = latest. The founder chose (2026-11-29) to build a realistic node model first — per-tx fees,
+a base fee, explicit mining, pending = latest + pooled, the +10 % replacement rule, separate latest/pending backends, a
+CoreWriter delay — and the reviewer's four scenes, before a fifth design. Re-issued proofs: A and B @ 27b81a5, the
+wedge @ 5fb7606 (it also shows 21c6135's own proof passed on filler self-transfers alone: no protect was ever sent).
+
+Not reviewed: 8124add Next up 32 (a keeper closes at most 18 LP ids): landed during the pass
+Not reviewed: 3250c8b Next up 106: only its effect on RT-20261124-9's window was checked
+Red team reviewed through: `33bd1019dc5ff608cd1e0b5a713bec9149b7591d`
