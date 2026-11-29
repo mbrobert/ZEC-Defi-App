@@ -6,6 +6,7 @@ import { reasonPlain, reasonText } from "@/lib/gate";
 import { acknowledgmentText, DISCLOSURE_TEXT, type ForecastDisclosureId } from "@/lib/forecast";
 import { rungPlain } from "@/lib/keeper";
 import { KEEPER_GRANT_EXPIRY_DAYS, type PlannedCall } from "@/lib/plan";
+import { CBZEC_SIZING_MARGIN_BPS } from "@/lib/cbzec";
 import { bindingPlain, hfText, needsHfAcknowledgment, SHELTERED_MARK, type ReviewDerivation, type WizardState } from "@/lib/wizard";
 import { fmtAmount, fmtPct, fmtSignedPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import Disclosures from "@/components/Disclosures";
@@ -49,6 +50,7 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
       <div className="card divide-y divide-white/10">
         <Row k="Deposit" v={`${fmtAmount(d.amount, 8)} ${d.asset.symbol} ≈ ${fmtUsd(d.loan.collateralUsd)}`} />
         <Row k="Borrow" v={`${fmtUsd(d.loan.borrowUsdc)} USDC at ${fmtPct(d.borrowAprPct)}`} />
+        {d.cushioned && <Row k="Sized" v="1% under the slider's stop, so a small price move does not refuse it" />}
         <Row k="Health factor" v={`${Number.isFinite(d.loan.entryHf) ? d.loan.entryHf.toFixed(2) : "∞"} · ${fmtPct(d.loan.ltvBps / 100, 2)} of collateral`} />
         <Row k="Liquidation" v={`${d.asset.symbol} at ${fmtUsd0(d.loan.liquidationPriceUsd)} (−${d.loan.liquidationDropPct.toFixed(1)}%)`} tone="crit" />
         {needsHfAcknowledgment(d.loan.entryHf) && !state.hfAcknowledged && <Row k="Under the Sheltered mark" v="not yet ticked on the Borrow step" tone="crit" />}
@@ -107,8 +109,11 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
             <Row k="Health factor at entry" v={`${Number.isFinite(d.loan.entryHf) ? d.loan.entryHf.toFixed(2) : "∞"} (floor ${d.bounds.floor.toFixed(2)}; lowest offered ${hfText(d.bounds.minHf)}, ${bindingPlain(d.bounds.binding, d.bounds.floor)})`} />
             <Row k="Setting" v={`${fmtPct(d.loan.ltvBps / 100, 2)} loan-to-value (LTV)`} />
             <Row k="Borrow" v={`${fmtUsd(d.loan.borrowUsdc)} USDC at ${fmtPct(d.borrowAprPct)} variable (${fmtUsd(d.loan.borrowCostUsdPerYear)}/yr today)`} />
+            {d.cushioned && (
+              <Row k="Sized under the stop" v={`1% under the most ${bindingPlain(d.bounds.binding, d.bounds.floor)} allows, as Aave's own app does with a maximum borrow, so a small price move between now and the block does not refuse it`} />
+            )}
             {d.borrowAtomic !== undefined && (
-              <Row k="Sized for the chain" v={`${d.borrowAtomic} USDC base units, never more than 99.5% of what the registry's floor allows, rounded as the venue rounds${d.hfAfter !== undefined ? `; the whole cbZEC position opens at a health factor of ${d.hfAfter.toFixed(3)}` : ""}`} />
+              <Row k="Sized for the chain" v={`${d.borrowAtomic} USDC base units, never more than ${(100 - Number(CBZEC_SIZING_MARGIN_BPS) / 100).toFixed(1)}% of what the registry's floor allows, rounded as the venue rounds${d.hfAfter !== undefined ? `; the whole cbZEC position opens at a health factor of ${d.hfAfter.toFixed(3)}` : ""}`} />
             )}
             {needsHfAcknowledgment(d.loan.entryHf) && (
               <Row k="Under the Sheltered mark" v={`${d.loan.entryHf.toFixed(2)} is under ${SHELTERED_MARK.hf.toFixed(2)}; ${state.hfAcknowledged ? "ticked on the Borrow step" : "not yet ticked on the Borrow step"}`} tone={state.hfAcknowledged ? undefined : "crit"} />

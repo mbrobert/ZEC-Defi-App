@@ -4,9 +4,9 @@
      below came from running the command in its own row, on the tree named here. README.md
      carries the prose and no numbers; this file carries the numbers and no prose. -->
 
-_Generated 2026-11-29T19:58:49Z by `npm run status` on darwin-arm64, Node 22.23.2._
+_Generated 2026-11-29T20:07:02Z by `npm run status` on darwin-arm64, Node 22.23.2._
 
-**Tree:** the working tree at `ff95090` on `builder/rt-20261124-8`, with **7 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
+**Tree:** the working tree at `4909d06` on `builder/rt-20261124-8`, with **18 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
 
 Abbreviations: ABI = application binary interface; e2e = end-to-end; HF = health factor;
 LP = liquidity provision; RPC = remote procedure call; CCTP = Circle's Cross-Chain Transfer Protocol.
@@ -25,7 +25,7 @@ LP = liquidity provision; RPC = remote procedure call; CCTP = Circle's Cross-Cha
 | Web, signed path on localnet | `bash solana/scripts/localnet.sh (terminal 1) · npm run test:localnet -w @zyo/web (terminal 2)` | not run — add `--all` |
 | Keeper | `npm test -w @zyo/agent` | **740**, plus its ABI seam **191 / 191** and the IDL seam **113 / 113** |
 | Yield | `npm test -w @zyo/yield` | **226** |
-| Web, unit | `npm test -w @zyo/web` | **689** |
+| Web, unit | `npm test -w @zyo/web` | **692** |
 | Web, e2e | `cd web && npx playwright test` | not run — add `--all` |
 | Web, e2e against Base Sepolia | `cd web && npx playwright test -c playwright.sepolia.config.ts` | not run — add `--all` |
 | Prototypes | `node prototype/test/run-all.mjs` | verify-simple **130** · verify-advanced **116** · verify-toggle **63** · fuzz **6** |

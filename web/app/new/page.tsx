@@ -18,7 +18,7 @@ import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/s
 import { fromAtomic } from "@/lib/math";
 import { buildOpenPlan, deadlineFromNow, lpEntriesClosedLine, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
 import { cbZecCapNeeded, cbZecGrantPriceUsd, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
-import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, type WizardState } from "@/lib/wizard";
+import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, needsLowHfAcknowledgment, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
 import Chip from "@/components/Chip";
@@ -99,7 +99,7 @@ function Wizard() {
   const effective = useMemo<WizardState>(() => (bounds ? { ...state, entryHf: clampEntryHf(state.entryHf, bounds) } : state), [state, bounds]);
   // The sub-mark acknowledgment names the collateral and its drawdown: a change of either voids it.
   useEffect(() => {
-    setState((st) => (st.hfAcknowledged ? { ...st, hfAcknowledged: false } : st));
+    setState((st) => (st.hfAcknowledged || st.lowHfAcknowledged ? { ...st, hfAcknowledged: false, lowHfAcknowledged: false } : st));
   }, [state.collateral, state.amount]);
 
   // Simple mode never carries Advanced overrides.
@@ -359,7 +359,7 @@ function Wizard() {
       case 1:
         // A finite HF at or above the offered minimum, acknowledged when it is under the Sheltered mark.
         // A cbZEC top-up asks the tick for the whole position's HF when that is the lower one (review of b9c207c, S1).
-        return !!bounds && Number.isFinite(effective.entryHf) && effective.entryHf >= bounds.minHf - 1e-9 && (!needsHfAcknowledgment(Math.min(effective.entryHf, review?.positionHf ?? Infinity)) || state.hfAcknowledged);
+        return !!bounds && Number.isFinite(effective.entryHf) && effective.entryHf >= bounds.minHf - 1e-9 && (!needsHfAcknowledgment(Math.min(effective.entryHf, review?.positionHf ?? Infinity)) || state.hfAcknowledged) && (!needsLowHfAcknowledgment(Math.min(effective.entryHf, review?.positionHf ?? Infinity)) || state.lowHfAcknowledged);
       case 2:
         return !!state.strategy;
       case 3:
@@ -463,9 +463,11 @@ function Wizard() {
               amount={Number(state.amount) || 0}
               bounds={bounds}
               entryHf={effective.entryHf}
-              onChange={(hf) => setState((st) => ({ ...st, entryHf: hf, hfAcknowledged: false }))}
+              onChange={(hf) => setState((st) => ({ ...st, entryHf: hf, hfAcknowledged: false, lowHfAcknowledged: false }))}
               acknowledged={state.hfAcknowledged}
               onAcknowledge={(v) => setState((st) => ({ ...st, hfAcknowledged: v }))}
+              lowAcknowledged={state.lowHfAcknowledged}
+              onLowAcknowledge={(v) => setState((st) => ({ ...st, lowHfAcknowledged: v }))}
               keeperProtection={state.keeperProtection}
               positionHf={review?.positionHf}
             />

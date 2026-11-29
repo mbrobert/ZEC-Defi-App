@@ -4,7 +4,7 @@ import { useState } from "react";
 import { hysteresisFor, MIN_LADDER_ENTRY_HF, type CollateralSymbol } from "@zyo/shared";
 import type { MarketRead } from "@/lib/reads";
 import { planLoan } from "@/lib/math";
-import { bindingPlain, clampEntryHf, entryHfForBorrow, hfText, hfAcknowledgmentText, needsHfAcknowledgment, SHELTERED_MARK, type HfBounds } from "@/lib/wizard";
+import { bindingPlain, clampEntryHf, entryHfForBorrow, hfText, hfAcknowledgmentText, lowHfAcknowledgmentText, needsHfAcknowledgment, needsLowHfAcknowledgment, SHELTERED_MARK, type HfBounds } from "@/lib/wizard";
 import { fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import { rungPlain } from "@/lib/keeper";
 import { KEEPER_GRANT_EXPIRY_DAYS } from "@/lib/plan";
@@ -32,6 +32,8 @@ export default function SettingStep({
   onChange,
   acknowledged,
   onAcknowledge,
+  lowAcknowledged = false,
+  onLowAcknowledge,
   keeperProtection,
   positionHf,
 }: {
@@ -44,6 +46,9 @@ export default function SettingStep({
   onChange: (entryHf: number) => void;
   acknowledged: boolean;
   onAcknowledge: (v: boolean) => void;
+  /** The second tick under HF 1.25 (Next up 89): the fall that liquidates, and how often ZEC fell that much in a day. */
+  lowAcknowledged?: boolean;
+  onLowAcknowledge?: (v: boolean) => void;
   /** Whether the plan currently includes the keeper grant. */
   keeperProtection: boolean;
   /**
@@ -228,6 +233,12 @@ export default function SettingStep({
           <label className="note mt-3 flex items-start gap-2 text-[12.5px]" data-testid="hf-acknowledgment">
             <input type="checkbox" className="mt-[3px]" checked={acknowledged} onChange={(e) => onAcknowledge(e.target.checked)} data-testid="hf-ack" />
             <span data-testid="hf-ack-text">{ackText}</span>
+          </label>
+        )}
+        {needsLowHfAcknowledgment(ackHf) && onLowAcknowledge && (
+          <label className="note note-warn mt-3 flex items-start gap-2 text-[12.5px]" data-testid="hf-low-acknowledgment">
+            <input type="checkbox" className="mt-[3px]" checked={lowAcknowledged} onChange={(e) => onLowAcknowledge(e.target.checked)} data-testid="hf-low-ack" />
+            <span data-testid="hf-low-ack-text">{lowHfAcknowledgmentText({ entryHf: ackHf, collateral, wholePosition: positionLower })}</span>
           </label>
         )}
       </div>

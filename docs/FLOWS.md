@@ -129,7 +129,9 @@ The router calls `borrowAgainst(cbZEC, USDC, amount)`, and the venue checks the 
 health factor against the registry's floor.
 - The borrow amount is sized in USDC base units with the venue's own rounding: max borrow rounded down twice, debt
   rounded up.
-- It is never more than 99.5 % of what the floor allows for the whole market position.
+- It is never more than 98.7 % of what the floor allows for the whole market position (a 1.3 % cushion since
+  2026-11-28, Next up 89; 0.5 % before). A cbBTC or WETH borrow at the slider's stop is cut 1 %, as Aave's own app
+  cuts a maximum borrow.
 - A float sized at exactly the registry floor's HF would revert `EntryHfTooLow`.
 
 The row is offered only when all three hold:

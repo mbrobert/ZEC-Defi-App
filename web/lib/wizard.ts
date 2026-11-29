@@ -27,6 +27,7 @@ import { fmtUsd } from "./format";
 import { planLoan, planYield, toAtomic, type LoanPlan, type YieldPlan } from "./math";
 import { DEFAULT_BAND_TOLERANCE_BPS, MAX_BAND_TOLERANCE_BPS, lpEntriesClosedLine } from "./plan";
 import type { MarketRead } from "./reads";
+import ZEC_FALLS_24H from "./zec-falls-24h.json";
 import type { B20ProbeVerdict } from "@zyo/shared";
 import { cbZecBorrowAtomic, cbZecOpenProblems, type CbZecLane } from "./cbzec";
 
@@ -50,6 +51,11 @@ export interface WizardState {
    * drawdown to liquidation the user chose (§2b). Reset whenever the HF, collateral or amount moves.
    */
   hfAcknowledged: boolean;
+  /**
+   * The second tick, under HF 1.25 (Next up 89, founder 2026-11-28): the fall that liquidates and how often ZEC fell
+   * that much in a day in the stored sample. Reset with `hfAcknowledged`.
+   */
+  lowHfAcknowledged: boolean;
   strategy: StrategyChoice | null;
   /** Advanced only: override the preset's width / delay (on-chain bounds enforced). null = preset value. */
   customWidthBps: number | null;
@@ -75,6 +81,7 @@ export function defaultWizardState(collateral: CollateralSymbol = "cbBTC"): Wiza
     // The Sheltered mark; the page clamps it up to the asset's offered minimum when that is higher.
     entryHf: SHELTERED_MARK.hf,
     hfAcknowledged: false,
+    lowHfAcknowledged: false,
     strategy: null,
     customWidthBps: null,
     customDelayHours: null,
@@ -122,6 +129,40 @@ export function hfText(hf: number): string {
   if (Math.abs(Number(two) - hf) < 1e-9) return two;
   return hf.toFixed(4).replace(/0+$/, "");
 }
+
+/** Under this entry HF the second acknowledgment is asked (Next up 89): the floor the product ran before 2026-11-28. */
+export const LOW_HF_TICK_BELOW = 1.25;
+
+export function needsLowHfAcknowledgment(entryHf: number): boolean {
+  return Number.isFinite(entryHf) && entryHf < LOW_HF_TICK_BELOW - 1e-9;
+}
+
+const FALLS = ZEC_FALLS_24H as { from: string; to: string; rows: { fallPct: number; sharePct: number }[] };
+const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+const FALLS_PERIOD = `${dayMonth(FALLS.from)} to ${dayMonth(FALLS.to)} ${new Date(FALLS.to).getUTCFullYear()}`;
+
+/**
+ * The second tick's sentence (Next up 89). Every figure comes from the entry HF or from web/lib/zec-falls-24h.json
+ * (scripts/gen-zec-falls.mjs over the stored Chainlink ZEC/USD rounds, VERIFIED-BASE-FACTS Addendum 32). A fall
+ * between two rows of the table quotes the smaller row — its share is the larger, so the more cautious one.
+ */
+export function lowHfAcknowledgmentText(i: { entryHf: number; collateral: string; wholePosition?: boolean }): string {
+  const fall = (1 - 1 / i.entryHf) * 100;
+  const fallText = fall.toFixed(1);
+  const row = [...FALLS.rows].reverse().find((r) => r.fallPct <= fall + 1e-9) ?? FALLS.rows[0]!;
+  const article = /^(8|11|18)(\.|$)/.test(fallText) ? "an" : "a";
+  return (
+    (i.wholePosition
+      ? `With the ${i.collateral} position this account already holds, the whole position opens at a health factor of ${hfText(i.entryHf)}: ${article} ${fallText}% fall in ${i.collateral} from today's price liquidates it. `
+      : `I chose a health factor of ${hfText(i.entryHf)}: ${article} ${fallText}% fall in ${i.collateral} from today's price liquidates this position. `) +
+    `In ZEC's price on Base from ${FALLS_PERIOD} — one period, not a forecast — ZEC fell ${row.fallPct}% or more within 24 hours in ${row.sharePct}% of 24-hour windows. ` +
+    (i.collateral === "cbZEC" ? "" : `That history is ZEC's; ${i.collateral}'s own price moves were not measured. `) +
+    `While the borrowed USDC stays in my Oilskin account and my keeper permission is live, the keeper repays from it as the health factor falls; once that USDC is spent, swapped or moved out, or with protection off, nothing repays the loan, the keeper can only warn me, and a fall that size is liquidated by the lending venue.`
+  );
+}
+
+/** The cushion under the stop for cbBTC / WETH borrows, bps: Aave's own app multiplies a max borrow by 0.99 (Addendum 31 §3). */
+export const AAVE_LIKE_CUSHION_BPS = 100;
 
 /** What stops the slider, in words. */
 export function bindingPlain(binding: LtvBindingCap, floor: number): string {
@@ -226,6 +267,11 @@ export interface ReviewDerivation {
    * from the slider only by Morpho's round-ups (second review of the P4 fixes, A).
    */
   positionHf?: number;
+  /**
+   * cbBTC / WETH: the borrow was cut to 99 % of the most the floor (or the venue's own LTV) allows, as Aave's own app
+   * cuts a max borrow (Next up 89, founder 2026-11-28). False when the chosen HF sits further above the stop.
+   */
+  cushioned: boolean;
   problems: string[];
 }
 
@@ -268,6 +314,9 @@ export function deriveReview(
   } else if (state.entryHf < bounds.minHf - 1e-9) {
     problems.push(`A health factor of ${hfText(state.entryHf)} is under the lowest offered for ${state.collateral} today, ${hfText(bounds.minHf)} (${bindingPlain(bounds.binding, floor)}).`);
   }
+  if (needsLowHfAcknowledgment(state.entryHf) && !state.lowHfAcknowledged) {
+    problems.push(`Tick the second acknowledgment under the slider: a health factor under ${LOW_HF_TICK_BELOW.toFixed(2)} needs it.`);
+  }
   if (needsHfAcknowledgment(state.entryHf) && !state.hfAcknowledged) {
     problems.push(`Tick the acknowledgment under the slider: you chose a health factor under the Sheltered mark of ${SHELTERED_MARK.hf.toFixed(2)}.`);
   }
@@ -286,6 +335,23 @@ export function deriveReview(
     entryHf: Number.isFinite(state.entryHf) && state.entryHf >= 1 ? state.entryHf : Number.POSITIVE_INFINITY,
     borrowAprPct: market.usdcBorrowAprPct,
   });
+  // cbBTC / WETH (Next up 89): never more than 99 % of what the stop allows. A float sized right at the stop sits on the
+  // chain's rounding boundary, and a price tick between the read and the block refuses it; Aave's app keeps the same 1 %.
+  let cushioned = false;
+  if (state.collateral !== "cbZEC" && loan.borrowUsdc > 0) {
+    const cap = ((loan.collateralUsd * bounds.maxLtvBps) / 10_000) * (1 - AAVE_LIKE_CUSHION_BPS / 10_000);
+    if (loan.borrowUsdc > cap) {
+      cushioned = true;
+      loan = planLoan({
+        collateralAmount: amount,
+        collateralPriceUsd: r.priceUsd,
+        liquidationThresholdBps: r.liquidationThresholdBps,
+        entryHf: entryHfForBorrow(cap, loan.collateralUsd, r.liquidationThresholdBps),
+        borrowAprPct: market.usdcBorrowAprPct,
+      });
+      loan = { ...loan, borrowUsdc: cap, borrowCostUsdPerYear: (cap * market.usdcBorrowAprPct) / 100 };
+    }
+  }
   // cbZEC (MASTER-PLAN Next up 1): the gates, then the borrow sized in base units with the venue's own arithmetic
   // (answer b). The float loan above is replaced by the one the chain will see.
   let borrowAtomic: bigint | undefined;
@@ -341,6 +407,11 @@ export function deriveReview(
             entryHf: hfAfter,
             borrowAprPct: market.usdcBorrowAprPct,
           });
+          // The second tick too (review of 3cb6ef4): the Borrow step asked it on min(slider, whole position); the review
+          // must not let a whole position under 1.25 through when the slider sat above it.
+          if (needsLowHfAcknowledgment(hfAfter) && !needsLowHfAcknowledgment(state.entryHf) && !state.lowHfAcknowledged) {
+            problems.push(`With the cbZEC position this account already holds, the whole position opens at a health factor of ${hfText(hfAfter)}, under ${LOW_HF_TICK_BELOW.toFixed(2)}. Tick the second acknowledgment on the Borrow step.`);
+          }
           if (needsHfAcknowledgment(hfAfter) && !needsHfAcknowledgment(state.entryHf) && !state.hfAcknowledged) {
             problems.push(`With the cbZEC position this account already holds, the whole position opens at a health factor of ${hfAfter.toFixed(2)}, under the Sheltered mark of ${SHELTERED_MARK.hf.toFixed(2)}. Tick the acknowledgment on the Borrow step, which names the whole position.`);
           }
@@ -415,6 +486,7 @@ export function deriveReview(
     gateOk,
     holdCostUsdPerYear,
     customWidth: !!verdict && !!lpParams && lpParams.rangeWidthBps !== verdict.rangeWidthBps,
+    cushioned,
     ...(borrowAtomic !== undefined ? { borrowAtomic } : {}),
     ...(hfAfter !== undefined ? { hfAfter } : {}),
     ...(positionHf !== undefined ? { positionHf } : {}),

@@ -198,9 +198,21 @@ test.describe("Oilskin demo mode", () => {
     await expect(page.getByTestId("borrow-usdc")).toContainText(borrowAtHf(1.1301)); // collateral × 0.78 ÷ 1.1301, the floor's own ladder 1.12 / 1.09 / 1.07 / 1.05
     await expect(page.getByTestId("rung-ladder")).toContainText("Warning (HF < 1.12");
     await expect(page.getByTestId("hf-acknowledgment")).toHaveCount(1); // 1.1301 is under the Sheltered mark too
+    // Under 1.25 a second tick (Next up 89): the fall that liquidates, how often ZEC fell that much in a day in the
+    // stored sample, that cbBTC's own moves were not measured, and that a held loan is only warned about.
+    await expect(page.getByTestId("hf-low-acknowledgment")).toHaveCount(1);
+    await expect(page.getByTestId("hf-low-ack-text")).toContainText("fall in cbBTC from today's price liquidates this position");
+    await expect(page.getByTestId("hf-low-ack-text")).toContainText("within 24 hours in");
+    await expect(page.getByTestId("hf-low-ack-text")).toContainText("cbBTC's own price moves were not measured");
+    await expect(page.getByTestId("hf-low-ack-text")).toContainText("the keeper repays from it as the health factor falls");
+    await page.getByTestId("hf-ack").check();
+    await expect(page.getByTestId("wizard-next")).toBeDisabled(); // the first tick alone is not enough under 1.25
+    await page.getByTestId("hf-low-ack").check();
+    await expect(page.getByTestId("wizard-next")).toBeEnabled();
     await page.getByTestId("hf-input").fill("1.95");
     await page.getByTestId("hf-input").press("Enter");
     await expect(page.getByTestId("entry-hf")).toHaveText("1.95");
+    await expect(page.getByTestId("hf-low-acknowledgment")).toHaveCount(0);
     // The ladder is THIS entry HF's — ladderFor(1.95): warn 1.86 … emergency 1.09 — and says what actually
     // happens, and that the first rung is a message.
     const ladder = page.getByTestId("rung-ladder");

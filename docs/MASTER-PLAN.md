@@ -1450,7 +1450,9 @@ is in scope. A change that lowers it by taking custody is not (D16).
 
 ## 6 · Still open for the founder
 
-**Asked 2026-11-27 (Next up 1's review): is 0.5 % the right sizing margin for a cbZEC borrow?** Answer (b) sized the
+**Answered 2026-11-28 (Next up 89): 1.3 % for cbZEC, 1 % for cbBTC and WETH** (Aave's own app cuts a maximum borrow
+by 0.99; 1.3 % covers 99 % of single ZEC/USD feed moves, VERIFIED-BASE-FACTS Addendum 32). Built in Next up 89's
+Stage 3. **Asked 2026-11-27 (Next up 1's review): is 0.5 % the right sizing margin for a cbZEC borrow?** Answer (b) sized the
 borrow 0.5 % under what the floor allows, read as "one feed-deviation step". The review pointed out that the
 ZEC/USD feed publishes only when the price moves at least 0.5 % (998 of 999 publications, `VERIFIED-BASE-FACTS` Addendum 17). So a user
 who picks the floor (HF 1.25) is undone by a single downward publication between the app's last check and the

@@ -43,8 +43,9 @@ test("cbZEC review: an open lane, the registry switched on and a clear B20 check
   const d = await review();
   assert.ok(d);
   assert.deepEqual(d.problems, []);
-  // 1 cbZEC at 745.73894, LLTV 62.5 %, floor 1.25 → 372.869470 × 0.995, less the round-ups (cbzec-sizing.test.ts).
-  assert.ok(d.borrowAtomic !== undefined && d.borrowAtomic > 370_000_000n && d.borrowAtomic < 371_006_000n);
+  // 1 cbZEC at 745.73894, LLTV 62.5 %, floor 1.25 → 372.869470 × 0.987 (the 1.3 % cushion, Next up 89), less the
+  // round-ups (cbzec-sizing.test.ts).
+  assert.ok(d.borrowAtomic !== undefined && d.borrowAtomic > 368_000_000n && d.borrowAtomic < 368_023_000n);
   assert.equal(d.loan.borrowUsdc, Number(d.borrowAtomic) / 1e6, "the screen shows the base units it signs");
   assert.ok(d.loan.entryHf > 1.25, "the shown HF follows the sized borrow, at or above the floor");
   assert.ok(d.hfAfter !== undefined && d.hfAfter >= 1.25);
@@ -182,7 +183,7 @@ function ctxWith(over: Record<string, unknown>, b20: B20ProbeVerdict[] = [CLEAR,
 }
 
 test("cbZEC runOpen: the lane, the switch, the B20 check and the fresh market are re-read before any prompt", async () => {
-  const input = planInput({ borrowAtomic: 370_000_000n });
+  const input = planInput({ borrowAtomic: 365_000_000n }); // under the fresh 368.02 at the floor, over the 360.66 after a 2 % fall
   assert.equal(await cbZecSignTimeRefusal(ctxWith({}), input, DEPLOYMENT), null, "honest chain, the reviewed borrow still fits");
 
   const switchedOff = await cbZecSignTimeRefusal(ctxWith({ "registry.isEnabled": false }), input, DEPLOYMENT);
@@ -212,7 +213,7 @@ test("runOpen: a suspect cbZEC lane (the pinned venue names another Morpho) refu
   assert.equal(await cbZecSignTimeRefusal(ctxWith({}), cbBtc, DEPLOYMENT), null);
 
   const events: { type: string; reason?: string }[] = [];
-  const out = await runOpen(suspect, planInput({ borrowAtomic: 370_000_000n }), buildOpenPlan(planInput({ borrowAtomic: 370_000_000n })), (e) => events.push(e as never));
+  const out = await runOpen(suspect, planInput({ borrowAtomic: 365_000_000n }), buildOpenPlan(planInput({ borrowAtomic: 365_000_000n })), (e) => events.push(e as never));
   assert.equal(out, null);
   assert.ok(events.some((e) => e.type === "blocked" && /do not match the deployment/.test(e.reason ?? "")));
   assert.deepEqual(suspect.prompts, [], "no wallet prompt");
@@ -286,4 +287,24 @@ test("S1 follow-up: a FIRST cbZEC open exposes no whole-position HF (Morpho's ro
   const lane = await openLane({ "morpho.position": [0n, 10n ** 15n, 10_000_000_000n], "venue.healthFactor": 3n * 10n ** 18n });
   const top = await review({ lane, state: { amount: "1", entryHf: 1.55, hfAcknowledged: true } });
   assert.ok(top?.positionHf !== undefined && top.positionHf === top.hfAfter);
+});
+
+test("review of 3cb6ef4: a cbZEC top-up whose WHOLE position opens under 1.25 asks the second tick, and its text names the whole position", async () => {
+  const { lowHfAcknowledgmentText } = await import("../lib/wizard");
+  // 100 cbZEC held with debt at HF 1.18 on the market; 10 more at a slider of 2.00 → the whole position at ~1.2257.
+  const maxPrior = (((10_000_000_000n * PRICE_1E36) / 10n ** 36n) * 625_000_000_000_000_000n) / 10n ** 18n;
+  const owedPrior = (maxPrior * 100n) / 118n;
+  const TBA = 3_087_063_867_389n;
+  const TBS = 3_046_659_289_337_916_574n;
+  const sharesPrior = (owedPrior * (TBS + 10n ** 6n) + (TBA + 1n) - 1n) / (TBA + 1n);
+  const lane = await openLane({ "morpho.position": [0n, sharesPrior, 10_000_000_000n], "venue.healthFactor": 1_180_000_000_000_000_000n });
+  const FLOOR_113 = 1_130_000_000_000_000_000n; // the registry's floor since Next up 89 (this file's helper defaults to 1.25)
+  const d = await review({ lane, cb: { floorWad: FLOOR_113 }, state: { amount: "10", entryHf: 2, hfAcknowledged: true, lowHfAcknowledged: false } });
+  assert.ok(d && d.positionHf !== undefined && d.positionHf < 1.25, String(d?.positionHf));
+  assert.ok(d.problems.some((p) => /second acknowledgment/.test(p) && /whole position/.test(p)), d.problems.join(" | "));
+  const ticked = await review({ lane, cb: { floorWad: FLOOR_113 }, state: { amount: "10", entryHf: 2, hfAcknowledged: true, lowHfAcknowledged: true } });
+  assert.deepEqual(ticked?.problems, []);
+  const text = lowHfAcknowledgmentText({ entryHf: d.positionHf!, collateral: "cbZEC", wholePosition: true });
+  assert.match(text, /^With the cbZEC position this account already holds, the whole position opens at a health factor of 1\.2257/);
+  assert.doesNotMatch(text, /I chose/);
 });

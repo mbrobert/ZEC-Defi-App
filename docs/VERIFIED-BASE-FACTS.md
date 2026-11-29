@@ -2026,8 +2026,11 @@ DeFi Saver automates repayment on Aave v3 for a user-set ratio; on Base it acts 
 
 Neither protocol has an entry floor above its own maximum, a keeper, or selling before liquidation; both liquidate
 below HF 1. Oilskin's floor (1.25) and its four rungs (at the floor 1.23 / 1.16 / 1.09 / 1.05) are a layer the
-protocols leave to the user or to third parties. On Base the keeper closes LP and repays; it never sells collateral,
-so a hold-only position's rungs on Base can only notify. On Solana Kamino's own LTV cap (40 % against LT 65 %,
+protocols leave to the user or to third parties. On Base the keeper closes LP and repays; it never sells collateral. **Corrected 2026-11-29:** this addendum said a
+hold-only position's rungs "can only notify"; the keeper repays from idle USDC in the account
+(`agent/src/dispatch/policy.ts` `planAction`: NOTHING only when there is no LP value AND no idle USDC), so a hold
+position is protected while its borrowed USDC stays in the account and the grant is live, and only notified once that
+USDC is gone. On Solana Kamino's own LTV cap (40 % against LT 65 %,
 VERIFIED-SOLANA-FACTS, read 2026-09-12, due a re-read) already keeps entries at HF ≥ 1.625.
 
 ## Addendum 32 — 2026-11-28: the ZEC/USD feed's whole history, and how far ZEC fell inside short windows

@@ -1,0 +1,253 @@
+{
+  "source": "Chainlink ZEC/USD on Base (proxy 0x69e5BC4988a9AF30Ec827C5609c0D41028446ec0), VERIFIED-BASE-FACTS Addendum 32",
+  "sample": "services/yield/samples/zec-usd-chainlink-base-rounds-2026-11-28.csv",
+  "from": "2026-09-02T19:41:51.000Z",
+  "to": "2026-11-28T12:26:39.000Z",
+  "rounds": 8517,
+  "windowHours": 24,
+  "startEverySeconds": 60,
+  "windows": 123405,
+  "note": "One period, not a forecast: the share of 24-hour windows in which ZEC fell at least this much from the window's start.",
+  "rows": [
+    {
+      "fallPct": 0.5,
+      "sharePct": 90.22
+    },
+    {
+      "fallPct": 1,
+      "sharePct": 83.13
+    },
+    {
+      "fallPct": 1.5,
+      "sharePct": 76.19
+    },
+    {
+      "fallPct": 2,
+      "sharePct": 69.83
+    },
+    {
+      "fallPct": 2.5,
+      "sharePct": 63.91
+    },
+    {
+      "fallPct": 3,
+      "sharePct": 58.52
+    },
+    {
+      "fallPct": 3.5,
+      "sharePct": 53.76
+    },
+    {
+      "fallPct": 4,
+      "sharePct": 49.32
+    },
+    {
+      "fallPct": 4.5,
+      "sharePct": 44.59
+    },
+    {
+      "fallPct": 5,
+      "sharePct": 40.36
+    },
+    {
+      "fallPct": 5.5,
+      "sharePct": 36.23
+    },
+    {
+      "fallPct": 6,
+      "sharePct": 32.32
+    },
+    {
+      "fallPct": 6.5,
+      "sharePct": 27.69
+    },
+    {
+      "fallPct": 7,
+      "sharePct": 23.8
+    },
+    {
+      "fallPct": 7.5,
+      "sharePct": 20.5
+    },
+    {
+      "fallPct": 8,
+      "sharePct": 17.17
+    },
+    {
+      "fallPct": 8.5,
+      "sharePct": 14.77
+    },
+    {
+      "fallPct": 9,
+      "sharePct": 13.32
+    },
+    {
+      "fallPct": 9.5,
+      "sharePct": 11.89
+    },
+    {
+      "fallPct": 10,
+      "sharePct": 10.61
+    },
+    {
+      "fallPct": 10.5,
+      "sharePct": 9.47
+    },
+    {
+      "fallPct": 11,
+      "sharePct": 8.61
+    },
+    {
+      "fallPct": 11.5,
+      "sharePct": 7.72
+    },
+    {
+      "fallPct": 12,
+      "sharePct": 6.89
+    },
+    {
+      "fallPct": 12.5,
+      "sharePct": 5.97
+    },
+    {
+      "fallPct": 13,
+      "sharePct": 5.28
+    },
+    {
+      "fallPct": 13.5,
+      "sharePct": 4.48
+    },
+    {
+      "fallPct": 14,
+      "sharePct": 3.77
+    },
+    {
+      "fallPct": 14.5,
+      "sharePct": 3.2
+    },
+    {
+      "fallPct": 15,
+      "sharePct": 2.68
+    },
+    {
+      "fallPct": 15.5,
+      "sharePct": 2.15
+    },
+    {
+      "fallPct": 16,
+      "sharePct": 1.62
+    },
+    {
+      "fallPct": 16.5,
+      "sharePct": 1.21
+    },
+    {
+      "fallPct": 17,
+      "sharePct": 1.02
+    },
+    {
+      "fallPct": 17.5,
+      "sharePct": 0.84
+    },
+    {
+      "fallPct": 18,
+      "sharePct": 0.7
+    },
+    {
+      "fallPct": 18.5,
+      "sharePct": 0.51
+    },
+    {
+      "fallPct": 19,
+      "sharePct": 0.34
+    },
+    {
+      "fallPct": 19.5,
+      "sharePct": 0.3
+    },
+    {
+      "fallPct": 20,
+      "sharePct": 0.23
+    },
+    {
+      "fallPct": 20.5,
+      "sharePct": 0.06
+    },
+    {
+      "fallPct": 21,
+      "sharePct": 0.02
+    },
+    {
+      "fallPct": 21.5,
+      "sharePct": 0.01
+    },
+    {
+      "fallPct": 22,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 22.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 23,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 23.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 24,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 24.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 25,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 25.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 26,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 26.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 27,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 27.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 28,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 28.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 29,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 29.5,
+      "sharePct": 0
+    },
+    {
+      "fallPct": 30,
+      "sharePct": 0
+    }
+  ]
+}

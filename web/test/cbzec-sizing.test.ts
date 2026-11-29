@@ -2,7 +2,8 @@
  * The cbZEC borrow is sized in base units with the venue's own arithmetic (MASTER-PLAN Next up 1, P4, founder answer
  * b): `MorphoBlueVenue._borrowIn` re-reads the account's health factor after Morpho mints the debt and reverts
  * `EntryHfTooLow` under the registry floor, and the router checks it again. A borrow sized with floats and
- * `toFixed` at exactly the floor is refused by the chain; the bigint sizing stays 0.5 % under the floor's limit.
+ * `toFixed` at exactly the floor is refused by the chain; the bigint sizing stays 1.3 % under the floor's limit
+ * (CBZEC_SIZING_MARGIN_BPS; 0.5 % before Next up 89).
  *
  * `venueAccepts` below is this test's OWN copy of the Solidity (MorphoBlueVenue.sol `_tryMaxBorrow`,
  * `_marketDebt`, `_marketHealth`, `_borrowIn`; Morpho's SharesMathLib), written apart from `lib/cbzec.ts`, so the
@@ -65,10 +66,11 @@ test("cbZEC sizing: today's float path at exactly the 1.25 floor is refused by t
   const sized = cbZecBorrowAtomic(lane());
   assert.ok(sized.ok, sized.ok ? "" : sized.reason);
   assert.ok(venueAccepts({ held: 100_000_000n, priorShares: 0n, borrow: sized.borrowAtomic }));
-  // 0.5 % under the floor's limit (answer b): 372.869470 × 0.995, give or take the round-ups.
-  assert.equal(CBZEC_SIZING_MARGIN_BPS, 50n);
-  assert.ok(sized.borrowAtomic <= (floatAtomic * 9950n) / 10000n);
-  assert.ok(sized.borrowAtomic >= (floatAtomic * 9950n) / 10000n - 3n);
+  // 1.3 % under the floor's limit (founder, 2026-11-28, Next up 89: 99 % of single ZEC feed moves are smaller;
+  // 0.5 % before): 372.869470 × 0.987, give or take the round-ups.
+  assert.equal(CBZEC_SIZING_MARGIN_BPS, 130n);
+  assert.ok(sized.borrowAtomic <= (floatAtomic * 9870n) / 10000n);
+  assert.ok(sized.borrowAtomic >= (floatAtomic * 9870n) / 10000n - 3n);
   assert.ok(sized.hfAfterWad >= FLOOR);
 });
 
@@ -99,7 +101,7 @@ test("cbZEC sizing: an account that already owes on the market keeps the whole p
   // The deposit alone at the floor would ask 372.87; the old debt leaves less room than that, and the sizing takes it.
   const room = (((((300_000_000n * PRICE_1E36) / 10n ** 36n) * LLTV) / WAD) * WAD) / FLOOR;
   assert.ok(sized.borrowAtomic < 372_869_470n);
-  assert.ok(sized.borrowAtomic <= (room * 9950n) / 10000n - 745_000_000n);
+  assert.ok(sized.borrowAtomic <= (room * 9870n) / 10000n - 745_000_000n);
 });
 
 test("cbZEC sizing: refusals by name — under the floor already, no room, too thin to fund, nothing to deposit, HF under the floor", () => {

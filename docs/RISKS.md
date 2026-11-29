@@ -250,7 +250,11 @@ There is no product cap any more (founder, 2026-09-12): with the floor at 1.13 (
 the stop is about HF 1.13 on both Base assets — LT ÷ 1.13 to the whole basis point, 74.33 % on Aave's live
 84 % LT (Addendum 31) — and both marks are offered; a mark under the stop (as Expert would be under a
 1.55 floor) is shown disabled with the reason. Under the Sheltered mark the user
-ticks a sentence naming the fall that liquidates them. Every HF, rung price and liquidation drop
+ticks a sentence naming the fall that liquidates them; under 1.25 a second tick also says how often ZEC fell that
+much within 24 hours in the stored sample (2026-09-02 to 2026-11-28, `web/lib/zec-falls-24h.json` from
+`scripts/gen-zec-falls.mjs`), that cbBTC's and WETH's own moves were not measured, and that the keeper repays from borrowed USDC left in the
+account while its permission is live, but once that USDC is spent, swapped or moved out (or protection is off)
+nothing repays the loan and only a warning comes (Next up 89). Every HF, rung price and liquidation drop
 the UI shows is computed from the live LT and the chosen HF (`ladderFor`,
 `drawdownToLiquidationPct`); tests forbid typed literals.
 

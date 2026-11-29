@@ -242,8 +242,13 @@ export async function readZecUsd(client: ReadClient, opts: { maxAgeS: number; no
 // Sizing (founder answer b, 2026-11-27)
 // ---------------------------------------------------------------------------
 
-/** The margin under the floor's limit, bps: the borrow is at most 99.5 % of what the floor allows (answer b). */
-export const CBZEC_SIZING_MARGIN_BPS = 50n;
+/**
+ * The margin under the floor's limit, bps: the borrow is at most 98.7 % of what the floor allows. 1.3 % since the
+ * founder's answer of 2026-11-28 (Next up 89): 99 % of single ZEC/USD feed moves on Base are smaller (one-step p99
+ * 1.264 %, VERIFIED-BASE-FACTS Addendum 32), so a floor borrow rarely fails between the last check and the block.
+ * It was 0.5 % (answer b of 2026-11-27), exactly one 0.5 % feed step.
+ */
+export const CBZEC_SIZING_MARGIN_BPS = 130n;
 
 const WAD = 10n ** 18n;
 const ORACLE_PRICE_SCALE = 10n ** 36n;
@@ -282,14 +287,14 @@ export interface CbZecSizingInput {
  * (MorphoBlueVenue.sol `_tryMaxBorrow`, `_marketDebt`, `_marketHealth`), never floats:
  *  - this deposit at the chosen HF: `maxBorrow(deposit) ÷ HF`;
  *  - capped so the WHOLE market position (what the account held + the deposit; its debt + this borrow) stays at
- *    most 99.5 % of the floor's limit (answer b) — less the debt already owed (`toAssetsUp`, as the venue counts it)
+ *    most 98.7 % of the floor's limit (CBZEC_SIZING_MARGIN_BPS) — less the debt already owed (`toAssetsUp`, as the venue counts it)
  *    and two base units for Morpho's round-ups (one share up on the borrow, one asset up on the debt);
  *  - then the venue's own check is run on the result: a borrow it would refuse is refused here.
  * The venue checks the worst health factor of every market it holds, so an account already under the floor is
  * refused before anything is sized. The market totals are read without the interest accrued since its last update
  * (the venue accrues them): the debt already owed is undercounted by that interest, so `hfAfterWad` can read a
  * little high on a top-up. What keeps the borrow over the floor is the venue's own accrued `healthFactor`, checked
- * above, and the 0.5 % — not an exact count of that interest.
+ * above, and the 1.3 % — not an exact count of that interest.
  */
 export function cbZecBorrowAtomic(i: CbZecSizingInput): { ok: true; borrowAtomic: bigint; hfAfterWad: bigint } | { ok: false; reason: string } {
   if (i.depositAtomic <= 0n) return { ok: false, reason: "Enter a cbZEC amount to deposit." };

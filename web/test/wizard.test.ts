@@ -227,18 +227,22 @@ test("deriveReview flags: missing amount, missing strategy, an HF under the 1.13
   // Exactly on the old 1.25 floor, passed explicitly: allowed, LTV 62.40 %, and its ladder is that floor's own (1.23 / 1.16 / 1.09 / 1.05).
   const onFloor = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.25, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate, null, 1.25)!;
   assert.deepEqual(onFloor.problems, []);
-  assert.equal(onFloor.loan.ltvBps, 6240);
-  assert.deepEqual(onFloor.loan.rungs.map((x) => x.rung.hf), [1.23, 1.16, 1.09, 1.05]);
+  // At the stop the borrow is cut 1 % (Next up 89, as Aave's app does): 6240 × 0.99 → LTV 6177, HF 1.2626, its own ladder.
+  assert.equal(onFloor.cushioned, true);
+  assert.equal(onFloor.loan.ltvBps, 6177);
+  assert.deepEqual(onFloor.loan.rungs.map((x) => x.rung.hf), [1.24, 1.17, 1.09, 1.05]);
   // On the 1.13 default floor: WETH's stop is exactly 1.13 (LTV 73.45 %); cbBTC's is 1.1301, the HF at its whole-bps
   // LTV of 69.02 %. Both are allowed and both carry the floor's ladder, 1.12 / 1.09 / 1.07 / 1.05.
-  const onFloorWeth = deriveReview({ ...defaultWizardState("WETH"), entryHf: 1.13, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
+  const onFloorWeth = deriveReview({ ...defaultWizardState("WETH"), entryHf: 1.13, hfAcknowledged: true, lowHfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
   assert.deepEqual(onFloorWeth.problems, []);
-  assert.equal(onFloorWeth.loan.ltvBps, 7345);
-  assert.deepEqual(onFloorWeth.loan.rungs.map((x) => x.rung.hf), [1.12, 1.09, 1.07, 1.05]);
-  const onFloorBtc = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: ticked.bounds.minHf, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
+  assert.equal(onFloorWeth.cushioned, true);
+  assert.equal(onFloorWeth.loan.ltvBps, 7271, "7345 × 0.99");
+  assert.deepEqual(onFloorWeth.loan.rungs.map((x) => x.rung.hf), [1.13, 1.09, 1.07, 1.05], "the ladder of HF 1.1414");
+  const onFloorBtc = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: ticked.bounds.minHf, hfAcknowledged: true, lowHfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
   assert.deepEqual(onFloorBtc.problems, []);
-  assert.equal(onFloorBtc.loan.ltvBps, 6902);
-  assert.deepEqual(onFloorBtc.loan.rungs.map((x) => x.rung.hf), [1.12, 1.09, 1.07, 1.05]);
+  assert.equal(onFloorBtc.cushioned, true);
+  assert.equal(onFloorBtc.loan.ltvBps, 6832, "6902 × 0.99");
+  assert.deepEqual(onFloorBtc.loan.rungs.map((x) => x.rung.hf), [1.13, 1.09, 1.07, 1.05], "the ladder of HF 1.1415");
 });
 
 test("deriveReview returns null when the collateral reserve is unreadable", () => {
@@ -254,4 +258,57 @@ test("Next up 89: at the 1.13 floor the slider's stop on cbBTC is 1.1301 (7800 �
   const d = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.13, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, demoGate());
   const p = d?.problems.find((x) => /under the lowest offered/.test(x)) ?? "";
   assert.match(p, /A health factor of 1\.13 is under the lowest offered for cbBTC today, 1\.1301 /, p);
+});
+
+test("Next up 89: a cbBTC/WETH borrow at the slider's stop is sized 1 % under the most the floor allows (Aave's own app does ×0.99); above the stop it is untouched", () => {
+  const bounds = hfBoundsFor(DEMO_MARKET, "cbBTC")!;
+  const atStop = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: bounds.minHf, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, demoGate())!;
+  const max = (atStop.loan.collateralUsd * bounds.maxLtvBps) / 10_000;
+  assert.ok(Math.abs(atStop.loan.borrowUsdc - max * 0.99) < 1e-6, `${atStop.loan.borrowUsdc} vs ${max * 0.99}`);
+  assert.equal(atStop.cushioned, true);
+  assert.ok(atStop.loan.entryHf > bounds.minHf && Math.abs(atStop.loan.entryHf - bounds.minHf / 0.99) < 0.0005, String(atStop.loan.entryHf));
+  assert.ok(atStop.problems.every((p) => !/under the lowest offered/.test(p)), atStop.problems.join(" | "));
+  // HF 1.30 sits far above the stop: nothing is cut.
+  const free = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.3, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, demoGate())!;
+  assert.equal(free.cushioned, false);
+  assert.ok(Math.abs(free.loan.entryHf - 1.3) < 1e-9);
+});
+
+test("Next up 89: under HF 1.25 a second tick names the fall that liquidates and how often ZEC fell that much in a day (the stored sample, never a typed number); the keeper's limits on a held loan; cbBTC/WETH's own moves unmeasured", async () => {
+  const { needsLowHfAcknowledgment, lowHfAcknowledgmentText, LOW_HF_TICK_BELOW } = await import("../lib/wizard");
+  const table = (await import("../lib/zec-falls-24h.json")).default as { rows: { fallPct: number; sharePct: number }[]; windows: number };
+  assert.equal(LOW_HF_TICK_BELOW, 1.25);
+  assert.equal(needsLowHfAcknowledgment(1.13), true);
+  assert.equal(needsLowHfAcknowledgment(1.2499), true);
+  assert.equal(needsLowHfAcknowledgment(1.25), false);
+  assert.equal(needsLowHfAcknowledgment(Number.POSITIVE_INFINITY), false);
+  // HF 1.13: 1 − 1/1.13 = 11.50 % → the 11.5 % row of the table.
+  const row = table.rows.find((r) => r.fallPct === 11.5)!;
+  const zec = lowHfAcknowledgmentText({ entryHf: 1.13, collateral: "cbZEC" });
+  assert.match(zec, /an 11\.5% fall in cbZEC/);
+  assert.ok(zec.includes(`ZEC fell 11.5% or more within 24 hours in ${row.sharePct}% of`), zec);
+  assert.match(zec, /2 September to 28 November 2026/);
+  assert.match(zec, /not a forecast/);
+  // The keeper repays from USDC left in the account (agent policy.ts planAction: NOTHING only with no LP and no idle
+  // USDC); once it is gone, or with protection off, only a warning comes (review of 3cb6ef4).
+  assert.match(zec, /the keeper repays from it as the health factor falls/);
+  assert.match(zec, /once that USDC is spent, swapped or moved out, or with protection off, nothing repays the loan, the keeper can only warn me/);
+  assert.doesNotMatch(zec, /were not measured/);
+  // A fall between two rows takes the smaller one (the larger, so the more cautious, share). 1 − 1/1.2 = 16.67 % → 16.5 %.
+  const btc = lowHfAcknowledgmentText({ entryHf: 1.2, collateral: "cbBTC" });
+  assert.ok(btc.includes(`ZEC fell 16.5% or more within 24 hours in ${table.rows.find((r) => r.fallPct === 16.5)!.sharePct}% of`), btc);
+  assert.match(btc, /cbBTC's own price moves were not measured/);
+  // The review refuses until it is ticked, independently of the Sheltered tick.
+  const s = { ...defaultWizardState("cbBTC"), entryHf: 1.2, hfAcknowledged: true, strategy: { kind: "hold" as const } };
+  assert.ok(deriveReview(s, DEMO_MARKET, demoGate())!.problems.some((p) => /second acknowledgment/.test(p)));
+  assert.deepEqual(deriveReview({ ...s, lowHfAcknowledged: true }, DEMO_MARKET, demoGate())!.problems, []);
+  assert.ok(!deriveReview({ ...s, entryHf: 1.3 }, DEMO_MARKET, demoGate())!.problems.some((p) => /second acknowledgment/.test(p)));
+});
+
+test("Next up 89: web/lib/zec-falls-24h.json is what scripts/gen-zec-falls.mjs makes from the stored rounds", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const out = execFileSync(process.execPath, [`${root}scripts/gen-zec-falls.mjs`, "--check"], { encoding: "utf8" });
+  assert.match(out, /matches/);
 });
