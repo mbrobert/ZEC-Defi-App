@@ -190,13 +190,15 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
     r.evm.accounts.get(PERP_ACCOUNT_A.toLowerCase())!.grant!.reduceSzPerPeriod = 200n; // the emergency leaves a position
     await r.d.init();
     r.evm.scene(PERP_ACCOUNT_A, 10);
-    r.node.script.latest = [30];
+    r.node.script.latest = [18]; // inside the believable bound (+8): the allocation takes it, holes 10..17 open below
     const a = record(PERP_ACCOUNT_A, "repay");
     const first = await r.d.dispatch({ record: a, persistBeforeSend: async () => {} });
     assert.equal(first.status, "SENT");
     const original = (first as { txHash: Hex }).txHash;
+    const at = r.node.submissions.find((x) => x.tx.hash === original)!.tx.nonce;
+    assert.equal(at, 18, "the lie reached the decision: the repay was allocated at the lied nonce");
     for (let i = 1; i <= 3; i++) {
-      await r.d.dispatch({ record: { ...a, status: "FAILED", attempts: i, sentNonce: (first as { txHash: Hex }).txHash ? r.node.submissions.find((x) => x.tx.hash === (first as { txHash: Hex }).txHash)!.tx.nonce : 30 }, persistBeforeSend: async () => {} });
+      await r.d.dispatch({ record: { ...a, status: "FAILED", attempts: i, sentNonce: at }, persistBeforeSend: async () => {} });
       await r.node.mine();
     }
     r.evm.scene(PERP_ACCOUNT_A, 40);
@@ -208,7 +210,7 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
     // protects, here plain self-transfers) fill the gap below the original
     r.evm.scene(PERP_ACCOUNT_A, 40);
     r.evm.accounts.get(PERP_ACCOUNT_A.toLowerCase())!.spotE6 = 5_000_000_000n;
-    for (let n = r.node.pending(KEEPER); n < 30; n++) await r.wallet.sendTransaction({ to: keeperAccount.address, value: 0n, nonce: n });
+    for (let n = r.node.pending(KEEPER); n < 18; n++) await r.wallet.sendTransaction({ to: keeperAccount.address, value: 0n, nonce: n });
     await r.node.mineAll();
     const stale = r.node.mined.find((m) => m.hash === original);
     const em = r.node.protects(PERP_ACCOUNT_A).find((m) => r.node.rungOf(m) === EMERGENCY)!;
