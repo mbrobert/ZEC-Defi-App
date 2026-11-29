@@ -1260,7 +1260,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    is shown exactly when the page has stopped trusting the chain's answers. Say only what the page knows (nothing was
    signed from it). Copy only, not a money path.
    touches: `web/lib/signingOff.ts`, `web/test`.
-92. [ ] blocked: the revised plan (keep the pin, fill the nonce gap with no-op self-transfers, a gap bound that is the founder's number) awaits the founder's approval — the first fix (re-plan when pending < sent) was withdrawn after a fresh-eyes review showed two doubles. **RT-20261128-1: a persisted perps nonce above the node's pending nonce wedges the account** (Medium, red team
+92. [~ 2026-11-28 red team RT-20261128-1] (revised plan approved by the founder 2026-11-28: keep the pin, fill the nonce gap with no-op self-transfers, at most 8) **RT-20261128-1: a persisted perps nonce above the node's pending nonce wedges the account** (Medium, red team
    2026-11-28; proof `redteam/RT-20261128-1` @ e63876a): split the send-time pin check by direction (`nonce < pinTo`
    is not "taken") and keep `otherInFlight` from holding the last-resort rung behind such a record. The red team fixes
    it; money path, plan first. touches: `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`, `agent/test`.
@@ -1268,7 +1268,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    team 2026-11-28; proof `redteam/RT-20261128-2` @ 6bc3883): record the signed transaction's signature before it is
    sent; never "Nothing moved" for a send error that is not a wallet refusal. The red team fixes it; money path, plan
    first. touches: `web/lib/solana/execute.ts`, `web/lib/solana/copy.ts`, `web/components/solana/wizard`, `web/test`.
-94. [~ 2026-11-28 red team RT-20261128-8 -9] **RT-20261128-8 and -9: the cbZEC lane's guard numbers, and re-granting an existing cbZEC loan** (Low ×2, red team
+94. [x] 9f402d9 **RT-20261128-8 and -9: the cbZEC lane's guard numbers, and re-granting an existing cbZEC loan** (Low ×2, red team
    2026-11-28; proofs @ 0b679ac, 9caef65): read and compare the guard's peg bound, TWAP window, grace period and
    sequencer feed; price a re-grant without the open-only gates. The red team fixes them; money path, plan first.
    touches: `web/lib/cbzec.ts`, `web/lib/execute.ts`, `web/scripts/sync-abi.mjs`, the generated ABI, `web/test`.
