@@ -61,7 +61,7 @@ export interface SolanaKeeperConfig {
   baseRouterAddress?: `0x${string}`;
   /** How long a Base burn may be in flight before the single-chain path takes a rung over (s). */
   bridgeStallS: number;
-  /** Circle's attestation service: mainnet by default, the sandbox on devnet ↔ Sepolia. */
+  /** Circle's attestation service: mainnet by default; the sandbox only for a testnet rehearsal, which D35 does not plan. */
   attestationBaseUrl: string;
   /** The address lookup table a CCTP delivery rides (created at deploy); absent = deliveries are refused by name. */
   cctpLookupTable?: PublicKey;

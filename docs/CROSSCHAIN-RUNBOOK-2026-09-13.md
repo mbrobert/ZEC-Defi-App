@@ -123,8 +123,8 @@ running: `bridge.stage`, `burnTxHash`, `nonce`, `messageHex`, `attestationHex`, 
 
 - **No real transfer has run.** The burn is proven against Circle's cloned program on localnet; the delivery
   is proven up to Circle's signature check, which is as far as any localnet can go without Circle's attester
-  keys. End to end on Solana devnet ↔ Base Sepolia is the next real test, and it is the one that would measure
-  the "~8 seconds" Circle advertises. (2026-11-26: this build cannot run its Solana half on devnet — it names
+  keys. The first real test is a few dollars on mainnet-beta ↔ Base after the audit (D35, `MASTER-PLAN.md` §3), and
+  it is the one that will measure the "~8 seconds" Circle advertises. (2026-11-26: this build cannot run its Solana half on devnet — it names
   mainnet's Kamino market and USDC, which devnet lacks; `SOLANA-DEPLOY.md` §0b, `MASTER-PLAN.md` §6.)
 - **The reserve was modelled against ZEC's own price history on 2026-09-19** — `docs/MODEL-RESERVE-2026-09-19.md`,
   from `services/yield/scripts/reserve-sizing.mjs` on a dated Kraken sample. Today it is the rung-2 requirement

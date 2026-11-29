@@ -21,7 +21,7 @@ export type FeeScheduleResult = { kind: "ok"; fees: CctpFeeSchedule; readAtMs: n
 export type AllowanceResult = { kind: "ok"; allowance: CctpFastBurnAllowance; readAtMs: number } | { kind: "unavailable"; why: string };
 
 export interface CircleFeeClientDeps {
-  /** `CCTP_IRIS.mainnet` in production, `.testnet` on devnet ↔ Sepolia — the same base the attestation client uses. */
+  /** `CCTP_IRIS.mainnet` in production; `.testnet` only for a testnet rehearsal D35 does not plan — the same base the attestation client uses. */
   baseUrl: string;
   deadlineMs: number;
   fetchImpl?: typeof fetch;

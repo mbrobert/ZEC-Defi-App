@@ -19,7 +19,7 @@ import { AbortedError } from "../services/deadline.js";
 export type AttestationResult = CctpAttestationOutcome | { kind: "unavailable"; why: string };
 
 export interface AttestationClientDeps {
-  /** `CCTP_IRIS.mainnet` in production, `.testnet` on devnet ↔ Sepolia. */
+  /** `CCTP_IRIS.mainnet` in production; `.testnet` only for a testnet rehearsal, which D35 does not plan (the first crossing is a few dollars on mainnet-beta ↔ Base after the audit (D35)). */
   baseUrl: string;
   deadlineMs: number;
   fetchImpl?: typeof fetch;

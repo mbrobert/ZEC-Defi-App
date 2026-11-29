@@ -46,8 +46,8 @@ RFP packages are written and re-measured at the current tree (`16cf235`,
    a process that holds a Base key beside the Solana one (`runSolanaKeeper` takes
    a `baseBurner` and is given none, so a linked pair's rungs 3–4 quietly take the
    Solana-only path), the address lookup table both cross-chain transactions need
-   (the delivery measured 1,264 bytes against the 1,232 legacy limit), and the run
-   end to end on devnet ↔ Sepolia. Valve date **2026-11-13** (§3).
+   (the delivery measured 1,264 bytes against the 1,232 legacy limit), and the first
+   crossing, a few dollars on mainnet-beta ↔ Base after the audit (D35; §3).
 4. **One question behind that loop that is not code** (it was two: the keeper
    *chooses* Fast or Standard from Circle's live schedule and allowance since
    2026-09-25, `docs/CROSSCHAIN-RUNBOOK-2026-09-13.md` §4 item 5). The reserve — the rung-2
@@ -130,7 +130,8 @@ not building by 2026-10-16, the scope valve (§3) opens early.
 
 *Theme: stop building.*
 
-- [ ] Cross-chain end to end on Solana devnet ↔ Base Sepolia, or formally cut
+- [ ] Cross-chain loop in the frozen code (`BETA-SCOPE-2026-11-29.md` row 4); its first real crossing is a few
+      dollars on mainnet-beta ↔ Base after the audit (D35)
 - [ ] Internal audit wave over everything merged since 2026-09-12, findings
       fixed, regression tests in `contracts/test/audit-regressions/`
 - [ ] Every suite green, counts quoted in `docs/TESTING.md`
@@ -158,9 +159,11 @@ The cross-chain loop (founder's decision D6) is the largest remaining piece and
 the one that doubles the audit surface on *both* chains. It is therefore the
 designated valve.
 
-**Decision date: Friday 2026-11-13.** On that date, if the loop is not running
-end to end on devnet ↔ Sepolia with the reserve rule enforced, it is **cut from
-beta** and ships as v1.1 after the audit. Cutting it does not cost the product
+**Decision date: Friday 2026-11-13 — replaced by D35 (2026-11-26).** The valve
+asked for the loop running end to end on devnet ↔ Sepolia by that date. This build
+cannot run its Solana half on devnet (it names mainnet's Kamino market and USDC;
+`SOLANA-DEPLOY.md` §0b), so D35 keeps the loop in the audited code and makes its first
+crossing a few dollars on mainnet-beta ↔ Base after the audit. Cutting it does not cost the product
 anything a user can see today: the Base gate refuses every pool at current
 emissions anyway, so the loop's destination is not yet worth reaching.
 
@@ -176,9 +179,10 @@ This is written down now so that in November it is a checkbox, not an argument.
 > holding two keys, an address lookup table, and one end-to-end run.
 >
 > **Closing a valve means keeping a fallback, or the November argument simply
-> moves.** The fallback, decided now: if the devnet ↔ Sepolia run has not passed
-> by **2026-11-13**, the loop **ships disabled behind a flag** at the freeze —
-> audited as code, off in the product — rather than the freeze moving. Nothing
+> moves.** The fallback, as D35 now states it: the loop **ships disabled behind a
+> flag** (`NEXT_PUBLIC_CROSS_CHAIN_LOOP`) at the freeze — audited as code, off in the
+> product — until its first mainnet crossing after the audit, rather than the freeze
+> moving. Nothing
 > has crossed a chain for real yet, and that is the one item that can still
 > surprise us.
 >

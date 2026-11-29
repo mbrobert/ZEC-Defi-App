@@ -21,8 +21,8 @@ export const SOLANA_ENV = {
   keeper: process.env.NEXT_PUBLIC_OILSKIN_SOLANA_KEEPER ?? "",
   explorerUrl: SOLANA_CLUSTER.explorerUrl,
   /**
-   * The cross-chain loop's DEPLOY choice (ROADMAP §3: the loop ships behind a flag until the devnet ↔ Sepolia run
-   * has passed). Off: the wizard still shows the loop's forecast, and says the crossing cannot be chosen in this
+   * The cross-chain loop's DEPLOY choice (D35: the loop ships behind this flag until its first real crossing, a few
+   * dollars on mainnet-beta ↔ Base after the audit; no devnet run is planned). Off: the wizard still shows the loop's forecast, and says the crossing cannot be chosen in this
    * build. On: a pool may be chosen; the crossing's own transactions are listed as not yet signable here.
    */
   loopEnabled: process.env.NEXT_PUBLIC_CROSS_CHAIN_LOOP === "1",
