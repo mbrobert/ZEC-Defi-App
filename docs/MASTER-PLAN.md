@@ -585,7 +585,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    eight pools are off the menu (D37), so only positions opened before that can hold engine ids. A fork measurement
    like `contracts/test/fork/AeroCloseGas.t.sol`, then either confirm 18 or count engine ids by their own bound.
    touches: `contracts/test/fork`, `docs/VERIFIED-BASE-FACTS.md`, maybe `agent/src/dispatch/policy.ts`.
-33. [~ 2026-11-29 builder] **Factory-made accounts flood the Base keeper's store** (RT-20261124-18, Medium, red team 2026-11-24; proof:
+33. [x] d7b1588 **Factory-made accounts flood the Base keeper's store** (RT-20261124-18, Medium, red team 2026-11-24; proof:
    local `redteam/RT-20261124-18` @ `91b38d76`): anyone may create an account for any owner
    (`contracts/src/account/OilskinAccountFactory.sol:47-58`). The keeper registers each one in its own store write
    (`discover`, `agent/src/monitors/healthMonitor.ts:591-619`), then values every account on every tick (`:371`)
@@ -598,6 +598,26 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keeper or non-zero debt, and the rest on a slow, bounded schedule; the same in `agent/src/perps/monitor.ts`
    (discovery `:323`, `bookkeep` `:714`). Money path, plan mode. touches: `agent/src/monitors`, `agent/src/store`,
    `agent/src/perps`, `agent/test`.
+   Built for the Base keeper (one write per discovery window and per tick; cold accounts on a bounded
+   least-recently-valued rotation; the router's `EntryHfRecorded` keeps new loans hot). Items 110–112 carry the rest.
+110. [ ] **The perps monitor's half of RT-20261124-18** (split from item 33): `agent/src/perps/monitor.ts` still registers
+   each discovered account in its own store write (`:323`) and bookkeeps every account every tick (`:714`). Port item
+   33's batched writes (`registerAccounts`, `updateAccounts`, skip unchanged) and a hot/cold schedule with the perps
+   path's own "a position was opened" signal (read the facts first). Money path, plan mode. touches:
+   `agent/src/perps`, `agent/test`.
+111. [ ] **Donated Morpho collateral keeps a spam account UNKNOWN, so HOT every tick** (review of `d7b1588`, Medium once
+   a Morpho venue is in the registry — the cbZEC lane is one): Morpho's `supplyCollateral` takes any `onBehalf`, so
+   1 wei of a collateral that values to 0 base units (or cbZEC while its feed is stale) makes an account with no debt
+   UNKNOWN (`agent/src/engine/venueValuation.ts` ~178–188), which keeps it hot and escalating every tick. With no
+   debt, collateral that cannot be valued should be counted as untracked, as `valuation.ts` does for Aave when nothing
+   is owed. Money path (valuation), plan mode. touches: `agent/src/engine`, `agent/test`.
+112. [ ] **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
+   `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
+   the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
+   range in halves, but the router could refuse an open that leaves no debt, or a caller the factory did not make.
+   Also named by the review: spam accounts that borrow 1 wei through the router are real debt and stay hot — the
+   flood fix raises the attacker's cost, it does not bound it. Contracts change: plan mode, founder decision on
+   whether to refuse. touches: `contracts/src/router`, `contracts/test`.
 34. [ ] **Sybil last-resort records push a victim's emergency retry out** (RT-20261126-11, Medium, red team 2026-11-26;
    proof: local `redteam/RT-20261126-11` @ `b1eefb4e`): the Base resume pass sorts records by insertion and slides
    its window of `maxResumePerTick` (25) by one record per tick (`resumePending`,
