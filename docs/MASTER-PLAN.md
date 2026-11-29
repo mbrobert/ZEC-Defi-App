@@ -615,12 +615,26 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    33's batched writes (`registerAccounts`, `updateAccounts`, skip unchanged) and a hot/cold schedule with the perps
    path's own "a position was opened" signal (read the facts first). Money path, plan mode. touches:
    `agent/src/perps`, `agent/test`.
-111. [~ 2026-11-29 builder] **Donated Morpho collateral keeps a spam account UNKNOWN, so HOT every tick** (review of `d7b1588`, Medium once
+111. [x] b41a804 (only with dust debt; the venue's own problems and the V4 no-debt checks still fail closed; the set-aside collateral is not recorded or warned about) **Donated Morpho collateral keeps a spam account UNKNOWN, so HOT every tick** (review of `d7b1588`, Medium once
    a Morpho venue is in the registry — the cbZEC lane is one): Morpho's `supplyCollateral` takes any `onBehalf`, so
    1 wei of a collateral that values to 0 base units (or cbZEC while its feed is stale) makes an account with no debt
    UNKNOWN (`agent/src/engine/venueValuation.ts` ~178–188), which keeps it hot and escalating every tick. With no
    debt, collateral that cannot be valued should be counted as untracked, as `valuation.ts` does for Aave when nothing
    is owed. Money path (valuation), plan mode. touches: `agent/src/engine`, `agent/test`.
+118. [ ] **A donation into a debt-free Morpho market still blinds the keeper to an owing one** (fresh-eyes review of
+   `b41a804`, High once a Morpho venue lists two collaterals; latent today — the cbZEC venue lists one, cbBTC and WETH
+   are on Aave): `MorphoBlueVenue.debt()` adds every market (`contracts/src/venues/MorphoBlueVenue.sol:259-265`), so
+   item 111's dust test is per venue. An account owing at HF 1.10 in the cbBTC market goes UNKNOWN once anyone
+   supplies 1 wei of WETH (`onBehalf` = the account) into the same venue's WETH market (V3 "values to 0"), or once that
+   market's feed is stale (V2) — and the dispatcher refuses every rung on UNKNOWN, so the loan is left to liquidation
+   (reproduced 2026-11-29 through `valueAccount` on the mock chain). Second half (Medium): the same donation, valued
+   above 0, sets `minA` in `evaluateOtherVenue` to almost nothing, so V4's feed-implied floor collapses and a
+   venue-optimistic verdict lands at about HF 0 (over-acts). Fix: read each market's debt (a per-asset venue read, or
+   Morpho's `position` per market id — read the facts first), apply 111's set-aside per market that owes only dust,
+   and leave debt-free markets out of `minA`. Test: an owing cbBTC-market account plus 1 wei WETH (and a stale WETH
+   feed) in the WETH market on the same venue stays OK at its real HF. Money path, plan mode; a contract read may
+   change the venue interface (ABI regen). touches: `agent/src/engine`, `agent/src/services`, `agent/test`, maybe
+   `contracts/src/venues`.
 112. [ ] **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
