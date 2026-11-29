@@ -71,12 +71,14 @@ LP = liquidity provision; ATA = associated token account.
       registry's current and pending venue gates.
     - The four new guard readings fail closed.
     - The missing lower bound on the price is the cursor owner's RT-20261128-18.
-  - **RT-20261128-1 — Closed (`21c6135`).** The proof (`e63876a`) passes 1/1, and the stricter
-    `perps-nonce-gap-fill.test.ts` passes 7/7. Bypasses tried and refused:
-    - Fillers burning keeper gas: one costs gas only if it really lands at a free nonce, and a refused filler stops
-      the attempt.
-    - A gap record that waits for ever: it fills and sends as soon as its health factor is back under the rung, so it
-      never blocks protection.
+  - **RT-20261128-1 — my "Closed" was wrong; it is Reopened on its row (`727b6eb`).** The proof (`e63876a`) passes
+    1/1, and `perps-nonce-gap-fill.test.ts` passes 7/7. But I judged the waiting gap record only while it is
+    dispatched. Two bypasses were proved at the same time by another session (`fc399e3`, 0/2 on main):
+    - at the attempt cap, the resume path holds the record undispatched (`sendSettled` is false while it is
+      gap-pinned);
+    - `otherInFlight` keeps the emergency rung behind it.
+
+    Lesson: trace the attempt-cap and resume paths, not only the dispatch path, before calling a wait harmless.
 
     Residual as stated: a filler can replace another account's live protect at the same nonce when fees rise.
 
