@@ -455,6 +455,13 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    registry's timelock. Also from that review (Info): an owner-signed PLAIN grant on Aave `Pool.withdraw` or Morpho
    `withdrawCollateral` is neither decoded nor budgeted (`OilskinAccount._decodeTokenOp`) and may name any recipient;
    the web never issues one — say so in the grant copy or an audit record. Money path. touches: `contracts/test`.
+99. [~ 2026-11-29 red team RT-20261129-2] **Two facts errors under item 89** (Low, red team 2026-11-29): Addendum 31's
+   block date (63,191,981 is 2026-11-28 01:19:31 UTC) and Addendum 32's 149 s sentence (name the entry it takes, and
+   that it is the minimum over every entry). Docs only. touches: `docs/VERIFIED-BASE-FACTS.md`.
+100. [ ] **RT-20261129-1: a keeper may still borrow, and re-record its own ladder** (Low, red team 2026-11-29; proof
+   `redteam/RT-20261129-1` @ 659e37e): refuse `borrow` / `borrowAgainst` / `supply` on the keeper path in the venues,
+   refuse the router's opens on the keeper path, and record `entryHfWad` in `_supplyAndBorrow` only off it. Money
+   path (contracts, ABI): plan first. touches: `contracts/src/venues`, `contracts/src/router`, `contracts/test`, ABI.
 24. [~ 2026-11-29 builder] **A registry switch that closes new LP entries** (D26): the registry owner can stop `openLeveragedLp`,
    `openLpOnly` and any other LP entry; closes, unwinds and exits stay open. Disclosed in `RISKS.md` and the
    copy. Money path, plan mode. touches: `contracts/src/router`, `contracts/src/registry`, `contracts/test`,
