@@ -19,9 +19,10 @@ export interface DispatchIntent {
    * Persist the keeper nonce and the ids about to be closed BEFORE the
    * broadcast. A crash in the window between the send and the store write used
    * to replay the action and close a further slice of the user's LP
-   * (audit C-MED-1). Rejecting here fails the dispatch closed.
+   * (audit C-MED-1). Rejecting here fails the dispatch closed. `leftOver` is how many ids the rung wanted that
+   * this transaction leaves out (`MAX_CLOSE_IDS_PER_TX`): the monitor re-arms a capped rung on it (Next up 107).
    */
-  persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[]; venueBooks?: VenueBook[] }) => Promise<void>;
+  persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void>;
   /** Surface the on-chain grant (expiry included) to the caller for the store. */
   onGrantRead?: (g: GrantSnapshot) => void;
 }
@@ -137,7 +138,7 @@ export interface BurnIntent {
   maxFeeBps: number;
   /** 1000 = Fast Transfer, 2000 = Standard. */
   minFinalityThreshold: number;
-  persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[] }) => Promise<void>;
+  persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
   onGrantRead?: (g: GrantSnapshot) => void;
 }
 

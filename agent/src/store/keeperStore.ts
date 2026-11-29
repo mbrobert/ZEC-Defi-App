@@ -226,6 +226,12 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
   /** Ids the plan intended to close, persisted with the key. */
   closeIds?: string[];
   /**
+   * Ids the rung wanted that this transaction left out (`MAX_CLOSE_IDS_PER_TX`, RT-20261124-23), persisted with
+   * `closeIds`. A CONFIRMED record with a leftover re-arms its rung without spending a refire while the leftover
+   * keeps falling (Next up 107). Absent = 0.
+   */
+  closeLeftOver?: number;
+  /**
    * Every venue the registry names for the account, with what the account owed there and its
    * health factor there, read right before the broadcast (slice 5, 2026-09-10). `confirm()` judges
    * a venue the receipt left untouched against THIS: owed here at dispatch, USDC exhausted and every
@@ -509,6 +515,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
       throw new StoreError(`dispatch ${d.key}: status malformed`);
     }
     if (!isNonNegInt(d.attempts)) throw new StoreError(`dispatch ${d.key}: attempts malformed`);
+    if (d.closeLeftOver !== undefined && !isNonNegInt(d.closeLeftOver)) throw new StoreError(`dispatch ${d.key}: closeLeftOver malformed`);
     if (d.disarmHf !== undefined && !(typeof d.disarmHf === "number" && Number.isFinite(d.disarmHf) && d.disarmHf > 0)) {
       throw new StoreError(`dispatch ${d.key}: disarmHf malformed`);
     }
@@ -1325,7 +1332,7 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
 
   updateDispatch(
     key: string,
-    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "closeIds" | "venueBooks" | "stalls" | "waitingSince">>,
+    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "closeIds" | "closeLeftOver" | "venueBooks" | "stalls" | "waitingSince">>,
     now: Date
   ): Promise<DispatchRecord<Id, Tx>> {
     return this.mutate((s) => {

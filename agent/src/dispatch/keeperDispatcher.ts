@@ -757,7 +757,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     if (intent.persistBeforeSend) {
       try {
-        await intent.persistBeforeSend({ nonce, closeIds: plan.closeIds, venueBooks });
+        await intent.persistBeforeSend({ nonce, closeIds: plan.closeIds, venueBooks, leftOver: plan.leftOver });
       } catch (e) {
         // Without the pre-send record a crash could replay the action: fail closed.
         return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${errMsg(e)}` };
@@ -904,7 +904,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     if (intent.persistBeforeSend) {
       try {
-        await intent.persistBeforeSend({ nonce, closeIds: plan.closeIds });
+        await intent.persistBeforeSend({ nonce, closeIds: plan.closeIds, leftOver: plan.leftOver });
       } catch (e) {
         return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${errMsg(e)}` };
       }

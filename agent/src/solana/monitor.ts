@@ -27,6 +27,7 @@ import type { PairView } from "./pair.js";
 import { NULL_ORACLE, reserveOracleFields, type ReserveView } from "./layouts.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
+import { cappedRearm } from "../monitors/cappedClose.js";
 
 type Rec = AccountRecord<string>;
 type Disp = DispatchRecord<string, string>;
@@ -137,6 +138,12 @@ export class SolanaMonitor {
   private resumeTurn = 0;
   /** Records whose unrecordable result a person has already been told about (RT-20261126-32). */
   private readonly unrecordedTold = new Set<string>();
+  /**
+   * Records whose CONFIRMED result this very tick recorded (the Base monitor's `handledThisTick`, fresh-eyes review of
+   * Next up 107, L4): the snapshot the tick valued may predate that action — a delivery the RPC has not shown yet — so
+   * a capped close is never re-armed FREE on one. The counted re-arm still is, as before 107 (Next up 113).
+   */
+  private readonly confirmedThisTick = new Set<string>();
   /** The reserves' farm pair last announced (RT-20261124-27): a change to a non-default pair is said once, by name. */
   private farmsAnnounced = `${PublicKey.default.toBase58()}|${PublicKey.default.toBase58()}`;
   /** RT-20261127-2: the reserves' oracle configuration last announced; starts at shared's dated snapshot. */
@@ -250,6 +257,7 @@ export class SolanaMonitor {
   async tick(handle: TickHandle): Promise<SolanaTickReport> {
     const log = this.d.log;
     const report: SolanaTickReport = { slot: null, discovered: 0, resumed: 0, evaluated: 0, outcomes: [], aborted: false };
+    this.confirmedThisTick.clear();
     try {
       report.resumed = await this.resumePending(handle, log);
       handle.bump();
@@ -534,11 +542,25 @@ export class SolanaMonitor {
     const fired = [...rec.ladder.fired];
     for (const rung of ladder) {
       if (!fired.includes(rung.id) || !(hf < rung.hf)) continue;
-      const last = this.d.store
+      const sameRung = this.d.store
         .listDispatches({ account: rec.account })
         .filter((d) => d.rung === rung.id && d.episode === rec.episode)
-        .sort((a, b) => b.seq - a.seq)[0];
+        .sort((a, b) => b.seq - a.seq);
+      const last = sameRung[0];
       if (!last || last.status !== "CONFIRMED") continue;
+      // Next up 107: a Base burn the per-transaction cap cut short left ids for the next one — uncounted while the
+      // leftover keeps falling (`cappedRearm`), counted otherwise. Only a record that went out as a Base burn carries
+      // a leftover: one written before a burn that was refused, after which the rung was answered on Solana, is not
+      // this record's (fresh-eyes review of 107, M2). Never free on a confirmation this very tick recorded (L4); the
+      // counted path still re-arms on one, as it always has — that half is Next up 113.
+      const view = (d: Disp) => ({ seq: d.seq, status: d.status, closeLeftOver: d.bridge ? d.closeLeftOver : 0 });
+      const cap = cappedRearm(view(last), sameRung.map(view), this.d.config.maxRungRefires > 0);
+      if (cap.free && !this.confirmedThisTick.has(last.key)) {
+        fired.splice(fired.indexOf(rung.id), 1);
+        rearmedIds.push(rung.id);
+        l.warn("capped close re-armed (ids left over), not counted", { rung: rung.id, hf, leftOver: cap.leftOver, lowestBefore: cap.lowestBefore, cappedSends: cap.cappedSends, allowed: cap.allowed });
+        continue;
+      }
       const n = refires[rung.id] ?? 0;
       if (n >= this.d.config.maxRungRefires) {
         if (rung.id === this.lastResortRung.id) {
@@ -607,9 +629,9 @@ export class SolanaMonitor {
   }
 
   /** The Base twin of `preSend`: the Base keeper's nonce and the ids the burn closes, on disk before the broadcast. */
-  private preSendBurn(rec: Disp): (info: { nonce?: number; closeIds: bigint[] }) => Promise<void> {
+  private preSendBurn(rec: Disp): (info: { nonce?: number; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
     return async (info) => {
-      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, closeIds: info.closeIds.map(String) }, this.now());
+      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0 }, this.now());
     };
   }
 
@@ -690,6 +712,7 @@ export class SolanaMonitor {
 
   private async recordResult(rec: Disp, result: SolanaDispatchResult, l: Logger, signal: AbortSignal): Promise<void> {
     void signal;
+    if (result.status === "CONFIRMED") this.confirmedThisTick.add(rec.key);
     const nowIso = this.now().toISOString();
     const crossing = openBridge(rec);
     // A crossing that is still waiting (on the receipt, on Circle, on a delivery's confirmation) is not an attempt:

@@ -16,6 +16,7 @@ import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, t
 import type { VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
+import { cappedRearm } from "./cappedClose.js";
 
 /**
  * The keeper's per-tick work, in order:
@@ -653,11 +654,11 @@ export class HealthMonitor {
     await this.escalate(rec.account, [`dispatch ${rec.key} quarantined after ${stalls} stalls — rung ${rec.rung} re-armed`], stalls);
   }
 
-  private preSend(rec: DispatchRecord): (info: { nonce?: number; closeIds: bigint[]; venueBooks?: VenueBook[] }) => Promise<void> {
+  private preSend(rec: DispatchRecord): (info: { nonce?: number; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void> {
     return async (info) => {
       await this.d.store.updateDispatch(
         rec.key,
-        { sentNonce: info.nonce, closeIds: info.closeIds.map(String), ...(info.venueBooks ? { venueBooks: info.venueBooks } : {}) },
+        { sentNonce: info.nonce, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0, ...(info.venueBooks ? { venueBooks: info.venueBooks } : {}) },
         this.now()
       );
     };
@@ -1012,8 +1013,8 @@ export class HealthMonitor {
     if (live.length) return { ladder: rec.ladder, refires, rearmedIds: [] };
 
     const byRung = new Map<string, DispatchRecord>();
-    for (const d of this.d.store.listDispatches({ account: rec.account })) {
-      if (rec.episode !== null && d.episode !== rec.episode) continue;
+    const thisEpisode = this.d.store.listDispatches({ account: rec.account }).filter((d) => rec.episode === null || d.episode === rec.episode);
+    for (const d of thisEpisode) {
       const prev = byRung.get(d.rung);
       if (!prev || d.seq > prev.seq) byRung.set(d.rung, d);
     }
@@ -1027,6 +1028,15 @@ export class HealthMonitor {
       // Never re-arm on a confirmation this very tick produced: the chain state
       // the valuation was read from may predate that transaction.
       if (this.handledThisTick.has(last.key)) continue;
+      // Next up 107: a send the per-transaction cap cut short is not an ineffective action — it left ids for the next
+      // one. While the leftover keeps falling it re-arms uncounted; otherwise it is counted like any other.
+      const cap = cappedRearm(last, thisEpisode.filter((d) => d.rung === id), this.d.config.maxRungRefires > 0);
+      if (cap.free) {
+        fired.delete(id);
+        rearmedIds.push(id);
+        l.warn("capped close re-armed (ids left over), not counted", { rung: id, hf, leftOver: cap.leftOver, lowestBefore: cap.lowestBefore, cappedSends: cap.cappedSends, allowed: cap.allowed });
+        continue;
+      }
       const used = refires[id] ?? 0;
       if (used >= this.d.config.maxRungRefires) continue;
       fired.delete(id);

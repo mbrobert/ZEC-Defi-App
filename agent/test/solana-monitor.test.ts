@@ -871,3 +871,65 @@ describe("Solana monitor: a crossing the keeper cannot finish is routed as undel
     await r.close();
   });
 });
+
+describe("Solana monitor: a capped Base burn does not spend a refire (Next up 107)", () => {
+  it("a derisk whose Base close left ids over re-arms uncounted while the leftover falls; then the budget applies", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency)); // held under derisk, above the last resort
+    let i = 0;
+    // a Base burn that went out, crossed and was delivered: the record carries its bridge
+    const capped = (leftOver: number) => async (intent: SolanaDispatchIntent): Promise<SolanaDispatchResult> => {
+      await intent.persistBeforeBurn?.({ nonce: 1, closeIds: [1n], leftOver });
+      const n = ++i;
+      const hash = "0x" + n.toString(16).padStart(64, "0");
+      return { status: "CONFIRMED", signature: hash, bridge: { chain: "base", stage: "delivered", burnTxHash: hash, amountUsdc: "1000000", recipient: "0x" + "22".repeat(32), deliveryTx: SIG(n) } };
+    };
+    r.fake.script.push(capped(50), capped(32), capped(14), capped(0));
+    for (let k = 0; k < 4; k++) await r.tick();
+    const derisks = () => r.fake.calls.filter((c) => c.intent.record.rung === "derisk").length;
+    assert.equal(derisks(), 4, "every capped send re-armed the rung");
+    assert.equal(r.store.getAccount(id)!.rungRefires?.derisk ?? 0, 0, "none was counted");
+    assert.deepEqual(r.store.listDispatches().filter((d) => d.rung === "derisk").sort((a, b) => a.seq - b.seq).map((d) => d.closeLeftOver), [50, 32, 14, 0]);
+    // nothing left over: the ordinary budget (2) runs, then the rung latches
+    for (let k = 0; k < 4; k++) await r.tick();
+    assert.equal(derisks(), 6);
+    assert.equal(r.store.getAccount(id)!.rungRefires?.derisk, 2);
+    await r.close();
+  });
+
+  it("a leftover written before a burn that was refused, the rung then answered on Solana, is not this record's: counted (review M2)", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    let i = 0;
+    const burnRefusedThenSolana = async (intent: SolanaDispatchIntent): Promise<SolanaDispatchResult> => {
+      await intent.persistBeforeBurn?.({ nonce: 1, closeIds: [1n], leftOver: 40 }); // the Base send then reverted
+      return { status: "CONFIRMED", signature: SIG(i++) }; // answered by the single-chain path: no bridge
+    };
+    r.fake.script.push(burnRefusedThenSolana, burnRefusedThenSolana, burnRefusedThenSolana, burnRefusedThenSolana);
+    for (let k = 0; k < 4; k++) await r.tick();
+    assert.equal(r.fake.calls.filter((c) => c.intent.record.rung === "derisk").length, 3, "one send and the two counted refires, as before 107");
+    assert.equal(r.store.getAccount(id)!.rungRefires?.derisk, 2);
+    await r.close();
+  });
+
+  it("a capped burn a resume confirmed in this very tick is never re-armed free: the snapshot may predate it (review L4)", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    const hash = "0x" + "cd".repeat(32);
+    r.fake.script.push(async (intent) => {
+      await intent.persistBeforeBurn?.({ nonce: 1, closeIds: [1n], leftOver: 30 });
+      return { status: "SENT", signature: hash, bridge: { chain: "base", stage: "burn-confirmed", burnTxHash: hash, amountUsdc: "1000000", recipient: "0x" + "22".repeat(32) } };
+    });
+    await r.tick(); // sent
+    await r.tick(); // the resume confirms it, then the rung is judged in the same tick
+    assert.equal(r.fake.confirms.length, 1);
+    assert.equal(r.store.getAccount(id)!.rungRefires?.derisk, 1, "counted, not free");
+    await r.close();
+  });
+});

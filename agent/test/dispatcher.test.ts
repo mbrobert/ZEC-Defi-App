@@ -967,6 +967,27 @@ describe("keeper dispatcher — two LP venues (the direct Slipstream venue), and
     assert.ok(r.sink.lines.some((l) => /close capped for one transaction/.test(l)), "the cut is logged");
   });
 
+  it("Next up 107: the pre-send write carries how many ids the cap left out — and 0 when it cut none", async () => {
+    const r = await rig(1.0, { direct: true });
+    const dust = Array.from({ length: 40 }, (_, i) => ({ id: 1000n + BigInt(i), poolId: POOL_DIRECT }));
+    r.oil.setDirectPositions(ACCOUNT_A, [...dust, { id: 7n, poolId: POOL_DIRECT }]);
+    for (const d of dust) r.oil.directStrangers.add(d.id);
+    r.oil.poolPrices.set(POOL_DIRECT, SQRT_P);
+    r.oil.defaultCloseYield = { usdc: 3n, other: 0n };
+    r.grantAll();
+    const seen: (number | undefined)[] = [];
+    const persistBeforeSend = async (info: { leftOver?: number }) => void seen.push(info.leftOver);
+    const res = await r.dispatcher.dispatch({ record: record("emergency-unwind", "emergency", 1.0), valuation: await r.valuation(), persistBeforeSend });
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    assert.deepEqual(seen, [41 - MAX_CLOSE_IDS_PER_TX], "on disk before the broadcast");
+    // what the cap left is closed by the next send, which leaves nothing over
+    const again = await r.dispatcher.dispatch({ record: record("emergency-unwind", "emergency", 1.0), valuation: await r.valuation(), persistBeforeSend });
+    assert.equal(again.status, "SENT", JSON.stringify(again));
+    const third = await r.dispatcher.dispatch({ record: record("emergency-unwind", "emergency", 1.0), valuation: await r.valuation(), persistBeforeSend });
+    assert.equal(third.status, "SENT", JSON.stringify(third));
+    assert.deepEqual(seen, [23, 5, 0]);
+  });
+
   it("without a direct venue on the router (null) the direct id is invisible and only the engine pool is planned — the pre-slice shape", async () => {
     const r = await rig(1.0);
     r.oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }]);

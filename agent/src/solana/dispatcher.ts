@@ -78,7 +78,7 @@ export interface SolanaDispatchIntent {
    * the store write then shows on resume as "a burn may already be out", and the re-dispatch re-sizes against
    * the LP state the first burn left rather than closing another slice (2026-09-25).
    */
-  persistBeforeBurn?: (info: { nonce?: number; closeIds: bigint[] }) => Promise<void>;
+  persistBeforeBurn?: (info: { nonce?: number; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
 }
 
 /**
@@ -96,7 +96,7 @@ export interface BaseBurner {
       usdcNeeded: bigint;
       action: "burn-derisk" | "burn-emergency";
       /** Forwarded to the Base dispatcher's own pre-send write; absent = nothing is persisted before the broadcast. */
-      persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[] }) => Promise<void>;
+      persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
     },
     signal?: AbortSignal
   ): Promise<BurnResult>;

@@ -13,7 +13,7 @@ import { base } from "viem/chains";
 import { CCTP_DOMAINS, CCTP_V2_BASE, HF_LADDER, decodeCctpBurnMessageV2, keccak256Hex } from "@zyo/shared";
 import { GRANT_SELECTORS, cctpMessengerAbi, cctpTransmitterAbi, strategyRouterAbi } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, summarizeBurns } from "../src/dispatch/keeperDispatcher.js";
-import { BURN_FRACTION, grossForFee, planBurn, type PoolInfo } from "../src/dispatch/policy.js";
+import { BURN_FRACTION, MAX_CLOSE_IDS_PER_TX, grossForFee, planBurn, type PoolInfo } from "../src/dispatch/policy.js";
 import { NO_SWAP } from "../src/dispatch/quote.js";
 import { Logger, memorySink } from "../src/log.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
@@ -151,6 +151,18 @@ describe("the CCTP fragments the keeper reads a receipt with", () => {
 });
 
 describe("dispatchBurn → confirmBurn against the mock account", () => {
+  it("Next up 107: the burn's pre-send write carries how many ids the cap left out", async () => {
+    const r = await rig();
+    r.oil.setPositions(ACCOUNT_A, Array.from({ length: 20 }, (_, i) => ({ id: BigInt(i + 1), poolId: POOL_A })));
+    r.oil.defaultCloseYield = { usdc: 100_000_000n, other: 0n };
+    r.oil.solanaRecipients.set(ACCOUNT_A.toLowerCase(), RECIPIENT);
+    r.grantBurn();
+    const seen: (number | undefined)[] = [];
+    const res = await r.dispatcher.dispatchBurn(r.intent("burn-emergency", 3_000_000_000n, { persistBeforeSend: async (info: { leftOver?: number }) => void seen.push(info.leftOver) }));
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    assert.deepEqual(seen, [20 - MAX_CLOSE_IDS_PER_TX]);
+  });
+
   it("with the burn grant and a linked recipient: prices the ids through the burn selector, sends one closeLpAndBurn per pool, and the receipt is CONFIRMED with the bridge info Stream C needs", async () => {
     const r = await rig();
     r.oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }, { id: 2n, poolId: POOL_A }]);

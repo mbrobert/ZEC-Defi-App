@@ -9,6 +9,7 @@ import { accountCreatedEvent, strategyRouterAbi } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import { HealthMonitor, rotate, type MonitorConfig } from "../src/monitors/healthMonitor.js";
+import { cappedRearm } from "../src/monitors/cappedClose.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
 import { AccountDiscovery } from "../src/services/discovery.js";
 import { RouterEntryHfReader } from "../src/services/entryHf.js";
@@ -892,6 +893,117 @@ describe("health monitor — a CONFIRMED repay with a shortfall note", () => {
     // A SUPERSEDED record is not re-armed again: the next tick sends nothing new.
     await r.tick();
     assert.equal(r.dispatcher.calls.length, 2);
+    await r.store.close();
+  });
+});
+
+describe("health monitor — a capped close does not spend a refire (Next up 107, review of 8124add)", () => {
+  const HASH = ("0x" + "22".repeat(32)) as `0x${string}`;
+  /** One capped send: the dispatcher writes what the plan left over before it "broadcasts", then confirms. */
+  const capped = (leftOver: number) => async (intent: DispatchIntent): Promise<DispatchResult> => {
+    await intent.persistBeforeSend?.({ nonce: 1, closeIds: [1n], leftOver });
+    return { status: "CONFIRMED", txHash: HASH };
+  };
+  const repays = (r: Rig) => r.dispatcher.calls.filter((c) => c.intent.record.rung === "repay").length;
+
+  it("while ids are left over and the count falls, every capped send re-arms the rung uncounted; once nothing is left over the budget applies as before", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15)); // under repay, above derisk, held there
+    r.dispatcher.script.push(capped(60), capped(42), capped(24), capped(6), capped(0));
+    for (let i = 0; i < 5; i++) await r.tick();
+    assert.equal(repays(r), 5, "five capped sends, none latched");
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.rungRefires?.repay ?? 0, 0, "none of them was counted");
+    const keys = r.dispatcher.calls.map((c) => c.intent.record.key);
+    assert.deepEqual(keys.map((k) => r.store.getDispatch(k)?.closeLeftOver), [60, 42, 24, 6, 0], "the leftover is on the record");
+    // nothing left over: the ordinary budget (2) runs, then the rung latches as today
+    for (let i = 0; i < 4; i++) await r.tick();
+    assert.equal(repays(r), 7);
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.rungRefires?.repay, 2);
+    await r.store.close();
+  });
+
+  it("a leftover that does not fall (a stranger minting as fast as the keeper closes) is counted: the keeper cannot be made to spin", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(capped(60), capped(60), capped(60), capped(60), capped(60), capped(60));
+    for (let i = 0; i < 6; i++) await r.tick();
+    // the first capped send re-arms free; the repeat of 60 does not, so two counted refires follow and the rung latches
+    assert.equal(repays(r), 4);
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.rungRefires?.repay, 2);
+    await r.store.close();
+  });
+
+  it("a leftover that grows after a free re-arm is counted too", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(capped(40), capped(30), capped(70), capped(65), capped(60), capped(55));
+    for (let i = 0; i < 6; i++) await r.tick();
+    // sends 40 → 30 (re-armed free: first capped) → 70 (free: 30 fell) → 65 (counted 1: 70 is not under 30) →
+    // 60 (counted 2: 65 fell below 70 but not below 30, the lowest so far) → latched
+    assert.equal(repays(r), 5);
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.rungRefires?.repay, 2);
+    await r.store.close();
+  });
+
+  it("a stranger minting just under the cap each round keeps the count falling by one, but buys no more free sends than the first leftover needs (review M1)", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(...Array.from({ length: 12 }, (_, k) => capped(60 - k)));
+    for (let i = 0; i < 12; i++) await r.tick();
+    // ⌈60 / 18⌉ = 4 free re-arms (after 60, 59, 58, 57), then the two counted ones (after 56, 55), then latched
+    assert.equal(repays(r), 7);
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.rungRefires?.repay, 2);
+    await r.store.close();
+  });
+
+  it("an operator who switched re-arms off (MAX_RUNG_REFIRES=0) gets no free ones either (review M1)", async () => {
+    const r = await rig({ config: { maxRungRefires: 0 } });
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(capped(60), capped(42));
+    for (let i = 0; i < 3; i++) await r.tick();
+    assert.equal(repays(r), 1);
+    await r.store.close();
+  });
+
+  it("cappedRearm, by itself: only CONFIRMED records count, a tie with the lowest is not progress, a later seq is ignored", () => {
+    const c = (seq: number, closeLeftOver: number, status = "CONFIRMED") => ({ seq, status, closeLeftOver });
+    assert.equal(cappedRearm(c(3, 20), [c(1, 40, "FAILED"), c(2, 30, "SUPERSEDED")], true).free, true, "no earlier CONFIRMED capped record: the first qualifies");
+    assert.equal(cappedRearm(c(3, 30), [c(1, 40), c(2, 30)], true).free, false, "a tie with the lowest so far");
+    assert.equal(cappedRearm(c(3, 29), [c(1, 40), c(2, 30), c(9, 1)], true).free, true, "a record after the last is not before it");
+    assert.equal(cappedRearm(c(3, 29), [c(1, 40), c(2, 30)], false).free, false, "switched off");
+    assert.equal(cappedRearm(c(2, 5, "REFUSED"), [c(1, 40)], true).free, false, "the last record must itself be CONFIRMED");
+    assert.equal(cappedRearm(c(1, 0), [], true).free, false, "nothing left over");
+    const r = cappedRearm(c(3, 1), [c(1, 18), c(2, 2)], true);
+    assert.deepEqual([r.cappedSends, r.allowed, r.free], [3, 1, false], "⌈18 / 18⌉ = 1 send is all the first leftover needed");
+  });
+
+  it("a rung the HF has cleared is not re-armed, leftover or not", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(capped(60));
+    await r.tick();
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.17)); // above repay's trigger, under its disarm
+    await r.tick();
+    await r.tick();
+    assert.equal(repays(r), 1);
+    assert.deepEqual([...r.store.getAccount(ACCOUNT_A)!.ladder.fired].sort(), ["repay", "warn"]);
+    await r.store.close();
+  });
+
+  it("the store refuses a malformed leftover", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(capped(3));
+    await r.tick();
+    await assert.rejects(r.store.mutate((s) => { s.dispatches[0].closeLeftOver = -1; }), /closeLeftOver malformed/);
+    await assert.rejects(r.store.mutate((s) => { s.dispatches[0].closeLeftOver = 1.5; }), /closeLeftOver malformed/);
     await r.store.close();
   });
 });
