@@ -522,7 +522,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    and a keeper `closeLpAndBurn` (both ungated by construction: `_requireLpEntryOpen` has two call sites). And when
    stage 3 wires the loop's Base arrival to a screen, it re-reads `readLpEntries` at sign time and offers
    `encodeLoopDeliveryOnly` while closed. Low. touches: `contracts/test`, (later) the loop screen.
-31. [~ 2026-11-29 builder] **A cent of donated Aave collateral switches an account's protection off** (RT-20261124-9, Medium, red team
+31. [x] 4756149 **A cent of donated Aave collateral switches an account's protection off** (RT-20261124-9, Medium, red team
    2026-11-24; proof: local `redteam/RT-20261124-9` @ `8a5ea75e`): anyone can supply dust of an Aave reserve the
    keeper does not track (loan-to-value above 0, not isolated, under its supply cap) on the victim's behalf.
    `agent/src/engine/valuation.ts:337-346` then fails closed with `G3 UNTRACKED_COLLATERAL`, and the combine in
@@ -538,6 +538,17 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proven by the test: that Base's Aave v3 turns a third party's first supply on as collateral; read the
    candidate reserves' configuration into `VERIFIED-BASE-FACTS.md` first (rule 3). Money path, plan mode.
    touches: `agent/src/engine`, `agent/src/monitors`, `agent/src/notify`, `agent/test`, `docs/VERIFIED-BASE-FACTS.md`.
+106. [ ] **Name the untracked reserve before counting it as zero** (fresh-eyes review of `4756149`, two Medium residuals of
+   RT-20261124-9's fix): since `4756149` any gap where the pool sees more collateral than the keeper values is counted as
+   worth zero, so a real keeper fault — a lagging node's 0 read of a tracked reserve, a reserve missing from the tracked
+   list, a low LT read — passes as "untracked" instead of failing closed (it errs toward acting early; the router's
+   `KeeperAccountHealthy` gate holds LP closes), and any donation switches the weighted-LT check off. Fix: read
+   `Pool.getUserConfiguration` and `getReservesList`, accept the gap only when a collateral-enabled reserve OUTSIDE
+   the tracked list is set, and compare LT against the pool's blend including it; pin every read to the snapshot's
+   `blockNumber` (`services/chain.ts` takes it and never passes it). Also: when a gate hold's account carries
+   untracked collateral, say so in the hold's escalation. The mock chain needs the user configuration (the red team's
+   donation test must keep passing). Money path, plan mode. touches: `agent/src/services`, `agent/src/engine`,
+   `agent/src/monitors`, `agent/test`.
 32. [~ 2026-11-29 builder] **Dust LP positions minted to an account block the emergency unwind** (RT-20261124-23, Medium, red team
    2026-11-24; proof: local `redteam/RT-20261124-23` @ `52fc3ff1`): anyone can mint up to 512 dust Slipstream LP
    (liquidity provision) positions in the victim's pool to the victim's account (the position manager's `mint`
