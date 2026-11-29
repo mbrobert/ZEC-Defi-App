@@ -499,7 +499,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `createFarmStatesFirst` calls `sendStep` with the borrow's or close's index, so the step can show "done" with the
    init's signature, or "declined" when the init lost a race the re-read then forgave. Give the init its own
    status line. touches: `web/lib/solana/execute.ts`, the Solana wizard's step list.
-30. [~ 2026-11-29 builder] **Kamino farm rewards on a program-owned obligation may be unclaimable** (Low, not verified; review of
+30. [x] 3a69dfa (read: unclaimable on a non-permissionless farm; queued as 103) **Kamino farm rewards on a program-owned obligation may be unclaimable** (Low, not verified; review of
    `6ae2a76`): if Kamino Farms makes the obligation's owner (the Account PDA) the reward owner and requires it to sign
    `harvest_reward`, Oilskin has no instruction that does. Lost yield, not principal; no farm is on today. Read the
    Farms harvest rules into VERIFIED-SOLANA-FACTS first (rule 3), then decide. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
@@ -509,6 +509,13 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    launch paths; P3, keeper reliability; P4, the cross-chain loop; P5, web; then the Lows. Each item names its proof
    branch by the sha the row records; import it only by that sha (builder SKILL §3). RT-20261126-4 is closed by the
    RT-20261124-19 fix (item 0) and RT-20261126-13 is item 21, so neither is repeated here.
+103. [ ] blocked: until a farm is switched on for a ZCASH reserve (the keeper says so), or the founder chooses to build
+   ahead. **An owner-signed harvest for Kamino farm rewards** (`VERIFIED-SOLANA-FACTS.md` Addendum 11): on a farm
+   whose harvesting is not permissionless only the Account PDA may pay `harvest_reward`, so add a
+   `harvest_farm_reward` instruction that CPIs it with the Account's seeds, paying into the Account's reward-mint
+   ATA for `transfer_out` (and Token-2022 support in `transfer_out` if the reward mint is one). Founder question:
+   build it before the audit (more audited scope for yield that does not exist yet) or only when a farm appears.
+   Money path, plan mode. touches: `solana/programs/oilskin`, `solana/tests`, `web/lib/solana`.
 31. [ ] **A cent of donated Aave collateral switches an account's protection off** (RT-20261124-9, Medium, red team
    2026-11-24; proof: local `redteam/RT-20261124-9` @ `8a5ea75e`): anyone can supply dust of an Aave reserve the
    keeper does not track (loan-to-value above 0, not isolated, under its supply cap) on the victim's behalf.
