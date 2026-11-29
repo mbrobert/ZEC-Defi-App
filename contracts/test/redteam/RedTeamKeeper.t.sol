@@ -243,6 +243,8 @@ contract RedTeamKeeperTest is RedTeamBase {
         // and nothing leaves the wallet — is the same, refused one step earlier.
         assertEq(s, StrategyRouter.KeeperCannotBorrow.selector);
         assertEq(cbbtc.balanceOf(alice), 10e8, "nothing pulled from the wallet");
+        // and the signature itself is unspent: Permit2 nonce 77 (word 0, bit 77) is still free (review of da93088)
+        assertEq(permit2.nonceBitmap(alice, 0) & (uint256(1) << 77), 0, "the owner's Permit2 nonce was not used");
     }
 
     /// Since RT-20261126-12 a keeper's unwind cannot withdraw collateral at all (it used to withdraw into the account,

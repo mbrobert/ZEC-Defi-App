@@ -12,9 +12,9 @@ interface ICollateralVenue {
     /// @notice A keeper never withdraws collateral (Next up 22; the router refuses it too, RT-20261126-12). Same
     ///         signature, so the same selector, as `StrategyRouter.KeeperCannotWithdraw`.
     error KeeperCannotWithdraw(address account);
-    /// @notice A keeper never borrows (RT-20261129-1): a borrow it drove would move the owner's HF toward the floor and,
-    ///         through the router, re-record the entry HF its own ladder is judged against. Same signature, so the same
-    ///         selector, as `StrategyRouter.KeeperCannotBorrow`.
+    /// @notice A keeper never borrows through a venue (RT-20261129-1): a borrow it drove would move the owner's HF toward
+    ///         the floor and, through the router, re-record the entry HF its own ladder is judged against. Same signature,
+    ///         so the same selector, as `StrategyRouter.KeeperCannotBorrow`.
     error KeeperCannotBorrow(address account);
 
     /// @notice Supply `amount` of `asset` from the calling account as collateral of that account.
