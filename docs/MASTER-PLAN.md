@@ -1271,7 +1271,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    source is Kamino's Scope ZEC price (index 430, the fresher of Pyth Lazer and Chainlink; VERIFIED-SOLANA-FACTS), and the
    band is set from a measurement of honest dry quotes against it (his choice: "measure, then set"), as close to 0.1 % as
    the data allows; (b) "30min seems like alot, lets do 10min" — 10 minutes for the bridge-out only (his choice), the
-   bridge-in keeps 30 until the bridge's Zcash confirmation count is read. [~ 2026-11-29 red team] (a) and (b).
+   bridge-in keeps 30 until the bridge's Zcash confirmation count is read. (b) built: `c9142ac`. [~ 2026-11-29 red team] (a): measuring.
 88. [x] b34c977 **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
    (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
