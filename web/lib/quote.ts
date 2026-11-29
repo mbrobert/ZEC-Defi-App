@@ -87,6 +87,13 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
   if (!pinned) {
     throw new QuoteRefused("This pool is not on Oilskin's list, so the app will not build a swap route for it. Nothing was signed.");
   }
+  // Next up 27: the route is (tokens, spacing). For an engine pool the Slipstream swap router resolves it on the
+  // Aerodrome factory, so only an Aerodrome engine pool is the pool it reaches; a DIRECT pool's legs go to that
+  // venue's own pool-bound adapter (`StrategyRouter._lpVenueForIds`, `SWAP_DIRECT`). For a Uniswap, Pancake or Sushi
+  // engine entry the route would reach a different pool. Keyed on `protocol` (how the router routes), not on `dex`.
+  if (!(pinned.protocol === "DIRECT" || (pinned.protocol === "SNUGGLEFI" && pinned.dex === "AERODROME"))) {
+    throw new QuoteRefused("Oilskin cannot build a swap for this pool: the swap would run through a different pool than the one your position is in. Your position is untouched. Nothing was signed.");
+  }
   const [slot0, tickSpacingRaw, token0Raw, token1Raw] = await safeMulticall(i.read, [
     { address: i.poolAddress, abi: AERODROME_CLPOOL_ABI, functionName: "slot0" },
     { address: i.poolAddress, abi: AERODROME_CLPOOL_ABI, functionName: "tickSpacing" },

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { Address } from "viem";
 import { AAVE_V3, BASE_TOKENS } from "@zyo/shared";
 import { MAX_QUOTE_DIVERGENCE, QuoteRefused, poolPriceToken0InToken1, quoteUnwindSwap } from "../lib/quote";
+import { poolById } from "@zyo/shared";
 import { DEMO_DEPLOYMENT, MAX_SWAP_SLIPPAGE_BPS, type Deployment } from "../lib/plan";
 import type { ReadClient } from "../lib/reads";
 
@@ -285,4 +286,34 @@ test("a curated pool whose other leg is outside BASE_TOKENS (USDT/USDC) still qu
   assert.equal(q.tokenDecimals, 6);
   assert.equal(q.tokenSymbol, "USDT");
   assert.equal(q.quotedIn, 10n ** 6n);
+});
+
+// ── Next up 27 (fresh-eyes review of e2b2931): no unwind quote for a curated pool the Slipstream router cannot reach ──
+
+test("a curated Uniswap v3 pool is refused before any read: the swap router would resolve a different pool from (tokens, spacing)", async () => {
+  const { read, calls } = spacingClient(10);
+  await assert.rejects(
+    () => quoteUnwindSwap({ read, deployment: LIVE, poolAddress: "0xd0b53d9277642d899df5c87a3966a349a798f224" as Address, maxSlippageBps: 100 }),
+    (e: unknown) => {
+      assert.ok(e instanceof QuoteRefused, String(e));
+      assert.match(e.plain, /cannot build a swap for this pool/);
+      assert.match(e.plain, /Your position is untouched/);
+      assert.match(e.plain, /Nothing was signed/);
+      return true;
+    },
+  );
+  assert.deepEqual(calls, [], `no read is made for a pool the route cannot serve: ${calls.join(",")}`);
+});
+
+test("the pools the route does reach get past that gate: an Aerodrome engine pool and both DIRECT pools (Aero and the second factory)", async () => {
+  for (const id of ["aero-cbbtc-usdc", "aero-xyz-usdc-cbzec", "aero-cbzec-usdc"]) {
+    const pool = poolById(id)!;
+    const { read } = spacingClient(pool.tickSpacing);
+    try {
+      await quoteUnwindSwap({ read, deployment: LIVE, poolAddress: pool.poolAddress as Address, maxSlippageBps: 100 });
+    } catch (e) {
+      // later checks may refuse against this fake chain; the dex gate must not be what refused
+      assert.doesNotMatch(String((e as { plain?: string }).plain ?? e), /cannot build a swap for this pool/, id);
+    }
+  }
 });
