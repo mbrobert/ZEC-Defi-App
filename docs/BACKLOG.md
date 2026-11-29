@@ -117,6 +117,6 @@ docs/BACKLOG.md` finds it, and `git log -S` on the regression test's name finds 
 
 - Anything that can lose or lock funds, or let the keeper exceed its grant — those are fixed, not listed.
 - Unbuilt scope. What is built and what is not is `docs/BUILD-PLAN-2026-09-12.md` §4; what is in beta and
-  what is not is `docs/BETA-SCOPE-2026-09-13.md`.
+  what is not is `docs/BETA-SCOPE-2026-11-29.md` (the 2026-09-13 draft before it).
 - Polish. Copy, naming and UI refinements accumulate into one pass in the week before the freeze
   (`ROADMAP.md` rule 5), not here.

@@ -39,8 +39,8 @@ RFP packages are written and re-measured at the current tree (`16cf235`,
 **Not done — and this is the whole remaining list:**
 
 1. **The Base Sepolia deploy itself** (founder's key). The only H1 item left.
-2. **Beta scope signed off** — `docs/BETA-SCOPE-2026-09-13.md` is drafted and
-   waiting on the founder to confirm or amend it.
+2. **Beta scope signed off** — `docs/BETA-SCOPE-2026-11-29.md` (redrafted against the ZEC-first plan, replacing
+   the 2026-09-13 draft) is waiting on the founder to confirm or amend it.
 3. **The cross-chain loop's operational half.** The code is built; **nothing has
    crossed a chain.** Three things are missing, and two of them are the founder's:
    a process that holds a Base key beside the Solana one (`runSolanaKeeper` takes
@@ -90,7 +90,7 @@ under pressure.
       list now returns **zero on live files** — the last one was a comment in
       `lp-sim.py` (`87a6f72`)
 - [ ] Beta scope agreed in writing — the "in" list and the "not in beta" list,
-      drafted in `docs/BETA-SCOPE-2026-09-13.md`, signed off by the founder
+      drafted in `docs/BETA-SCOPE-2026-11-29.md` (which replaces the 2026-09-13 draft), signed off by the founder
 
 **Backstop:** if inquiries are not out by 2026-09-18, the end-of-year goal is
 already at risk and the roadmap is re-cut that day, not in December.

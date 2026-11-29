@@ -1,5 +1,8 @@
 # Beta scope — the "in" and "not in beta" lists (draft, 2026-09-13)
 
+> **SUPERSEDED 2026-11-29 by `BETA-SCOPE-2026-11-29.md`**, redrafted against the ZEC-first plan
+> (`MASTER-PLAN.md` §4, D14–D38). This file is kept as the record of the September draft.
+
 > **AMENDED BY THE FOUNDER, 2026-09-14:** *"These things need to be included in beta: cross
 > chain loop, perps too."* The cross-chain loop has moved from "Not in beta" to **In beta**
 > (decision **D11**), which closes `ROADMAP.md` §3's scope valve early. **Perps is accepted in
