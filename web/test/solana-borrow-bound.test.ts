@@ -3,7 +3,7 @@
  * owner expects after it, and refuses `DebtAboveExpected` above it. The page's RPC can end the hold on a borrow whose
  * send threw (redteam/RT-20261128-2-bypass @ e9231b6, whose scene and rig this file reuses), and the page may then hand
  * the wallet a second borrow — but each signs a bound the two together exceed, so the second fails on chain.
- * The on-chain refusal itself is proved on localnet (solana/tests/borrow-bound.spec.ts).
+ * The on-chain refusal itself is proved on localnet (solana/tests/owner-path.spec.ts, the RT-20261128-2 case).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -122,10 +122,14 @@ test("RT-20261128-2 (program-side fix): even when the page's RPC ends the hold e
   }
 });
 
-test("borrowDebtBound: the debt read, the borrow, and 0.1 % of the debt with a 1 USDC floor (the founder's slack, 2026-11-29)", () => {
+test("borrowDebtBound: the debt read, the borrow, and 0.1 % of the debt with a 1 USDC floor — always strictly under the borrow (the founder's slack, 2026-11-29)", () => {
   assert.equal(borrowDebtBound(0n, 5_000_000n), 5_000_000n + BORROW_BOUND_SLACK_FLOOR_UNITS);
-  assert.equal(borrowDebtBound(100_000_000_000n, 5_000_000n), 100_000_000_000n + 5_000_000n + 100_000_000n, "0.1 % of 100,000 USDC");
-  assert.equal(borrowDebtBound(500_000_000n, 1n), 500_000_000n + 1n + 1_000_000n, "the floor when 0.1 % is under 1 USDC");
+  assert.equal(borrowDebtBound(100_000_000_000n, 500_000_000n), 100_000_000_000n + 500_000_000n + 100_000_000n, "0.1 % of 100,000 USDC, under a 500 USDC borrow");
+  assert.equal(borrowDebtBound(100_000_000_000n, 9_150_000n), 100_000_000_000n + 9_150_000n + 9_149_999n, "capped one unit under a 9.15 USDC top-up (the review's scene 2)");
+  assert.equal(borrowDebtBound(500_000_000n, 1n), 500_000_000n + 1n, "a 1-unit borrow gets no slack");
+  for (const [debt, b] of [[0n, 1_000_000n], [100_000_000_000n, 9_150_000n], [3n, 7n]] as const) {
+    assert.ok(debt + 2n * b > borrowDebtBound(debt, b), `two borrows of ${b} exceed the bound on a debt of ${debt}`);
+  }
   assert.equal(BORROW_BOUND_SLACK_BPS, 10n);
 });
 

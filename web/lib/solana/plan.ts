@@ -271,14 +271,18 @@ export function protectionShort(p: Pick<SolanaPosition, "exists" | "user" | "gra
 /**
  * RT-20261128-2: the most debt the owner signs for after a borrow — the debt read at signing, the borrow, and a slack for
  * the interest that accrues before it lands. The founder's numbers (2026-11-29): 0.1 % of the debt read (the accrual
- * tolerance `positionMoved` already uses), at least 1 USDC. The program refuses a borrow that leaves more
- * (`DebtAboveExpected`), so a duplicate borrow fails on chain whatever the page's RPC said.
+ * tolerance `positionMoved` already uses), at least 1 USDC, and always strictly under the borrow itself (review: a
+ * duplicate smaller than the slack would otherwise still land) — so the debt after two of them always exceeds the
+ * bound. The program refuses a borrow that leaves more (`DebtAboveExpected`), so a duplicate fails on chain whatever
+ * the page's RPC said; a dust borrow on a very large loan may be refused for interest (a refusal, never a loss).
  */
 export const BORROW_BOUND_SLACK_BPS = 10n;
 export const BORROW_BOUND_SLACK_FLOOR_UNITS = 1_000_000n;
 export function borrowDebtBound(debtBeforeUnits: bigint, borrowUnits: bigint): bigint {
-  const slack = (debtBeforeUnits * BORROW_BOUND_SLACK_BPS + 9_999n) / 10_000n;
-  return debtBeforeUnits + borrowUnits + (slack > BORROW_BOUND_SLACK_FLOOR_UNITS ? slack : BORROW_BOUND_SLACK_FLOOR_UNITS);
+  const pct = (debtBeforeUnits * BORROW_BOUND_SLACK_BPS + 9_999n) / 10_000n;
+  const wanted = pct > BORROW_BOUND_SLACK_FLOOR_UNITS ? pct : BORROW_BOUND_SLACK_FLOOR_UNITS;
+  const cap = borrowUnits > 0n ? borrowUnits - 1n : 0n;
+  return debtBeforeUnits + borrowUnits + (wanted < cap ? wanted : cap);
 }
 
 export function priorNoSellOf(p: { grant?: { version: number; sellZecPerPeriod: bigint } | null } | null | undefined): boolean {
