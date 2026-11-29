@@ -462,7 +462,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `redteam/RT-20261129-1` @ 659e37e): refuse `borrow` / `borrowAgainst` / `supply` on the keeper path in the venues,
    refuse the router's opens on the keeper path, and record `entryHfWad` in `_supplyAndBorrow` only off it. Money
    path (contracts, ABI): plan first. touches: `contracts/src/venues`, `contracts/src/router`, `contracts/test`, ABI.
-101. [~ 2026-11-29 red team] **RT-20261128-61 and -62: the bridge-out's Base maybe-sent latch, and the bridge-in prompt's round-two rules** (Suspected ×2, red team 2026-11-28, filed by the other second session in `4085bc9`):
+101. [x] 8669139 **RT-20261128-61 and -62: the bridge-out's Base maybe-sent latch, and the bridge-in prompt's round-two rules** (Suspected ×2, red team 2026-11-28, filed by the other second session in `4085bc9`):
    -61, a Base exit transfer whose wallet call threw after broadcasting releases Send; -62, the bridge-in's "send exactly…"
    prompt shows before any readable status, forgets a seen transfer, and stays until the deadline itself. The red
    team fixes them (logic lifted into `web/lib`, proved there); money path, plan first. touches: `web/lib/exit.ts`,
