@@ -70,11 +70,13 @@ it. Hard refusals are safety only: the registry entry floor, a borrow the
 pool cannot fund, a stale oracle, a paused venue, a disabled asset, an
 unfunded cross-chain reserve. Risk is the user's choice on a continuous
 health-factor (HF) slider — HF ↔ borrow amount, both directions — above one
-registry floor — **1.25, pinned 2026-09-12**; the venue's own max LTV is the
+registry floor — **1.13 since 2026-11-28** (MASTER-PLAN Next up 89, "lower toward Aave"; 1.25 from
+2026-09-12); the venue's own max LTV is the
 only other ceiling (the 50 % product cap was removed the same day); "Sheltered"
 1.55 and "Expert" 1.30 are quick-click marks, not modes; the ladder's rungs
 derive from the entry HF the user chose (BUILD-PLAN §2b, D7), and the floor's
-own ladder is 1.23 / 1.16 / 1.09 / 1.05 with 0.02 of hysteresis. A3 and A4 have
+own ladder is 1.12 / 1.09 / 1.07 / 1.05 with 0.02 of hysteresis (each rung at least one
+hysteresis above the next; every ladder from an entry of 1.19 up is as before). A3 and A4 have
 landed; BUILD-PLAN §6 still lists the phrases that must not come back.
 
 A loan stays on the chain it was borrowed on — the debt, the collateral and

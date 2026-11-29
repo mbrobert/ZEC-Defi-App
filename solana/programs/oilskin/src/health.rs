@@ -67,7 +67,7 @@ pub fn ltv_bps(view: &ObligationView) -> Result<u64> {
 
 /// The LTV ceiling the venue itself sets on this reserve, in bps. Since 2026-09-12 (BUILD-PLAN D7) there is
 /// no product-wide cap under it: the only ceilings on a borrow are the entry floor (`require_entry_floor`,
-/// LT ÷ 1.25 in LTV terms) and this, the reserve's own `loanToValuePct` — the same two bounds
+/// LT ÷ ENTRY_HF_FLOOR in LTV terms, 1.13 since Next up 89) and this, the reserve's own `loanToValuePct` — the same two bounds
 /// `packages/shared` `offeredLtvBounds` applies (§6). On the ZCASH market that is Kamino's 40 %.
 pub fn offered_ltv_cap_bps(reserve_ltv_pct: u8) -> u64 {
     (reserve_ltv_pct as u64) * 100
@@ -114,8 +114,9 @@ pub fn ladder_for(entry_hf_bps: u64) -> [Rung; 4] {
         hf[i] = round_to_100_bps(1_000_000 + buffer * (LADDER_RUNG_FACTORS_PCT[i] as u128));
     }
     hf[3] = hf[3].max(EMERGENCY_HF_MIN_BPS);
+    // each milder rung at least one acting hysteresis above the next (Next up 89, 2026-11-28; it was + 100)
     for i in (0..3).rev() {
-        hf[i] = hf[i].max(hf[i + 1] + 100);
+        hf[i] = hf[i].max(hf[i + 1] + h_acting);
     }
     let mut out = LADDER;
     for i in 0..4 {
@@ -188,16 +189,16 @@ mod tests {
 
     #[test]
     fn the_floor_binds_when_the_venue_is_looser_than_the_floor_allows() {
-        // Same collateral, 55 % LTV: HF = 6,500 / 5,500 = 1.1818 < 1.25 → refused by OUR floor even if the venue allowed it.
-        // (LT 65 % ÷ the 1.25 floor = 52 % LTV is where the floor starts to bind.)
-        let v = view(10_000, 5_500, 65, 5_500_000_000);
-        assert_eq!(hf_bps(&v).unwrap(), 11_818);
+        // Same collateral, 59 % LTV: HF = 6,500 / 5,900 = 1.1016 < 1.13 → refused by OUR floor even if the venue allowed it.
+        // (LT 65 % ÷ the 1.13 floor = 57.52 % LTV is where the floor starts to bind; 52 % at the 1.25 floor before Next up 89.)
+        let v = view(10_000, 5_900, 65, 5_900_000_000);
+        assert_eq!(hf_bps(&v).unwrap(), 11_016);
         assert!(require_entry_floor(&v, OilskinError::EntryHfTooLow).is_err());
     }
 
     #[test]
     fn no_product_cap_sits_under_the_floor() {
-        // 50 % LTV: HF = 6,500 / 5,000 = 1.30 ≥ 1.25 → the floor clears it. The 50 % product cap that once refused
+        // 50 % LTV: HF = 6,500 / 5,000 = 1.30 ≥ 1.13 → the floor clears it. The 50 % product cap that once refused
         // this regardless of HF was removed 2026-09-12; a venue that allowed 50 % would now be offered 50 %.
         let v = view(10_000, 5_000, 65, 5_000_000_000);
         assert_eq!(hf_bps(&v).unwrap(), 13_000);
@@ -240,9 +241,11 @@ mod tests {
         let l = ladder_for(16_250);
         assert_eq!(l.iter().map(|r| (r.hf_bps, r.disarm_hf_bps)).collect::<Vec<_>>(), vec![(15_700, 16_300), (14_000, 14_600), (12_300, 12_900), (10_600, 11_200)]);
         assert_eq!(hysteresis_bps_for(16_250), 600);
-        // the floor: 1.23 / 1.16 / 1.09 / 1.05, hysteresis 0.02 — equal to the generated floor ladder
-        assert_eq!(ladder_for(12_500).iter().map(|r| r.hf_bps).collect::<Vec<_>>(), LADDER.iter().map(|r| r.hf_bps).collect::<Vec<_>>());
-        assert_eq!(ladder_for(12_500).iter().map(|r| r.disarm_hf_bps).collect::<Vec<_>>(), LADDER.iter().map(|r| r.disarm_hf_bps).collect::<Vec<_>>());
+        // the floor (1.13 since Next up 89): 1.12 / 1.09 / 1.07 / 1.05, hysteresis 0.02 — equal to the generated floor ladder
+        assert_eq!(ladder_for(11_300).iter().map(|r| r.hf_bps).collect::<Vec<_>>(), LADDER.iter().map(|r| r.hf_bps).collect::<Vec<_>>());
+        assert_eq!(ladder_for(11_300).iter().map(|r| r.disarm_hf_bps).collect::<Vec<_>>(), LADDER.iter().map(|r| r.disarm_hf_bps).collect::<Vec<_>>());
+        // 1.25 keeps its ladder: 1.23 / 1.16 / 1.09 / 1.05
+        assert_eq!(ladder_for(12_500).iter().map(|r| r.hf_bps).collect::<Vec<_>>(), vec![12_300, 11_600, 10_900, 10_500]);
         // BUILD-PLAN §2b's worked row: 1.30 → 1.27 / 1.19 / 1.11 / 1.05, hysteresis 0.03
         assert_eq!(ladder_for(13_000).iter().map(|r| r.hf_bps).collect::<Vec<_>>(), vec![12_700, 11_900, 11_100, 10_500]);
         assert_eq!(hysteresis_bps_for(13_000), 300);
@@ -261,11 +264,11 @@ mod tests {
             assert!(l[0].hf_bps < e, "warn sits under the entry at {e}");
         }
         // and at or below the cap nothing moved
-        for e in [11_000u64, 12_500, 13_000, 15_500, 16_250, 20_000] {
+        for e in [11_300u64, 12_500, 13_000, 15_500, 16_250, 20_000] {
             assert_eq!(ladder_for(e), ladder_for(e.min(MAX_LADDER_ENTRY_HF_BPS)), "unchanged at {e}");
         }
-        // near the bottom the clamp lifts the rungs 0.01 apart: 1.10 → 1.09 / 1.07 / 1.06 / 1.05
-        assert_eq!(ladder_for(11_000).iter().map(|r| r.hf_bps).collect::<Vec<_>>(), vec![10_900, 10_700, 10_600, 10_500]);
+        // near the bottom the clamp lifts the rungs one hysteresis (0.02) apart: 1.13 → 1.12 / 1.09 / 1.07 / 1.05
+        assert_eq!(ladder_for(11_300).iter().map(|r| r.hf_bps).collect::<Vec<_>>(), vec![11_200, 10_900, 10_700, 10_500]);
         // ids and severities travel with the rungs
         assert_eq!(ladder_for(16_250).iter().map(|r| r.id).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
         // shape, every entry from the minimum to 25.00 (well past the D10 cap): strictly descending,
@@ -281,6 +284,10 @@ mod tests {
                 }
             }
             assert!(l[3].hf_bps >= EMERGENCY_HF_MIN_BPS);
+            let h = hysteresis_bps_for(e.min(MAX_LADDER_ENTRY_HF_BPS));
+            for i in 1..4 {
+                assert!(l[i - 1].hf_bps - l[i].hf_bps >= h, "a hysteresis apart at {e}");
+            }
             e += 100;
         }
     }
@@ -289,6 +296,7 @@ mod tests {
     fn no_record_or_an_unusable_one_runs_the_floors_ladder() {
         assert_eq!(ladder_for_recorded(0), LADDER);
         assert_eq!(ladder_for_recorded(10_900), LADDER);
+        assert_eq!(ladder_for_recorded(11_299), LADDER);
         assert_eq!(ladder_for_recorded(HF_NO_DEBT), LADDER);
         assert_eq!(ladder_for_recorded(16_250), ladder_for(16_250));
         assert_ne!(ladder_for_recorded(16_250), LADDER);
@@ -300,8 +308,8 @@ mod tests {
         assert_eq!(reserve_units_for(4_000_000_000, 16_250).unwrap(), 164_383_562);
         assert_eq!(reserve_units_for(0, 16_250).unwrap(), 0);
         assert_eq!(reserve_units_for(1, 16_250).unwrap(), 1);
-        // no record: the floor ladder's (1.18 − 1.16) / 1.18 = 1.69 %
-        assert_eq!(reserve_units_for(4_000_000_000, 0).unwrap(), 67_796_611);
+        // no record: the floor ladder's (1.11 − 1.09) / 1.11 = 1.80 % (the 1.13 floor since Next up 89)
+        assert_eq!(reserve_units_for(4_000_000_000, 0).unwrap(), 72_072_073);
     }
 
     #[test]
@@ -357,14 +365,14 @@ mod tests {
 
     #[test]
     fn ladder_rungs_in_bps_match_the_drops_the_facts_file_records() {
-        // At 40 % LTV against LT 65 % (entry HF 1.625): warn (HF 1.23) fires after a 24.3 % fall
-        // (1 − 1.23 ÷ 1.625), emergency (1.05) after 35.4 % — the generated rungs, not typed here.
+        // At 40 % LTV against LT 65 % (entry HF 1.625): the floor ladder's warn (HF 1.12) fires after a 31.1 % fall
+        // (1 − 1.12 ÷ 1.625), emergency (1.05) after 35.4 % — the generated rungs, not typed here.
         use crate::generated::ladder::{RUNG_EMERGENCY, RUNG_WARN};
         let hf_after_drop = |drop_pct: u128| {
             let coll = 10_000 * (100 - drop_pct) / 100;
             hf_bps(&view(coll, 4_000, 65, 4_000_000_000)).unwrap()
         };
-        assert!(hf_after_drop(24) > RUNG_WARN.hf_bps && hf_after_drop(25) < RUNG_WARN.hf_bps);
+        assert!(hf_after_drop(31) > RUNG_WARN.hf_bps && hf_after_drop(32) < RUNG_WARN.hf_bps);
         assert!(hf_after_drop(35) > RUNG_EMERGENCY.hf_bps && hf_after_drop(36) < RUNG_EMERGENCY.hf_bps);
     }
 }

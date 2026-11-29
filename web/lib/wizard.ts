@@ -112,6 +112,17 @@ export interface HfBounds {
   marks: HfMark[];
 }
 
+/**
+ * A health factor for a sentence: two decimals when that is exact, else up to four (Next up 89). At the 1.13 floor
+ * the slider's stop on cbBTC is 1.1301 (LT 7800 ÷ the largest whole-bps LTV, 6902), and two decimals would print a
+ * refusal of 1.13 as "1.13 is under 1.13".
+ */
+export function hfText(hf: number): string {
+  const two = hf.toFixed(2);
+  if (Math.abs(Number(two) - hf) < 1e-9) return two;
+  return hf.toFixed(4).replace(/0+$/, "");
+}
+
 /** What stops the slider, in words. */
 export function bindingPlain(binding: LtvBindingCap, floor: number): string {
   switch (binding) {
@@ -143,7 +154,7 @@ export function hfBoundsFor(market: MarketRead, collateral: CollateralSymbol, fl
       hf: m.hf,
       label: m.label,
       offered,
-      why: offered ? null : `${m.label} (${m.hf.toFixed(2)}) is under the lowest health factor offered for ${collateral} today, ${b.minHf.toFixed(2)} — ${bindingPlain(b.binding, floor)}.`,
+      why: offered ? null : `${m.label} (${hfText(m.hf)}) is under the lowest health factor offered for ${collateral} today, ${hfText(b.minHf)} — ${bindingPlain(b.binding, floor)}.`,
     };
   });
   return { minHf: b.minHf, binding: b.binding, maxLtvBps: b.maxLtvBps, floor, ltBps: r.liquidationThresholdBps, venueLtvBps, marks };
@@ -255,7 +266,7 @@ export function deriveReview(
   } else if (!Number.isFinite(state.entryHf)) {
     problems.push("Borrow nothing is the far end of the slider: with no loan there is nothing to deploy. Move it to borrow, or leave without opening a position.");
   } else if (state.entryHf < bounds.minHf - 1e-9) {
-    problems.push(`A health factor of ${state.entryHf.toFixed(2)} is under the lowest offered for ${state.collateral} today, ${bounds.minHf.toFixed(2)} (${bindingPlain(bounds.binding, floor)}).`);
+    problems.push(`A health factor of ${hfText(state.entryHf)} is under the lowest offered for ${state.collateral} today, ${hfText(bounds.minHf)} (${bindingPlain(bounds.binding, floor)}).`);
   }
   if (needsHfAcknowledgment(state.entryHf) && !state.hfAcknowledged) {
     problems.push(`Tick the acknowledgment under the slider: you chose a health factor under the Sheltered mark of ${SHELTERED_MARK.hf.toFixed(2)}.`);

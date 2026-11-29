@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createWalletClient, getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { HF_LADDER } from "@zyo/shared";
+import { ladderFor } from "@zyo/shared";
 import { GRANT_SELECTORS, directLpVenueAbi, lpVenueAbi } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, keeperExecAbi } from "../src/dispatch/keeperDispatcher.js";
 import { KEEPER_TWAP_WINDOW_S } from "../src/dispatch/types.js";
@@ -23,6 +23,8 @@ import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../
 import type { Address } from "../src/types/evm.js";
 import { ACCOUNT_A, USDC, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 const KEY = ("0x" + "42".repeat(32)) as Hex;
 const ROUTER = getAddress("0x2000000000000000000000000000000000000001") as Address;
@@ -50,7 +52,7 @@ async function rig() {
   const client = chain.publicClient();
   const wallet = createWalletClient({ account: privateKeyToAccount(KEY), chain: base, transport: chain.transport() });
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 1_000 });
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: HF_LADDER, log: new Logger(memorySink().sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000) });
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: LADDER_125, log: new Logger(memorySink().sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000) });
   const valuation = async () => {
     const ctx = await reader.readReserveContexts();
     const v = evaluateSnapshot(await reader.readAccount(ACCOUNT_A, ctx, chain.blockNumber), { nowS: chain.nowS, ...CFG });

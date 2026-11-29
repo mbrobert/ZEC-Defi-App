@@ -252,7 +252,7 @@ export function maxOfferedLtvBps(liquidationThresholdBps: number, entryHfFloor: 
 /**
  * Whole-percent "stop" for UI selectors: maxOfferedLtvBps floored to the
  * nearest 100 bps so web and prototypes round the same way.
- * 7000 → 5600 at 1.25; 7800 → 6200.
+ * At the default floor (1.13 since Next up 89): 7800 → 6902 → 6900. At 1.25: 7000 → 5600; 7800 → 6240 → 6200.
  */
 export function maxOfferedLtvStopBps(liquidationThresholdBps: number, entryHfFloor: number = ENTRY_HF_FLOOR): number {
   return Math.floor(maxOfferedLtvBps(liquidationThresholdBps, entryHfFloor) / 100) * 100;

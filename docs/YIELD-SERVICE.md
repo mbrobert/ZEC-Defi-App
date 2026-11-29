@@ -229,7 +229,8 @@ and `entryHfFloorReadAt` say which and when. A read that fails keeps the last
 good one; past `YIELD_STALE_AFTER_MS` the STRICTER of that last read and the
 shared constant is served as "registry_stale" — a floor the chain may have
 raised since is never lowered by going stale. The shared constant is the pinned
-1.25 (2026-09-12); there is no product cap on the offered LTV any more.
+1.13 (1.25 from 2026-09-12 until 2026-11-28; 1.13 since, Next up 89); there is no product cap on the
+offered LTV any more.
 
 ## Security & key handling
 

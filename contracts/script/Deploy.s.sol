@@ -149,7 +149,7 @@ library BaseAddresses {
 ///   REGISTRY_OWNER           CollateralRegistry owner — a Safe on mainnet (required on mainnet)
 ///   AERODROME_SWAP_ROUTER    Slipstream SwapRouter — PROBED, not in VERIFIED-BASE-FACTS (required)
 ///   PERFORMANCE_BPS          default 1000  (packages/shared FEES.performanceBps; capped on chain)
-///   ENTRY_HF_FLOOR_WAD       default 1.25e18 (packages/shared ENTRY_HF_FLOOR, pinned 2026-09-12)
+///   ENTRY_HF_FLOOR_WAD       default 1.13e18 (packages/shared ENTRY_HF_FLOOR; 1.13 since 2026-11-28, Next up 89)
 ///   CCTP_TOKEN_MESSENGER_V2  default BaseAddresses (Circle's messenger; 0 turns closeLpAndBurn off)
 ///   CCTP_DOMAIN_SOLANA       default 5 (Solana's CCTP domain, VERIFIED-SOLANA-FACTS Addendum 1)
 ///   CCTP_DOMAIN_HYPEREVM     default 19 (HyperEVM's CCTP domain, VERIFIED-PERPS-FACTS §7.4; 0 turns burnToPerp off)
@@ -346,7 +346,7 @@ contract Deploy is Script {
         c.registryOwner = vm.envOr("REGISTRY_OWNER", address(0));
         c.deployer = msg.sender;
         c.performanceBps = vm.envOr("PERFORMANCE_BPS", uint256(1000));
-        c.entryHfFloorWad = vm.envOr("ENTRY_HF_FLOOR_WAD", uint256(1.25e18));
+        c.entryHfFloorWad = vm.envOr("ENTRY_HF_FLOOR_WAD", uint256(1.13e18));
         c.registryTimelockDelay = vm.envOr("REGISTRY_TIMELOCK_DELAY", uint256(2 days));
         c.cbzecGuardPool = vm.envOr("CBZEC_GUARD_POOL", BaseAddresses.AERO_USDC_CBZEC_POOL);
         c.chainlinkZecUsd = vm.envOr("CHAINLINK_ZEC_USD", BaseAddresses.CHAINLINK_ZEC_USD);

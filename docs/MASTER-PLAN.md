@@ -1362,7 +1362,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `packages/shared/src/nearIntents.ts`, `packages/shared/test`.
 89. [~ 2026-11-28 builder] **Lower the floor and the rungs toward Aave** (founder, 2026-11-28: "Lower toward Aave",
    after the comparison in `VERIFIED-BASE-FACTS` Addendum 31). Aave lets a borrow open at LT ÷ LTV (≈ 1.037 on Base
-   today) and liquidates below HF 1; Morpho allows entry at 1.0. Oilskin's floor is 1.25 with rungs
+   today) and liquidates below HF 1; Morpho allows entry at 1.0. Oilskin's floor was 1.25 with rungs
    1.23 / 1.16 / 1.09 / 1.05. Below an entry of ~1.20 today's rung formula collapses (1.15 merges two rungs, 1.10
    inverts them), so this is a ladder redesign, not one number. Money path, plan mode, the founder's approval
    before code. Readings still owed before the plan: ZEC/USD drawdowns over the keeper's reaction window, the

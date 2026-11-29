@@ -10,7 +10,7 @@
  *
  * The service is numbers; this file is the words. Every sentence here passes test/copy.test.ts.
  */
-import { CURATED_POOLS, idleReserveFractionFor, ltvPresets, positionNetPct, type CollateralSymbol, type CuratedPool, type NamedRangePreset } from "@zyo/shared";
+import { CURATED_POOLS, ENTRY_HF_FLOOR, idleReserveFractionFor, ltvPresets, positionNetPct, type CollateralSymbol, type CuratedPool, type NamedRangePreset } from "@zyo/shared";
 import type { GateEntry, GateSettingId } from "./gate";
 
 /** Every Aerodrome gauge was switched off at 2026-10-22 00:00 UTC (`docs/AERO-MIGRATION-2026-11-22.md` §1).
@@ -124,12 +124,18 @@ export interface ForecastView {
  * cross-chain loop it is Kamino, and telling a user "Aave has paused it" about a Kamino loan would be wrong.
  */
 const VENUE_NAME: Record<string, string> = { aave: "Aave", kamino: "Kamino" };
+/**
+ * Aave's cbBTC reserve on Base as read for VERIFIED-BASE-FACTS Addendum 31 (block 63,191,981, 2026-11-27): LT 84 %,
+ * LTV 81 %. Only the refusal sentence below quotes it; sizing always reads the reserve live.
+ */
+const AAVE_CBBTC_READ_2026_11_27 = { ltBps: 8_400, ltvBps: 8_100 } as const;
+/** The floor's cap on cbBTC, from the shared floor (1.13 since Next up 89): LT ÷ floor, to one decimal, rounded down. */
+const FLOOR_CAP_CBBTC_PCT = Math.floor((AAVE_CBBTC_READ_2026_11_27.ltBps / ENTRY_HF_FLOOR) / 10) / 10;
 const REFUSAL_PLAIN: Record<ForecastRefusal, string> = {
-  // Since the floor was pinned at 1.25 with no product cap (2026-09-12), Oilskin's own floor binds well before
-  // the venue's cap — 62.4 % against Aave's 73 % on cbBTC — so this, not the venue's limit, is the refusal a
-  // user meets on ordinary drift. The words have to say whose rule it is and how to clear it.
-  entry_hf_below_floor:
-    "This is Oilskin's own limit, not the lending venue's. Oilskin refuses a borrow that would open at a health factor under its floor, and that floor stops you well before the venue would: on cbBTC it caps the loan at 62.4% of your collateral where Aave itself would allow 73%. Borrow less, or add collateral, and it clears.",
+  // Oilskin's own floor (1.13 since 2026-11-28, Next up 89; 1.25 before) binds before the venue's cap — on cbBTC
+  // 74.3 % against Aave's 81 % (Addendum 31) — so this, not the venue's limit, is the refusal a user meets on
+  // ordinary drift. The words have to say whose rule it is and how to clear it.
+  entry_hf_below_floor: `This is Oilskin's own limit, not the lending venue's. Oilskin refuses a borrow that would open at a health factor under its floor of ${ENTRY_HF_FLOOR.toFixed(2)}, and that floor stops you before the venue would: on cbBTC it caps the loan at ${FLOOR_CAP_CBBTC_PCT.toFixed(1)}% of your collateral where Aave itself would allow ${AAVE_CBBTC_READ_2026_11_27.ltvBps / 100}% (Aave's figures as read on 2026-11-27). Borrow less, or add collateral, and it clears.`,
   collateral_disabled: "Oilskin does not accept this asset as collateral right now.",
   rates_unavailable: "We could not read what borrowing costs today, and nothing opens without that number.",
   rates_stale: "Our reading of the borrowing cost is too old to trust; nothing opens until it refreshes.",

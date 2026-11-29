@@ -208,7 +208,7 @@ cbBTC and 83.00 % WETH.
 (`CollateralRegistry.maxOfferedLtvBps`; 5000 for both assets at the 2026-09-05
 read), so an Aave LTV→0 deprecation takes the offer to 0 instead of advertising
 a loan that reverts inside Aave. **`AaveV3Venue.borrow` itself reverts
-`EntryHfTooLow` below the registry floor (1.25, pinned 2026-09-12)**, so the floor holds on every path
+`EntryHfTooLow` below the registry floor (1.13 since 2026-11-28, Next up 89; 1.25 before)**, so the floor holds on every path
 through the venue — the router's leveraged open, the new `openBorrowOnly`, a
 raw owner `execBatch`, a keeper call — and `unwind` reverts `ExitHfTooLow`
 (on the **global** health factor) if a withdrawal would leave debt below it.
@@ -220,9 +220,9 @@ and runs shared `ladderFor(entryHf)` — rung = 1 + (entry − 1) × 0.91 / 0.64
 ÷ 0.55), and since **D10 (2026-09-13)** the acting rungs stop deriving above an
 entry of 2.00 and take that entry's rungs (1.64 / 1.36 / 1.09) so the keeper
 never repays or de-risks a position far clear of liquidation; `warn`, which only
-notifies, keeps deriving — so a position opened at the 1.25 floor runs warn 1.23, repay 1.16,
-derisk 1.09, emergency 1.05 with 0.02 of hysteresis (`HF_LADDER`, the floor's
-own ladder), one opened at 1.30 runs 1.27 / 1.19 / 1.11 / 1.05 with 0.03, and
+notifies, keeps deriving; each rung sits at least one hysteresis above the next (Next up 89) — so a position
+opened at the 1.13 floor runs warn 1.12, repay 1.09, derisk 1.07, emergency 1.05 with 0.02 of hysteresis
+(`HF_LADDER`, the floor's own ladder), one opened at 1.25 runs 1.23 / 1.16 / 1.09 / 1.05, one opened at 1.30 runs 1.27 / 1.19 / 1.11 / 1.05 with 0.03, and
 one opened at the Sheltered mark 1.55 runs the 1.50 / 1.35 / 1.20 / 1.05 table
 the product ran before the pin, with 0.05. **Since D9 (2026-09-13) the record follows the owner**: any owner action through
 the router that moves debt or collateral re-records it, in both directions, so a
@@ -236,18 +236,19 @@ limit rather than a closed one. An account with no record (opened before the
 record existed, a position fully repaid, or a router that reads 0) runs the
 floor's ladder and its store record says `entryHf: null`; the disarm threshold a rung fired at travels on the dispatch
 record, so a resumed action is judged against the ladder that fired it, never
-against a table. A registry floor under 1.10 (`MIN_LADDER_ENTRY_HF`) cannot
-hold four rungs; the keeper then runs the floor's ladder and logs an error
-naming the floor. The ladder closes a fraction of the LP **value** and
+against a table. A recorded entry under 1.13 (`MIN_LADDER_ENTRY_HF`; 1.10
+until 2026-11-28, Next up 89) cannot hold four rungs; the keeper then runs the
+floor's ladder and logs an error naming it. The registry refuses a floor under
+that minimum (RT-20261126-13, closed by 87bb1b2; the bound raised with the floor). The ladder closes a fraction of the LP **value** and
 repays (`agent/src/dispatch/policy.ts`). The setting the user chooses is the
 entry health factor itself, on a slider from the lowest HF offered on the asset
 up to "borrow nothing" (`web/components/wizard/SettingStep.tsx`, A4.2); the
 borrow follows from debt = collateral × LT ÷ HF and a typed borrow drives the
 HF back; the slider's stop is the smaller of the registry floor and Aave's own
 max LTV, and the one that binds is named on screen (shared `offeredLtvBounds`).
-There is no product cap any more (founder, 2026-09-12): with the floor at 1.25
-the stop is HF 1.25 on both Base assets — 62.40 % LTV on cbBTC, 66.40 % on WETH
-— and both marks are offered; a mark under the stop (as Expert would be under a
+There is no product cap any more (founder, 2026-09-12): with the floor at 1.13 (2026-11-28)
+the stop is about HF 1.13 on both Base assets — LT ÷ 1.13 to the whole basis point, 74.33 % on Aave's live
+84 % LT (Addendum 31) — and both marks are offered; a mark under the stop (as Expert would be under a
 1.55 floor) is shown disabled with the reason. Under the Sheltered mark the user
 ticks a sentence naming the fall that liquidates them. Every HF, rung price and liquidation drop
 the UI shows is computed from the live LT and the chosen HF (`ladderFor`,
@@ -354,8 +355,9 @@ protection — and a venue-pessimistic one is acted on at the venue's figure
 because that is the price it liquidates at. Morpho has ONE threshold: a
 borrow is allowed up to the 86 % LLTV and liquidated below it, with no gap
 between "max LTV" and "liquidation threshold" as on Aave, so the registry's
-derived offer is min(86 / 1.25 = 68.8 %, 86 %) = 68.8 % (no product cap since
-2026-09-12), and a position opened there has HF 1.25. Two things the Aave path does not have: (1) the
+derived offer is min(86 / 1.13 = 76.10 % to the whole basis point, 86 %) = 76.10 % (no product cap since
+2026-09-12; 68.8 % at the 1.25 floor until 2026-11-28), and a position opened there has HF 1.1301
+(8600 ÷ 7610, truncated to four decimals). Two things the Aave path does not have: (1) the
 cbBTC market's oracle is Chainlink **BTC/USD** with no cbBTC leg — it assumes
 cbBTC = BTC, so a cbBTC depeg does not move that market's price and the venue's
 health factor, which reads the market's oracle, would not see it until
@@ -577,8 +579,9 @@ slippage (`StrategyRouter._requireRouteIsLpPool` for every caller,
 keeper `unwind` that names LP positions is refused (`KeeperAccountHealthy`) unless
 the account's lending HF on the asset's venues is below the **repay rung's disarm**
 of the ladder its recorded entry HF derives (`StrategyRouter.keeperGateThresholdWad`),
-which is the keeper's own rule. With no record, or one under 1.10, the fixed 1.25
-floor ladder applies (disarm 1.18), never the registry's live floor. A venue whose
+which is the keeper's own rule. With no record, or one under 1.13, the fixed 1.13
+floor ladder applies (disarm 1.11; `FLOOR_LADDER_ENTRY_HF_BPS`, 1.25 and 1.18 before Next up 89), never the
+registry's live floor. A venue whose
 HF view reverts, reads 0 (a Morpho market whose oracle reverts) or owes only dust
 (at most 100 units) is not read as unhealthy. A keeper `closeLpAndBurn` is refused
 while the account owes more than dust on any registry venue, or its debt there cannot be
@@ -592,7 +595,7 @@ The venue's HF is priced by the lending protocol's oracle, not by the LP pool, s
 nothing a keeper does to the pool opens the gate. What that leaves, stated plainly:
 - **The gate opens well before liquidation.** For an entry of 2.00 or more the
   disarm is HF 1.73, a fall of about 16 % in the collateral price; for the floor
-  ladder it is 1.18. Below it, a stolen keeper key may close the account's **whole**
+  ladder it is 1.11. Below it, a stolen keeper key may close the account's **whole**
   LP, not just what the rung needs, and sell each leg against the LP pool's own
   price: with cheap same-block ordering it can walk spot down by up to the TWAP
   guard's ~5.1 % before each close, so a leg sells at roughly 0.95 × 0.99 × 0.98 ≈
@@ -1215,8 +1218,9 @@ mainnet.
 * **disable any asset instantly**, in one transaction, with no delay — a denial
   of new positions for every user of that asset (exits are unaffected, by
   design);
-* **change the entry health-factor floor instantly**, anywhere in [1.10, 10.0]
-  (1.10 is the keeper's lowest ladder entry; the registry refuses lower since RT-20261126-13)
+* **change the entry health-factor floor instantly**, anywhere in [1.13, 10.0]
+  (1.13 is the keeper's lowest ladder entry; the registry refuses lower since RT-20261126-13, whose bound
+  was 1.10 until Next up 89 raised it with the floor on 2026-11-28)
   (`setEntryHfFloor`; `AUDIT-2026-11-16.md` C-L2 asked that this be said
   plainly, and the `operator-powers` disclosure on the site now carries the
   consequence too, pinned by `web/test/copy.test.ts`). Raising it makes
@@ -1224,8 +1228,9 @@ mainnet.
   collateral withdrawal that would leave the position under the new floor
   (`StrategyRouter._withdrawGated`, `ExitHfTooLow`) — a position between the
   old floor and the new one can still repay and close in full, never be
-  forced to; lowering it to 1.10 lets the product offer more leverage than
-  it advertises today. This is **not** timelocked. It cannot move existing
+  forced to; lowering it (never under 1.13, which is also the deploy
+  scripts' default) lets the product offer more leverage than it advertised a moment
+  before. This is **not** timelocked. It cannot move existing
   funds, but it changes what the product will do with the next transaction a
   user signs;
 * **replace the venue an asset points at** after the delay, and that
@@ -1633,8 +1638,9 @@ is a keeper knob, not a venue rule.
    takes effect at once and was, until 2026-11-26, the only bound on a
    keeper's collateral withdraw: with the keeper key it could pull every
    protected account to HF ~1.0 (RT-20261126-12, fixed by refusing the keeper's
-   withdraw). The floor may still be set anywhere in (1.0, 10]; a lower bound
-   at the ladder's lowest entry, 1.10, is RT-20261126-13, still open.
+   withdraw). The floor may still be set anywhere in [1.13, 10]: the lower
+   bound is the ladder's lowest entry (RT-20261126-13, closed by 87bb1b2 at
+   1.10; raised to 1.13 with the floor on 2026-11-28, Next up 89).
 5. The keeper key, bounded by the user's grant (§10), and the four contracts
    the grant's call tree nests into, which are trusted code (§19).
 6. The Oilskin treasury address as the fee recipient (immutable per venue).

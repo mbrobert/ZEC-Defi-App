@@ -180,12 +180,13 @@ test("hfBand follows the shared ladder — the floor's by default, the position'
   assert.equal(hfBand(Number.POSITIVE_INFINITY).label, "No debt");
   assert.equal(hfBand(1.95).rung, null);
   assert.equal(hfBand(1.95).kind, "good");
-  assert.equal(hfBand(1.45).rung, null, "healthy on the floor's ladder (warn at 1.23) — it was a warn on the old 1.50 table");
-  assert.equal(hfBand(1.22).rung?.id, "warn");
-  assert.equal(hfBand(1.22).kind, "warn");
-  assert.equal(hfBand(1.15).rung?.id, "repay");
-  assert.equal(hfBand(1.08).rung?.id, "derisk");
-  assert.equal(hfBand(1.08).kind, "crit");
+  // The floor's ladder (entry 1.13): warn 1.12 / repay 1.09 / derisk 1.07 / emergency 1.05.
+  assert.equal(hfBand(1.45).rung, null, "healthy on the floor's ladder (warn at 1.12) — it was a warn on the old 1.50 table");
+  assert.equal(hfBand(1.11).rung?.id, "warn");
+  assert.equal(hfBand(1.11).kind, "warn");
+  assert.equal(hfBand(1.08).rung?.id, "repay");
+  assert.equal(hfBand(1.06).rung?.id, "derisk");
+  assert.equal(hfBand(1.06).kind, "crit");
   assert.equal(hfBand(1.0).rung?.id, "emergency");
   assert.throws(() => hfBand(NaN)); // fail closed, from shared rungFor
 });

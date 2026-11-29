@@ -218,7 +218,8 @@ is read from `idToMarketParams` on every call (`liquidationThresholdBps` = `maxL
 (`MorphoMath.expectedBorrowTotals`, third-order Taylor on `borrowRateView`), so a full repay approves
 exactly what Morpho pulls. The registry's derived offer was min(8600 / 1.55 = 5548, 8600, cap 5000) =
 **50 %** under the rule of the day, the same as on Aave (since 2026-09-12 the floor is 1.25 and there is no
-cap: min(8600 / 1.25 = 6880, 8600) = **68.8 %**). The oracle for the cbBTC market is Chainlink **BTC/USD** with no quote feed
+cap: min(8600 / 1.25 = 6880, 8600) = **68.8 %**; until 2026-11-28 — since then the floor is 1.13, Next up 89:
+min(8600 / 1.13 = 7610 to the whole basis point, 8600) = **76.10 %**). The oracle for the cbBTC market is Chainlink **BTC/USD** with no quote feed
 (USDC taken as $1); the WETH market's is Chainlink ETH/USD over USDC/USD. Both are the oracles already on the
 markets; the venue does not choose an oracle and uses no Pyth feed. `docs/RISKS.md` §8 carries the
 cbBTC = BTC assumption.
@@ -256,7 +257,8 @@ Mainnet comparison: WETH is 8000/8300 on mainnet, 8350/8500 here; there is no cb
 `AaveV3Venue` and `CollateralRegistry` read LT/LTV live, the Sepolia registry will offer
 `min(5000, floor(8500/1.55)) = 5000` bps for WETH and `min(5000, floor(8300/1.55)) = 5000` for WBTC under the
 rule of the day — same top rung as mainnet; since 2026-09-12 (floor 1.25, no cap) that is `min(floor(8500/1.25) = 6800,
-venue LTV)` and `min(floor(8300/1.25) = 6640, venue LTV)`. The Sepolia USDC borrow rate (2.96 %) is a test-pool artefact; never quote it.
+venue LTV)` and `min(floor(8300/1.25) = 6640, venue LTV)`; until 2026-11-28 — since then (floor 1.13, Next up 89)
+`min(floor(8500/1.13) = 7522, 8350)` and `min(floor(8300/1.13) = 7345, 8150)`, the floor binding on both. The Sepolia USDC borrow rate (2.96 %) is a test-pool artefact; never quote it.
 
 ### Price feeds
 

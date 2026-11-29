@@ -44,8 +44,8 @@ test("demo forecast = evaluateForecast on the 2026-09-13 recording: 81 cells at 
   assert.equal(best.modelGapPts, -0.07, "lpNet − mcLpNet from the unrounded forms, rounded once");
   assert.equal(best.dragPct, -15.25);
   assert.equal(best.breakEvenEmissionsMultiple, 1.72);
-  assert.equal(best.ltvAtEntryBps, 6240, "LT 78 % ÷ the pinned 1.25 floor");
-  assert.equal(best.drawdownToLiquidationPct, 20);
+  assert.equal(best.ltvAtEntryBps, 6902, "LT 78 % ÷ the 1.13 floor, floored to a basis point");
+  assert.equal(best.drawdownToLiquidationPct, 11.5, "1 − 1/1.13 = 11.50 %");
   assert.equal(best.userNetBorrowBasis, "now");
   assert.equal(best.borrowAprAfterPct, null, "the recording has no deposit size, so no post-borrow rate");
   assert.equal(Math.round(best.poolAvailableUsd!), Math.round(DEMO_MARKET.reserves.USDC!.availableUnits!), "the liquidity picture is the snapshot's own USDC reserve read");
@@ -59,10 +59,10 @@ test("demo forecast = evaluateForecast on the 2026-09-13 recording: 81 cells at 
 test("user net at the chosen LTV is the identity supply + LTV × (lpNet − borrow), reproducing the model's ladder", () => {
   const f = demoForecast();
   const best = findCell(f, { poolId: "aero-cbbtc-usdc", setting: "sheltered", collateral: "cbBTC" })!;
-  // MODEL-NUMBERS-2026-09-13: −2.47 / −3.30 / −5.15 at 30 / 40 / 62.4 % (the top at the pinned 1.25 floor). The
+  // MODEL-NUMBERS-2026-09-13: −2.47 / −3.30 / −5.69 at 30 / 40 / 69.02 % (the top at the 1.13 floor). The
   // model's ladder is computed from the unrounded lpNet; the site's identity runs on the served two-decimal
   // lpNet, so the two agree to a hundredth of a point (−3.294 here against the doc's −3.30), never further.
-  for (const [ltv, doc] of [[3000, -2.47], [4000, -3.3], [6240, -5.15]] as const) {
+  for (const [ltv, doc] of [[3000, -2.47], [4000, -3.3], [6902, -5.69]] as const) {
     assert.ok(Math.abs(userNetAtLtv(best, ltv)! - doc) < 0.011, `${ltv}: ${userNetAtLtv(best, ltv)} vs the doc's ${doc}`);
   }
   assert.equal(userNetAtLtv({ ...best, lpNetPct: null }, 4000), null);
@@ -93,7 +93,7 @@ test("entryFromCell: the wizard's entry shape — qualifies means beats-the-borr
   assert.equal(e.reason, "net_below_borrow");
   assert.equal(e.lpNetPct, best.lpNetPct);
   assert.equal(e.borrowAprPct, DEMO_MARKET.usdcBorrowAprPct);
-  assert.deepEqual(e.userNet.map((u) => u.ltvBps), [3000, 4000, 6240], "the registry presets: 30 / 40 / top = LT ÷ 1.25");
+  assert.deepEqual(e.userNet.map((u) => u.ltvBps), [3000, 4000, 6902], "the registry presets: 30 / 40 / top = LT ÷ 1.13");
   assert.ok(Math.abs(e.userNet[1]!.userNetPct - -3.3) < 0.011, `${e.userNet[1]!.userNetPct} vs the doc's −3.30 at 40 %`);
   const unpriced = findCell(f, { poolId: "aero-aero-weth", setting: "sheltered", collateral: "cbBTC" })!;
   assert.equal(unpriced.lpPriced, false);
@@ -150,12 +150,14 @@ test("normalizeForecast: unreadable cells are dropped, `allowed` is re-derived f
 });
 
 test("the refusal words name WHOSE rule stopped you: the entry floor is Oilskin's and says so with the numbers; the venue-dependent ones follow the cell's borrow venue", () => {
-  // Since the floor was pinned at 1.25 with no product cap, Oilskin's floor binds before Aave's own 73 % cap,
-  // so this is the refusal ordinary drift produces — and the words must not blame the venue for it.
+  // Oilskin's floor (1.13 since Next up 89) binds before Aave's own 81 % cap on cbBTC (Addendum 31), so this is the
+  // refusal ordinary drift produces — and the words must not blame the venue for it. 8400 ÷ 1.13 = 74.33 % → 74.3 %.
   const floor = refusalPlain("entry_hf_below_floor");
   assert.match(floor, /Oilskin's own limit, not the lending venue's/);
-  assert.match(floor, /62\.4%/);
-  assert.match(floor, /73%/);
+  assert.match(floor, /floor of 1\.13/);
+  assert.match(floor, /74\.3%/);
+  assert.match(floor, /81%/);
+  assert.match(floor, /read on 2026-11-27/);
   assert.match(floor, /Borrow less, or add collateral/);
   // The same code, a different lender, different words.
   assert.match(refusalPlain("borrow_paused", "aave"), /^Aave has paused/);

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAddress, type Hex } from "viem";
-import { BASE_TOKENS, CHAINLINK_FEEDS, CHAINS, HF_LADDER, collateralAssetsFor, resolveTokens } from "@zyo/shared";
+import { BASE_TOKENS, CHAINLINK_FEEDS, CHAINS, ladderFor, collateralAssetsFor, resolveTokens } from "@zyo/shared";
 import { accountCreatedEvent } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { buildFeedPolicies } from "../src/engine/feeds.js";
@@ -21,6 +21,8 @@ import { ProgressWatchdog } from "../src/watchdog.js";
 import { ACCOUNT_A, ACCOUNT_B, CBBTC, FACTORY, OWNER_A, OWNER_B, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
 import type { MockChain } from "./mockChain.js";
 import { MORPHO_VENUE_ADDR, MockOilskin } from "./mockOilskin.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 /**
  * Next up 2 (D22), part A — the Base keeper values cbZEC.
@@ -238,7 +240,7 @@ describe("rungs fire on a cbZEC Morpho position", () => {
       venues: w.venues,
       discovery: new AccountDiscovery(w.client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1000, deadlineMs: 300 }),
       store,
-      ladder: HF_LADDER,
+      ladder: LADDER_125,
       dispatcher,
       log: new Logger(memorySink().sink, "debug"),
       config: MONITOR_CONFIG,

@@ -1,5 +1,5 @@
 {
- "generatedAt": "2026-09-13T04:35:28+00:00",
+ "generatedAt": "2026-11-29T17:46:48+00:00",
  "inputs": {
   "asOf": "2026-09-13T04:05:41+00:00",
   "gaugeSample": {
@@ -49,7 +49,7 @@
      },
      {
       "id": "top",
-      "ltvBps": 6240,
+      "ltvBps": 6902,
       "offerable": true
      }
     ]
@@ -70,7 +70,7 @@
      },
      {
       "id": "top",
-      "ltvBps": 6640,
+      "ltvBps": 7345,
       "offerable": true
      }
     ]
@@ -187,9 +187,9 @@
        "userNetPct": -3.295134272232693
       },
       "top": {
-       "ltvBps": 6240,
+       "ltvBps": 6902,
        "offerable": true,
-       "userNetPct": -5.146961464683
+       "userNetPct": -5.694242536737511
       }
      },
      "WETH": {
@@ -204,9 +204,9 @@
        "userNetPct": -1.5430342722326926
       },
       "top": {
-       "ltvBps": 6640,
+       "ltvBps": 7345,
        "offerable": true,
-       "userNetPct": -3.72554489190627
+       "userNetPct": -4.308374432387282
       }
      }
     }
@@ -256,9 +256,9 @@
        "userNetPct": -5.79786839999367
       },
       "top": {
-       "ltvBps": 6240,
+       "ltvBps": 6902,
        "offerable": true,
-       "userNetPct": -9.051226703990126
+       "userNetPct": -10.012710274189079
       }
      },
      "WETH": {
@@ -273,9 +273,9 @@
        "userNetPct": -4.045768399993671
       },
       "top": {
-       "ltvBps": 6640,
+       "ltvBps": 7345,
        "offerable": true,
-       "userNetPct": -7.880083543989494
+       "userNetPct": -8.904019974488378
       }
      }
     }
@@ -325,9 +325,9 @@
        "userNetPct": -10.938729361333856
       },
       "top": {
-       "ltvBps": 6240,
+       "ltvBps": 6902,
        "offerable": true,
-       "userNetPct": -17.07096980368081
+       "userNetPct": -18.883265862981567
       }
      },
      "WETH": {
@@ -342,9 +342,9 @@
        "userNetPct": -9.186629361333855
       },
       "top": {
-       "ltvBps": 6640,
+       "ltvBps": 7345,
        "offerable": true,
-       "userNetPct": -16.4139127398142
+       "userNetPct": -18.343925914749292
       }
      }
     }
@@ -396,9 +396,9 @@
        "userNetPct": -8.572916029628317
       },
       "top": {
-       "ltvBps": 6240,
+       "ltvBps": 6902,
        "offerable": true,
-       "userNetPct": -13.380301006220174
+       "userNetPct": -14.801054959123661
       }
      },
      "WETH": {
@@ -413,9 +413,9 @@
        "userNetPct": -6.8208160296283165
       },
       "top": {
-       "ltvBps": 6640,
+       "ltvBps": 7345,
        "offerable": true,
-       "userNetPct": -12.486662609183005
+       "userNetPct": -13.999701184404996
       }
      }
     }
@@ -465,9 +465,9 @@
        "userNetPct": -17.630727474920686
       },
       "top": {
-       "ltvBps": 6240,
+       "ltvBps": 6902,
        "offerable": true,
-       "userNetPct": -27.51048686087627
+       "userNetPct": -30.430308607975643
       }
      },
      "WETH": {
@@ -482,9 +482,9 @@
        "userNetPct": -15.878627474920687
       },
       "top": {
-       "ltvBps": 6640,
+       "ltvBps": 7345,
        "offerable": true,
-       "userNetPct": -27.52262960836834
+       "userNetPct": -30.63210745082311
       }
      }
     }
@@ -534,9 +534,9 @@
        "userNetPct": -26.856514733067446
       },
       "top": {
-       "ltvBps": 6240,
+       "ltvBps": 6902,
        "offerable": true,
-       "userNetPct": -41.90271498358522
+       "userNetPct": -46.349404521907886
       }
      },
      "WETH": {
@@ -551,9 +551,9 @@
        "userNetPct": -25.104414733067447
       },
       "top": {
-       "ltvBps": 6640,
+       "ltvBps": 7345,
        "offerable": true,
-       "userNetPct": -42.83743645689196
+       "userNetPct": -47.5729593035951
       }
      }
     }
@@ -645,9 +645,9 @@
        "userNetPct": -38.95818541208143
       },
       "top": {
-       "ltvBps": 6240,
+       "ltvBps": 6902,
        "offerable": true,
-       "userNetPct": -60.78132124284703
+       "userNetPct": -67.2308372785465
       }
      },
      "WETH": {
@@ -662,9 +662,9 @@
        "userNetPct": -37.20608541208142
       },
       "top": {
-       "ltvBps": 6640,
+       "ltvBps": 7345,
        "offerable": true,
-       "userNetPct": -62.92620978405516
+       "userNetPct": -69.79465208793452
       }
      }
     }

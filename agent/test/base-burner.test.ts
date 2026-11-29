@@ -17,7 +17,7 @@ import { KeeperBaseBurner, burnActionOf, toBaseRecord } from "../src/solana/base
 import { createWalletClient, getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base as baseChain } from "viem/chains";
-import { HF_LADDER, decodeCctpBurnMessageV2 } from "@zyo/shared";
+import { ladderFor, decodeCctpBurnMessageV2 } from "@zyo/shared";
 import { GRANT_SELECTORS } from "../src/abi/oilskin.js";
 import { KeeperDispatcher } from "../src/dispatch/keeperDispatcher.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
@@ -26,6 +26,8 @@ import { MockOilskin } from "./mockOilskin.js";
 import { CircleFeeClient } from "../src/solana/circleFees.js";
 import type { SolanaDispatchRecord } from "../src/solana/dispatcher.js";
 import { Logger, memorySink } from "../src/log.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 const recorded = JSON.parse(readFileSync(new URL("../../../docs/research/cctp-fees-2026-09-25.json", import.meta.url), "utf8")) as { reads: { url: string; body: unknown }[] };
 const body = (suffix: string) => recorded.reads.find((r) => r.url.endsWith(suffix))!.body;
@@ -123,7 +125,7 @@ async function baseRig() {
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 });
   const sink = memorySink();
   const notifier = { failures: 0, channels: ["test"], hasPersonChannel: true, deliver: async () => ({ personReached: true }) };
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER_BASE, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: HF_LADDER, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER_BASE, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
   oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }, { id: 2n, poolId: POOL_A }]);
   oil.defaultCloseYield = { usdc: 2_000_000_000n, other: 0n };
   oil.usdcBalances.set(ACCOUNT_A.toLowerCase(), 150_000_000n);

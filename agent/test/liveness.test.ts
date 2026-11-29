@@ -146,7 +146,7 @@ describe("runKeeper in-process — end to end in keeper mode", () => {
     const chain = newMockChain();
     chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
     chain.emitAccountCreated(OWNER_B, ACCOUNT_B, 1n);
-    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.15)); // repay rung
+    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.08)); // repay rung (the 1.13 floor's ladder: 1.07 ≤ HF < 1.09)
     cbBtcPosition(chain, ACCOUNT_B, debtForHf(2.0)); // healthy
     const oil = new MockOilskin(chain, { router: ROUTER, lpVenue: LP_VENUE });
     oil.install([ACCOUNT_A, ACCOUNT_B]);
@@ -207,7 +207,7 @@ describe("runKeeper in-process — end to end in keeper mode", () => {
   it("watchdog: a tick wedged in an await that ignores its signal is abandoned, the daemon keeps ticking with backoff, and the abandoned dispatch is resumed with its key", async () => {
     const chain = newMockChain();
     chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
-    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.2)); // warn → notify
+    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.11)); // warn → notify (< 1.12)
     const storePath = join(dir, "wd.json");
     const sink = memorySink();
     const aborted: boolean[] = [];

@@ -28,9 +28,9 @@ const DEMO = JSON.parse(readFileSync(join(here, "../../samples/demo-forecast-cro
 test("the cross-chain snapshot is one cell per Aerodrome pool × setting, every one priced by Kamino's side", () => {
   const pools = CURATED_POOLS.filter((p) => p.dex === "AERODROME");
   assert.equal(DEMO.cells.length, pools.length * SETTINGS.length);
-  // at the cap's HF, not the floor's: at 1.25 the LTV is 52 % against Kamino's 40 % and every cell is refused
+  // at the cap's HF, not the floor's: at the 1.13 floor the LTV is 57.52 % against Kamino's 40 % and every cell is refused
   assert.equal(DEMO.entryHf, 1.625);
-  assert.equal(DEMO.entryHfFloor, 1.25);
+  assert.equal(DEMO.entryHfFloor, 1.13);
   assert.ok(DEMO.cells.some((c) => c.allowed && c.lpPriced), "a demo the wizard can choose from");
   assert.ok(DEMO.cells.every((c) => !c.refusals.includes("venue_ltv_exceeded")));
   for (const c of DEMO.cells) {

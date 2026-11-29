@@ -190,7 +190,7 @@ test("the best priced cell is exactly the one MODEL-NUMBERS-2026-09-13 publishes
   assert.equal(best.breakEvenEmissionsMultiple, 1.72);
   assert.equal(best.userNet.find((u) => u.ltvBps === 3000)?.userNetPct, -2.47);
   assert.equal(best.userNet.find((u) => u.ltvBps === 4000)?.userNetPct, -3.3);
-  assert.equal(best.userNet.find((u) => u.ltvBps === 6240)?.userNetPct, -5.15, "the top at the pinned 1.25 floor: 62.4 %");
+  assert.equal(best.userNet.find((u) => u.ltvBps === 6902)?.userNetPct, -5.69, "the top at the 1.13 floor (Next up 89): 69.02 %");
   // Two more priced cells, at their 2026-09-13 values.
   assert.equal(find("aero-cbbtc-usdc", "steady", "cbBTC")!.lpNetPct, -10.01);
   assert.equal(find("aero-usdc-weth-5", "steady", "cbBTC")!.lpNetPct, -39.59);

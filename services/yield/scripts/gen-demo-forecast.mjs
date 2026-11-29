@@ -140,7 +140,7 @@ if (existsSync(dirname(webDest))) {
  */
 const CROSS_LABEL = "cbBTC";
 const kamino = venueBorrowFromKamino({ ...kaminoSampleFixture(Date.parse(asOfIso)), stale: false });
-// At the registry floor (1.25) the LTV would be 52 %, past Kamino's 40 % cap, and every cell is refused — which is
+// At the registry floor (1.13) the LTV would be 57.52 % (LT 65 % ÷ 1.13), past Kamino's 40 % cap, and every cell is refused — which is
 // true and useless as a demo. A loop position enters at the cap: HF = LT ÷ LTV cap = 1.625 on this market.
 const CROSS_ENTRY_HF = Math.round((kamino.liquidationThresholdBps / kamino.venueMaxLtvBps) * 1000) / 1000;
 const crossCells = [];

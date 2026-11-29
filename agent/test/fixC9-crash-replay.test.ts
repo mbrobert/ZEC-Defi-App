@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createWalletClient, getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { HF_LADDER } from "@zyo/shared";
+import { ladderFor } from "@zyo/shared";
 import { GRANT_SELECTORS } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, usdcNeededFor } from "../src/dispatch/keeperDispatcher.js";
 import type { DispatchRecord } from "../src/store/keeperStore.js";
@@ -13,6 +13,8 @@ import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../
 import type { Address } from "../src/types/evm.js";
 import { ACCOUNT_A, USDC, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 /**
  * HARVESTED FROM /tmp/audit2/C/poc4-crash.test.js (tests 3–5) and
@@ -99,7 +101,7 @@ async function dustFirstRig(hf = 1.15) {
     lpVenue: LP_VENUE,
     usdc: USDC,
     reader,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     log: new Logger(sink.sink, "debug"),
     config: CFG,
     now: () => new Date(Number(chain.nowS) * 1000),
@@ -127,7 +129,7 @@ describe("FIX C-9/C-10: the rung is sized by value and need, so a replay cannot 
     assert.ok(left.length < 6, "something real was closed");
     const after = await r.valuation();
     assert.ok(after.hf > before.hf + 0.05, `HF must actually move: ${before.hf} → ${after.hf}`);
-    assert.ok(after.hf >= HF_LADDER.find((x) => x.id === "repay")!.disarmHf, `the repay rung's disarm must be reached: ${after.hf}`);
+    assert.ok(after.hf >= LADDER_125.find((x) => x.id === "repay")!.disarmHf, `the repay rung's disarm must be reached: ${after.hf}`);
   });
 
   it("FIX C-9: a crash between the send and the store write does NOT close another slice", async () => {
@@ -159,7 +161,7 @@ describe("FIX C-9/C-10: the rung is sized by value and need, so a replay cannot 
   it("FIX C-9: when the world is still under the disarm, the replay is sized by what is STILL needed", async () => {
     const r = await dustFirstRig(1.08); // derisk territory (under the 1.09 rung)
     const v = await r.valuation();
-    const rung = HF_LADDER.find((x) => x.id === "derisk")!;
+    const rung = LADDER_125.find((x) => x.id === "derisk")!;
     const needBefore = usdcNeededFor(v, rung.disarmHf, USDC)!;
     const res = await r.dispatcher.dispatch({ record: record("derisk", "derisk", v.hf), valuation: v });
     assert.equal(res.status, "SENT");

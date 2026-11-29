@@ -6,7 +6,7 @@ import { reasonPlain, reasonText } from "@/lib/gate";
 import { acknowledgmentText, DISCLOSURE_TEXT, type ForecastDisclosureId } from "@/lib/forecast";
 import { rungPlain } from "@/lib/keeper";
 import { KEEPER_GRANT_EXPIRY_DAYS, type PlannedCall } from "@/lib/plan";
-import { bindingPlain, needsHfAcknowledgment, SHELTERED_MARK, type ReviewDerivation, type WizardState } from "@/lib/wizard";
+import { bindingPlain, hfText, needsHfAcknowledgment, SHELTERED_MARK, type ReviewDerivation, type WizardState } from "@/lib/wizard";
 import { fmtAmount, fmtPct, fmtSignedPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import Disclosures from "@/components/Disclosures";
 import Chip from "@/components/Chip";
@@ -104,7 +104,7 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
             ) : (
               <Row k="Liquidation threshold (Aave, read)" v={fmtPct(d.liquidationThresholdBps / 100, 0)} />
             )}
-            <Row k="Health factor at entry" v={`${Number.isFinite(d.loan.entryHf) ? d.loan.entryHf.toFixed(2) : "∞"} (floor ${d.bounds.floor.toFixed(2)}; lowest offered ${d.bounds.minHf.toFixed(2)}, ${bindingPlain(d.bounds.binding, d.bounds.floor)})`} />
+            <Row k="Health factor at entry" v={`${Number.isFinite(d.loan.entryHf) ? d.loan.entryHf.toFixed(2) : "∞"} (floor ${d.bounds.floor.toFixed(2)}; lowest offered ${hfText(d.bounds.minHf)}, ${bindingPlain(d.bounds.binding, d.bounds.floor)})`} />
             <Row k="Setting" v={`${fmtPct(d.loan.ltvBps / 100, 2)} loan-to-value (LTV)`} />
             <Row k="Borrow" v={`${fmtUsd(d.loan.borrowUsdc)} USDC at ${fmtPct(d.borrowAprPct)} variable (${fmtUsd(d.loan.borrowCostUsdPerYear)}/yr today)`} />
             {d.borrowAtomic !== undefined && (

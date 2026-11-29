@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
-import { ENTRY_HF_FLOOR, HF_LADDER, hysteresisFor, rungFor as sharedRungFor } from "@zyo/shared";
+import { ENTRY_HF_FLOOR, HF_LADDER, ladderFor, hysteresisFor, rungFor as sharedRungFor } from "@zyo/shared";
 import { INITIAL_LADDER_STATE, LadderShapeError, rungFor, stepLadder, validateLadder, type LadderRung, type LadderState } from "../src/engine/ladder.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
-const L = HF_LADDER;
+const L = LADDER_125;
 const by = (id: string) => L.find((r) => r.id === id)!;
 
 describe("ladder — shape", () => {
@@ -112,10 +114,14 @@ describe("ladder — stepping", () => {
     assert.throws(() => rungFor(L, Number.NaN), LadderShapeError);
   });
 
-  it("rungFor agrees with the shared package's rungFor everywhere", () => {
+  it("rungFor agrees with the shared package's rungFor everywhere — on the same ladder, and on the shipped default", () => {
+    // Review of f2b6bb2: L is the 1.25 ladder, so it is compared with shared on L; the shipped default (the 1.13
+    // floor's HF_LADDER) gets its own property. Half the draws land in the rung band, where a mismatch would show.
+    const hfs = fc.oneof(fc.double({ min: 0, max: 3, noNaN: true }), fc.double({ min: 1, max: 1.3, noNaN: true }));
     fc.assert(
-      fc.property(fc.double({ min: 0, max: 3, noNaN: true }), (hf) => {
-        assert.equal(rungFor(L, hf)?.id ?? null, sharedRungFor(hf)?.id ?? null);
+      fc.property(hfs, (hf) => {
+        assert.equal(rungFor(L, hf)?.id ?? null, sharedRungFor(hf, L)?.id ?? null);
+        assert.equal(rungFor(HF_LADDER, hf)?.id ?? null, sharedRungFor(hf)?.id ?? null);
       }),
       { numRuns: 2000 }
     );

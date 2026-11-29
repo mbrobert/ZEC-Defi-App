@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getAddress } from "viem";
-import { HF_LADDER } from "@zyo/shared";
+import { ladderFor } from "@zyo/shared";
 import { accountCreatedEvent } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
@@ -18,6 +18,8 @@ import type { Address } from "../src/types/evm.js";
 import { ProgressWatchdog } from "../src/watchdog.js";
 import { CBBTC, FACTORY, USDC, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
 import type { MockChain } from "./mockChain.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 /**
  * HARVESTED FROM /tmp/audit2/C/poc5-watchdog-rotation.test.js and
@@ -104,7 +106,7 @@ async function rig(opts: { chain?: MockChain; dispatcher: Dispatcher; config?: P
     reader,
     discovery,
     store,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     dispatcher: opts.dispatcher,
     log,
     config: { ...CONFIG, ...(opts.config ?? {}) },

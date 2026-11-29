@@ -20,12 +20,12 @@ command -v cast >/dev/null 2>&1 || { echo "cast (Foundry) is not on PATH" >&2; e
 command -v python3 >/dev/null 2>&1 || { echo "python3 is not on PATH (needed for 256-bit arithmetic)" >&2; exit 2; }
 
 # The entry-HF floor the deploy writes into the registry. ONE place to change, and it must match
-# `contracts/script/Deploy.s.sol` ENTRY_HF_FLOOR_WAD (default 1.25e18, pinned 2026-09-12) and
+# `contracts/script/Deploy.s.sol` ENTRY_HF_FLOOR_WAD (default 1.13e18 since 2026-11-28, Next up 89) and
 # packages/shared ENTRY_HF_FLOOR. Override if you deployed with a different ENTRY_HF_FLOOR_WAD.
 # Every offered-LTV expectation below is DERIVED from whatever the registry actually reports, so
 # only this one line carries the number — the 2026-09-12 floor change rotted three hard-coded
 # expectations here and in DEPLOY-SEPOLIA.md, and derivation is what stops that recurring.
-EXPECT_FLOOR_WAD="${ENTRY_HF_FLOOR_WAD:-1250000000000000000}"
+EXPECT_FLOOR_WAD="${ENTRY_HF_FLOOR_WAD:-1130000000000000000}"
 
 # min(LT × 1e18 ÷ floorWad, venue max LTV) — CollateralRegistry.maxOfferedLtvBps, integer division.
 offered() { python3 -c "import sys; lt,f,v=(int(x) for x in sys.argv[1:4]); print(min(lt*10**18//f, v))" "$1" "$2" "$3"; }

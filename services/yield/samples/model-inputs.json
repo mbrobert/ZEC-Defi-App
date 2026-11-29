@@ -34,7 +34,7 @@
   "engineFeeBps": 1500
  },
  "ltv": {
-  "entryHfFloor": 1.25,
+  "entryHfFloor": 1.13,
   "fixedBps": {
    "p30": 3000,
    "p40": 4000

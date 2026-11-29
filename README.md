@@ -18,7 +18,7 @@ numbers and you choose.
 **You set the risk, on a slider.** One continuous control sets your *health
 factor* — how far your collateral can fall before the position is liquidated —
 and moves the borrow amount with it, in both directions. It cannot go below the
-floor the on-chain registry enforces (1.25) or above the lending venue's own
+floor the on-chain registry enforces (1.13) or above the lending venue's own
 limit; "Sheltered" (1.55) and "Expert" (1.30) are marks on that slider, not
 modes. Every protective step the keeper later takes is derived from the number
 you picked.

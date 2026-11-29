@@ -1,7 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getAddress, type Hex } from "viem";
-import { HF_LADDER } from "@zyo/shared";
+import { ladderFor } from "@zyo/shared";
+/**
+ * The 1.25 floor's ladder (repay < 1.16) these victims at HF 1.15 were written for; the shared default is the 1.13
+ * floor's since Next up 89. A setup value only: every assertion is the red team's.
+ */
+const LADDER_125 = ladderFor(1.25);
 import { accountCreatedEvent } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
@@ -117,7 +122,7 @@ async function monitorRig(w: ReturnType<typeof world>) {
     venues: w.venues,
     discovery: new AccountDiscovery(w.client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1000, deadlineMs: 300 }),
     store,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     dispatcher,
     log: new Logger(sink.sink, "debug"),
     config: MONITOR_CONFIG,

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createWalletClient, getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { HF_LADDER } from "@zyo/shared";
+import { ladderFor } from "@zyo/shared";
 import { GRANT_SELECTORS, accountCreatedEvent } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, usdcNeededFor } from "../src/dispatch/keeperDispatcher.js";
 import { valuationForWithdraw } from "../src/engine/venueValuation.js";
@@ -24,6 +24,8 @@ import { ProgressWatchdog } from "../src/watchdog.js";
 import { ACCOUNT_A, ACCOUNT_B, CBBTC, FACTORY, OWNER_A, USDC, WETH, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
 import type { MockChain } from "./mockChain.js";
 import { AAVE_VENUE_ADDR, DEAD_VENUE_ADDR, MORPHO_VENUE_ADDR, MockOilskin } from "./mockOilskin.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 /**
  * Audit wave 2, M-HIGH-2 — the venue-aware reader and valuation, end to end over the mock chain.
@@ -197,7 +199,7 @@ describe("M-HIGH-2 — a Morpho venue position is read through ICollateralVenue"
 describe("disagreement between the venue and the keeper's feeds — residual (b) policy (2026-09-10)", () => {
   /** 1.72 at the venue's 79,600 becomes this at the feed's 50,000: the pessimistic figure both directions land on. */
   const PESSIMISTIC = 1.72 * (50_000 / 79_600);
-  const REPAY_DISARM = HF_LADDER.find((r) => r.id === "repay")!.disarmHf;
+  const REPAY_DISARM = LADDER_125.find((r) => r.id === "repay")!.disarmHf;
 
   it("V4: the venue's oracle says HF 1.72 while the keeper's cbBTC/USD feed implies 1.08 → OK at the PESSIMISTIC 1.08, flagged venue-optimistic; a withdraw is UNKNOWN", async () => {
     const w = morphoWorld(1.72, (_, chain) => {
@@ -388,7 +390,7 @@ async function monitorRig(w: ReturnType<typeof world>) {
     venues: w.venues,
     discovery: new AccountDiscovery(w.client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1000, deadlineMs: 300 }),
     store,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     dispatcher,
     log: new Logger(sink.sink, "debug"),
     config: MONITOR_CONFIG,
@@ -497,7 +499,7 @@ describe("rungs fire on a Morpho position", () => {
       usdc: USDC,
       reader: w.reader,
       venues: w.venues,
-      ladder: HF_LADDER,
+      ladder: LADDER_125,
       log: new Logger(sink.sink, "debug"),
       config: { deadlineMs: 500, bandToleranceBps: 100, bandMaxToleranceBps: 500, txDeadlineS: 120, ...PARAMS, swapMaxSlippageBps: 100, maxValueProbes: 24, grantExpiryWarnS: 7 * 86_400 },
       now: () => new Date(Number(w.chain.nowS) * 1000),
@@ -505,7 +507,7 @@ describe("rungs fire on a Morpho position", () => {
     });
   }
   /** The floor's repay disarm: what a resumed `repay` with no valuation is sized to reach. */
-  const REPAY_DISARM = HF_LADDER.find((r) => r.id === "repay")!.disarmHf;
+  const REPAY_DISARM = LADDER_125.find((r) => r.id === "repay")!.disarmHf;
   const record = (action: string, rung: string, hf: number): DispatchRecord => {
     const now = "2026-09-08T01:00:00.000Z";
     return { key: `${ACCOUNT_A.toLowerCase()}:1:1:${action}`, account: ACCOUNT_A.toLowerCase() as Address, episode: 1, seq: 1, action, rung, hf, status: "PENDING", attempts: 0, createdAt: now, updatedAt: now };

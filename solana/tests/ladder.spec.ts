@@ -1,5 +1,5 @@
 // The ladder on localnet: a position at Kamino's 40 % cap, the ZEC price walked down by the Scope mock into each
-// band of the 1.25 floor's ladder (prices derived from the bands at run time, never typed), and
+// band of the ladder the borrow's recorded entry derives (prices derived from the bands at run time, never typed), and
 // keeper_protect exercised at every rung — refusals by name first, then the repay-only path from idle USDC,
 // then the sale path (keeper pays USDC in, the program repays, releases ZEC at the Scope floor and pays it into
 // the keeper's own ZEC account in the same instruction — RT-20261124-19),
@@ -180,7 +180,7 @@ describe("ladder (localnet, Scope mock walks the ZEC price)", () => {
     await program.methods.borrow(new BN(borrowed.toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any).preInstructions(cu).signers([owner]).rpc();
     expect((await readObligation()).hf).to.be.closeTo(LT / KAMINO_LTV_CAP, 0.01);
     // The borrow recorded the entry HF; the ladder every rung below is judged on derives from it (1.57 / 1.40 /
-    // 1.23 / 1.06 at ≈ 1.625), not the floor's 1.23 / 1.16 / 1.09 / 1.05.
+    // 1.23 / 1.06 at ≈ 1.625), not the 1.13 floor's 1.12 / 1.09 / 1.07 / 1.05 (Next up 89; 1.25's 1.23 / 1.16 / 1.09 / 1.05 before).
     const recorded = Number((await program.account.userAccount.fetch(account)).entryHfBps);
     expect(recorded / 10_000).to.be.closeTo(LT / KAMINO_LTV_CAP, 0.01);
     RUNGS = ladderOf(recorded);

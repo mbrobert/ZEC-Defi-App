@@ -30,8 +30,8 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
     /// one: repay 1.64, disarm 1.73 (shared `ladderFor`, pinned for perps in HyperliquidPerpVenue.t.sol).
     uint256 constant DISARM_CAPPED = 1.73e18;
     uint256 constant TRIGGER_CAPPED = 1.64e18;
-    /// The fixed floor ladder (entry 1.25): repay 1.16, disarm 1.18.
-    uint256 constant DISARM_FLOOR = 1.18e18;
+    /// The fixed floor ladder (entry 1.13 since Next up 89; 1.25 before): repay 1.09, disarm 1.11.
+    uint256 constant DISARM_FLOOR = 1.11e18;
 
     uint256 cbbtcPrice = PRICE_CBBTC_E8;
 
@@ -109,14 +109,16 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
     // ------------------------------------------------------------ the threshold
 
     function test_threshold_isTheRecordedLaddersRepayDisarm_orTheFixedFloorLadders() public {
-        assertEq(router.keeperGateThresholdWad(address(acct)), DISARM_FLOOR, "no record: the fixed 1.25 ladder");
+        assertEq(router.keeperGateThresholdWad(address(acct)), DISARM_FLOOR, "no record: the fixed 1.13 ladder");
         _open();
         assertGt(router.entryHfWad(address(acct)), 2e18, "set-up: the fixture opens above 2.00");
         assertEq(router.keeperGateThresholdWad(address(acct)), DISARM_CAPPED, "an entry above 2.00: the capped ladder");
-        _setRecord(1.0999e18);
-        assertEq(router.keeperGateThresholdWad(address(acct)), DISARM_FLOOR, "a record under 1.10: the floor ladder");
+        _setRecord(1.1299e18);
+        assertEq(router.keeperGateThresholdWad(address(acct)), DISARM_FLOOR, "a record under 1.13: the floor ladder");
+        _setRecord(1.13e18);
+        assertEq(router.keeperGateThresholdWad(address(acct)), DISARM_FLOOR, "entry 1.13 is the floor ladder itself");
         _setRecord(1.25e18);
-        assertEq(router.keeperGateThresholdWad(address(acct)), DISARM_FLOOR, "entry 1.25 is the floor ladder itself");
+        assertEq(router.keeperGateThresholdWad(address(acct)), 1.18e18, "a 1.25 record keeps its own ladder: repay 1.16, disarm 1.18");
         // the registry's live floor does not move it (decision of 2026-11-27)
         _setRecord(0);
         vm.prank(registryOwner);
@@ -125,7 +127,7 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
     }
 
     /// The router's threshold is the keeper's: shared `ladderFor` on the record truncated to 4 decimals, the floor
-    /// ladder under 1.10. It never reverts, and stays between the smallest repay disarm (1.09, entry 1.10) and 1.73.
+    /// ladder under 1.13. It never reverts, and stays between the smallest repay disarm (1.11, entry 1.13) and 1.73.
     function testFuzz_threshold_neverRevertsAndMatchesTheLadder(uint256 wad) public {
         wad = bound(wad, 0, 100e18);
         _setRecord(wad);
@@ -135,7 +137,7 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
             ? DISARM_FLOOR
             : uint256(PerpHealthLib.ladderFor(bps).disarm[PerpHealthLib.RUNG_REPAY]) * 1e14;
         assertEq(t, expected);
-        assertGe(t, 1.09e18);
+        assertGe(t, 1.11e18);
         assertLe(t, DISARM_CAPPED);
     }
 
@@ -174,18 +176,18 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
     function test_keeperClose_withNoRecord_usesTheFloorLadder() public {
         uint256 id = _open();
         _setRecord(0);
-        _setAaveHf(1.19e18);
+        _setAaveHf(1.12e18);
         (bool ok, bytes4 sel) = _keeperUnwind(id);
-        assertFalse(ok, "1.19 is over the floor ladder's 1.18 disarm");
+        assertFalse(ok, "1.12 is over the floor ladder's 1.11 disarm");
         assertEq(sel, StrategyRouter.KeeperAccountHealthy.selector);
-        _setAaveHf(1.17e18);
+        _setAaveHf(1.10e18);
         (ok,) = _keeperUnwind(id);
         assertTrue(ok);
     }
 
     function test_keeperClose_aboveTheFloorLadder_isRefusedEvenWhenTheRecordIsThin() public {
         uint256 id = _open();
-        _setRecord(1.05e18); // under 1.10: no ladder derives from it
+        _setRecord(1.05e18); // under 1.13: no ladder derives from it
         _setAaveHf(1.30e18);
         (bool ok, bytes4 sel) = _keeperUnwind(id);
         assertFalse(ok);

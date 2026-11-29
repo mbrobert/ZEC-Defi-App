@@ -568,14 +568,15 @@ contract StrategyRouter is Peripheral {
     ///         fixed floor ladder and says so, as `keeperGateThresholdWad` does). Read by the keeper and the dashboard.
     mapping(address account => uint256 healthFactorWad) public entryHfWad;
 
-    /// @notice The fixed floor ladder's entry, in bps: the founder's pinned 1.25 (2026-09-12), whose ladder is
-    ///         1.23 / 1.16 / 1.09 / 1.05 (shared `HF_LADDER`). Used when the record is 0 or under
-    ///         `MIN_LADDER_ENTRY_HF_BPS`, never the registry's live floor, which its owner can move at once.
-    uint256 public constant FLOOR_LADDER_ENTRY_HF_BPS = 12_500;
+    /// @notice The fixed floor ladder's entry, in bps: the founder's 1.13 (2026-11-28, Next up 89; 1.25 before), whose
+    ///         ladder is 1.12 / 1.09 / 1.07 / 1.05 (shared `HF_LADDER`). Used when the record is 0 or under
+    ///         `MIN_LADDER_ENTRY_HF_BPS`, never the registry's live floor, which its owner can move at once. It must be
+    ///         the ladder minimum: a higher fallback would put an unrecorded 1.13 position's gate above its own entry.
+    uint256 public constant FLOOR_LADDER_ENTRY_HF_BPS = 11_300;
 
     /// @notice The HF (WAD) at or over which the keeper may not close this account's LP: the repay rung's DISARM of
     ///         the ladder the record derives — the keeper's own rule (`healthMonitor.ts` `resolveLadder`): the record
-    ///         truncated to 4 decimals, the floor ladder when it is 0 or under 1.10. The disarm, not the trigger, so a
+    ///         truncated to 4 decimals, the floor ladder when it is 0 or under 1.13. The disarm, not the trigger, so a
     ///         retry or resume the keeper sends while HF recovers toward it still lands (decision of 2026-11-27).
     function keeperGateThresholdWad(address account) public view returns (uint256) {
         uint256 bps = entryHfWad[account] / 1e14;

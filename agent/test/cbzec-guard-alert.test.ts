@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContractFunctionRevertedError, encodeErrorResult, getAddress, toFunctionSelector, type Hex, type PublicClient } from "viem";
-import { BASE_TOKENS, CHAINLINK_FEEDS, HF_LADDER } from "@zyo/shared";
+import { BASE_TOKENS, CHAINLINK_FEEDS, ladderFor } from "@zyo/shared";
 import { accountCreatedEvent, entryGuardErrorsAbi, guardedMorphoVenueAbi } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
@@ -20,6 +20,8 @@ import type { Address } from "../src/types/evm.js";
 import { ProgressWatchdog } from "../src/watchdog.js";
 import { ACCOUNT_A, ACCOUNT_B, FACTORY, OWNER_A, OWNER_B, newMockChain } from "./fixtures.js";
 import { MORPHO_VENUE_ADDR, MockOilskin } from "./mockOilskin.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 /**
  * Next up 2 (D22), part B — the Base keeper reads the cbZEC entry guard as a second price check and
@@ -226,7 +228,7 @@ async function rig(hf: number, answer: () => Promise<GuardCheck>) {
     venues,
     discovery: new AccountDiscovery(client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1000, deadlineMs: 300 }),
     store,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     dispatcher,
     log: new Logger(sink.sink, "debug"),
     config: MONITOR_CONFIG,

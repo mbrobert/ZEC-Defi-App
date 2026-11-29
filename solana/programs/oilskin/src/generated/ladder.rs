@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 /// Minimum health factor a freshly opened position must have (shared ENTRY_HF_FLOOR).
-pub const ENTRY_HF_FLOOR_BPS: u64 = 12500;
+pub const ENTRY_HF_FLOOR_BPS: u64 = 11300;
 /// A rung disarms once HF climbs back to rung + this: the floor ladder's hysteresis (shared hysteresisFor(ENTRY_HF_FLOOR)).
 pub const HF_HYSTERESIS_BPS: u64 = 200;
 /// Debt at or below this many loan-token base units is "fully repaid" (shared LOAN_DUST_UNITS).
@@ -12,14 +12,14 @@ pub const LOAN_DUST_UNITS: u64 = 100;
 
 /// The per-position ladder's derivation (shared `ladderBpsFor`, BUILD-PLAN D7 / SOLANA-ARCHITECTURE §14.2):
 /// rung_i = round_to_100bps(1_000_000 + (e − 10_000) × k_i) in hundredths of a bp, emergency ≥ the minimum, each
-/// milder rung ≥ the next + 100; hysteresis = round_to_100bps(max(min, scale × (e − 10_000) ÷ span)).
+/// milder rung ≥ the next + the acting hysteresis; hysteresis = round_to_100bps(max(min, scale × (e − 10_000) ÷ span)).
 pub const LADDER_RUNG_FACTORS_PCT: [u64; 4] = [91, 64, 36, 9];
 pub const EMERGENCY_HF_MIN_BPS: u64 = 10500;
 pub const HF_HYSTERESIS_MIN_BPS: u64 = 200;
 pub const HF_HYSTERESIS_SCALE_BPS: u64 = 500;
 pub const HF_HYSTERESIS_SPAN_BPS: u64 = 5500;
 /// Below this entry HF four rungs do not fit; a record under it (or 0) runs the floor's ladder (shared MIN_LADDER_ENTRY_HF).
-pub const MIN_LADDER_ENTRY_HF_BPS: u64 = 11000;
+pub const MIN_LADDER_ENTRY_HF_BPS: u64 = 11300;
 /// Above this entry HF the ACTING rungs (repay / derisk / emergency) stop deriving and take this
 /// entry's rungs instead; `warn` keeps deriving because it only notifies (shared MAX_LADDER_ENTRY_HF, D10).
 pub const MAX_LADDER_ENTRY_HF_BPS: u64 = 20000;
@@ -37,11 +37,11 @@ pub struct Rung {
 }
 
 /// Warning: notify.
-pub const RUNG_WARN: Rung = Rung { id: 0, hf_bps: 12300, disarm_hf_bps: 12500, severity: 1 };
+pub const RUNG_WARN: Rung = Rung { id: 0, hf_bps: 11200, disarm_hf_bps: 11400, severity: 1 };
 /// Repay: repay.
-pub const RUNG_REPAY: Rung = Rung { id: 1, hf_bps: 11600, disarm_hf_bps: 11800, severity: 2 };
+pub const RUNG_REPAY: Rung = Rung { id: 1, hf_bps: 10900, disarm_hf_bps: 11100, severity: 2 };
 /// De-risk: derisk.
-pub const RUNG_DERISK: Rung = Rung { id: 2, hf_bps: 10900, disarm_hf_bps: 11100, severity: 3 };
+pub const RUNG_DERISK: Rung = Rung { id: 2, hf_bps: 10700, disarm_hf_bps: 10900, severity: 3 };
 /// Emergency: emergency-unwind.
 pub const RUNG_EMERGENCY: Rung = Rung { id: 3, hf_bps: 10500, disarm_hf_bps: 10700, severity: 4 };
 

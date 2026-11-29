@@ -345,14 +345,14 @@ mod tests {
 
     #[test]
     fn the_most_severe_allowed_crossed_rung_is_expected() {
-        // ladder (generated from shared, the 1.25 floor's): warn 1.23, repay 1.16, derisk 1.09, emergency 1.05
+        // ladder (generated from shared, the 1.13 floor's since Next up 89): warn 1.12, repay 1.09, derisk 1.07, emergency 1.05
         assert_eq!(expected_rung(16_000, 0b1111, &LADDER), None);
-        assert_eq!(expected_rung(12_000, 0b1111, &LADDER), Some(0)); // warn crossed only
-        assert_eq!(expected_rung(11_300, 0b1111, &LADDER), Some(1)); // repay
-        assert_eq!(expected_rung(10_700, 0b1111, &LADDER), Some(2)); // derisk
+        assert_eq!(expected_rung(11_100, 0b1111, &LADDER), Some(0)); // warn crossed only
+        assert_eq!(expected_rung(10_800, 0b1111, &LADDER), Some(1)); // repay
+        assert_eq!(expected_rung(10_600, 0b1111, &LADDER), Some(2)); // derisk
         assert_eq!(expected_rung(10_000, 0b1111, &LADDER), Some(3)); // emergency
-        assert_eq!(expected_rung(10_700, 0b0010, &LADDER), Some(1)); // only repay allowed: still "repay" while below it
-        assert_eq!(expected_rung(10_700, 0b1000, &LADDER), None); // only emergency allowed, not crossed
+        assert_eq!(expected_rung(10_600, 0b0010, &LADDER), Some(1)); // only repay allowed: still "repay" while below it
+        assert_eq!(expected_rung(10_600, 0b1000, &LADDER), None); // only emergency allowed, not crossed
         // the same HF on the ladder a 1.625 entry derives (1.57 / 1.40 / 1.23 / 1.06): 1.20 is DE-RISK there, not warn
         let derived = crate::health::ladder_for_recorded(16_250);
         assert_eq!(expected_rung(16_000, 0b1111, &derived), None);
@@ -361,9 +361,9 @@ mod tests {
         assert_eq!(expected_rung(12_000, 0b1111, &derived), Some(2));
         assert_eq!(expected_rung(10_500, 0b1111, &derived), Some(3));
         // the numbers above are inside the generated bands, whatever the exact rungs are
-        assert!(LADDER[1].hf_bps < 12_000 && 12_000 < LADDER[0].hf_bps);
-        assert!(LADDER[2].hf_bps < 11_300 && 11_300 < LADDER[1].hf_bps);
-        assert!(LADDER[3].hf_bps < 10_700 && 10_700 < LADDER[2].hf_bps);
+        assert!(LADDER[1].hf_bps < 11_100 && 11_100 < LADDER[0].hf_bps);
+        assert!(LADDER[2].hf_bps < 10_800 && 10_800 < LADDER[1].hf_bps);
+        assert!(LADDER[3].hf_bps < 10_600 && 10_600 < LADDER[2].hf_bps);
         assert!(10_000 < LADDER[3].hf_bps);
     }
 

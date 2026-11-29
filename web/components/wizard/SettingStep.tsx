@@ -4,7 +4,7 @@ import { useState } from "react";
 import { hysteresisFor, MIN_LADDER_ENTRY_HF, type CollateralSymbol } from "@zyo/shared";
 import type { MarketRead } from "@/lib/reads";
 import { planLoan } from "@/lib/math";
-import { bindingPlain, clampEntryHf, entryHfForBorrow, hfAcknowledgmentText, needsHfAcknowledgment, SHELTERED_MARK, type HfBounds } from "@/lib/wizard";
+import { bindingPlain, clampEntryHf, entryHfForBorrow, hfText, hfAcknowledgmentText, needsHfAcknowledgment, SHELTERED_MARK, type HfBounds } from "@/lib/wizard";
 import { fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import { rungPlain } from "@/lib/keeper";
 import { KEEPER_GRANT_EXPIRY_DAYS } from "@/lib/plan";
@@ -136,7 +136,7 @@ export default function SettingStep({
         />
         <div className="mt-1 flex justify-between text-[11.5px] text-oil-ink3">
           <span>borrow nothing</span>
-          <span className="num">lowest {bounds.minHf.toFixed(2)}</span>
+          <span className="num">lowest {hfText(bounds.minHf)}</span>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="Quick marks">
@@ -200,7 +200,7 @@ export default function SettingStep({
 
         {belowMin && (
           <p className="note note-crit mt-3" role="alert" data-testid="hf-below-min">
-            {entryHf.toFixed(2)} is under the lowest offered for {collateral} today, {bounds.minHf.toFixed(2)}.
+            {hfText(entryHf)} is under the lowest offered for {collateral} today, {hfText(bounds.minHf)}.
           </p>
         )}
       </div>

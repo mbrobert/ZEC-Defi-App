@@ -8,8 +8,8 @@
   },
   "asOf": "2026-09-13T04:05:41+00:00",
   "stakedLiquidityProvenance": "one verified block read; marked corroborated because demo mode records a warm service. A live sample must earn corroboration from MIN_STAKED_SAMPLES independent readings.",
-  "modelGeneratedAt": "2026-09-13T04:35:28+00:00",
-  "mcCalibrationGeneratedAt": "2026-09-13T04:35:28+00:00",
+  "modelGeneratedAt": "2026-11-29T17:46:48+00:00",
+  "mcCalibrationGeneratedAt": "2026-11-29T17:46:48+00:00",
   "borrowAprPct": 4.5143,
   "liquidationThresholdBps": {
     "cbBTC": 7800,
@@ -69,9 +69,9 @@
           "userNetPct": -3.3
         },
         {
-          "ltvBps": 6240,
+          "ltvBps": 6902,
           "offerable": true,
-          "userNetPct": -5.15
+          "userNetPct": -5.69
         }
       ],
       "qualifies": false,
@@ -107,9 +107,9 @@
           "userNetPct": -1.54
         },
         {
-          "ltvBps": 6640,
+          "ltvBps": 7345,
           "offerable": true,
-          "userNetPct": -3.73
+          "userNetPct": -4.31
         }
       ],
       "qualifies": false,
@@ -167,9 +167,9 @@
           "userNetPct": -5.8
         },
         {
-          "ltvBps": 6240,
+          "ltvBps": 6902,
           "offerable": true,
-          "userNetPct": -9.05
+          "userNetPct": -10.01
         }
       ],
       "qualifies": false,
@@ -205,9 +205,9 @@
           "userNetPct": -4.05
         },
         {
-          "ltvBps": 6640,
+          "ltvBps": 7345,
           "offerable": true,
-          "userNetPct": -7.88
+          "userNetPct": -8.9
         }
       ],
       "qualifies": false,
@@ -265,9 +265,9 @@
           "userNetPct": -10.94
         },
         {
-          "ltvBps": 6240,
+          "ltvBps": 6902,
           "offerable": true,
-          "userNetPct": -17.07
+          "userNetPct": -18.88
         }
       ],
       "qualifies": false,
@@ -303,9 +303,9 @@
           "userNetPct": -9.19
         },
         {
-          "ltvBps": 6640,
+          "ltvBps": 7345,
           "offerable": true,
-          "userNetPct": -16.41
+          "userNetPct": -18.34
         }
       ],
       "qualifies": false,
@@ -363,9 +363,9 @@
           "userNetPct": -8.57
         },
         {
-          "ltvBps": 6240,
+          "ltvBps": 6902,
           "offerable": true,
-          "userNetPct": -13.38
+          "userNetPct": -14.8
         }
       ],
       "qualifies": false,
@@ -401,9 +401,9 @@
           "userNetPct": -6.82
         },
         {
-          "ltvBps": 6640,
+          "ltvBps": 7345,
           "offerable": true,
-          "userNetPct": -12.49
+          "userNetPct": -14
         }
       ],
       "qualifies": false,
@@ -461,9 +461,9 @@
           "userNetPct": -17.63
         },
         {
-          "ltvBps": 6240,
+          "ltvBps": 6902,
           "offerable": true,
-          "userNetPct": -27.51
+          "userNetPct": -30.43
         }
       ],
       "qualifies": false,
@@ -499,9 +499,9 @@
           "userNetPct": -15.88
         },
         {
-          "ltvBps": 6640,
+          "ltvBps": 7345,
           "offerable": true,
-          "userNetPct": -27.52
+          "userNetPct": -30.63
         }
       ],
       "qualifies": false,
@@ -559,9 +559,9 @@
           "userNetPct": -26.86
         },
         {
-          "ltvBps": 6240,
+          "ltvBps": 6902,
           "offerable": true,
-          "userNetPct": -41.9
+          "userNetPct": -46.35
         }
       ],
       "qualifies": false,
@@ -597,9 +597,9 @@
           "userNetPct": -25.1
         },
         {
-          "ltvBps": 6640,
+          "ltvBps": 7345,
           "offerable": true,
-          "userNetPct": -42.84
+          "userNetPct": -47.57
         }
       ],
       "qualifies": false,
@@ -789,9 +789,9 @@
           "userNetPct": -38.96
         },
         {
-          "ltvBps": 6240,
+          "ltvBps": 6902,
           "offerable": true,
-          "userNetPct": -60.78
+          "userNetPct": -67.23
         }
       ],
       "qualifies": false,
@@ -827,9 +827,9 @@
           "userNetPct": -37.21
         },
         {
-          "ltvBps": 6640,
+          "ltvBps": 7345,
           "offerable": true,
-          "userNetPct": -62.93
+          "userNetPct": -69.79
         }
       ],
       "qualifies": false,
@@ -2047,5 +2047,5 @@
     }
   ],
   "qualifying": [],
-  "generatedAt": "2026-09-13T04:35:28+00:00"
+  "generatedAt": "2026-11-29T17:46:48+00:00"
 }

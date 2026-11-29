@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { createWalletClient, decodeFunctionData, encodeEventTopics, getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { HF_LADDER, ladderFor, rungById } from "@zyo/shared";
+import { ladderFor, rungById } from "@zyo/shared";
 import { GRANT_SELECTORS, strategyRouterAbi } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, summarizeUnwinds, judgeUntouched, dustKeptNote, legsKeptNote, repaidNothingError } from "../src/dispatch/keeperDispatcher.js";
 import { CLOSE_FRACTION, MAX_CLOSE_IDS_PER_TX, bandFor, closeCount, isqrt, planAction, selectIds, type PoolInfo } from "../src/dispatch/policy.js";
@@ -20,6 +20,8 @@ import { ACCOUNT_A, CBBTC, USDC, WETH as WETH_T, cbBtcPosition, debtForHf, newMo
 import { AAVE_VENUE_ADDR, LP_VENUE_DIRECT_ADDR, MORPHO_VENUE_ADDR, MockOilskin } from "./mockOilskin.js";
 import { encodeAbiParameters as encParams, encodeEventTopics as encTopics } from "viem";
 import { strategyRouterAbi as routerAbiForLogs } from "../src/abi/oilskin.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 const ROUTER = getAddress("0x2000000000000000000000000000000000000001") as Address;
 const LP_VENUE = getAddress("0x2000000000000000000000000000000000000002") as Address;
@@ -86,7 +88,7 @@ async function rig(hf = 1.15, opts: { venues?: boolean; direct?: boolean } = {})
     usdc: USDC,
     reader,
     venues,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     log: new Logger(sink.sink, "debug"),
     config: CFG,
     now: () => new Date(Number(chain.nowS) * 1000),
@@ -721,7 +723,7 @@ describe("KeeperDispatcher — world check before acting (resume safety)", () =>
     // HF 1.20: above the floor's repay disarm (1.18) — but under a 1.30-entry account's repay disarm (1.22).
     // Since the floor moved to 1.25 (D7) the floor's ladder is the loosest any account runs, so here the
     // record's own disarm is the stricter one: the floor's ladder would stand down, the account's must act.
-    const floorDisarm = rungById("repay").disarmHf;
+    const floorDisarm = rungById("repay", LADDER_125).disarmHf;
     const ownDisarm = rungById("repay", ladderFor(1.3)).disarmHf;
     assert.ok(floorDisarm < 1.2 && 1.2 < ownDisarm, `${floorDisarm} < 1.2 < ${ownDisarm}`);
     const r = await rig(1.2);
@@ -730,7 +732,7 @@ describe("KeeperDispatcher — world check before acting (resume safety)", () =>
     const unknown = await r.dispatcher.dispatch({ record: record("repay", "nope", 1.15), valuation: null });
     assert.equal(unknown.status, "REFUSED");
     assert.match((unknown as { reason: string }).reason, /unknown rung nope/);
-    // A pre-A4 record (no disarmHf) is judged against HF_LADDER's repay disarm 1.18: 1.20 has cleared it, nothing is sent.
+    // A pre-A4 record (no disarmHf) is judged against LADDER_125's repay disarm 1.18: 1.20 has cleared it, nothing is sent.
     const floor = await r.dispatcher.dispatch({ record: record("repay", "repay", 1.15), valuation: null });
     assert.equal(floor.status, "SUPERSEDED", JSON.stringify(floor));
     assert.match((floor as { reason: string }).reason, new RegExp(`1\\.2000 ≥ repay disarm ${floorDisarm}`));

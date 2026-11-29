@@ -4,9 +4,9 @@
      below came from running the command in its own row, on the tree named here. README.md
      carries the prose and no numbers; this file carries the numbers and no prose. -->
 
-_Generated 2026-11-23T20:13:40Z by `npm run status` on darwin-arm64, Node 22.23.2._
+_Generated 2026-11-29T19:58:49Z by `npm run status` on darwin-arm64, Node 22.23.2._
 
-**Tree:** the working tree at `b0fcd44` on `docs-k1`, with **6 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
+**Tree:** the working tree at `ff95090` on `builder/rt-20261124-8`, with **7 file(s) modified on top of it** — including this one, when it is regenerated just before a commit. Each suite ran against that tree, not against a published commit.
 
 Abbreviations: ABI = application binary interface; e2e = end-to-end; HF = health factor;
 LP = liquidity provision; RPC = remote procedure call; CCTP = Circle's Cross-Chain Transfer Protocol.
@@ -15,20 +15,20 @@ LP = liquidity provision; RPC = remote procedure call; CCTP = Circle's Cross-Cha
 
 | Area | Command | Result |
 |---|---|---|
-| Contracts (Foundry) | `cd contracts && forge test` | **621 passed / 0 failed / 14 skipped** (635 total), 58 suites |
+| Contracts (Foundry) | `cd contracts && forge test` | **741 passed / 0 failed / 19 skipped** (760 total), 77 suites |
 | Contracts, fork | `FORK_URL=<Base archive RPC> forge test --match-path test/fork/BaseFork.t.sol` | not run — add `--all` |
-| Root ABI seam | `node scripts/verify-abi.mjs` | **568** selectors / topics / errors across 20 contracts |
-| Shared | `npm test -w @zyo/shared` | **185** |
+| Root ABI seam | `node scripts/verify-abi.mjs` | **680** selectors / topics / errors across 24 contracts |
+| Shared | `npm test -w @zyo/shared` | **260** |
 | Solana, seams | `npm test -w @zyo/solana` | **22** |
 | Solana, program unit | `cd solana && cargo test --manifest-path programs/oilskin/Cargo.toml` | not run — add `--all` |
 | Solana, localnet | `bash solana/scripts/localnet.sh (terminal 1) · cd solana && anchor test --skip-build --skip-local-validator (terminal 2)` | not run — add `--all` |
 | Web, signed path on localnet | `bash solana/scripts/localnet.sh (terminal 1) · npm run test:localnet -w @zyo/web (terminal 2)` | not run — add `--all` |
-| Keeper | `npm test -w @zyo/agent` | **544**, plus its ABI seam **171 / 171** and the IDL seam **82 / 82** |
-| Yield | `npm test -w @zyo/yield` | **208** |
-| Web, unit | `npm test -w @zyo/web` | **353** |
+| Keeper | `npm test -w @zyo/agent` | **740**, plus its ABI seam **191 / 191** and the IDL seam **113 / 113** |
+| Yield | `npm test -w @zyo/yield` | **226** |
+| Web, unit | `npm test -w @zyo/web` | **689** |
 | Web, e2e | `cd web && npx playwright test` | not run — add `--all` |
 | Web, e2e against Base Sepolia | `cd web && npx playwright test -c playwright.sepolia.config.ts` | not run — add `--all` |
-| Prototypes | `node prototype/test/run-all.mjs` | verify-simple **130** · verify-advanced **116** · verify-toggle **62** · fuzz **6** |
+| Prototypes | `node prototype/test/run-all.mjs` | verify-simple **130** · verify-advanced **116** · verify-toggle **63** · fuzz **6** |
 
 Every suite that ran came back green.
 
@@ -48,9 +48,9 @@ Read out of `services/yield/samples/demo-forecast.json` (the forecast evaluator'
 the recorded inputs, `npm run demo-forecast -w @zyo/yield`), sampled **2026-09-13T04:05:41+00:00** at block
 **51,241,497**.
 
-- USDC variable borrow rate: **4.5143 %**; entry HF **1.25** at the registry floor **1.25**.
+- USDC variable borrow rate: **4.5143 %**; entry HF **1.13** at the registry floor **1.13**.
 - **0 of the 27 priced cells** beat the borrow on **both** models — 81 pool × setting cells in all, 54 of them unpriced (no calibrated volatility or no emissions to price).
-- Best priced cell: **aero-cbbtc-usdc at the "sheltered" width** — LP net **−3.75 %/yr** (closed form), **−3.68 %/yr** (Monte-Carlo calibrated), the user's net **−5.15 %/yr** at that entry HF; it needs **1.72×** today's net emissions to break even.
+- Best priced cell: **aero-cbbtc-usdc at the "sheltered" width** — LP net **−3.75 %/yr** (closed form), **−3.68 %/yr** (Monte-Carlo calibrated), the user's net **−5.69 %/yr** at that entry HF; it needs **1.72×** today's net emissions to break even.
 
 The forecast is a **forecast, not a gate** (`docs/BUILD-PLAN-2026-09-12.md` D4/D5): every curated
 pool is depositable in both modes once the user has seen these numbers and acknowledged them.
@@ -73,8 +73,15 @@ with the severities the document itself records; the inquiries to external firms
 | [`AUDIT-2026-09-25.md`](AUDIT-2026-09-25.md) | Internal audit — the cross-chain keeper path, read adversarially the day it gained its adapter (2026-09-25) | stated per finding in the document |
 | [`AUDIT-2026-09-26.md`](AUDIT-2026-09-26.md) | Internal audit — the perps module's money-moving code, read adversarially the day the keeper path and the rail landed (2026-09-26) | stated per finding in the document |
 | [`AUDIT-2026-11-16.md`](AUDIT-2026-11-16.md) | Internal audit — every module re-read after seven weeks, and what the chain changed meanwhile (2026-11-16) | 3 High · 8 Medium · 9 Low · 1 Info |
-| [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md) | Internal audit — an attacker's-view pass over all four surfaces (2026-11-22) | 10 High · 20 Medium · 18 Low |
-| [`AUDIT-2026-11-23.md`](AUDIT-2026-11-23.md) | Internal audit — Door 1's destination and its first lock (2026-11-23) | 5 Medium · 7 Low |
+| [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md) | Internal audit — an attacker's-view pass over all four surfaces (2026-11-22) | 11 High · 20 Medium · 18 Low |
+| [`AUDIT-2026-11-23.md`](AUDIT-2026-11-23.md) | Internal audit — Door 1's destination and its first lock (2026-11-23) | 5 Medium · 8 Low |
+| [`AUDIT-2026-11-24-redteam.md`](AUDIT-2026-11-24-redteam.md) | Red team — 2026-11-24 | 1 Critical · 4 High · 10 Medium · 9 Low |
+| [`AUDIT-2026-11-26-redteam.md`](AUDIT-2026-11-26-redteam.md) | Red team — 2026-11-26 | 2 High · 15 Medium · 14 Low |
+| [`AUDIT-2026-11-27-redteam.md`](AUDIT-2026-11-27-redteam.md) | Red team — 2026-11-27 | 1 High · 6 Medium · 13 Low |
+| [`AUDIT-2026-11-27.md`](AUDIT-2026-11-27.md) | Builder review record — 2026-11-27 | 1 Medium · 1 Low · 1 Info |
+| [`AUDIT-2026-11-28-redteam.md`](AUDIT-2026-11-28-redteam.md) | Red team — 2026-11-28 | 2 Medium · 15 Low |
+| [`AUDIT-2026-11-29-redteam.md`](AUDIT-2026-11-29-redteam.md) | Red team — 2026-11-29 | 8 Low |
+| [`AUDIT-2026-11-29.md`](AUDIT-2026-11-29.md) | Builder review record — 2026-11-29 | 1 Low · 2 Info |
 | [`AUDIT-FINDINGS-2026-09-03.md`](AUDIT-FINDINGS-2026-09-03.md) | Project Oilskin — pre-audit findings, waves 1 and 2 (2026-09-03) | stated per finding in the document |
 
 Fix commits, the failing scenario and the regression test path are inside each record;
@@ -82,7 +89,7 @@ the regression tests themselves are `contracts/test/audit-regressions/`.
 
 ## Every document in docs/
 
-All 68 documents beside this one, from an `ls` of `docs/` at generation time, each with its own first heading, plus the subdirectory `docs/research/`.
+All 76 documents beside this one, from an `ls` of `docs/` at generation time, each with its own first heading, plus the subdirectory `docs/research/`.
 
 - [`AERO-MIGRATION-2026-11-22.md`](AERO-MIGRATION-2026-11-22.md) — The liquidity leg after Aerodrome — design note (2026-11-22; nothing built, a decision is asked for)
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — Architecture — Base module v1 (the Solana module is designed in `SOLANA-ARCHITECTURE.md`)
@@ -97,6 +104,13 @@ All 68 documents beside this one, from an `ls` of `docs/` at generation time, ea
 - [`AUDIT-2026-11-16.md`](AUDIT-2026-11-16.md) — Internal audit — every module re-read after seven weeks, and what the chain changed meanwhile (2026-11-16)
 - [`AUDIT-2026-11-22.md`](AUDIT-2026-11-22.md) — Internal audit — an attacker's-view pass over all four surfaces (2026-11-22)
 - [`AUDIT-2026-11-23.md`](AUDIT-2026-11-23.md) — Internal audit — Door 1's destination and its first lock (2026-11-23)
+- [`AUDIT-2026-11-24-redteam.md`](AUDIT-2026-11-24-redteam.md) — Red team — 2026-11-24
+- [`AUDIT-2026-11-26-redteam.md`](AUDIT-2026-11-26-redteam.md) — Red team — 2026-11-26
+- [`AUDIT-2026-11-27-redteam.md`](AUDIT-2026-11-27-redteam.md) — Red team — 2026-11-27
+- [`AUDIT-2026-11-27.md`](AUDIT-2026-11-27.md) — Builder review record — 2026-11-27
+- [`AUDIT-2026-11-28-redteam.md`](AUDIT-2026-11-28-redteam.md) — Red team — 2026-11-28
+- [`AUDIT-2026-11-29-redteam.md`](AUDIT-2026-11-29-redteam.md) — Red team — 2026-11-29
+- [`AUDIT-2026-11-29.md`](AUDIT-2026-11-29.md) — Builder review record — 2026-11-29
 - [`AUDIT-FINDINGS-2026-09-03.md`](AUDIT-FINDINGS-2026-09-03.md) — Project Oilskin — pre-audit findings, waves 1 and 2 (2026-09-03)
 - [`AUDIT-INQUIRY-2026-09-13.md`](AUDIT-INQUIRY-2026-09-13.md) — Audit inquiry — ready to send (draft, 2026-09-13)
 - [`AUDIT-LEDGER-2026-08.md`](AUDIT-LEDGER-2026-08.md) — Internal security review — v0.5 (2026-08-06)
@@ -106,6 +120,7 @@ All 68 documents beside this one, from an `ls` of `docs/` at generation time, ea
 - [`BACKLOG.md`](BACKLOG.md) — Backlog — everything deliberately deferred, in one place
 - [`BASE-PIVOT-2026-09.md`](BASE-PIVOT-2026-09.md) — The Base-first pivot — thinking, trade-offs, and the twenty things to fix
 - [`BETA-SCOPE-2026-09-13.md`](BETA-SCOPE-2026-09-13.md) — Beta scope — the "in" and "not in beta" lists (draft, 2026-09-13)
+- [`BETA-SCOPE-2026-11-29.md`](BETA-SCOPE-2026-11-29.md) — Beta scope — what is in the audited code, and what is not (draft, 2026-11-29)
 - [`BUILD-PLAN-2026-09-12.md`](BUILD-PLAN-2026-09-12.md) — Build plan — the defined path (decided 2026-09-12)
 - [`BUILD-SPEC-2026-09.md`](BUILD-SPEC-2026-09.md) — Oilskin v1 — build spec (2026-09, superseded; see the banner above)
 - [`CBZEC-2026-09.md`](CBZEC-2026-09.md) — cbZEC — Coinbase Wrapped ZEC on Base. What it is, and what it means for Oilskin.
@@ -141,7 +156,7 @@ All 68 documents beside this one, from an `ls` of `docs/` at generation time, ea
 - [`SECURITY-REVIEW-2026-08.md`](SECURITY-REVIEW-2026-08.md) — Oilskin — internal security review (2026-08-16)
 - [`SEPOLIA-REHEARSAL.md`](SEPOLIA-REHEARSAL.md) — The Base Sepolia rehearsal — what it proves, what it cannot, and the checklist
 - [`SOLANA-ARCHITECTURE.md`](SOLANA-ARCHITECTURE.md) — Solana module — architecture (design record, 2026-09-12; program and keeper built and proven on localnet the same day)
-- [`SOLANA-DEPLOY.md`](SOLANA-DEPLOY.md) — Solana deploy and the Squads hand-over — runbook (2026-09-13; nothing deployed yet)
+- [`SOLANA-DEPLOY.md`](SOLANA-DEPLOY.md) — Solana deploy and the Squads hand-over — runbook (2026-09-13; pre-flight re-read 2026-11-26; nothing deployed yet)
 - [`TESTING.md`](TESTING.md) — Testing — every suite, how to run it, what it proves
 - [`UX-TEARDOWN.md`](UX-TEARDOWN.md) — UX teardown — Aerodrome · Curve · Convex · Morpho · Pendle → ZYO decisions
 - [`V1-SIMPLE.md`](V1-SIMPLE.md) — Oilskin v1 — the simple build (pivot decision record, 2026-08-13)

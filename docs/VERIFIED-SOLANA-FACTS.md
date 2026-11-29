@@ -219,7 +219,8 @@ above. None of the words in `web/lib/copy.ts` `BANNED_WORDS` may be used to desc
 
 - **Entry rule on Solana.** `maxOfferedLtvBps(6500)` from `packages/shared` = floor(6500 / 1.25) = 5200 →
   the 52 % stop (since 2026-09-12: floor 1.25, no product cap; under the earlier rule it was min(5000,
-  floor(6500 / 1.55)) = 4193); **Kamino's own LTV cap is 40 %**, so the offer is min(shared rule, venue LTV) =
+  floor(6500 / 1.55)) = 4193; until 2026-11-28 — since then the floor is 1.13, Next up 89, and the shared rule
+  gives floor(6500 / 1.13) = 5752, a 57 % stop); **Kamino's own LTV cap is 40 %**, so the offer is min(shared rule, venue LTV) =
   **40 %** either way, entry HF = 65 / 40 = **1.625** (above the floor). Rungs of the floor's ladder (1.23 /
   1.16 / 1.09 / 1.05, what the Solana keeper runs until the program carries the entry HF) at 40 % LTV against
   LT 65 %: warn fires after a **24.3 %** ZEC drop, repay **28.6 %**, de-risk **32.9 %**, emergency **35.4 %**,

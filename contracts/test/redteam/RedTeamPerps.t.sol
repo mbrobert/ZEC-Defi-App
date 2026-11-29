@@ -676,11 +676,12 @@ contract RedTeamPerpsTest is PerpVenueRig {
         vm.expectRevert();
         m.ntl(type(int64).min, 1, SZ_DEC);
         assertEq(m.ntl(-type(int64).max, type(uint64).max, SZ_DEC), uint256(uint64(type(int64).max)) * uint256(type(uint64).max), "no overflow");
-        PerpHealthLib.Ladder memory atMin = m.ladder(11_000);
-        assertEq(atMin.hf[0], 10_900);
+        // the ladder minimum: 1.13 since Next up 89 (1.10 when this was written; then warn 1.09)
+        PerpHealthLib.Ladder memory atMin = m.ladder(11_300);
+        assertEq(atMin.hf[0], 11_200);
         assertEq(atMin.hf[3], 10_500);
-        vm.expectRevert(abi.encodeWithSelector(PerpHealthLib.EntryTooThinForLadder.selector, uint256(10_999)));
-        m.ladder(10_999);
+        vm.expectRevert(abi.encodeWithSelector(PerpHealthLib.EntryTooThinForLadder.selector, uint256(11_299)));
+        m.ladder(11_299);
         PerpHealthLib.Ladder memory atCap = m.ladder(20_000);
         PerpHealthLib.Ladder memory far = m.ladder(1_000_000);
         for (uint256 r = 1; r < 4; r++) {

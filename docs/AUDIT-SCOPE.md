@@ -29,7 +29,7 @@ procedure call; EIP = Ethereum Improvement Proposal; MC = Monte Carlo.
 | `venues/AaveV3Venue.sol` | 189 | `ICollateralVenue` over Aave v3; provider-resolved addresses; LT / LTV read at call time; **enforces the registry's offer on `supply` and the entry HF floor on `borrow`** | none |
 | `venues/SnuggleLpVenue.sol` | 757 | `ILpVenue` over the Snuggle engine; single fee chokepoint (once per distinct token); price band with a bounded width; width bounds; enumeration that accepts a terminal revert only when gas, shape, consistency and ownership agree; refund folding; stale ids reported at any index; `ownedPool` (2026-09-11) | none; `performanceBps`, `treasury` immutable |
 | `venues/MorphoBlueVenue.sol` | ~330 | `ICollateralVenue` over the two verified Base Morpho markets; entry floor + registry gate in the venue; per-market isolation (worst-market HF, headroom borrow, worst-first repay); `libraries/MorphoMath.sol` reproduces Morpho's share/interest arithmetic. Deployed but not the registry's venue until propose → timelock → accept | `CollateralVenues.t.sol` (MorphoBlueVenueTest), `audit-regressions/MorphoEntryFloor.t.sol` |
-| `registry/CollateralRegistry.sol` | 257 | Asset → venue / enabled / note; `maxOfferedLtvBps` derived from LT **and** LTV; `entryHfFloorWad` in (1, 10]; **venue replacement behind an immutable timelock** with propose / accept / cancel and a `pendingVenue` view | `Ownable2Step` — the only owned contract |
+| `registry/CollateralRegistry.sol` | 257 | Asset → venue / enabled / note; `maxOfferedLtvBps` derived from LT **and** LTV; `entryHfFloorWad` in [1.13, 10] (the keeper's lowest ladder entry up; (1, 10] until RT-20261126-13's fix (87bb1b2), [1.10, 10] until 2026-11-28, Next up 89); **venue replacement behind an immutable timelock** with propose / accept / cancel and a `pendingVenue` view | `Ownable2Step` — the only owned contract |
 | `swap/AerodromeSwapAdapter.sol` | 111 | One Slipstream `exactInputSingle`, recipient = account; floor derived from a caller quote with an on-chain 500 bps cap; `minOutFor` view | none |
 | `oracle/PythOracleAdapter.sol` | 181 | v1.1 Morpho `IOracle` with permissionless Pyth refresh, `maxAge`, `PegBreak` vs pool TWAP (the same-transaction gate was removed in the wave-2 fix round, P-MED-1) — **built, not deployed, not used** | none |
 | `libraries/TickMath.sol` | 48 | Vendored tick → sqrt-price | — |
@@ -82,7 +82,7 @@ bands (informational), `contracts/test/mocks` (test doubles).
   why `allowCallback` exists and defaults to false. Budgets are per grant, not
   per account. The owner kills one grant with `revoke` or all with `revokeAll`.
 - **The registry owner is an owner.** It can disable any asset **instantly**,
-  set the entry HF floor **instantly** within (1, 10], close new liquidity
+  set the entry HF floor **instantly** within [1.13, 10] (MIN_ENTRY_HF_FLOOR_WAD; 1.10 until Next up 89), close new liquidity
   positions **instantly** (`setLpEntriesClosed`, D26: `openLeveragedLp` and
   `openLpOnly` refuse; nothing else reads it), and replace the venue
   contract an asset points at **after an immutable timelock** (2 days as
@@ -162,7 +162,7 @@ carry spend forward on a re-grant; zero/duplicate token lines and a zero
 selector refused; every recognised token selector including Permit2's is
 charged and the five unparsable movers refused; malformed calldata for a
 recognised selector fails closed; `maxOfferedLtvBps = min(LT/floor,
-venue.maxLtvBps, 5000)`; `EntryHfTooLow` at the venue on every borrowing path
+venue.maxLtvBps)` (the 5000 product cap was removed on 2026-09-12); `EntryHfTooLow` at the venue on every borrowing path
 including a raw batch; `ExitHfTooLow` on the global HF; unwind works on
 disabled assets and refuses a disabled venue; a fixed repay against zero debt
 is a no-op; the swap floor is relative to the quote, capped at 500 bps, and a

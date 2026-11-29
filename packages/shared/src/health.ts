@@ -11,17 +11,18 @@
  * and the shared default wherever a surface has no registry read. The venue refuses a borrow
  * that would open under it. Since 2026-09-12 (BUILD-PLAN D7, step A4) this is the SLIDER'S
  * MINIMUM, not the product's one setting: the user chooses any entry HF at or above it and the
- * ladder is derived from that choice (`ladderFor`). The number is the founder's: **1.25**, pinned
- * 2026-09-12 (BUILD-PLAN §2b; "floor can be 1.25"). It is the deploy default of
+ * ladder is derived from that choice (`ladderFor`). The number is the founder's: **1.13** since 2026-11-28
+ * (MASTER-PLAN Next up 89, "lower toward Aave": the lowest entry four rungs fit above 1.05 a hysteresis apart);
+ * it was 1.25 from 2026-09-12 (BUILD-PLAN §2b). It is the deploy default of
  * `CollateralRegistry.entryHfFloorWad` and the Solana program's `ENTRY_HF_FLOOR_BPS`; every consumer
  * that can read the registry's live value does, and takes the floor as a parameter otherwise.
  */
-export const ENTRY_HF_FLOOR = 1.25;
+export const ENTRY_HF_FLOOR = 1.13;
 
 /**
  * The hysteresis SCALE: 0.05 at a 1.55 entry, from which `hysteresisFor(entryHf)` scales with the
  * buffer (max(0.02, 0.05 × (e − 1) ÷ 0.55)). The ladder's actual hysteresis at any entry — the
- * floor's included — is `hysteresisFor`; at the 1.25 floor it is the 0.02 minimum.
+ * floor's included — is `hysteresisFor`; at the 1.13 floor (and at 1.25) it is the 0.02 minimum.
  */
 export const HF_HYSTERESIS = 0.05;
 
@@ -42,11 +43,12 @@ export const HF_HYSTERESIS_MIN = 0.02;
 /** The buffer (e − 1) at which the hysteresis is HF_HYSTERESIS: 1.55 − 1. */
 export const HF_HYSTERESIS_SPAN = 0.55;
 /**
- * Below this entry HF the four rungs cannot fit under the entry with a rung's width between them
- * (the "rungs collapse" band BUILD-PLAN §2b flags); `ladderFor` refuses rather than emits a
- * ladder that is born fired. A registry floor must sit at or above it.
+ * Below this entry HF the four rungs cannot fit under the entry a hysteresis apart above the 1.05 emergency
+ * minimum (1.05 + 3 × 0.02 = 1.11 for the warn rung, which must sit under the entry); `ladderFor` refuses rather
+ * than emits a ladder that is born fired. A registry floor must sit at or above it. 1.10 until 2026-11-28, when
+ * rungs were only kept 0.01 apart (Next up 89).
  */
-export const MIN_LADDER_ENTRY_HF = 1.1;
+export const MIN_LADDER_ENTRY_HF = 1.13;
 /**
  * The entry HF above which the ACTING rungs stop deriving (founder's decision D10, 2026-09-13).
  *
@@ -117,9 +119,10 @@ function assertEntryHf(entryHf: number): void {
  * The ladder for a position opened at `entryHf` (BUILD-PLAN-2026-09-12 §2b):
  *   rung = 1 + (e − 1) × k, k = 0.91 / 0.64 / 0.36 / 0.09; emergency ≥ 1.05;
  *   disarm = rung + hysteresisFor(e).
- * Rungs are kept strictly decreasing — the clamp on emergency can lift it to a rung above it at
- * a low entry HF, in which case each rung above is lifted to sit 0.01 higher than the next, so
- * the keeper's shape check (disarm above trigger, thresholds strictly decreasing) always holds.
+ * Rungs are kept strictly decreasing and at least one acting hysteresis apart — the clamp on emergency can
+ * lift it to a rung above it at a low entry HF, in which case each rung above is lifted to sit
+ * `hysteresisFor(min(e, 2.0))` higher than the next (Next up 89, 2026-11-28; it was 0.01, which left a rung
+ * and its neighbour's disarm crossable by one feed step below an entry of about 1.18).
  * Ordered mildest → most severe; frozen. `ladderFor(ENTRY_HF_FLOOR)` is `HF_LADDER`.
  */
 export function ladderFor(entryHf: number): readonly HfRung[] {
@@ -128,11 +131,13 @@ export function ladderFor(entryHf: number): readonly HfRung[] {
   const acting = Math.min(entryHf, MAX_LADDER_ENTRY_HF);
   const hWarn = hysteresisFor(entryHf);
   const hActing = hysteresisFor(acting);
-  const raw = RUNG_SHAPE.map((sh) => round2(1 + ((sh.id === "warn" ? entryHf : acting) - 1) * LADDER_RUNG_FACTORS[sh.id]));
+  // Halves up, as the integer rule does (review of f2b6bb2: at 35.50 the warn rung's 32.395 rounded down in floating
+  // point); on the bp grid the nearest non-tie is far further than 1e-9 from a half cent.
+  const raw = RUNG_SHAPE.map((sh) => round2(1 + ((sh.id === "warn" ? entryHf : acting) - 1) * LADDER_RUNG_FACTORS[sh.id] + 1e-9));
   const hf: number[] = new Array(raw.length);
-  // most severe first: the emergency floor, then each milder rung at least 0.01 above the next
+  // most severe first: the emergency floor, then each milder rung at least one acting hysteresis above the next
   hf[raw.length - 1] = Math.max(raw[raw.length - 1]!, EMERGENCY_HF_MIN);
-  for (let i = raw.length - 2; i >= 0; i--) hf[i] = round2(Math.max(raw[i]!, hf[i + 1]! + 0.01));
+  for (let i = raw.length - 2; i >= 0; i--) hf[i] = round2(Math.max(raw[i]!, hf[i + 1]! + hActing));
   if (!(hf[0]! < entryHf)) {
     throw new RangeError(`ladderFor(${entryHf}): the warn rung (${hf[0]}) would not sit below the entry — the buffer is too thin for four rungs`);
   }
@@ -151,7 +156,7 @@ export function ladderFor(entryHf: number): readonly HfRung[] {
 }
 
 /**
- * The floor's ladder — `ladderFor(1.25)` = warn 1.23 / repay 1.16 / derisk 1.09 / emergency 1.05,
+ * The floor's ladder — `ladderFor(1.13)` = warn 1.12 / repay 1.09 / derisk 1.07 / emergency 1.05,
  * hysteresis 0.02 — what a position whose entry HF is not recorded runs on, and what the Solana
  * program's generated `ladder.rs` pins. `rungFor` (without a ladder) returns the MOST severe rung
  * of THIS ladder whose threshold the HF is below.
@@ -273,7 +278,10 @@ export function rungDropPct(rung: HfRung | HfRungId, ltBps: number, ltvBps: numb
  */
 export function entryHfAtLtvBps(ltBps: number, ltvBps: number): number {
   const hf = entryHfForLtv(ltBps, ltvBps);
-  return Number.isFinite(hf) ? Math.floor(hf * 1e4) / 1e4 : hf;
+  if (!Number.isFinite(hf)) return hf;
+  // In integers (review of f2b6bb2): at the 1.13 floor, LT 8475 / LTV 7500 is exactly 1.13, but the float 1.1299999…
+  // truncated to 1.1299 — a stop under the floor and the ladder minimum.
+  return Math.floor((ltBps * 10_000) / ltvBps) / 10_000;
 }
 
 /** The collateral price fall at which `rung` fires for a position entered at `entryHf`: 100 × (1 − rung ÷ entry), percent; 100 with no debt. */
@@ -333,7 +341,7 @@ function roundTo100Bps(hundredthsOfBps: number): number {
 /**
  * `hysteresisFor` in integers: max(HF_HYSTERESIS_MIN, HF_HYSTERESIS × (e − 1) ÷ HF_HYSTERESIS_SPAN), to
  * 0.01. Inputs and output in basis points. The Solana program (`health.rs`) implements exactly this; the
- * seam test walks every entry from 1.10 to 5.00 asserting it equals `hysteresisFor`.
+ * seam test walks every entry from 1.13 to 5.00 asserting it equals `hysteresisFor`.
  */
 export function hysteresisBpsFor(entryHfBps: number): number {
   assertEntryHfBps(entryHfBps);
@@ -351,7 +359,8 @@ function assertEntryHfBps(entryHfBps: number): void {
  * `ladderFor` in integers, the rule the Solana program derives a position's rungs with
  * (`SOLANA-ARCHITECTURE.md` §14.2):
  *   raw_i  = 1_000_000 + (e − 10_000) × k_i            (hundredths of a bp; k in whole percents)
- *   rung_i = round to 100 bps; emergency ≥ EMERGENCY_HF_MIN_BPS; each milder rung ≥ the next + 100;
+ *   rung_i = round to 100 bps; emergency ≥ EMERGENCY_HF_MIN_BPS; each milder rung ≥ the next + the acting
+ *            hysteresis (hysteresisBpsFor(min(e, MAX_LADDER_ENTRY_HF_BPS)); +100 until 2026-11-28);
  *   disarm = rung + hysteresisBpsFor(e).
  * Never carries a float: a consumer that has the entry HF as a number uses `ladderFor`; one that has
  * it as bps (a chain record) uses this, and the two agree rung for rung (health.test.ts).
@@ -365,7 +374,7 @@ export function ladderBpsFor(entryHfBps: number): readonly HfRungBps[] {
   const raw = LADDER_RUNG_FACTORS_PCT.map((k, i) => roundTo100Bps(1_000_000 + ((i === 0 ? entryHfBps : actingBps) - 10_000) * k));
   const hf: number[] = new Array(raw.length);
   hf[raw.length - 1] = Math.max(raw[raw.length - 1]!, EMERGENCY_HF_MIN_BPS);
-  for (let i = raw.length - 2; i >= 0; i--) hf[i] = Math.max(raw[i]!, hf[i + 1]! + 100);
+  for (let i = raw.length - 2; i >= 0; i--) hf[i] = Math.max(raw[i]!, hf[i + 1]! + hActing);
   if (!(hf[0]! < entryHfBps)) {
     throw new RangeError(`ladderBpsFor(${entryHfBps}): the warn rung (${hf[0]}) would not sit below the entry`);
   }

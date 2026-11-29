@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HF_LADDER, rungById } from "@zyo/shared";
+import { ladderFor, rungById } from "@zyo/shared";
 import { planProtect, type PlanInput } from "../src/solana/policy.js";
 import type { SolanaValuation } from "../src/solana/valuation.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 type Ok = Extract<SolanaValuation, { kind: "OK" }>;
 const ZEC = 100_000_000n;
@@ -10,7 +12,7 @@ const USDC = 1_000_000n;
 const LT = 0.65;
 const CAP = 0.4;
 const DEBT = 3990; // the localnet fixture: 10 ZEC at $1,000, borrowed at Kamino's 40 % cap → HF 1.629
-const R = { warn: rungById("warn"), repay: rungById("repay"), derisk: rungById("derisk"), emergency: rungById("emergency") };
+const R = { warn: rungById("warn", LADDER_125), repay: rungById("repay", LADDER_125), derisk: rungById("derisk", LADDER_125), emergency: rungById("emergency", LADDER_125) };
 /** Midway between two adjacent rungs' thresholds: inside the milder rung's band, above the more severe one. */
 const between = (mild: typeof R.warn, severe: typeof R.warn) => (mild.hf + severe.hf) / 2;
 /** The price that puts 10 ZEC against `debt` USDC at `hf`. */
@@ -39,7 +41,7 @@ function ok(price: number, debt: number, idleUsdc = 0): Ok {
     independent: true,
   };
 }
-const rung = (id: "repay" | "derisk" | "emergency") => ({ id: HF_LADDER.findIndex((r) => r.id === id), disarmHf: rungById(id).disarmHf });
+const rung = (id: "repay" | "derisk" | "emergency") => ({ id: LADDER_125.findIndex((r) => r.id === id), disarmHf: rungById(id, LADDER_125).disarmHf });
 const grant = (over: Partial<PlanInput["grant"]> = {}): PlanInput["grant"] => ({ live: true, allowedRungs: 0b1111, repayLeft: 5_000n * USDC, sellLeft: 5n * ZEC, sellAllowed: true, maxSellSlippageBps: 200, ...over });
 const base = (v: Ok, r: ReturnType<typeof rung>, over: Partial<PlanInput> = {}): PlanInput => ({ valuation: v, rung: r, grant: grant(), keeperUsdc: 10_000n * USDC, saleDiscountBps: 0, marginBps: MARGIN_BPS, ...over });
 

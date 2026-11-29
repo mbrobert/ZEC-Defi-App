@@ -65,7 +65,7 @@ describe("FIX C-7: every rung and every escalation leaves the keeper host", () =
   it("FIX C-7: the warn rung and the on-chain rungs both reach a real channel", async () => {
     const chain = newMockChain();
     chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
-    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.2)); // warn
+    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.11)); // warn (< 1.12)
     const oil = new MockOilskin(chain, { router: ROUTER, lpVenue: LP_VENUE });
     oil.install([ACCOUNT_A]);
     oil.grant(KEEPER, ROUTER, GRANT_SELECTORS["StrategyRouter.unwind"]);
@@ -132,7 +132,7 @@ describe("FIX C-7: every rung and every escalation leaves the keeper host", () =
   it("FIX C-7: a webhook is POSTed per event, and a keeper with NO channel says so loudly at startup", async () => {
     const chain = newMockChain();
     chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
-    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.2));
+    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.11));
     const oil = new MockOilskin(chain, { router: ROUTER, lpVenue: LP_VENUE });
     oil.install([ACCOUNT_A]);
 
@@ -185,7 +185,7 @@ describe("FIX C-7: every rung and every escalation leaves the keeper host", () =
     // warning is LOGGED_ONLY, never NOTIFIED.
     const sink3 = memorySink();
     const logOnlyChain = newMockChain();
-    cbBtcPosition(logOnlyChain, ACCOUNT_A, debtForHf(1.2)); // warn rung
+    cbBtcPosition(logOnlyChain, ACCOUNT_A, debtForHf(1.11)); // warn rung (the 1.13 floor's ladder: < 1.12)
     logOnlyChain.emitAccountCreated(OWNER_A, ACCOUNT_A, 5n);
     const logOnlyOil = new MockOilskin(logOnlyChain, { router: ROUTER, lpVenue: LP_VENUE });
     logOnlyOil.install([ACCOUNT_A]);

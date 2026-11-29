@@ -1,5 +1,6 @@
 //! `borrow`: USDC from the Kamino reserve into the Account's USDC ATA, with the entry floor enforced HERE —
-//! after the borrow the refreshed HF must be ≥ ENTRY_HF_FLOOR (1.25) and the LTV ≤ the reserve's own LTV — the
+//! after the borrow the refreshed HF must be ≥ ENTRY_HF_FLOOR (the generated constant: 1.13 since Next up 89, 2026-11-28;
+//! 1.25 before) and the LTV ≤ the reserve's own LTV — the
 //! only two ceilings since 2026-09-12 (no product-wide cap; BUILD-PLAN D7). The refreshed HF is then RECORDED
 //! on the Account (`entry_hf_bps`, the twin of `StrategyRouter.entryHfWad`): the ladder `keeper_protect` judges
 //! against derives from it (SOLANA-ARCHITECTURE §14.2), and the last borrow is the record. The owner also signs

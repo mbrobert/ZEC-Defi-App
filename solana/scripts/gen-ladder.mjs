@@ -46,7 +46,7 @@ lines.push(`pub const LOAN_DUST_UNITS: u64 = ${LOAN_DUST_UNITS};`);
 lines.push("");
 lines.push("/// The per-position ladder's derivation (shared `ladderBpsFor`, BUILD-PLAN D7 / SOLANA-ARCHITECTURE §14.2):");
 lines.push("/// rung_i = round_to_100bps(1_000_000 + (e − 10_000) × k_i) in hundredths of a bp, emergency ≥ the minimum, each");
-lines.push("/// milder rung ≥ the next + 100; hysteresis = round_to_100bps(max(min, scale × (e − 10_000) ÷ span)).");
+lines.push("/// milder rung ≥ the next + the acting hysteresis; hysteresis = round_to_100bps(max(min, scale × (e − 10_000) ÷ span)).");
 lines.push(`pub const LADDER_RUNG_FACTORS_PCT: [u64; ${LADDER_RUNG_FACTORS_PCT.length}] = [${LADDER_RUNG_FACTORS_PCT.join(", ")}];`);
 lines.push(`pub const EMERGENCY_HF_MIN_BPS: u64 = ${EMERGENCY_HF_MIN_BPS};`);
 lines.push(`pub const HF_HYSTERESIS_MIN_BPS: u64 = ${HF_HYSTERESIS_MIN_BPS};`);

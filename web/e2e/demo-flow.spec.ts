@@ -155,15 +155,16 @@ test.describe("Oilskin demo mode", () => {
     await page.getByTestId("amount").fill("0.5");
     await page.getByTestId("wizard-next").click();
 
-    // The risk slider (BUILD-PLAN D7 / §2b) at the pinned 1.25 floor with no product cap: on cbBTC the slider stops at
-    // HF 1.25 (LTV 62.40 %), the registry floor binds (Aave's max LTV 73 % sits above), both marks are offered.
+    // The risk slider (BUILD-PLAN D7 / §2b) at the 1.13 floor (Next up 89; 1.25 until 2026-11-28) with no product cap:
+    // on cbBTC the slider stops at the floor's whole-bps LTV, floor(7800 × 10000 ÷ 11300) = 6902 (69.02 %), i.e. HF
+    // 7800 ÷ 6902 truncated to 1.1301; the registry floor binds (Aave's max LTV 73 % sits above), both marks are offered.
     const slider = page.getByTestId("hf-slider");
-    await expect(slider).toHaveAttribute("data-min-hf", "1.25");
+    await expect(slider).toHaveAttribute("data-min-hf", "1.1301");
     await expect(slider).toHaveAttribute("data-binding", "entry_hf_floor");
     await expect(page.getByTestId("entry-hf")).toHaveText("1.55"); // the default: the Sheltered mark, offered as is
     await expect(page.getByTestId("borrow-usdc")).toContainText(borrowAtHf(1.55)); // collateral × 0.78 ÷ 1.55
     await expect(page.getByTestId("ltv-line")).toContainText("50.3% of collateral");
-    await expect(page.getByTestId("entry-floor")).toHaveText("1.25");
+    await expect(page.getByTestId("entry-floor")).toHaveText("1.13");
     await expect(page.getByTestId("mark-sheltered")).toBeEnabled();
     await expect(page.getByTestId("mark-expert")).toBeEnabled();
     await expect(page.getByTestId("mark-why")).toHaveCount(0);
@@ -193,10 +194,10 @@ test.describe("Oilskin demo mode", () => {
     await expect(page.getByTestId("hf-acknowledgment")).toHaveCount(0);
     await page.getByTestId("borrow-input").fill("30000");
     await page.getByTestId("borrow-input").press("Enter");
-    await expect(page.getByTestId("entry-hf")).toHaveText("1.25");
-    await expect(page.getByTestId("borrow-usdc")).toContainText(borrowAtHf(1.25)); // collateral × 0.78 ÷ 1.25, the floor's own ladder 1.23 / 1.16 / 1.09 / 1.05
-    await expect(page.getByTestId("rung-ladder")).toContainText("Warning (HF < 1.23");
-    await expect(page.getByTestId("hf-acknowledgment")).toHaveCount(1); // 1.25 is under the Sheltered mark too
+    await expect(page.getByTestId("entry-hf")).toHaveText("1.13"); // the slider's stop, 1.1301, to two decimals
+    await expect(page.getByTestId("borrow-usdc")).toContainText(borrowAtHf(1.1301)); // collateral × 0.78 ÷ 1.1301, the floor's own ladder 1.12 / 1.09 / 1.07 / 1.05
+    await expect(page.getByTestId("rung-ladder")).toContainText("Warning (HF < 1.12");
+    await expect(page.getByTestId("hf-acknowledgment")).toHaveCount(1); // 1.1301 is under the Sheltered mark too
     await page.getByTestId("hf-input").fill("1.95");
     await page.getByTestId("hf-input").press("Enter");
     await expect(page.getByTestId("entry-hf")).toHaveText("1.95");
@@ -234,7 +235,7 @@ test.describe("Oilskin demo mode", () => {
 
     const review = page.getByTestId("review");
     await expect(review).toContainText("Liquidation threshold (Aave, read)");
-    await expect(review).toContainText("1.95 (floor 1.25; lowest offered 1.25, the registry's entry floor of 1.25)");
+    await expect(review).toContainText("1.95 (floor 1.13; lowest offered 1.1301, the registry's entry floor of 1.13)");
     await expect(review).toContainText("40.00% loan-to-value (LTV)");
     await expect(review).toContainText("Emergency rung (HF < 1.09)");
     await expect(review).toContainText("the position is closed, the loan repaid and your cbBTC returned to you");
@@ -283,7 +284,7 @@ test.describe("Oilskin demo mode", () => {
     await setMode(page, "advanced");
     await page.getByTestId("amount").fill("0.5");
     await page.getByTestId("wizard-next").click();
-    await expect(page.getByTestId("entry-hf")).toHaveText("1.55"); // the default: the Sheltered mark, offered at the 1.25 floor
+    await expect(page.getByTestId("entry-hf")).toHaveText("1.55"); // the default: the Sheltered mark, offered at the 1.13 floor
     await page.getByTestId("wizard-next").click();
 
     // No empty-menu banner any more: every pool × setting is a card with both models' numbers.

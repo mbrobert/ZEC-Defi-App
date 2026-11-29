@@ -6,26 +6,39 @@ import { DEMO_MARKET, demoForecast, demoGate } from "../lib/demo";
 import { findCell } from "../lib/forecast";
 import { planLoan } from "../lib/math";
 import type { MarketRead } from "../lib/reads";
-import { bindingPlain, clampEntryHf, defaultWizardState, deriveReview, entryHfForBorrow, hfAcknowledgmentText, hfBoundsFor, needsHfAcknowledgment } from "../lib/wizard";
+import { bindingPlain, hfText, clampEntryHf, defaultWizardState, deriveReview, entryHfForBorrow, hfAcknowledgmentText, hfBoundsFor, needsHfAcknowledgment } from "../lib/wizard";
 
-test("hfBoundsFor: the slider's stop on each asset is the smaller of the 1.25 floor and Aave's max LTV, named — the floor binds on both Base assets (cbBTC 62.40 %, WETH 66.40 %) and both marks are offered", () => {
+test("hfBoundsFor: the slider's stop on each asset is the smaller of the 1.13 floor and Aave's max LTV, named — the floor binds on both Base assets (cbBTC 69.02 %, WETH 73.45 %; 62.40 % and 66.40 % at the old 1.25 floor) and both marks are offered", () => {
   const btc = hfBoundsFor(DEMO_MARKET, "cbBTC")!;
   assert.equal(btc.floor, ENTRY_HF_FLOOR);
-  assert.equal(btc.maxLtvBps, 6240, "floor(7800 × 100 / 125); Aave's 7300 sits above it");
+  assert.equal(btc.floor, 1.13);
+  assert.equal(btc.maxLtvBps, 6902, "floor(7800 × 10000 / 11300); Aave's 7300 sits above it");
   assert.equal(btc.binding, "entry_hf_floor");
-  assert.equal(btc.minHf, 1.25);
+  assert.equal(btc.minHf, 1.1301, "7800 / 6902 floored to four decimals: the HF at the whole-bps LTV sits a hair above the 1.13 floor");
   assert.equal(btc.maxLtvBps, maxOfferedLtvBps(7800));
   assert.deepEqual(btc.marks.map((m) => [m.id, m.hf, m.offered]), [["sheltered", 1.55, true], ["expert", 1.3, true]]);
   assert.equal(btc.marks[1]!.why, null);
   const weth = hfBoundsFor(DEMO_MARKET, "WETH")!;
-  assert.equal(weth.maxLtvBps, 6640);
-  assert.equal(weth.minHf, 1.25);
+  assert.equal(weth.maxLtvBps, 7345, "floor(8300 × 10000 / 11300); Aave's 8000 sits above it");
+  assert.equal(weth.minHf, 1.13, "8300 / 7345 = 1.13002…, floored to four decimals");
   assert.equal(weth.binding, "entry_hf_floor");
+  // The same rule at the old 1.25 floor, passed explicitly: 62.40 % and 66.40 %, both exactly on the floor.
+  const btc125 = hfBoundsFor(DEMO_MARKET, "cbBTC", 1.25)!;
+  assert.equal(btc125.maxLtvBps, 6240, "floor(7800 × 100 / 125); Aave's 7300 sits above it");
+  assert.equal(btc125.binding, "entry_hf_floor");
+  assert.equal(btc125.minHf, 1.25);
+  assert.equal(btc125.maxLtvBps, maxOfferedLtvBps(7800, 1.25));
+  assert.deepEqual(btc125.marks.map((m) => [m.id, m.hf, m.offered]), [["sheltered", 1.55, true], ["expert", 1.3, true]]);
+  const weth125 = hfBoundsFor(DEMO_MARKET, "WETH", 1.25)!;
+  assert.equal(weth125.maxLtvBps, 6640);
+  assert.equal(weth125.minHf, 1.25);
+  assert.equal(weth125.binding, "entry_hf_floor");
   assert.equal(bindingPlain("entry_hf_floor", 1.25), "the registry's entry floor of 1.25");
+  assert.equal(bindingPlain("entry_hf_floor", ENTRY_HF_FLOOR), "the registry's entry floor of 1.13");
   assert.equal(bindingPlain("venue_max_ltv", 1.25), "Aave's own maximum LTV for this asset");
 });
 
-test("hfBoundsFor: at the old 1.55 floor the derived top was 50.32 % (no cap clipping it any more); on a 60 % threshold the floor gives 48 %; Aave's LTV binds when it is the smaller, and then the marks under it say why", () => {
+test("hfBoundsFor: at the old 1.55 floor the derived top was 50.32 % (no cap clipping it any more); on a 60 % threshold the 1.13 floor gives 53.09 % (48 % at the old 1.25); Aave's LTV binds when it is the smaller, and then the marks under it say why", () => {
   const at155 = hfBoundsFor(DEMO_MARKET, "cbBTC", 1.55)!;
   assert.equal(at155.maxLtvBps, 5032);
   assert.equal(at155.minHf, 1.55);
@@ -34,14 +47,18 @@ test("hfBoundsFor: at the old 1.55 floor the derived top was 50.32 % (no cap cli
   assert.match(at155.marks[1]!.why!, /Expert \(1\.30\) is under the lowest health factor offered for cbBTC today, 1\.55 — the registry's entry floor of 1\.55/);
   const m: MarketRead = { ...DEMO_MARKET, reserves: { ...DEMO_MARKET.reserves, WETH: { ...DEMO_MARKET.reserves.WETH!, liquidationThresholdBps: 6000 } } };
   const low = hfBoundsFor(m, "WETH")!;
-  assert.equal(low.maxLtvBps, 4800, "floor(6000 × 100 / 125)");
+  assert.equal(low.maxLtvBps, 5309, "floor(6000 × 10000 / 11300)");
   assert.equal(low.binding, "entry_hf_floor");
-  assert.equal(low.minHf, 1.25);
+  assert.equal(low.minHf, 1.1301, "6000 / 5309 floored to four decimals");
+  const low125 = hfBoundsFor(m, "WETH", 1.25)!;
+  assert.equal(low125.maxLtvBps, 4800, "floor(6000 × 100 / 125)");
+  assert.equal(low125.binding, "entry_hf_floor");
+  assert.equal(low125.minHf, 1.25);
   const venue = { ...DEMO_MARKET, reserves: { ...DEMO_MARKET.reserves, cbBTC: { ...DEMO_MARKET.reserves.cbBTC!, ltvBps: 6000 } } };
   const v = hfBoundsFor(venue, "cbBTC")!;
   assert.equal(v.binding, "venue_max_ltv");
   assert.equal(v.maxLtvBps, 6000);
-  assert.equal(v.minHf, 1.3, "0.78 / 0.60: Aave's 60 % stops the slider at 1.30, above the 1.25 floor");
+  assert.equal(v.minHf, 1.3, "0.78 / 0.60: Aave's 60 % stops the slider at 1.30, above the 1.13 floor");
   assert.deepEqual(v.marks.map((x) => x.offered), [true, true], "1.30 is exactly reachable");
 });
 
@@ -53,7 +70,7 @@ test("hfBoundsFor: an LTV→0 deprecation offers nothing (null), as do a frozen 
   assert.equal(hfBoundsFor(DEMO_MARKET, "cbZEC"), null);
 });
 
-test("the identity both ways: a typed borrow gives the HF, the HF gives the borrow back to the cent; the clamp pulls a low HF up to the 1.25 floor and lets +∞ (borrow nothing) through", () => {
+test("the identity both ways: a typed borrow gives the HF, the HF gives the borrow back to the cent; the clamp pulls a low HF up to the 1.13 floor's stop (1.25 when that floor is passed) and lets +∞ (borrow nothing) through", () => {
   const b = hfBoundsFor(DEMO_MARKET, "cbBTC")!;
   const collateralUsd = 0.5 * DEMO_MARKET.reserves.cbBTC!.priceUsd;
   // The borrow HF 1.95 allows on 0.5 cbBTC at the snapshot price (debt = collateral × LT ÷ HF), to the cent —
@@ -64,7 +81,9 @@ test("the identity both ways: a typed borrow gives the HF, the HF gives the borr
   const loan = planLoan({ collateralAmount: 0.5, collateralPriceUsd: DEMO_MARKET.reserves.cbBTC!.priceUsd, liquidationThresholdBps: 7800, entryHf: hf, borrowAprPct: DEMO_MARKET.usdcBorrowAprPct });
   assert.equal(loan.borrowUsdc.toFixed(2), borrowAt195.toFixed(2));
   assert.equal(entryHfForBorrow(0, collateralUsd, 7800), Number.POSITIVE_INFINITY);
-  assert.equal(clampEntryHf(1.2, b), 1.25);
+  assert.equal(clampEntryHf(1.1, b), 1.1301, "up to 7800 / 6902, the HF at the floor's whole-bps LTV");
+  assert.equal(clampEntryHf(1.2, b), 1.2, "1.20 is above the 1.13 floor now");
+  assert.equal(clampEntryHf(1.2, hfBoundsFor(DEMO_MARKET, "cbBTC", 1.25)!), 1.25);
   assert.equal(clampEntryHf(1.3, b), 1.3, "the Expert mark is reachable now");
   assert.equal(clampEntryHf(1.95, b), 1.95);
   assert.equal(clampEntryHf(Number.POSITIVE_INFINITY, b), Number.POSITIVE_INFINITY);
@@ -88,7 +107,7 @@ test("deriveReview (hold): every number derived; problems empty for a valid sele
   const d = deriveReview(st, DEMO_MARKET, gate)!;
   assert.deepEqual(d.problems, []);
   assert.equal(d.loan.ltvBps, 4000, "LTV at entry = LT ÷ HF");
-  assert.equal(d.bounds.minHf, 1.25);
+  assert.equal(d.bounds.minHf, 1.1301, "7800 / 6902: the 1.13 floor's stop on cbBTC");
   assert.equal(d.liquidationThresholdBps, 7800);
   assert.ok(Math.abs(d.loan.entryHf - 1.95) < 1e-9);
   assert.deepEqual(d.loan.rungs.map((x) => x.rung.hf), ladderFor(1.95).map((r) => r.hf), "the ladder is this entry HF's, not the floor's");
@@ -176,19 +195,21 @@ test("deriveReview (lp): a verdict for a different collateral than chosen is ref
   assert.equal(d.verdict?.collateral, "cbBTC");
 });
 
-test("deriveReview flags: missing amount, missing strategy, an HF under the 1.25 floor, borrow nothing, and the sub-mark acknowledgment — the default Sheltered mark itself is offered", () => {
+test("deriveReview flags: missing amount, missing strategy, an HF under the 1.13 floor (and under the 1.25 one when that is passed), borrow nothing, and the sub-mark acknowledgment — the default Sheltered mark itself is offered", () => {
   const gate = demoGate();
   const d1 = deriveReview({ ...defaultWizardState("cbBTC"), amount: "0", entryHf: 1.95 }, DEMO_MARKET, gate)!;
   assert.ok(d1.problems.some((p) => /amount/i.test(p)));
   assert.ok(d1.problems.some((p) => /strategy/i.test(p)));
 
-  // The default state carries the Sheltered mark (1.55), offered on cbBTC at the 1.25 floor: no problem.
+  // The default state carries the Sheltered mark (1.55), offered on cbBTC at the 1.13 floor: no problem.
   const dflt = deriveReview({ ...defaultWizardState("cbBTC"), strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
   assert.deepEqual(dflt.problems, []);
   assert.equal(dflt.loan.ltvBps, 5032);
 
-  const under = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.2, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
-  assert.ok(under.problems.some((p) => /1\.20 is under the lowest offered for cbBTC today, 1\.25 \(the registry's entry floor of 1\.25\)/.test(p)), under.problems.join(" | "));
+  const under = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.1, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
+  assert.ok(under.problems.some((p) => /1\.10 is under the lowest offered for cbBTC today, 1\.1301 \(the registry's entry floor of 1\.13\)/.test(p)), under.problems.join(" | "));
+  const under125 = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.2, strategy: { kind: "hold" } }, DEMO_MARKET, gate, null, 1.25)!;
+  assert.ok(under125.problems.some((p) => /1\.20 is under the lowest offered for cbBTC today, 1\.25 \(the registry's entry floor of 1\.25\)/.test(p)), under125.problems.join(" | "));
 
   const none = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: Number.POSITIVE_INFINITY, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
   assert.ok(none.problems.some((p) => /nothing to deploy/.test(p)));
@@ -200,16 +221,37 @@ test("deriveReview flags: missing amount, missing strategy, an HF under the 1.25
   const ticked = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.3, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
   assert.deepEqual(ticked.problems, []);
   assert.equal(ticked.bounds.binding, "entry_hf_floor");
-  assert.equal(ticked.bounds.minHf, 1.25);
+  assert.equal(ticked.bounds.minHf, 1.1301);
   assert.equal(ticked.loan.ltvBps, 6000, "floor(7800 / 1.30)");
   assert.deepEqual(ticked.loan.rungs.map((x) => x.rung.hf), [1.27, 1.19, 1.11, 1.05]);
-  // Exactly on the floor: allowed, LTV 62.40 %, and its ladder is the floor's own (1.23 / 1.16 / 1.09 / 1.05).
-  const onFloor = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.25, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
+  // Exactly on the old 1.25 floor, passed explicitly: allowed, LTV 62.40 %, and its ladder is that floor's own (1.23 / 1.16 / 1.09 / 1.05).
+  const onFloor = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.25, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate, null, 1.25)!;
   assert.deepEqual(onFloor.problems, []);
   assert.equal(onFloor.loan.ltvBps, 6240);
   assert.deepEqual(onFloor.loan.rungs.map((x) => x.rung.hf), [1.23, 1.16, 1.09, 1.05]);
+  // On the 1.13 default floor: WETH's stop is exactly 1.13 (LTV 73.45 %); cbBTC's is 1.1301, the HF at its whole-bps
+  // LTV of 69.02 %. Both are allowed and both carry the floor's ladder, 1.12 / 1.09 / 1.07 / 1.05.
+  const onFloorWeth = deriveReview({ ...defaultWizardState("WETH"), entryHf: 1.13, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
+  assert.deepEqual(onFloorWeth.problems, []);
+  assert.equal(onFloorWeth.loan.ltvBps, 7345);
+  assert.deepEqual(onFloorWeth.loan.rungs.map((x) => x.rung.hf), [1.12, 1.09, 1.07, 1.05]);
+  const onFloorBtc = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: ticked.bounds.minHf, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, gate)!;
+  assert.deepEqual(onFloorBtc.problems, []);
+  assert.equal(onFloorBtc.loan.ltvBps, 6902);
+  assert.deepEqual(onFloorBtc.loan.rungs.map((x) => x.rung.hf), [1.12, 1.09, 1.07, 1.05]);
 });
 
 test("deriveReview returns null when the collateral reserve is unreadable", () => {
   assert.equal(deriveReview({ ...defaultWizardState("cbBTC"), collateral: "cbZEC" }, DEMO_MARKET, demoGate()), null);
+});
+
+test("Next up 89: at the 1.13 floor the slider's stop on cbBTC is 1.1301 (7800 ÷ 6902), and a refusal at 1.13 says so to four decimals, never '1.13 is under 1.13'", () => {
+  assert.equal(hfText(1.13), "1.13");
+  assert.equal(hfText(1.1301), "1.1301");
+  assert.equal(hfText(1.25), "1.25");
+  assert.equal(hfText(1.5503), "1.5503");
+  assert.equal(hfText(1.3), "1.30");
+  const d = deriveReview({ ...defaultWizardState("cbBTC"), entryHf: 1.13, hfAcknowledged: true, strategy: { kind: "hold" } }, DEMO_MARKET, demoGate());
+  const p = d?.problems.find((x) => /under the lowest offered/.test(x)) ?? "";
+  assert.match(p, /A health factor of 1\.13 is under the lowest offered for cbBTC today, 1\.1301 /, p);
 });

@@ -15,16 +15,16 @@ import {
 
 const close = (a: number, b: number, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} !~ ${b}`);
 
-test("ladder constants are the pinned values: the 1.25 floor's ladder 1.23 / 1.16 / 1.09 / 1.05, disarming at rung + 0.02 (the hysteresis minimum)", () => {
-  assert.equal(ENTRY_HF_FLOOR, 1.25);
-  assert.equal(HF_HYSTERESIS, 0.05, "the hysteresis SCALE (0.05 at a 1.55 entry); the floor's own hysteresis is hysteresisFor(1.25)");
+test("ladder constants are the pinned values: the 1.13 floor's ladder 1.12 / 1.09 / 1.07 / 1.05, disarming at rung + 0.02 (the hysteresis minimum; Next up 89)", () => {
+  assert.equal(ENTRY_HF_FLOOR, 1.13);
+  assert.equal(HF_HYSTERESIS, 0.05, "the hysteresis SCALE (0.05 at a 1.55 entry); the floor's own hysteresis is hysteresisFor(1.13)");
   assert.equal(hysteresisFor(ENTRY_HF_FLOOR), 0.02);
   assert.deepEqual(
     HF_LADDER.map((r) => [r.id, r.hf, r.disarmHf, r.severity, r.action]),
     [
-      ["warn", 1.23, 1.25, 1, "notify"],
-      ["repay", 1.16, 1.18, 2, "repay"],
-      ["derisk", 1.09, 1.11, 3, "derisk"],
+      ["warn", 1.12, 1.14, 1, "notify"],
+      ["repay", 1.09, 1.11, 2, "repay"],
+      ["derisk", 1.07, 1.09, 3, "derisk"],
       ["emergency", 1.05, 1.07, 4, "emergency-unwind"],
     ],
   );
@@ -53,12 +53,13 @@ test("entryHfForLtv = LT / LTV (cbBTC, WETH, a low-LT asset)", () => {
 
 test("rungFor returns the most severe fired rung and is healthy at/above warn", () => {
   assert.equal(rungFor(2.0), null);
-  assert.equal(rungFor(1.23), null, "boundary: hf == warn is not below warn");
-  assert.equal(rungFor(1.2299)?.id, "warn");
-  assert.equal(rungFor(1.16)?.id, "warn");
-  assert.equal(rungFor(1.1599)?.id, "repay");
-  assert.equal(rungFor(1.09)?.id, "repay");
-  assert.equal(rungFor(1.0899)?.id, "derisk");
+  // the default ladder is the 1.13 floor's: 1.12 / 1.09 / 1.07 / 1.05
+  assert.equal(rungFor(1.12), null, "boundary: hf == warn is not below warn");
+  assert.equal(rungFor(1.1199)?.id, "warn");
+  assert.equal(rungFor(1.09)?.id, "warn");
+  assert.equal(rungFor(1.0899)?.id, "repay");
+  assert.equal(rungFor(1.07)?.id, "repay");
+  assert.equal(rungFor(1.0699)?.id, "derisk");
   assert.equal(rungFor(1.05)?.id, "derisk");
   assert.equal(rungFor(1.0499)?.id, "emergency");
   assert.equal(rungFor(0.5)?.id, "emergency");
@@ -74,9 +75,9 @@ test("rungFor fails closed on unreadable input", () => {
 });
 
 test("hysteresis: a fired rung clears only at disarmHf", () => {
-  assert.equal(isRungCleared("warn", 1.23), false);
-  assert.equal(isRungCleared("warn", 1.2499), false);
-  assert.equal(isRungCleared("warn", 1.25), true);
+  assert.equal(isRungCleared("warn", 1.12), false);
+  assert.equal(isRungCleared("warn", 1.1399), false);
+  assert.equal(isRungCleared("warn", 1.14), true);
   assert.equal(isRungCleared(rungById("emergency"), 1.07), true);
   assert.equal(isRungCleared("emergency", 1.069), false);
   assert.equal(isRungCleared("repay", NaN), false, "fail closed");
@@ -136,8 +137,8 @@ import {
   HF_HYSTERESIS_SPAN_BPS,
 } from "../dist/index.js";
 
-test("HF_LADDER is ladderFor(ENTRY_HF_FLOOR) rung for rung — ladderFor(1.25) — and ladderFor(1.55) is the table the product ran before the pin", () => {
-  assert.deepEqual(ladderFor(1.25), HF_LADDER);
+test("HF_LADDER is ladderFor(ENTRY_HF_FLOOR) rung for rung — ladderFor(1.13) since Next up 89 — and ladderFor(1.25) and ladderFor(1.55) are unchanged", () => {
+  assert.deepEqual(ladderFor(1.13), HF_LADDER);
   assert.deepEqual(
     ladderFor(1.25).map((r) => [r.id, r.hf, r.disarmHf]),
     [["warn", 1.23, 1.25], ["repay", 1.16, 1.18], ["derisk", 1.09, 1.11], ["emergency", 1.05, 1.07]],
@@ -228,8 +229,9 @@ test("ladderFor: rungs strictly decrease, disarm sits above every trigger, the e
   assert.throws(() => ladderFor(1.0), RangeError);
   assert.throws(() => ladderFor(NaN), RangeError);
   assert.throws(() => ladderFor(Infinity), RangeError);
-  // near the bottom the clamp lifts the rungs 0.01 apart
-  assert.deepEqual(ladderFor(1.1).map((r) => r.hf), [1.09, 1.07, 1.06, 1.05]);
+  // near the bottom the clamp lifts the rungs one hysteresis (0.02) apart (Next up 89; it was 0.01)
+  assert.deepEqual(ladderFor(1.13).map((r) => r.hf), [1.12, 1.09, 1.07, 1.05]);
+  assert.throws(() => ladderFor(1.12), RangeError);
 });
 
 test("rungFor / isRungCleared / rungDropPct take a derived ladder; defaults stay the floor's", () => {
@@ -271,20 +273,21 @@ test("the slider identities: LTV = LT ÷ HF floored to bps; drawdown = 1 − 1 �
   assert.ok(Object.isFrozen(HF_MARKS));
 });
 
-test("the floor is a parameter everywhere the offered LTV is derived — the shared default is the pinned 1.25 (cbBTC 62.40 %, WETH 66.40 %), and there is no product cap any more", async () => {
+test("the floor is a parameter everywhere the offered LTV is derived — the shared default is the pinned 1.13 (cbBTC 69.02 %, WETH 73.45 %; Next up 89), and there is no product cap any more", async () => {
   const { maxOfferedLtvBps, maxOfferedLtvStopBps, ltvPresets, isOfferableLtv } = await import("../dist/index.js");
-  assert.equal(maxOfferedLtvBps(7800), 6240);
+  assert.equal(maxOfferedLtvBps(7800), 6902);
   assert.equal(maxOfferedLtvBps(7800, 1.25), 6240);
-  assert.equal(maxOfferedLtvBps(8300), 6640);
+  assert.equal(maxOfferedLtvBps(8300), 7345);
   assert.equal(maxOfferedLtvBps(7800, 1.55), 5032, "at the old floor the derived top was 50.32 % — the 50 % cap that used to clip it is gone");
   assert.equal(maxOfferedLtvBps(6000, 1.55), 3870);
   assert.equal(maxOfferedLtvBps(6000, 1.25), 4800);
   assert.equal(maxOfferedLtvStopBps(6000, 1.25), 4800);
   assert.equal(maxOfferedLtvStopBps(7800, 1.55), 5000);
   assert.equal(ltvPresets(7800, 1.55)[2].ltvBps, 5032);
-  assert.equal(ltvPresets(7800)[2].ltvBps, 6240);
-  assert.equal(isOfferableLtv(7800, 6240), true);
-  assert.equal(isOfferableLtv(7800, 6241), false);
+  assert.equal(ltvPresets(7800)[2].ltvBps, 6902);
+  assert.equal(isOfferableLtv(7800, 6902), true);
+  assert.equal(isOfferableLtv(7800, 6903), false);
+  assert.equal(isOfferableLtv(7800, 6241, 1.25), false);
   assert.equal(isOfferableLtv(7800, 5100, 1.55), false);
   assert.throws(() => maxOfferedLtvBps(7800, 1), RangeError);
 });
@@ -314,25 +317,28 @@ test("entryHfAtLtvBps truncates LT ÷ LTV to four decimals — the number the ro
 test("ladderForRecorded is the keeper's fallback rule: a usable record derives its ladder, anything else is the floor's, and it never throws", () => {
   assert.deepEqual(ladderForRecorded(1.3), { ladder: ladderFor(1.3), derived: true });
   assert.deepEqual(ladderForRecorded(1.55).ladder.map((r) => r.hf), [1.5, 1.35, 1.2, 1.05], "a 1.55 record derives the old table");
-  assert.deepEqual(ladderForRecorded(1.25), { ladder: HF_LADDER, derived: true });
-  for (const bad of [null, undefined, 0, 1.05, Number.NaN, Number.POSITIVE_INFINITY]) {
+  assert.deepEqual(ladderForRecorded(1.13), { ladder: HF_LADDER, derived: true });
+  assert.deepEqual(ladderForRecorded(1.25).ladder.map((r) => r.hf), [1.23, 1.16, 1.09, 1.05], "a 1.25 record keeps its ladder");
+  for (const bad of [null, undefined, 0, 1.05, 1.12, Number.NaN, Number.POSITIVE_INFINITY]) {
     const r = ladderForRecorded(bad as number | null | undefined);
     assert.equal(r.derived, false, String(bad));
-    assert.deepEqual(r.ladder.map((x) => x.hf), [1.23, 1.16, 1.09, 1.05]);
+    assert.deepEqual(r.ladder.map((x) => x.hf), [1.12, 1.09, 1.07, 1.05], "anything unusable runs on the 1.13 floor's ladder");
   }
 });
 
-test("offeredLtvBounds names what stops the slider — the 1.25 floor on cbBTC (62.40 %) and WETH (66.40 %), Aave's own LTV when it is the smaller, nothing else; a tie names the floor", () => {
-  assert.deepEqual(offeredLtvBounds(7800, 7300), { maxLtvBps: 6240, minHf: 1.25, binding: "entry_hf_floor" });
-  assert.deepEqual(offeredLtvBounds(8300, 8000), { maxLtvBps: 6640, minHf: 1.25, binding: "entry_hf_floor" });
+test("offeredLtvBounds names what stops the slider — the floor (1.25 here; the default is 1.13) on cbBTC and WETH, Aave's own LTV when it is the smaller, nothing else; a tie names the floor", () => {
+  assert.deepEqual(offeredLtvBounds(7800, 7300, 1.25), { maxLtvBps: 6240, minHf: 1.25, binding: "entry_hf_floor" });
+  assert.deepEqual(offeredLtvBounds(8300, 8000, 1.25), { maxLtvBps: 6640, minHf: 1.25, binding: "entry_hf_floor" });
+  // the default 1.13 on Aave's live Base reserves (LT 84 %, LTV 81 %; Addendum 31): the floor binds at 74.33 %
+  assert.deepEqual(offeredLtvBounds(8400, 8100), { maxLtvBps: 7433, minHf: 1.13, binding: "entry_hf_floor" });
   assert.deepEqual(offeredLtvBounds(7800, 7300, 1.55), { maxLtvBps: 5032, minHf: 1.55, binding: "entry_hf_floor" }, "at the old floor: 50.32 %, no cap clipping it to 50");
-  assert.deepEqual(offeredLtvBounds(6000, 7300), { maxLtvBps: 4800, minHf: 1.25, binding: "entry_hf_floor" });
+  assert.deepEqual(offeredLtvBounds(6000, 7300, 1.25), { maxLtvBps: 4800, minHf: 1.25, binding: "entry_hf_floor" });
   assert.deepEqual(offeredLtvBounds(6000, 7300, 1.55), { maxLtvBps: 3870, minHf: 1.5503, binding: "entry_hf_floor" });
   assert.deepEqual(offeredLtvBounds(7800, 4500), { maxLtvBps: 4500, minHf: 1.7333, binding: "venue_max_ltv" });
-  assert.deepEqual(offeredLtvBounds(7800, 6000), { maxLtvBps: 6000, minHf: 1.3, binding: "venue_max_ltv" }, "Aave's 60 % under the floor's 62.4 %: the venue binds and the slider stops at 1.30");
+  assert.deepEqual(offeredLtvBounds(7800, 6000, 1.25), { maxLtvBps: 6000, minHf: 1.3, binding: "venue_max_ltv" }, "Aave's 60 % under the floor's 62.4 %: the venue binds and the slider stops at 1.30");
   assert.deepEqual(offeredLtvBounds(7800, 0), { maxLtvBps: 0, minHf: Number.POSITIVE_INFINITY, binding: "venue_max_ltv" }, "an LTV→0 deprecation offers nothing");
   // A tie (6250 / 1.25 = 5000 exactly, venue 5000): the floor is named — what the user cannot change comes first.
-  assert.equal(offeredLtvBounds(6250, 5000).binding, "entry_hf_floor");
+  assert.equal(offeredLtvBounds(6250, 5000, 1.25).binding, "entry_hf_floor");
   assert.throws(() => offeredLtvBounds(0.78, 7300), RangeError);
 });
 
@@ -348,7 +354,7 @@ test("K-L1 (AUDIT-2026-11-16): at an exact half-cent tie the float hysteresis ro
   assert.equal(hysteresisFor(1.55), 0.05);
 });
 
-test("ladderBpsFor is ladderFor in integers — every BASIS POINT of entry from 1.10 to 25.00, rung for rung, disarm for disarm (the Solana program's rule)", () => {
+test("ladderBpsFor is ladderFor in integers — every BASIS POINT of entry from 1.13 to 25.00, rung for rung, disarm for disarm (the Solana program's rule)", () => {
   // Stepped by 1 bp, not 0.01: a chain record carries four decimals, and the ties live between the cents.
   for (let eBps = Math.round(MIN_LADDER_ENTRY_HF * 10_000); eBps <= 250_000; eBps++) {
     const e = eBps / 10_000;
@@ -363,8 +369,8 @@ test("ladderBpsFor is ladderFor in integers — every BASIS POINT of entry from 
     }
   }
   assert.deepEqual(ladderBpsFor(16_250).map((r) => [r.hfBps, r.disarmHfBps]), [[15_700, 16_300], [14_000, 14_600], [12_300, 12_900], [10_600, 11_200]]);
-  assert.deepEqual(ladderBpsFor(12_500).map((r) => r.hfBps), HF_LADDER.map((r) => Math.round(r.hf * 10_000)));
-  assert.throws(() => ladderBpsFor(10_900), RangeError);
+  assert.deepEqual(ladderBpsFor(11_300).map((r) => r.hfBps), HF_LADDER.map((r) => Math.round(r.hf * 10_000)));
+  assert.throws(() => ladderBpsFor(11_299), RangeError);
   assert.throws(() => ladderBpsFor(12_500.5), RangeError);
   assert.deepEqual(LADDER_RUNG_FACTORS_PCT, [91, 64, 36, 9]);
   assert.equal(EMERGENCY_HF_MIN_BPS, 10_500);

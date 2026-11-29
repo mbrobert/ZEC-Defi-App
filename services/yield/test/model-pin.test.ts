@@ -90,7 +90,7 @@ test("samples/model-inputs.json matches @zyo/shared and the model today (drift f
     SETTINGS.map((s) => ({ id: s.id, preset: s.preset, rangeWidthBps: { ...RANGE_PRESETS.find((p) => p.preset === s.preset)!.rangeWidthBps }, rebalanceDelayHours: s.rebalanceDelayHours }))
   );
   assert.deepEqual(INPUTS.fees, { performanceBps: FEES.performanceBps, engineFeeBps: ENGINE_FEE_BPS });
-  assert.deepEqual(INPUTS.ltv, { entryHfFloor: ENTRY_HF_FLOOR, fixedBps: { ...LTV_PRESET_FIXED_BPS } }, "no product cap since 2026-09-12; the floor is 1.25");
+  assert.deepEqual(INPUTS.ltv, { entryHfFloor: ENTRY_HF_FLOOR, fixedBps: { ...LTV_PRESET_FIXED_BPS } }, "no product cap since 2026-09-12; the floor is 1.13 (Next up 89; 1.25 until 2026-11-28)");
   // The sim refuses an implausible marginal APR in the gate's order from the gate's own ceiling (2026-09-13).
   assert.deepEqual(INPUTS.bounds, { maxEmissionsAprPct: MAX_EMISSIONS_APR_PCT, maxAbsNetPct: MAX_ABS_NET_PCT }, "the sim's ceilings are gate.ts's");
   for (const p of CURATED_POOLS.filter((x) => x.dex === "AERODROME")) {

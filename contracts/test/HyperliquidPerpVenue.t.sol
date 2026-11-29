@@ -253,9 +253,9 @@ contract HyperliquidPerpVenueTest is Test {
     // ---------------------------------------------------- the libraries, pinned to shared
 
     function test_ladder_isSharedLadderBpsForValueForValue() public view {
-        uint256[9] memory entries = [uint256(11000), 12500, 15500, 17497, 17699, 20000, 24230, 50000, 104931];
+        uint256[9] memory entries = [uint256(11300), 12500, 15500, 17497, 17699, 20000, 24230, 50000, 104931];
         uint32[4][9] memory hfs = [
-            [uint32(10900), 10700, 10600, 10500],
+            [uint32(11200), 10900, 10700, 10500],
             [uint32(12300), 11600, 10900, 10500],
             [uint32(15000), 13500, 12000, 10500],
             [uint32(16800), 14800, 12700, 10700],
@@ -266,7 +266,7 @@ contract HyperliquidPerpVenueTest is Test {
             [uint32(96400), 16400, 13600, 10900]
         ];
         uint32[4][9] memory disarms = [
-            [uint32(11100), 10900, 10800, 10700],
+            [uint32(11400), 11100, 10900, 10700],
             [uint32(12500), 11800, 11100, 10700],
             [uint32(15500), 14000, 12500, 11000],
             [uint32(17500), 15500, 13400, 11400],
@@ -287,9 +287,23 @@ contract HyperliquidPerpVenueTest is Test {
         }
     }
 
+    /// Next up 89: every entry from the 1.13 minimum keeps its four rungs strictly decreasing and at least one acting
+    /// hysteresis apart, warn under the entry, emergency at or over 1.05, and no rung moving backwards as the entry rises
+    /// (shared `ladder-lift.test.ts` walks every bp to 5.00; this fuzzes the Solidity twin to 50.00).
+    function testFuzz_ladder_rungsAHysteresisApart_monotoneInTheEntry(uint256 e) public view {
+        e = bound(e, 11_300, 500_000);
+        (uint32[4] memory hf,) = h.ladder(e);
+        uint256 hAct = h.hysteresis(e < 20_000 ? e : 20_000);
+        assertLt(hf[0], e, "warn under the entry");
+        assertGe(hf[3], 10_500, "emergency at least 1.05");
+        for (uint256 r = 0; r < 3; r++) assertGe(uint256(hf[r]) - hf[r + 1], hAct, "a hysteresis apart");
+        (uint32[4] memory next,) = h.ladder(e + 1);
+        for (uint256 r = 0; r < 4; r++) assertGe(next[r], hf[r], "never backwards");
+    }
+
     function test_ladder_refusesAnEntryFourRungsDoNotFitUnder() public {
-        vm.expectRevert(abi.encodeWithSelector(PerpHealthLib.EntryTooThinForLadder.selector, 10_999));
-        h.ladder(10_999);
+        vm.expectRevert(abi.encodeWithSelector(PerpHealthLib.EntryTooThinForLadder.selector, 11_299));
+        h.ladder(11_299);
     }
 
     function test_distanceAndEquivalentHf_matchSharedOnEveryScene() public view {

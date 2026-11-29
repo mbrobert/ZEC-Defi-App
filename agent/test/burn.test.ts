@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { createWalletClient, decodeFunctionData, getAddress, toEventSelector, toFunctionSelector, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { CCTP_DOMAINS, CCTP_V2_BASE, HF_LADDER, decodeCctpBurnMessageV2, keccak256Hex } from "@zyo/shared";
+import { CCTP_DOMAINS, CCTP_V2_BASE, ladderFor, decodeCctpBurnMessageV2, keccak256Hex } from "@zyo/shared";
 import { GRANT_SELECTORS, cctpMessengerAbi, cctpTransmitterAbi, strategyRouterAbi } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, summarizeBurns } from "../src/dispatch/keeperDispatcher.js";
 import { BURN_FRACTION, MAX_CLOSE_IDS_PER_TX, grossForFee, planBurn, type PoolInfo } from "../src/dispatch/policy.js";
@@ -21,6 +21,8 @@ import type { DispatchRecord } from "../src/store/keeperStore.js";
 import type { Address } from "../src/types/evm.js";
 import { ACCOUNT_A, CBBTC, USDC, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 const ROUTER = getAddress("0x2000000000000000000000000000000000000001") as Address;
 const LP_VENUE = getAddress("0x2000000000000000000000000000000000000002") as Address;
@@ -54,7 +56,7 @@ async function rig() {
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 });
   const sink = memorySink();
   const notifier = { failures: 0, channels: ["test"], hasPersonChannel: true, deliver: async () => ({ personReached: true }) };
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: HF_LADDER, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
   const grantBurn = (over: Partial<{ active: boolean; allowCallback: boolean; expiry: number }> = {}) => oil.grant(KEEPER, ROUTER, GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"], over);
   const intent = (action: string, usdcNeeded: bigint | null, over: Record<string, unknown> = {}) => ({
     record: record(action),

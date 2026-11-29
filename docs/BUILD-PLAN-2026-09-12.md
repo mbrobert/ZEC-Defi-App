@@ -107,6 +107,11 @@ limits and which one is binding.
 | Forecast panel | recomputes on every slider move: liquidation price, drawdown, borrow APR after this borrow, both LP-net numbers, user net |
 | Acknowledgment | required below the Sheltered mark (1.55); the copy names the drawdown-to-liquidation figure the user chose |
 
+**Superseded in part 2026-11-28 (MASTER-PLAN Next up 89, founder: "lower toward Aave").** The floor is 1.13, and
+each milder rung sits at least one hysteresis above the next (it was 0.01), so four rungs fit down to 1.13
+(1.12 / 1.09 / 1.07 / 1.05); every ladder from an entry of 1.19 up, 1.25 and the marks included, is unchanged. The
+rows above and the flag below are the 2026-09-12 record.
+
 **Flag, once.** At 1.25 the emergency rung (1.05) is 0.05 above liquidation and the
 whole ladder lives inside the 0.20 band between it and the entry (corrected 2026-11-28: this said the
 emergency rung was 0.20 above liquidation); with Chainlink's 24 h heartbeat / 0.5 %

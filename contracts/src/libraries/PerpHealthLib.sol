@@ -7,9 +7,10 @@ pragma solidity ^0.8.24;
 /// @notice A borrow at health factor HF is liquidated on a FALL of 1 − 1/HF; a short at distance `d` is
 ///         liquidated on a RISE of `d`. `hfEq = 1 / (1 − d)` maps one onto the other, so this library runs the
 ///         very same ladder derivation as `packages/shared` `ladderBpsFor` (and the Solana program's
-///         `health.rs`): rung_i = round_to_100bps(1_000_000 + (e − 10_000) × k_i), emergency ≥ 1.05, each
-///         milder rung ≥ the next + 0.01, hysteresis = round_to_100bps(max(0.02, 0.05 × (e − 1) ÷ 0.55)),
-///         the acting rungs capped at an entry of 2.00 while warn keeps deriving. Every number here is
+///         `health.rs`): rung_i = round_to_100bps(1_000_000 + (e − 10_000) × k_i), emergency ≥ 1.05,
+///         hysteresis = round_to_100bps(max(0.02, 0.05 × (e − 1) ÷ 0.55)), each milder rung ≥ the next + the
+///         acting hysteresis (since Next up 89, 2026-11-28; + 0.01 before), the acting rungs capped at an entry
+///         of 2.00 while warn keeps deriving. Every number here is
 ///         basis points of 1.0; `packages/shared/test/perps.test.ts` and the Foundry suite pin the two
 ///         implementations to each other value for value.
 ///
@@ -29,7 +30,7 @@ library PerpHealthLib {
     uint256 internal constant HYSTERESIS_MIN_BPS = 200;
     uint256 internal constant HYSTERESIS_SCALE_BPS = 500;
     uint256 internal constant HYSTERESIS_SPAN_BPS = 5_500;
-    uint256 internal constant MIN_LADDER_ENTRY_HF_BPS = 11_000;
+    uint256 internal constant MIN_LADDER_ENTRY_HF_BPS = 11_300; // 1.13 since Next up 89 (2026-11-28); 1.10 before
     uint256 internal constant MAX_LADDER_ENTRY_HF_BPS = 20_000;
 
     /// @notice Rung indices as `protect(rung, …)` names them. 0 (warn) only notifies and is never sent on chain.
@@ -128,8 +129,9 @@ library PerpHealthLib {
         raw[3] = _roundTo100Bps(1_000_000 + (acting - BPS) * K_EMERGENCY_PCT);
         uint256[4] memory hf;
         hf[3] = raw[3] > EMERGENCY_HF_MIN_BPS ? raw[3] : EMERGENCY_HF_MIN_BPS;
+        // each milder rung at least one acting hysteresis above the next (Next up 89; it was + 100, one cent of HF)
         for (uint256 i = 3; i > 0; i--) {
-            uint256 lifted = hf[i] + 100;
+            uint256 lifted = hf[i] + hActing;
             hf[i - 1] = raw[i - 1] > lifted ? raw[i - 1] : lifted;
         }
         if (hf[0] >= entryHfBps) revert EntryTooThinForLadder(entryHfBps);

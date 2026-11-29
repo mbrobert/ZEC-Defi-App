@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeFunctionData, encodeFunctionResult, getAddress, parseUnits } from "viem";
-import { HF_LADDER, ladderFor } from "@zyo/shared";
+import { ladderFor } from "@zyo/shared";
 import { accountCreatedEvent, strategyRouterAbi } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
@@ -18,6 +18,8 @@ import type { Address } from "../src/types/evm.js";
 import { ProgressWatchdog, type TickHandle } from "../src/watchdog.js";
 import { ACCOUNT_A, ACCOUNT_B, FACTORY, OWNER_A, OWNER_B, USDC, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
 import type { MockChain } from "./mockChain.js";
+/** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
+const LADDER_125 = ladderFor(1.25);
 
 let dir: string;
 before(async () => {
@@ -137,7 +139,7 @@ async function rig(opts: { chain?: MockChain; storePath?: string; config?: Parti
     reader,
     discovery,
     store,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     entryHf: opts.noRouter ? null : new RouterEntryHfReader(client, ROUTER, { deadlineMs: opts.deadlineMs ?? 300 }),
     dispatcher,
     log,
@@ -323,7 +325,7 @@ describe("health monitor — the ladder is the account's, derived from its recor
     assert.equal(r.store.getAccount(ACCOUNT_B)?.entryHf, null, "null = no record, the floor's ladder, said");
     const warnB = r.dispatcher.calls[0].intent.record;
     assert.equal(warnB.account, ACCOUNT_B.toLowerCase());
-    assert.equal(warnB.disarmHf, HF_LADDER[0].disarmHf, "the floor's warn disarm (1.25) travels on the record");
+    assert.equal(warnB.disarmHf, LADDER_125[0].disarmHf, "the floor's warn disarm (1.25) travels on the record");
 
     // 1.26 is under THIS account's warn rung (1.27) but above the floor's (1.23): the account's ladder decides.
     cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.26));
@@ -388,7 +390,7 @@ describe("health monitor — the ladder is the account's, derived from its recor
     cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
     rep = await r.tick();
     assert.equal(rep.outcomes[0].fired, "repay", "at 1.15 the floor's repay rung (1.16) is crossed; warn was already fired");
-    assert.equal(r.dispatcher.calls[1].intent.record.disarmHf, HF_LADDER[1].disarmHf, "the floor's repay disarm (1.18), not the 1.30 ladder's 1.22");
+    assert.equal(r.dispatcher.calls[1].intent.record.disarmHf, LADDER_125[1].disarmHf, "the floor's repay disarm (1.18), not the 1.30 ladder's 1.22");
     assert.equal(r.store.getAccount(ACCOUNT_A)?.entryHf, null);
     assert.ok(r.sink.lines.some((x) => x.includes("entry HF record gone")));
     await r.store.close();

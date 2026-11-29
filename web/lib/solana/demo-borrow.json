@@ -6,7 +6,7 @@
   "slot": 446506191,
   "stale": false,
   "entryHf": null,
-  "entryHfFloor": 1.25,
+  "entryHfFloor": 1.13,
   "ltvCapBps": 4000,
   "liquidationThresholdBps": 6500,
   "hfAtVenueCap": 1.625,

@@ -166,8 +166,9 @@ pair, `agent/src/solana/pair.ts`) and never while a burn is already in flight.
 
 ### Health factor floor (what the chain enforces, what the UI may claim)
 
-* `CollateralRegistry.entryHfFloorWad()` (1.25e18, from packages/shared `ENTRY_HF_FLOOR`, pinned 2026-09-12), bounded
-  (1, 10] and settable by the registry owner **without a timelock**.
+* `CollateralRegistry.entryHfFloorWad()` (1.13e18 by default, from packages/shared `ENTRY_HF_FLOOR`; 1.25e18 from
+  2026-09-12 until 2026-11-28, 1.13e18 since, Next up 89), bounded [1.13, 10] — 1.13 being the keeper's lowest
+  ladder entry, `MIN_LADDER_ENTRY_HF` — and settable by the registry owner **without a timelock**.
 * `CollateralRegistry.maxOfferedLtvBps(asset)` = `min(LT/floor, venue.maxLtvBps(asset))` — the floor and
   the venue's own max LTV are the only two ceilings (the 50 % product cap and its
   `MAX_OFFERED_LTV_CAP_BPS` getter were removed 2026-09-12, BUILD-PLAN D7) — both
@@ -406,7 +407,7 @@ Constructor: `(address initialOwner, uint256 entryHfFloorWad, uint256 timelockDe
 | `0xea7b01f5` | `proposePreviousVenueRemoval(address asset,address venue)` (owner) — starts the clock on dropping a PREVIOUS venue from the exit list · `0x40728e4f` `acceptPreviousVenueRemoval(address asset)` after `eta` · `0xe910aef2` `cancelPreviousVenueRemoval(address asset)` · `0x7f860aca` `pendingPreviousVenueRemoval(address asset) → (address venue,uint40 eta)` (AUDIT-2026-11-22, fourth batch) |
 | `0x5e043289` | `pendingVenue(address asset) → (address venue,address priceFeed,uint40 eta)` — **watch this**: a non-zero `venue` is a pending redirection of user funds |
 | `0x7267d09a` | `setEnabled(address asset,bool enabled,string note)` (owner) — **immediate in both directions** |
-| `0xca0f0725` | `setEntryHfFloor(uint256 wad)` (owner, (1,10] WAD) — **immediate, not timelocked** |
+| `0xca0f0725` | `setEntryHfFloor(uint256 wad)` (owner, [1.13, 10] WAD) — **immediate, not timelocked** |
 | `0x7c3d8b3a` | `setLpEntriesClosed(bool closed,string note)` (owner) — D26, closes new liquidity positions; **immediate in both directions**; entry only · `0xdb29c95f` `lpEntriesClosed() → bool` · `0x5358bc1c` `lpEntriesNote() → string` |
 | `0x5ba1c1a9` | `TIMELOCK_DELAY()` · `0x169070eb` `MIN_TIMELOCK_DELAY()` (1 h) · `0x2a083ca3` `MAX_TIMELOCK_DELAY()` (30 d) · `0x6a146024` `WAD()` · `0x249d39e9` `BPS()` |
 | OZ | `owner() pendingOwner() transferOwnership(address) acceptOwnership() renounceOwnership()` |

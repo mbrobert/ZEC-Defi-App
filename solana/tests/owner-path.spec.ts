@@ -1,6 +1,6 @@
 // Owner path on localnet (cloned ZCASH-market world; Scope replaced by the mock so prices are stamped fresh before
 // every Kamino-touching call): init_account → deposit → borrow refused above the offer → borrow at Kamino's
-// 40 % cap (HF 1.625) → withdraw refused below the exit floor → close_position refused when short → repay → withdraw
+// 40 % cap (HF 1.625) → withdraw refused past Kamino's cap → close_position refused when short → repay → withdraw
 // all → transfer_out → grant / revoke / revoke_all → a second cycle closed in one instruction.
 // Every address comes from @zyo/shared; every threshold from the generated ladder.
 //
@@ -193,10 +193,10 @@ describe("owner path (localnet)", () => {
   /** The entry health factor the borrow recorded, in bps — what D9's re-record is measured against. */
   let entryRecordAtBorrow = 0;
 
-  it("borrow above the offer (55 % LTV → HF 1.18) is refused — by Kamino's 40 % cap today, by our 1.25 floor (52 % LTV on LT 65 %) if the venue ever loosened past it", async () => {
+  it("borrow above the offer (60.52 % LTV → HF 1.07) is refused — by Kamino's 40 % cap today, by our 1.13 floor (57.52 % LTV on LT 65 %) if the venue ever loosened past it", async () => {
     const price = await zecPriceUsd();
     const collateralUsd = 10 * price;
-    // The floor in LTV terms is LT ÷ ENTRY_HF_FLOOR (0.52); three points above it HF = 0.65 ÷ 0.55 = 1.18 < 1.25,
+    // The floor in LTV terms is LT ÷ ENTRY_HF_FLOOR (0.5752 at 1.13); three points above it HF = 0.65 ÷ 0.6052 = 1.07 < 1.13,
     // so BOTH ceilings refuse this borrow. There is no product-wide cap under the venue's since 2026-09-12.
     const floorLtv = LT / ENTRY_HF_FLOOR;
     expect(floorLtv, "Kamino's cap sits under the floor on this market").to.be.greaterThan(KAMINO_LTV_CAP);
@@ -209,12 +209,12 @@ describe("owner path (localnet)", () => {
     } catch (e: any) {
       code = e?.error?.errorCode?.code ?? String(e);
     }
-    // LT 65 / LTV 40 → the venue's cap is the tighter of the two (HF at its cap = 1.625 > 1.25). Our floor is
+    // LT 65 / LTV 40 → the venue's cap is the tighter of the two (HF at its cap = 1.625 > 1.13). Our floor is
     // defense in depth here and is exercised by the program's host unit tests (health.rs).
     expect(["BorrowTooLarge", "EntryHfTooLow"], `got ${code}`).to.include(code);
   });
 
-  it("borrow at Kamino's 40 % cap (the top of the slider on this market) lands USDC in the Account at HF ≈ 1.625 ≥ the 1.25 floor", async () => {
+  it("borrow at Kamino's 40 % cap (the top of the slider on this market) lands USDC in the Account at HF ≈ 1.625 ≥ the 1.13 floor", async () => {
     await stamp();
     await ownerCall(program.methods.borrow(new BN(topBorrowUsdc.toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     expect((await getAccount(conn, accountUsdc)).amount).to.equal(topBorrowUsdc);
@@ -229,7 +229,9 @@ describe("owner path (localnet)", () => {
     expect(entryRecordAtBorrow / 10_000).to.be.closeTo(ob.hf, 0.01, "the borrow recorded the entry");
   });
 
-  it("withdraw that would breach the exit floor is refused — by Kamino's LTV cap today (7 ZEC left: LTV 57 %), by our 1.25 floor (HF 1.14) if the venue ever loosened", async () => {
+  it("withdraw past Kamino's LTV cap is refused (7 ZEC left: LTV 57 %, HF ≈ 1.14) — at this size only Kamino's cap refuses; our 1.13 floor would clear it", async () => {
+    // Until 2026-11-28 the 1.25 floor refused this withdraw too. At 1.13 (Next up 89) HF ≈ 0.65 ÷ 0.5714 ≈ 1.14 clears the
+    // floor, so the refusal here is Kamino's; ExitHfTooLow stays in the accepted codes so the test's behaviour is unchanged.
     await stamp();
     let code = "";
     try {

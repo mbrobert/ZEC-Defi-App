@@ -89,7 +89,7 @@ enabled (`AssetDisabled(asset, note)` — cbZEC — or `AssetNotOffered` at the
 venue), a disabled venue (`VenueDisabled`), a pool without USDC, a pool whose
 two tokens are the same (`DegeneratePool`), a width outside the bounds, a band
 wider than `MAX_BAND_BPS` (`BandTooWide`), a price outside the band, a
-post-borrow HF below the registry floor (1.25), an expired deadline, a wrong-spender or
+post-borrow HF below the registry floor (1.13), an expired deadline, a wrong-spender or
 reused Permit2 nonce.
 
 ## 2 · Deposit — borrow and hold (no LP)
@@ -130,7 +130,7 @@ health factor against the registry's floor.
 - The borrow amount is sized in USDC base units with the venue's own rounding: max borrow rounded down twice, debt
   rounded up.
 - It is never more than 99.5 % of what the floor allows for the whole market position.
-- A float sized at exactly HF 1.25 would revert `EntryHfTooLow`.
+- A float sized at exactly the registry floor's HF would revert `EntryHfTooLow`.
 
 The row is offered only when all three hold:
 - `registry.isEnabled(cbZEC)` reads true;

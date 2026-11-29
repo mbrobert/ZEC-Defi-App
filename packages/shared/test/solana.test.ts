@@ -65,19 +65,20 @@ test("shared carries no LTV, LT or rate for Solana outside the dated snapshot ob
   for (const k of keys) assert.ok(!/ltv|threshold|rate|apr|apy/i.test(k), `reserve ref must not carry ${k}`);
 });
 
-test("the entry rule on Kamino's numbers: the 1.25 floor says 52 %, Kamino's own cap is 40 %, the offer is 40 % at HF 1.625", () => {
+test("the entry rule on Kamino's numbers: the 1.13 floor says 57.52 % (57 % at the stop), Kamino's own cap is 40 %, the offer is 40 % at HF 1.625", () => {
   const lt = KAMINO_ZCASH_SNAPSHOT_2026_09_12.zec.liquidationThresholdPct * 100;
   const venueLtv = KAMINO_ZCASH_SNAPSHOT_2026_09_12.zec.loanToValuePct * 100;
-  assert.equal(maxOfferedLtvBps(lt), 5200);
-  assert.equal(maxOfferedLtvStopBps(lt), 5200);
+  assert.equal(maxOfferedLtvBps(lt), 5752);
+  assert.equal(maxOfferedLtvStopBps(lt), 5700);
+  assert.equal(maxOfferedLtvBps(lt, 1.25), 5200, "the 1.25 floor's 52 % (before Next up 89)");
   const offered = Math.min(maxOfferedLtvStopBps(lt), venueLtv);
   assert.equal(offered, 4000);
   assert.equal(entryHfForLtv(lt, offered), 1.625);
   const drop = (id: "warn" | "repay" | "derisk" | "emergency") => Math.round(rungDropPct(id, lt, offered) * 10) / 10;
-  // the floor's ladder (1.23 / 1.16 / 1.09 / 1.05) on a 1.625 entry — the Solana keeper reads the global table until the program carries the entry HF
-  assert.equal(drop("warn"), 24.3);
-  assert.equal(drop("repay"), 28.6);
-  assert.equal(drop("derisk"), 32.9);
+  // the floor's ladder (1.12 / 1.09 / 1.07 / 1.05 since Next up 89) on a 1.625 entry
+  assert.equal(drop("warn"), 31.1);
+  assert.equal(drop("repay"), 32.9);
+  assert.equal(drop("derisk"), 34.2);
   assert.equal(drop("emergency"), 35.4);
   assert.equal(Math.round(liquidationDropPct(lt, offered) * 10) / 10, 38.5);
 });

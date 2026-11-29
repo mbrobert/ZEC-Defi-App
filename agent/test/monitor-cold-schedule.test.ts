@@ -8,7 +8,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionResult, getAbiItem, getAddress, parseUnits, type Hex } from "viem";
-import { HF_LADDER } from "@zyo/shared";
+import { ladderFor } from "@zyo/shared";
+/**
+ * The 1.25 floor's ladder (warn < 1.23) these fixtures at HF 1.22 were written for; the shared default is the 1.13
+ * floor's since Next up 89. A setup value only.
+ */
+const LADDER_125 = ladderFor(1.25);
 import { accountCreatedEvent, strategyRouterAbi } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
@@ -98,7 +103,7 @@ function rig(K: number, over: Partial<MonitorConfig> = {}) {
     reader: new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 5_000 }),
     discovery: new AccountDiscovery(client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 2000, deadlineMs: 5_000 }),
     store,
-    ladder: HF_LADDER,
+    ladder: LADDER_125,
     entryHf: new RouterEntryHfReader(client, ROUTER, { deadlineMs: 5_000 }),
     dispatcher,
     log: new Logger(memorySink().sink, "error"),

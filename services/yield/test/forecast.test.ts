@@ -42,10 +42,13 @@ function inputs(over: Partial<ForecastInputs> = {}): ForecastInputs {
 // The identity and the curve — pure arithmetic against chain-read numbers
 // ---------------------------------------------------------------------------
 
-test("the identity: LT 78 % at HF 1.55 → LTV 50.32 % and a −35.48 % drawdown; 1.30 → 60 % / −23.08 %; 1.25 → 62.4 % / −20 % (BUILD-PLAN §2b)", () => {
+test("the identity: LT 78 % at HF 1.55 → LTV 50.32 % and a −35.48 % drawdown; 1.30 → 60 % / −23.08 %; 1.25 → 62.4 % / −20 %; the 1.13 floor → 69.02 % / −11.5 % (BUILD-PLAN §2b)", () => {
   assert.deepEqual(hfIdentity(7800, 1.55), { ltvAtEntryBps: 5032, drawdownToLiquidationPct: -0 + 35.48 });
   assert.deepEqual(hfIdentity(7800, 1.3), { ltvAtEntryBps: 6000, drawdownToLiquidationPct: 23.08 });
   assert.deepEqual(hfIdentity(7800, 1.25), { ltvAtEntryBps: 6240, drawdownToLiquidationPct: 20 });
+  // The shared default floor (1.13): floor(7800 / 1.13) = 6902 bps, 1 − 1/1.13 = 11.50 %.
+  assert.equal(ENTRY_HF_FLOOR, 1.13);
+  assert.deepEqual(hfIdentity(7800, ENTRY_HF_FLOOR), { ltvAtEntryBps: 6902, drawdownToLiquidationPct: 11.5 });
   // Kamino ZEC: LT 65 % at the most Kamino allows (HF 1.625) → LTV 40 %, −38.46 %.
   assert.deepEqual(hfIdentity(6500, 1.625), { ltvAtEntryBps: 4000, drawdownToLiquidationPct: 38.46 });
   assert.throws(() => hfIdentity(7800, 0.99), RangeError);
@@ -131,9 +134,13 @@ test("a gauge that pays nothing is a priced cell — the LP slice is the drag al
 });
 
 test("the safety refusals, each by name: below the floor, disabled asset, no rates, stale rates, inactive, paused (both sides), the venue's LTV, and a borrow the pool cannot fund", () => {
-  const floor = evaluateForecast(inputs({ entryHf: 1.2 }));   // under the pinned 1.25 floor
+  const floor = evaluateForecast(inputs({ entryHf: 1.12 }));   // under the pinned 1.13 floor (LTV 69.64 %, under Aave's 73 %)
   assert.deepEqual(floor.refusals, ["entry_hf_below_floor"]);
-  assert.deepEqual(evaluateForecast(inputs({ entryHf: 1.5 })).refusals, [], "1.50 was under the old 1.55 floor; it is allowed at 1.25");
+  assert.deepEqual(evaluateForecast(inputs({ entryHf: 1.5 })).refusals, [], "1.50 was under the old 1.55 floor; it is allowed at 1.13");
+  // The same refusal against an explicit 1.25 floor (the floor before Next up 89): 1.20 is under it…
+  assert.deepEqual(evaluateForecast(inputs({ entryHf: 1.2, entryHfFloor: 1.25 })).refusals, ["entry_hf_below_floor"]);
+  // …and is allowed at the shared 1.13 default.
+  assert.deepEqual(evaluateForecast(inputs({ entryHf: 1.2 })).refusals, [], "1.20 was under the old 1.25 floor; it is allowed at 1.13");
   assert.equal(floor.allowed, false);
   assert.equal(floor.lpPriced, true, "the numbers are still shown beside the refusal");
   assert.deepEqual(evaluateForecast(inputs({ collateral: "cbZEC" })).refusals, ["collateral_disabled", "collateral_not_active"]);
@@ -161,8 +168,9 @@ test("with a deposit size the borrow is priced AFTER itself on the venue curve, 
   assert.ok(f.borrowAprAfterPct! > 4.5146 && f.borrowAprAfterPct! < 4.55, `after: ${f.borrowAprAfterPct}`);
   assert.equal(f.userNetBorrowBasis, "after");
   assert.equal(f.liquidationPriceUsd, Math.round((115_000 / 1.55) * 10_000) / 10_000);
-  assert.equal(f.bindingCap, "chosen_hf", "1.55 sits above the pinned 1.25 floor: the chosen HF binds");
-  assert.equal(evaluateForecast(inputs({ entryHf: 1.25, depositUsd: 1_000_000 })).bindingCap, "entry_hf_floor", "sitting exactly on the floor");
+  assert.equal(f.bindingCap, "chosen_hf", "1.55 sits above the pinned 1.13 floor: the chosen HF binds");
+  assert.equal(evaluateForecast(inputs({ entryHf: ENTRY_HF_FLOOR, depositUsd: 1_000_000 })).bindingCap, "entry_hf_floor", "sitting exactly on the shared 1.13 floor");
+  assert.equal(evaluateForecast(inputs({ entryHf: 1.25, entryHfFloor: 1.25, depositUsd: 1_000_000 })).bindingCap, "entry_hf_floor", "sitting exactly on an explicit 1.25 floor");
   const looser = evaluateForecast(inputs({ entryHf: 2, depositUsd: 1_000_000 }));
   assert.equal(looser.bindingCap, "chosen_hf");
   assert.equal(looser.ltvAtEntryBps, 3900);
@@ -279,9 +287,9 @@ test("GET /v1/forecast: defaults to the floor, filters by pool/setting/collatera
     assert.equal(c.collateralPriceUsd, 115_000, "read from the live sample, never typed");
     assert.equal(c.liquidationPriceUsd, Math.round((115_000 / 1.3) * 10_000) / 10_000);
     assert.equal(c.userNetBorrowBasis, "after");
-    assert.deepEqual(c.refusals, [], "1.30 is above the shared 1.25 floor this server runs without a registry (the pinned deploy default); with a registry it is judged against the chain's (the next test)");
-    const underShared = (await get(b.port, `/v1/forecast?collateral=cbBTC&entryHf=1.2&pool=acbbtc&setting=sheltered`)).body as ForecastResponse;
-    assert.deepEqual(underShared.cells[0]!.refusals, ["entry_hf_below_floor"], "1.20 is under 1.25");
+    assert.deepEqual(c.refusals, [], "1.30 is above the shared 1.13 floor this server runs without a registry (the pinned deploy default); with a registry it is judged against the chain's (the next test)");
+    const underShared = (await get(b.port, `/v1/forecast?collateral=cbBTC&entryHf=1.12&pool=acbbtc&setting=sheltered`)).body as ForecastResponse;
+    assert.deepEqual(underShared.cells[0]!.refusals, ["entry_hf_below_floor"], "1.12 is under 1.13");
     assert.equal(c.lpPriced, true);
     // Malformed queries are 400s, never a guess.
     for (const q of ["entryHf=0.9", "entryHf=abc", "entryHf=1001", "deposit=-1", "deposit=0", "pool=nope", "setting=nope", "collateral=DOGE"]) {
@@ -325,7 +333,7 @@ test("GET /v1/forecast with no rates or stale rates still answers 200: the refus
   }
 });
 
-test("GET /v1/forecast with a registry (A4.4): the floor is the chain's, said so — a registry raised to 1.35 refuses 1.30 that the shared 1.25 would allow; a read that fails past staleness serves the STRICTER of the last read and shared's, says registry_stale, keeps the read time", async () => {
+test("GET /v1/forecast with a registry (A4.4): the floor is the chain's, said so — a registry raised to 1.35 refuses 1.30 that the shared 1.13 would allow; a read that fails past staleness serves the STRICTER of the last read and shared's, says registry_stale, keeps the read time", async () => {
   const fail = { v: false };
   const c0 = clock();
   const b = await boot({ v: false }, registryStub(1_350_000_000_000_000_000n, c0, fail));
@@ -345,7 +353,7 @@ test("GET /v1/forecast with a registry (A4.4): the floor is the chain's, said so
     const dflt = (await get(b.port, "/v1/forecast")).body as ForecastResponse;
     assert.equal(dflt.entryHf, 1.35);
 
-    // The read fails and the clock passes staleAfterMs: the stricter of the last read (1.35) and shared's (1.25) is
+    // The read fails and the clock passes staleAfterMs: the stricter of the last read (1.35) and shared's (1.13) is
     // served — a floor the chain may have raised must not be lowered by going stale — marked registry_stale.
     fail.v = true;
     b.c.advance(STALE_AFTER + 1);
@@ -359,18 +367,18 @@ test("GET /v1/forecast with a registry (A4.4): the floor is the chain's, said so
     await b.close();
   }
 
-  // A registry UNDER the shared default (1.15): fresh, the chain's number rules; stale, the stricter shared 1.25 is served.
+  // A registry UNDER the shared default (1.10): fresh, the chain's number rules; stale, the stricter shared 1.13 is served.
   const fail2 = { v: false };
-  const b2 = await boot({ v: false }, registryStub(1_150_000_000_000_000_000n, clock(), fail2));
+  const b2 = await boot({ v: false }, registryStub(1_100_000_000_000_000_000n, clock(), fail2));
   try {
-    const fresh = (await get(b2.port, "/v1/forecast?collateral=cbBTC&entryHf=1.2&pool=acbbtc&setting=sheltered")).body as ForecastResponse;
-    assert.equal(fresh.entryHfFloor, 1.15);
+    const fresh = (await get(b2.port, "/v1/forecast?collateral=cbBTC&entryHf=1.12&pool=acbbtc&setting=sheltered")).body as ForecastResponse;
+    assert.equal(fresh.entryHfFloor, 1.1);
     assert.deepEqual(fresh.cells[0]!.refusals, []);
     fail2.v = true;
     b2.c.advance(STALE_AFTER + 1);
     await b2.srv.refresh();
-    const stale2 = (await get(b2.port, "/v1/forecast?collateral=cbBTC&entryHf=1.2&pool=acbbtc&setting=sheltered")).body as ForecastResponse;
-    assert.equal(stale2.entryHfFloor, 1.25);
+    const stale2 = (await get(b2.port, "/v1/forecast?collateral=cbBTC&entryHf=1.12&pool=acbbtc&setting=sheltered")).body as ForecastResponse;
+    assert.equal(stale2.entryHfFloor, 1.13);
     assert.equal(stale2.entryHfFloorSource, "registry_stale");
     assert.deepEqual(stale2.cells[0]!.refusals, ["entry_hf_below_floor"]);
   } finally {
@@ -415,12 +423,17 @@ test("a cross-chain cell is priced against KAMINO's rate and Kamino's collateral
   assert.equal(cross.borrowVenue, "kamino");
   assert.equal(cross.borrowAprNowPct, 2.78, "Kamino's rate, not Aave's");
   assert.notEqual(base.borrowAprNowPct, cross.borrowAprNowPct);
-  // The loan is sized by ZEC on Kamino: LT 65 % at the 1.25 floor is 52 % LTV, under Kamino's own 40 % cap…
+  // The loan is sized by ZEC on Kamino: LT 65 % at the 1.13 floor is 57.52 % LTV (floor(6500 / 1.13)), under Kamino's own 40 % cap…
   assert.equal(cross.liquidationThresholdBps, 6500);
   assert.equal(cross.venueMaxLtvBps, 4000);
-  assert.equal(cross.ltvAtEntryBps, 5200);
-  assert.deepEqual(cross.refusals, ["venue_ltv_exceeded"], "…so 52 % is above what Kamino allows and is refused by name");
+  assert.equal(cross.ltvAtEntryBps, 5752);
+  assert.deepEqual(cross.refusals, ["venue_ltv_exceeded"], "…so 57.52 % is above what Kamino allows and is refused by name");
   assert.equal(cross.bindingCap, "venue_max_ltv");
+  // At an explicit 1.25 entry (the floor before Next up 89) it is 52 % LTV — still above the cap, still refused.
+  const at125 = evaluateForecast(inputs({ depositUsd: 10_000, entryHf: 1.25, entryHfFloor: 1.25, venueBorrow: kaminoVenue() }));
+  assert.equal(at125.ltvAtEntryBps, 5200);
+  assert.deepEqual(at125.refusals, ["venue_ltv_exceeded"], "52 % is above what Kamino allows");
+  assert.equal(at125.bindingCap, "venue_max_ltv");
   // At an entry HF Kamino's cap does allow, the cell is allowed and carries Kamino's numbers.
   const ok = evaluateForecast(inputs({ depositUsd: 10_000, entryHf: 1.625, venueBorrow: kaminoVenue() }));
   assert.deepEqual(ok.refusals, []);
