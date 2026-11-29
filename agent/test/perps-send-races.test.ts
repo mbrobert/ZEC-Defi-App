@@ -81,15 +81,16 @@ function gatedWallet(evm: FakeHyperEvm) {
   const ctl = { held: true, lost: false, gate: deferred(), done: 0 };
   const wallet = {
     ...real,
-    writeContract: (async (args: Parameters<typeof real.writeContract>[0]) => {
+    // the broadcast (since RT-20261128-1's fifth design the keeper signs, journals, then sends the raw bytes)
+    sendRawTransaction: (async (args: Parameters<typeof real.sendRawTransaction>[0]) => {
       try {
         if (ctl.held) await ctl.gate.promise;
         if (ctl.lost) throw new Error("mock: the request never reached the node");
-        return await real.writeContract(args);
+        return await real.sendRawTransaction(args);
       } finally {
         ctl.done++;
       }
-    }) as typeof real.writeContract,
+    }) as typeof real.sendRawTransaction,
   } as typeof real;
   return { wallet, ctl };
 }
@@ -168,7 +169,9 @@ describe("race 1: a broadcast still on its way is not a settled send", () => {
     ctl.gate.release();
     while (ctl.done === 0) await sleep(1);
     assert.equal(evm.sent.length, 0);
-    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), true, "the request is over and never reached the node: settled");
+    // RT-20261128-1, fifth design: a request that failed may still have reached the node — it is never assumed lost.
+    // The journaled bytes are re-broadcast until a receipt tells which version under nonce 0 mined.
+    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), false, "the request is over, but its bytes may be in the pool: not settled");
   });
 
   it("a replay while the first broadcast is still on its way waits and sends nothing; once it lands, nothing is sent beside it", async () => {
@@ -189,28 +192,27 @@ describe("race 1: a broadcast still on its way is not a settled send", () => {
     assert.equal(evm.sent.length, 1, "only the first send landed");
   });
 
-  it("a replay pinned to a nonce that never reached the node is not sent under a new one when that nonce is taken while it is planned", async () => {
+  it("a replay of a send whose request failed re-broadcasts the same bytes — never a new protect under another nonce (RT-20261128-1, fifth design)", async () => {
     const evm = new FakeHyperEvm();
     evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
     evm.scene(PERP_ACCOUNT_A, 10);
     const { wallet, ctl } = gatedWallet(evm);
     ctl.held = false;
-    // after the replay guard saw pending == 0, the first send arrives late and takes nonce 0 (simulated here at the
-    // simulate step, between the guard and the send's own nonce read)
-    const d = keeperDispatcher(evm, wallet, 1_000, (c) => ({
-      ...c,
-      simulateContract: (async (a: Parameters<typeof c.simulateContract>[0]) => {
-        evm.chain.txCount.set(KEEPER, 1);
-        return c.simulateContract(a);
-      }) as unknown as typeof c.simulateContract,
-    }) as typeof c);
+    ctl.lost = true; // the first broadcast fails at the transport
+    const d = keeperDispatcher(evm, wallet, 1_000);
+    const rec = record("repay");
     let persisted: number | undefined;
-    const r = await d.dispatch({ record: record("repay", { sentNonce: 0 }), persistBeforeSend: async (i) => void (persisted = i.nonce) });
+    const first = await d.dispatch({ record: rec, persistBeforeSend: async (i) => void (persisted = i.nonce) });
+    assert.equal(first.status, "FAILED");
+    assert.equal(persisted, 0);
+    ctl.lost = false; // the node answers again
+    persisted = undefined;
+    const r = await d.dispatch({ record: { ...rec, status: "FAILED", attempts: 1, sentNonce: 0 }, persistBeforeSend: async (i) => void (persisted = i.nonce) });
     assert.equal(r.status, "FAILED");
     assert.equal((r as { waiting?: boolean }).waiting, true);
-    assert.match((r as { error: string }).error, /persisted nonce 0 was taken while this replay was planned \(pending is now 1\) — not sent/);
     assert.equal(persisted, undefined, "no new nonce persisted");
-    assert.equal(evm.sent.length, 0, "no second protect under nonce 1");
+    assert.equal(evm.sent.length, 1, "the first send's own bytes, re-broadcast — and nothing beside them");
+    assert.equal(evm.sent[0]!.nonce, 0);
   });
 
   it("a record whose broadcast is in flight waits (no attempt charged) and is never abandoned; once the late send lands and settles, the cap lets it go with that one send", async () => {

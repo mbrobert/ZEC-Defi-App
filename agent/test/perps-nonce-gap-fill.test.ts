@@ -1,205 +1,202 @@
 /**
- * Next up 92 (RT-20261128-1): a replay pinned to a nonce ABOVE the node's pending nonce fills the gap below it with
- * zero-value self-transfers, then goes out under the pin — so it and any queued original share one nonce and at most
- * one protect lands. The founder approved this design (2026-11-28) after a fresh-eyes review showed that re-planning
- * under the lower nonce doubles a protect in two ways (a stale read; a gap another account's send fills).
- *
- * The node here is modelled with nonce ORDER (the FakeHyperEvm alone counts every transaction and ignores nonces): a
- * send at the next nonce mines and then mines any queued successors in order; a send above it is queued (or refused,
- * for a node that does not queue gaps); a send below it, or onto a queued nonce, is refused. Protects are counted by
- * the decoded rung (fillers decode as none). The store is in memory; nothing leaves the process.
+ * RT-20261128-1, fifth design (founder, 2026-11-29): the perps keeper's nonces come from its own journal of signed sends
+ * (agent/src/perps/sendJournal.ts), never from the node's pending count. These pin the rules one by one on the pooled
+ * node (test/perpsMempoolNode.ts); the end-to-end scenes are in perps-nonce-pool-scenes.test.ts. This file replaces the
+ * tests of the second design (21c6135: fill the gap and replay under the pin), which the scenes showed bypassable.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createWalletClient, keccak256, toHex, type Hex } from "viem";
+import { createWalletClient, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { hyperEvm } from "viem/chains";
 import type { HfRungId } from "@zyo/shared";
 import { Logger, memorySink } from "../src/log.js";
-import { KeeperPerpsDispatcher, MAX_NONCE_GAP_FILL, type PerpsDispatchRecord } from "../src/perps/dispatcher.js";
+import { KeeperPerpsDispatcher, MAX_HOLE_FILL, MAX_LATEST_JUMP, STUCK_BLOCKS, type PerpsDispatchRecord } from "../src/perps/dispatcher.js";
 import { PerpsReader } from "../src/perps/reader.js";
+import { MemoryPerpSendJournal, applyAdd, applyFloor } from "../src/perps/sendJournal.js";
+import { validateState, emptyState } from "../src/store/keeperStore.js";
 import type { Address } from "../src/types/evm.js";
+import { MempoolNode, type MempoolNodeOpts } from "./perpsMempoolNode.js";
 import { FakeHyperEvm, PERP_ACCOUNT_A, PERP_ACCOUNT_B, PERP_OWNER_A, PERP_OWNER_B, VENUE, rung0 } from "./perpsFixtures.js";
 
 const KEY = ("0x" + "42".repeat(32)) as Hex;
 const keeperAccount = privateKeyToAccount(KEY);
 const KEEPER = keeperAccount.address.toLowerCase() as Address;
 
-/** A node with nonce order over the FakeHyperEvm. `lie` answers the next N nonce reads with a fixed value (a lagging backend). */
-function orderedNode(evm: FakeHyperEvm, o: { queuesGaps: boolean }) {
-  const real = createWalletClient({ account: keeperAccount, chain: hyperEvm, transport: evm.chain.transport() });
-  const node = { mined: 0, queued: new Map<number, () => Promise<unknown>>(), lie: [] as number[], sends: [] as { nonce: number; kind: "protect" | "filler" }[] };
-  const submit = async (nonce: number, kind: "protect" | "filler", forward: () => Promise<Hex>): Promise<Hex> => {
-    if (nonce < node.mined) throw new Error(`nonce too low: next nonce ${node.mined}, tx nonce ${nonce}`);
-    if (node.queued.has(nonce)) throw new Error("replacement transaction underpriced");
-    node.sends.push({ nonce, kind });
-    if (nonce > node.mined) {
-      if (!o.queuesGaps) throw new Error(`nonce too high: next nonce ${node.mined}, tx nonce ${nonce}`);
-      node.queued.set(nonce, forward);
-      return keccak256(toHex(`queued:${nonce}`));
-    }
-    const h = await forward();
-    node.mined++;
-    while (node.queued.has(node.mined)) {
-      const next = node.queued.get(node.mined)!;
-      node.queued.delete(node.mined);
-      await next();
-      node.mined++;
-    }
-    return h;
-  };
-  const wallet = {
-    ...real,
-    writeContract: ((a: Parameters<typeof real.writeContract>[0]) => submit(a.nonce as number, "protect", () => real.writeContract(a))) as typeof real.writeContract,
-    sendTransaction: ((a: Parameters<typeof real.sendTransaction>[0]) => submit(a.nonce as number, "filler", () => real.sendTransaction(a))) as typeof real.sendTransaction,
-  } as typeof real;
-  const base = evm.chain.publicClient();
-  const client = {
-    ...base,
-    getTransactionCount: (async () => (node.lie.length > 0 ? node.lie.shift()! : node.mined)) as typeof base.getTransactionCount,
-  } as typeof base;
+function rig(o: MempoolNodeOpts & { seed?: number } = {}) {
+  const evm = new FakeHyperEvm();
+  evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+  evm.addAccount(PERP_ACCOUNT_B, PERP_OWNER_B, KEEPER);
+  const node = new MempoolNode(evm, { coreWriterDelay: 1, ...o });
+  if (o.seed) node.seed(KEEPER, o.seed);
+  const client = evm.chain.publicClient();
+  const journal = new MemoryPerpSendJournal();
   const d = new KeeperPerpsDispatcher({
     client,
-    wallet,
+    wallet: createWalletClient({ account: keeperAccount, chain: hyperEvm, transport: evm.chain.transport() }),
     keeper: KEEPER,
     venue: VENUE,
-    reader: new PerpsReader(base, VENUE, { deadlineMs: 5_000, independent: null }),
+    reader: new PerpsReader(client, VENUE, { deadlineMs: 5_000, independent: null }),
     valuationParams: { independentMaxAgeS: 120, oracleDeviationBps: 200, requireIndependent: false },
     deriskFractionBps: 3_333,
     planMarginBps: 50,
-    actionDelayBlocks: 0,
+    actionDelayBlocks: 1,
     deadlineMs: 5_000,
     log: new Logger(memorySink().sink, "debug", { svc: "test" }),
+    journal,
   });
-  const protects = (account?: Address) => evm.sent.filter((s) => s.rung !== -1 && (!account || s.to.toLowerCase() === account.toLowerCase()));
-  return { node, d, protects };
+  return { evm, node, d, journal };
 }
 
-const record = (account: Address, rung: HfRungId, over: Partial<PerpsDispatchRecord> = {}): PerpsDispatchRecord => ({
-  key: `${account}:1:1:repay`,
-  account,
-  episode: 1,
-  seq: 1,
-  action: "repay",
-  rung,
-  hf: 1.5,
-  status: "FAILED",
-  attempts: 1,
-  createdAt: "2026-11-28T00:00:00.000Z",
-  updatedAt: "2026-11-28T00:00:00.000Z",
-  disarmHf: rung0(rung).disarmHfBps / 10_000,
-  ...over,
-});
+let seq = 0;
+const record = (account: Address, rung: HfRungId, over: Partial<PerpsDispatchRecord> = {}): PerpsDispatchRecord =>
+  ({
+    key: `${account}:1:${++seq}:${rung}`,
+    account,
+    episode: 1,
+    seq,
+    action: rung,
+    rung,
+    hf: 1.5,
+    status: "PENDING",
+    attempts: 0,
+    createdAt: "2026-11-29T00:00:00.000Z",
+    updatedAt: "2026-11-29T00:00:00.000Z",
+    disarmHf: rung0(rung).disarmHfBps / 10_000,
+    ...over,
+  }) as PerpsDispatchRecord;
 
-describe("RT-20261128-1: a pin above the node's pending nonce", () => {
-  it("one wrong pending read at allocation, the gapped original QUEUED: the gap is filled, the original lands, the replay collides — exactly one protect", async () => {
-    const evm = new FakeHyperEvm();
-    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
-    evm.scene(PERP_ACCOUNT_A, 10);
-    const { node, d, protects } = orderedNode(evm, { queuesGaps: true });
-    node.lie = [5]; // the allocation read
-    let persisted: number | undefined;
-    const first = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { status: "PENDING", attempts: 0 }), persistBeforeSend: async (i) => void (persisted = i.nonce) });
-    assert.equal(first.status, "SENT");
-    assert.equal(persisted, 5);
-    assert.equal(protects().length, 0, "queued behind a gap, not mined");
-    const replay = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async (i) => void (persisted = i.nonce) });
-    assert.equal(node.sends.filter((s) => s.kind === "filler").map((s) => s.nonce).join(","), "0,1,2,3,4", "the gap below the pin is filled");
-    assert.equal(protects().length, 1, "the queued original landed once the gap filled; the replay under the same nonce did not");
-    assert.equal(replay.status, "FAILED", "the replay collides with the original");
-    assert.equal(persisted, 5, "the pin is kept, never a lower nonce");
+const go = (r: ReturnType<typeof rig>, rec: PerpsDispatchRecord) => r.d.dispatch({ record: rec, persistBeforeSend: async () => {} });
+
+describe("RT-20261128-1, fifth design: the journal of signed sends", () => {
+  it("the node's pending count is never read — not at allocation, not when judging a send", async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const a = record(PERP_ACCOUNT_A, "repay");
+    await go(r, a);
+    await go(r, { ...a, status: "FAILED", attempts: 1, sentNonce: 10 });
+    assert.deepEqual(r.node.reads.filter((x) => x.tag === "pending"), []);
   });
 
-  it("one wrong pending read at allocation, the gapped original REFUSED: the gap is filled and the replay goes out under the pin — exactly one protect", async () => {
-    const evm = new FakeHyperEvm();
-    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
-    evm.scene(PERP_ACCOUNT_A, 10);
-    const { node, d, protects } = orderedNode(evm, { queuesGaps: false });
-    node.lie = [5];
-    const first = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { status: "PENDING", attempts: 0 }), persistBeforeSend: async () => {} });
-    assert.equal(first.status, "FAILED", "nonce too high");
-    const replay = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
-    assert.equal(replay.status, "SENT", "protection comes back once the RPC is honest");
-    assert.equal(protects().length, 1);
-    assert.equal(protects()[0]!.nonce, 5);
+  it(`a latest read more than ${MAX_LATEST_JUMP} past the journal is not believed for an allocation; within it, it is`, async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    r.evm.scene(PERP_ACCOUNT_B, 10);
+    r.node.script.latest = [10 + MAX_LATEST_JUMP + 1];
+    assert.equal((await go(r, record(PERP_ACCOUNT_A, "repay"))).status, "SENT");
+    assert.equal(r.node.pooled(KEEPER).at(-1)!.nonce, 10, "far jump ignored: sent at the journal's next");
+    r.node.script.latest = [11 + MAX_LATEST_JUMP];
+    assert.equal((await go(r, record(PERP_ACCOUNT_B, "repay"))).status, "SENT");
+    assert.equal(r.node.submissions.at(-1)!.tx.nonce, 11 + MAX_LATEST_JUMP, "a jump within the bound is believed");
   });
 
-  it("review finding 1 — a lagging read below the original (which already landed): the filler is refused as too low and no second protect is sent", async () => {
-    const evm = new FakeHyperEvm();
-    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
-    evm.scene(PERP_ACCOUNT_A, 10);
-    const { node, d, protects } = orderedNode(evm, { queuesGaps: true });
-    // the original protect under nonce 1 lands (an earlier send took nonce 0)
-    node.mined = 1;
-    const original = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { status: "PENDING", attempts: 0 }), persistBeforeSend: async () => {} });
-    assert.equal(original.status, "SENT");
-    const before = protects(PERP_ACCOUNT_A).length;
-    assert.equal(before, 1);
-    // a lagging backend answers every nonce read 0 (latest and pending, guard and send time)
-    node.lie = [0, 0, 0, 0];
-    const replay = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 1 }), persistBeforeSend: async () => {} });
+  it("a send with no receipt and latest at or below its nonce is re-broadcast as itself — never re-planned beside it", async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const a = record(PERP_ACCOUNT_A, "repay");
+    const sent = await go(r, a);
+    const hash = (sent as { txHash: Hex }).txHash;
+    r.node.pool.get(KEEPER)!.clear(); // the node forgets it
+    const replay = await go(r, { ...a, status: "FAILED", attempts: 1, sentNonce: 10 });
     assert.equal(replay.status, "FAILED");
-    assert.match((replay as { error: string }).error, /filling the keeper's nonce gap failed at nonce 0/);
-    assert.equal(protects(PERP_ACCOUNT_A).length, before, "no second protect beside the original");
+    assert.equal((replay as { waiting?: boolean }).waiting, true);
+    assert.equal(r.node.pooled(KEEPER).length, 1);
+    assert.equal(r.node.pooled(KEEPER)[0]!.hash, hash, "the same bytes, not a second protect");
+    await r.node.mineAll();
+    assert.equal(r.node.protects(PERP_ACCOUNT_A).length, 1);
   });
 
-  it("review finding 2 — two accounts share the nonce sequence: Y's original queued at N, X's dropped at N-1; Y's replay fills N-1 and collides — Y gets one protect", async () => {
-    const evm = new FakeHyperEvm();
-    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
-    evm.addAccount(PERP_ACCOUNT_B, PERP_OWNER_B, KEEPER);
-    evm.scene(PERP_ACCOUNT_A, 10);
-    evm.scene(PERP_ACCOUNT_B, 10);
-    const { node, d, protects } = orderedNode(evm, { queuesGaps: true });
-    const Y = PERP_ACCOUNT_B as Address;
-    node.lie = [1]; // Y's original allocated at 1 while X's send at 0 was dropped
-    const yOriginal = await d.dispatch({ record: record(Y, "repay", { status: "PENDING", attempts: 0 }), persistBeforeSend: async () => {} });
-    assert.equal(yOriginal.status, "SENT");
-    assert.equal(protects(Y).length, 0, "queued behind the gap at 0");
-    const yReplay = await d.dispatch({ record: record(Y, "repay", { sentNonce: 1 }), persistBeforeSend: async () => {} });
-    assert.equal(yReplay.status, "FAILED", "the replay collides with the original it un-queued");
-    assert.equal(protects(Y).length, 1, "Y: exactly one protect");
-    // X's record pinned to 0, now consumed by the filler: its guard sees it consumed, it never sends under 0 again
-    const xReplay = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 0 }), persistBeforeSend: async () => {} });
-    assert.notEqual(node.sends.filter((s) => s.kind === "protect" && s.nonce === 0).length, 1, "nothing under the filled nonce");
-    assert.ok(xReplay.status === "SENT" || xReplay.status === "FAILED" || xReplay.status === "SUPERSEDED");
+  it(`un-journaled holes below a send are filled with self-transfers (at most ${MAX_HOLE_FILL} per attempt); a journaled nonce is never filled`, async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    r.node.script.latest = [14]; // a believable jump: the protect goes out at 14 behind four holes
+    const a = record(PERP_ACCOUNT_A, "repay");
+    await go(r, a);
+    assert.equal(r.node.submissions.at(-1)!.outcome, "queued");
+    await go(r, { ...a, status: "FAILED", attempts: 1, sentNonce: 14 });
+    assert.deepEqual(r.node.pooled(KEEPER).map((x) => [x.nonce, x.kind]), [[10, "self"], [11, "self"], [12, "self"], [13, "self"], [14, "protect"]]);
+    await r.node.mineAll();
+    assert.equal(r.node.protects(PERP_ACCOUNT_A).length, 1);
   });
 
-  it(`a gap larger than ${MAX_NONCE_GAP_FILL} is not filled: a counted failure, nothing sent`, async () => {
-    const evm = new FakeHyperEvm();
-    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
-    evm.scene(PERP_ACCOUNT_A, 10);
-    const { node, d, protects } = orderedNode(evm, { queuesGaps: true });
-    const r = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: MAX_NONCE_GAP_FILL + 1 }), persistBeforeSend: async () => {} });
-    assert.equal(r.status, "FAILED");
-    assert.equal((r as { waiting?: boolean }).waiting, undefined, "counted, so it can end (the last-resort rung is never abandoned)");
-    assert.match((r as { error: string }).error, /a person must look/);
-    assert.equal(node.sends.length, 0);
-    assert.equal(protects().length, 0);
-  });
-  it("review: a pin above the node's pending nonce is NOT settled (an original may be queued), so the cap holds the record instead of abandoning it; pending == sent still settles", async () => {
-    const evm = new FakeHyperEvm();
-    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
-    evm.scene(PERP_ACCOUNT_A, 10);
-    const { node, d } = orderedNode(evm, { queuesGaps: true });
-    node.lie = [5];
-    await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { status: "PENDING", attempts: 0 }), persistBeforeSend: async () => {} });
-    assert.equal(node.queued.has(5), true, "the original sits queued above a gap");
-    assert.equal(await d.sendSettled(record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 })), false, "never abandoned while it can still mine");
-    assert.equal(await d.sendSettled(record(PERP_ACCOUNT_A, "repay", { sentNonce: 0 })), true, "pending == sent, nothing in flight here: settled, as before");
+  it("latest past a send with no receipt for any journaled version is not 'consumed': it waits (fail closed), no second protect", async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const a = record(PERP_ACCOUNT_A, "repay");
+    await go(r, a);
+    r.node.backend.latest = (h) => h + 3;
+    const replay = await go(r, { ...a, status: "FAILED", attempts: 1, sentNonce: 10 });
+    assert.match((replay as { error: string }).error, /not read as consumed/);
+    assert.equal((replay as { waiting?: boolean }).waiting, true);
+    assert.equal(r.node.pooled(KEEPER).length, 1);
   });
 
-  it("review: a position that recovered (or closed) while a gap pin stands waits — it is not SUPERSEDED while the queued original can still land; the plain pin still supersedes", async () => {
-    const evm = new FakeHyperEvm();
-    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
-    evm.scene(PERP_ACCOUNT_A, 0); // healthy: above every disarm level
-    const { node, d, protects } = orderedNode(evm, { queuesGaps: true });
-    const gap = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
-    assert.equal(gap.status, "FAILED");
-    assert.equal((gap as { waiting?: boolean }).waiting, true);
-    assert.match((gap as { error: string }).error, /may still be queued behind a gap/);
-    assert.equal(node.sends.length, 0, "nothing sent: no fillers, no replay");
-    const plain = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 0 }), persistBeforeSend: async () => {} });
-    assert.equal(plain.status, "SUPERSEDED");
-    assert.equal(protects().length, 0);
+  it(`a send priced under the base fee is replaced at its own nonce, both fees at least 112.5 % of it`, async () => {
+    const r = rig({ seed: 10, tipEstimate: 50_000n });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const a = record(PERP_ACCOUNT_A, "repay");
+    await go(r, a);
+    const old = r.node.pooled(KEEPER)[0]!;
+    r.node.baseFee = old.maxFee + 1n;
+    r.node.tipEstimate = 1_000n;
+    await go(r, { ...a, status: "FAILED", attempts: 1, sentNonce: 10 });
+    const now = r.node.pooled(KEEPER)[0]!;
+    assert.equal(now.nonce, 10);
+    assert.notEqual(now.hash, old.hash, "replaced");
+    assert.ok(now.tip * 1000n >= old.tip * 1125n && now.maxFee * 1000n >= old.maxFee * 1125n);
+    await r.node.mineAll();
+    assert.equal(r.node.protects(PERP_ACCOUNT_A).length, 1);
+  });
+
+  it(`a send next in line and unmined for ${STUCK_BLOCKS} blocks is replaced; a recovered position cancels it instead of ending beside it`, async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const a = record(PERP_ACCOUNT_A, "repay");
+    await go(r, a);
+    r.node.baseFee = 10n ** 18n; // nothing mines while the blocks pass
+    await r.node.mine(STUCK_BLOCKS);
+    r.node.baseFee = 1_000_000n;
+    r.evm.scene(PERP_ACCOUNT_A, 0); // the position recovered
+    const res = await go(r, { ...a, status: "FAILED", attempts: 1, sentNonce: 10 });
+    assert.equal(res.status, "FAILED");
+    assert.equal((res as { waiting?: boolean }).waiting, true, "not SUPERSEDED while its send can still land");
+    assert.equal(r.node.pooled(KEEPER)[0]!.kind, "self", "a canceller replaced it");
+    await r.node.mineAll();
+    assert.equal(r.node.protects(PERP_ACCOUNT_A).length, 0);
+  });
+
+  it("'nonce too low' on a fresh nonce skips the journal to the node's own next nonce", async () => {
+    const r = rig({ seed: 40 });
+    r.node.backend.latest = (h) => h - 30; // seeded 30 behind
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const first = await go(r, record(PERP_ACCOUNT_A, "repay"));
+    assert.equal(first.status, "FAILED");
+    assert.match((first as { error: string }).error, /nonce too low/);
+    assert.equal(r.journal.state()!.floor, 40);
+    const again = await go(r, record(PERP_ACCOUNT_A, "repay"));
+    assert.equal(again.status, "SENT");
+    assert.equal(r.node.submissions.at(-1)!.tx.nonce, 40);
+  });
+
+  it("the journal: next moves past each send; the floor prunes only well below it; the store validates it", () => {
+    const v = (nonce: number) => ({ nonce, hash: ("0x" + "ab".repeat(32)) as Hex, raw: "0x02" as Hex, maxFee: "2", tip: "1", kind: "protect" as const, key: "k", atBlock: "1" });
+    let s = applyAdd(null, v(5));
+    assert.deepEqual([s.next, s.floor], [6, 0]);
+    s = applyAdd(s, v(7));
+    assert.equal(s.next, 8);
+    assert.throws(() => applyAdd(applyFloor(s, 7)!, v(6)), /every nonce below 7 is mined/);
+    assert.equal(applyFloor(s, 7)!.sends.length, 2, "kept below the floor for late judgement");
+    assert.equal(applyFloor(s, 200)!.sends.length, 0);
+    const doc = { ...emptyState(), perpSends: s };
+    assert.deepEqual(validateState(JSON.parse(JSON.stringify(doc))).perpSends, s);
+    assert.throws(() => validateState({ ...doc, perpSends: { ...s, next: 3 } }), /perpSends/);
   });
 });

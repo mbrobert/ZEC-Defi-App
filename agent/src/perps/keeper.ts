@@ -21,6 +21,7 @@ import type { Address, Hex } from "../types/evm.js";
 import { ProgressWatchdog, type TickHandle } from "../watchdog.js";
 import { ConfigError } from "../config.js";
 import { describePerpsConfig, loadPerpsConfig, type PerpsKeeperConfig } from "./config.js";
+import { storePerpSendJournal } from "./sendJournal.js";
 import { KeeperPerpsDispatcher, PerpsObserveOnlyDispatcher, type PerpsDispatcher } from "./dispatcher.js";
 import { PerpsMonitor, perpLadderRungs, type PerpsTickReport } from "./monitor.js";
 import { infoApiPriceSource, PerpsReader, type PerpsIndependentPriceSource, type PerpsVenueParams } from "./reader.js";
@@ -169,6 +170,8 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
       deadlineMs: config.rpcDeadlineMs,
       log,
       notifier,
+      // RT-20261128-1: the journal of signed sends lives in the store, so a restart knows every nonce it signed under
+      journal: storePerpSendJournal(store),
     });
   } else {
     log.warn("OBSERVE-ONLY: no KEEPER_PERPS_PRIVATE_KEY — rungs are recorded and warnings delivered, every on-chain action is REFUSED by name");
@@ -217,6 +220,14 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
   process.on("SIGTERM", sigterm);
   process.on("SIGINT", sigint);
   const wdTimer = setInterval(() => watchdog.check(), Math.max(250, Math.floor(config.watchdogStallMs / 4)));
+
+  // RT-20261128-1: seed an empty send journal from the node's latest nonce before the first tick, so the bound on a
+  // latest read far past the journal covers the first protect too. Unreadable now, the first allocation seeds it.
+  try {
+    await dispatcher.init?.();
+  } catch (e) {
+    log.warn("the send journal could not be seeded at startup — the first allocation seeds it", { error: e instanceof Error ? e.message : String(e) });
+  }
 
   let ticks = 0;
   try {

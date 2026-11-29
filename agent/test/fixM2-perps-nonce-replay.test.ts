@@ -5,8 +5,9 @@
  * changed — on HyperEVM that window is wide, because the CoreWriter action lands blocks AFTER the receipt — and a
  * second full-size `protect` went out beside it: the reserve moved twice, or twice the size was closed.
  *
- * The rig is the perps dispatcher over the HyperEVM fake, with the keeper's nonce answered three ways: `latest`,
- * `pending` (scriptable, to hold a transaction unmined) and at a block number (from the receipts the fake wrote).
+ * The rig is the perps dispatcher over the HyperEVM fake, with its `latest` nonce and receipt reads faultable. Since
+ * RT-20261128-1's fifth design (2026-11-29) what is under a persisted nonce is told by the keeper's journal of signed
+ * sends and their receipts, never by the node's pending count; an unmined send is shown on the pooled node.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +20,7 @@ import { KeeperPerpsDispatcher, type PerpsDispatchRecord } from "../src/perps/di
 import { PerpsReader } from "../src/perps/reader.js";
 import type { Address } from "../src/types/evm.js";
 import { FakeHyperEvm, PERP_ACCOUNT_A, PERP_OWNER_A, RESERVE0, VENUE, rung0 } from "./perpsFixtures.js";
+import { MempoolNode } from "./perpsMempoolNode.js";
 
 const KEY = ("0x" + "42".repeat(32)) as Hex;
 const keeperAccount = privateKeyToAccount(KEY);
@@ -27,13 +29,14 @@ const DELAY = 5;
 
 function rig() {
   const evm = new FakeHyperEvm();
-  const faults = { latest: 0, pending: 0, atBlock: 0 };
+  const faults = { latest: 0, pending: 0, atBlock: 0, receipt: 0 };
   /** Transactions the node holds unmined on top of `latest` (what `pending` adds). */
   const mempool = { held: 0 };
   const orig = evm.chain.request.bind(evm.chain);
   const latest = () => evm.chain.txCount.get(KEEPER) ?? 0;
   evm.chain.request = async (args: { method: string; params?: unknown }) => {
-    const p = (args.params ?? []) as unknown[];
+ const p = (args.params ?? []) as unknown[];
+    if (args.method === "eth_getTransactionReceipt" && faults.receipt-- > 0) throw new Error("mock: receipt read failed");
     if (args.method === "eth_getTransactionCount" && String(p[0]).toLowerCase() === KEEPER) {
       const tag = String(p[1] ?? "latest");
       if (tag === "pending") {
@@ -120,16 +123,34 @@ describe("K-M2 (perps): a protect that may already be out is never sent a second
     for (const s of evm.sent.slice(1)) assert.equal(s.topUpE6, 0n, "the reserve that already moved is never asked for again");
   });
 
-  it("a transaction under the persisted nonce is still unmined: wait for it", async () => {
-    const { evm, d, mempool } = rig();
-    mempool.held = 1; // latest 0, pending 1
-    const r = await d.dispatch({ record: record("repay", { sentNonce: 0 }) });
+  it("a journaled send under the persisted nonce is still unmined: wait for it, re-broadcasting the same bytes — never a second", async () => {
+    const evm = new FakeHyperEvm();
+    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    evm.scene(PERP_ACCOUNT_A, 10);
+    const node = new MempoolNode(evm);
+    const client = evm.chain.publicClient();
+    const d = new KeeperPerpsDispatcher({
+      client,
+      wallet: createWalletClient({ account: keeperAccount, chain: hyperEvm, transport: evm.chain.transport() }),
+      keeper: KEEPER,
+      venue: VENUE,
+      reader: new PerpsReader(client, VENUE, { deadlineMs: 5_000, independent: null }),
+      valuationParams: { independentMaxAgeS: 120, oracleDeviationBps: 200, requireIndependent: false },
+      deriskFractionBps: 3_333,
+      planMarginBps: 50,
+      actionDelayBlocks: DELAY,
+      deadlineMs: 5_000,
+      log: new Logger(memorySink().sink, "debug", { svc: "test" }),
+    });
+    const first = await d.dispatch({ record: record("repay"), persistBeforeSend: async () => undefined });
+    assert.equal(first.status, "SENT");
+    const r = await d.dispatch({ record: record("repay", { status: "FAILED", attempts: 1, sentNonce: 0 }) });
     assert.equal(r.status, "FAILED");
-    assert.match((r as { error: string }).error, /under the persisted nonce 0 is still unmined \(latest 0, pending 1\) — waiting for it rather than sending a second/);
-    assert.equal(evm.sent.length, 0);
+    assert.match((r as { error: string }).error, /this record's send under nonce 0 is unmined \(latest 0\); the keeper's journaled sends up to it were re-broadcast — waiting/);
+    assert.deepEqual(node.pooled().map((x) => x.hash), [(first as { txHash: Hex }).txHash], "only the first, as itself");
   });
 
-  it("the first send never reached the node: the replay goes out pinned to the SAME nonce, so the two can only collide", async () => {
+  it("no send of the record is journaled under its nonce (it never broadcast): it plans afresh, at that same free nonce", async () => {
     const { evm, d } = rig();
     let nonce: number | undefined;
     const r = await d.dispatch({ record: record("repay", { sentNonce: 0 }), persistBeforeSend: async (i) => void (nonce = i.nonce) });
@@ -139,49 +160,42 @@ describe("K-M2 (perps): a protect that may already be out is never sent a second
     assert.equal(evm.sent[0]!.nonce, 0);
   });
 
-  it("a nonce that cannot be read is a fate that cannot be told: fail closed, send nothing", async () => {
+  it("a receipt that cannot be read is a fate that cannot be told: fail closed, send nothing", async () => {
     const { evm, d, faults } = rig();
-    faults.latest = 1;
-    const a = await d.dispatch({ record: record("repay", { sentNonce: 0 }) });
-    assert.equal(a.status, "FAILED");
-    assert.match((a as { error: string }).error, /its fate cannot be read \(fail closed\)/);
-
-    // consumed, but the node will not say since when
-    const first = await d.dispatch({ record: record("repay") });
+    const first = await d.dispatch({ record: record("repay"), persistBeforeSend: async () => undefined });
     assert.equal(first.status, "SENT");
     evm.advance(BigInt(DELAY));
-    faults.atBlock = 1;
+    faults.receipt = 1;
     const b = await d.dispatch({ record: record("repay", { sentNonce: 0 }) });
     assert.equal(b.status, "FAILED");
-    assert.match((b as { error: string }).error, /nonce 0 is consumed, but whether that was at least 5 block\(s\) ago cannot be read \(fail closed\)/);
+    assert.match((b as { error: string }).error, /its receipts cannot be read \(fail closed\)/);
+    assert.equal((b as { waiting?: boolean }).waiting, false, "counted, not a wait");
     assert.equal(evm.sent.length, 1);
   });
 
-  it("a first send with no readable pending nonce is not made unpinned", async () => {
+  it("a first send with no readable nonce is not made", async () => {
     const { evm, d, faults } = rig();
-    faults.pending = 1;
+    faults.latest = 1;
     let persisted = false;
     const r = await d.dispatch({ record: record("repay"), persistBeforeSend: async () => void (persisted = true) });
     assert.equal(r.status, "FAILED");
-    assert.match((r as { error: string }).error, /refusing to send: the keeper's pending nonce could not be read/);
+    assert.match((r as { error: string }).error, /refusing to send: the keeper's nonce could not be read/);
     assert.equal(persisted, false);
     assert.equal(evm.sent.length, 0);
   });
 });
 
 describe("sendSettled: the replay guard's judgement with no send (the attempt cap asks it — review of RT-20261127-10)", () => {
-  it("no nonce → settled; unmined → not; mined inside the CoreWriter delay → not; past it → settled; unreadable → not (fail closed); never sends", async () => {
-    const { evm, d, mempool, faults } = rig();
+  it("no nonce → settled; never journaled → settled; mined inside the CoreWriter delay → not; past it → settled; unreadable → not (fail closed); never sends", async () => {
+    const { evm, d, faults } = rig();
     assert.equal(await d.sendSettled(record("repay")), true, "no nonce on the record: nothing can be out");
-    mempool.held = 1;
-    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), false, "held unmined");
-    mempool.held = 0;
+    assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), true, "nothing journaled under it: it never broadcast");
     const first = await d.dispatch({ record: record("repay"), persistBeforeSend: async () => undefined });
     assert.equal(first.status, "SENT");
     assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), false, "mined, CoreWriter delay still running");
     evm.advance(BigInt(DELAY));
     assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), true, "mined and past the delay");
-    faults.latest = 1;
+    faults.receipt = 1;
     assert.equal(await d.sendSettled(record("repay", { sentNonce: 0 })), false, "unreadable: fail closed");
     assert.equal(evm.sent.length, 1, "sendSettled itself never sends");
   });

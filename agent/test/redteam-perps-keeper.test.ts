@@ -27,6 +27,7 @@ import { ConfigError } from "../src/config.js";
 import { Logger, memorySink } from "../src/log.js";
 import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import { loadPerpsConfig } from "../src/perps/config.js";
+import { MemoryPerpSendJournal } from "../src/perps/sendJournal.js";
 import { KeeperPerpsDispatcher, OBSERVE_ONLY_SENT_NOTE, PerpsObserveOnlyDispatcher, type PerpsGrantSnapshot, type PerpsDispatchIntent, type PerpsDispatchRecord, type PerpsDispatchResult, type PerpsDispatcher } from "../src/perps/dispatcher.js";
 import { PerpsMonitor, perpLadderRungs, type PerpsMonitorConfig } from "../src/perps/monitor.js";
 import { PerpsReader } from "../src/perps/reader.js";
@@ -206,21 +207,40 @@ describe("PK-8 · one protect per account in flight", () => {
     const r = await monitorRig();
     try {
       r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
+      r.fake.script.push((i) => ({ status: "SENT", txHash: hashOf(i.record.key) }));
+      r.fake.confirmScript.push((rec) => ({ status: "SENT", txHash: rec.txHash!, note: "no receipt yet" }));
+      await r.tick(); // repay SENT
+      r.evm.scene(PERP_ACCOUNT_A, 20);
+      await r.tick(); // repay still SENT; derisk fires and must wait
+      assert.equal(r.fake.rungCalls("derisk"), 0, "nothing planned beside an unjudged send");
+      const em = r.records("derisk")[0]!;
+      assert.equal(em.status, "FAILED");
+      assert.equal(em.attempts, 0);
+      assert.match(em.error ?? "", /another protect for this account is in flight/);
+      await r.tick(); // repay confirmed; the waiting derisk is dispatched
+      const first = r.fake.calls.find((c) => c.record.rung === "derisk");
+      assert.ok(first, "dispatched once the earlier send was judged");
+      assert.equal(first.record.key, em.key, "the record that waited is the one sent");
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("RT-20261128-1, rule 4: the last resort is not held behind an unjudged send — it is handed to the dispatcher to replace that send at its nonce", async () => {
+    const r = await monitorRig();
+    try {
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
       r.evm.scene(PERP_ACCOUNT_A, 20);
       r.fake.script.push((i) => ({ status: "SENT", txHash: hashOf(i.record.key) }));
       r.fake.confirmScript.push((rec) => ({ status: "SENT", txHash: rec.txHash!, note: "no receipt yet" }));
       await r.tick(); // derisk SENT
       r.evm.scene(PERP_ACCOUNT_A, 40);
-      await r.tick(); // derisk still SENT; emergency fires and must wait
-      assert.equal(r.fake.rungCalls("emergency"), 0, "nothing planned beside an unjudged send");
-      const em = r.records("emergency")[0]!;
-      assert.equal(em.status, "FAILED");
-      assert.equal(em.attempts, 0);
-      assert.match(em.error ?? "", /another protect for this account is in flight/);
-      await r.tick(); // derisk confirmed; the waiting emergency is dispatched
-      const first = r.fake.calls.find((c) => c.record.rung === "emergency");
-      assert.ok(first, "dispatched once the earlier send was judged");
-      assert.equal(first.record.key, em.key, "the record that waited is the one sent");
+      await r.tick(); // derisk still SENT; the emergency fires
+      const em = r.fake.calls.find((c) => c.record.rung === "emergency");
+      assert.ok(em, "the last resort reached the dispatcher");
+      assert.equal(em.replaceInFlight, true, "told to replace the unjudged send, not to plan beside it");
+      assert.ok(r.fake.calls.filter((c) => c.record.rung !== "emergency").every((c) => !c.replaceInFlight), "only the last resort replaces");
     } finally {
       await r.close();
     }
@@ -256,6 +276,7 @@ const KEEPER = keeperAccount.address.toLowerCase() as Address;
 
 function dispatcherRig() {
   const evm = new FakeHyperEvm();
+  const journal = new MemoryPerpSendJournal();
   const mempool = { held: 0 };
   const hooks: { onLatestRead?: () => void } = {};
   /**
@@ -315,8 +336,9 @@ function dispatcherRig() {
     deadlineMs: 5_000,
     log: new Logger(memorySink().sink, "debug", { svc: "test" }),
     notifier,
+    journal,
   });
-  return { evm, d, mempool, notifier, hooks };
+  return { evm, d, mempool, notifier, hooks, journal };
 }
 
 const ACTION: Record<HfRungId, string> = { warn: "notify", repay: "repay", derisk: "derisk", emergency: "emergency-unwind" };
@@ -337,42 +359,49 @@ const rec = (account: Address, rung: HfRungId, over: Partial<PerpsDispatchRecord
 });
 
 describe("PK-2 · a dropped or replaced send is noticed", () => {
-  it("no receipt and the nonce consumed: FAILED, so dispatch re-plans; no receipt and the nonce still open: SENT", async () => {
-    const { evm, d, mempool } = dispatcherRig();
+  // RT-20261128-1, fifth design: what is under the nonce is told by the keeper's journal of signed sends and their
+  // receipts. A send with no receipt is never called dropped on a nonce read (a lying latest would double a protect):
+  // its journaled bytes are re-broadcast; a version that mined in its place is named by that version's receipt.
+  const journaled = (key: string, hash: Hex, block: bigint) => ({ nonce: 0, hash, raw: "0x02" as Hex, maxFee: "2000000", tip: "1000", kind: "protect" as const, key, account: PERP_ACCOUNT_A, atBlock: block.toString() });
+  it("no receipt and the nonce open: SENT (re-broadcast); the node calling the nonce spent with no receipt: still SENT, never a drop; another version's receipt: SUPERSEDED", async () => {
+    const { evm, d, journal } = dispatcherRig();
     const lost = rec(PERP_ACCOUNT_A, "repay", { status: "SENT", txHash: hashOf("never mined"), sentNonce: 0 });
-    mempool.held = 1; // the node still holds something under nonce 0
+    await journal.add(journaled(lost.key, lost.txHash!, evm.chain.blockNumber));
     const open = await d.confirm(lost);
-    assert.equal(open.status, "SENT", "held and unmined: it may yet mine");
-    mempool.held = 0; // RV-send-2: the node forgot it, nothing re-used the nonce
-    const forgotten = await d.confirm(lost);
-    assert.equal(forgotten.status, "FAILED");
-    assert.equal((forgotten as { waiting?: boolean }).waiting, true, "a wait for the replay guard, not an attempt (RV-state-3)");
-    assert.match((forgotten as { error: string }).error, /the node holds nothing under nonce 0/);
-    evm.chain.txCount.set(KEEPER, 1); // something else was mined under nonce 0
-    const dropped = await d.confirm(lost);
-    assert.equal(dropped.status, "FAILED");
-    assert.match((dropped as { error: string }).error, /consumed by another transaction .* dropped or replaced and will never mine/);
+    assert.equal(open.status, "SENT", "unmined: it may yet mine");
+    evm.chain.txCount.set(KEEPER, 1); // the node says nonce 0 is spent, but no journaled version has a receipt
+    const spent = await d.confirm(lost);
+    assert.equal(spent.status, "SENT", "not read as a drop: a lying latest must not re-plan a second protect");
+    const other = hashOf("the last resort, under the same nonce");
+    await journal.add({ ...journaled("the-emergency-record", other, evm.chain.blockNumber), kind: "protect" });
+    evm.chain.receipts.set(other.toLowerCase(), { status: "0x1", blockNumber: evm.chain.blockNumber } as never);
+    const replaced = await d.confirm(lost);
+    assert.equal(replaced.status, "SUPERSEDED");
+    assert.match((replaced as { reason: string }).reason, /nonce 0 was taken by the-emergency-record protect/);
   });
 
   it("RV-send-3: a receipt that appears between the first read and the nonce read is not called a drop", async () => {
-    const { evm, d, hooks } = dispatcherRig();
+    const { evm, d, hooks, journal } = dispatcherRig();
     const h = hashOf("mined late");
+    const r0 = rec(PERP_ACCOUNT_A, "repay", { status: "SENT", txHash: h, sentNonce: 0 });
+    await journal.add(journaled(r0.key, h, evm.chain.blockNumber));
     hooks.onLatestRead = () => {
       evm.chain.txCount.set(KEEPER, 1);
       evm.chain.receipts.set(h.toLowerCase(), { status: "0x1", blockNumber: evm.chain.blockNumber } as never);
     };
-    const r = await d.confirm(rec(PERP_ACCOUNT_A, "repay", { status: "SENT", txHash: h, sentNonce: 0 }));
+    const r = await d.confirm(r0);
     assert.notEqual(r.status, "FAILED", JSON.stringify(r));
   });
 });
 
 describe("PK-1 (dispatcher) · the replay guard's waits are marked as waits", () => {
   it("an unmined send under the persisted nonce returns waiting: true", async () => {
-    const { evm, d, mempool } = dispatcherRig();
+    const { evm, d, journal } = dispatcherRig();
     evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
     evm.scene(PERP_ACCOUNT_A, 10);
-    mempool.held = 1;
-    const r = await d.dispatch({ record: rec(PERP_ACCOUNT_A, "repay", { sentNonce: 0 }) });
+    const r0 = rec(PERP_ACCOUNT_A, "repay", { sentNonce: 0 });
+    await journal.add({ nonce: 0, hash: hashOf("unmined"), raw: "0x02", maxFee: "2000000", tip: "1000", kind: "protect", key: r0.key, account: PERP_ACCOUNT_A, atBlock: evm.chain.blockNumber.toString() });
+    const r = await d.dispatch({ record: r0 });
     assert.equal(r.status, "FAILED");
     assert.equal((r as { waiting?: boolean }).waiting, true);
   });
@@ -709,23 +738,23 @@ describe("RK-wait-1 · a keeper's send left SENT across an observe-only spell is
     try {
       r.fake.mode = "keeper";
       r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
-      r.evm.scene(PERP_ACCOUNT_A, 20);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
       r.fake.script.push((i) => ({ status: "SENT", txHash: hashOf(i.record.key) }));
-      await r.tick(); // derisk SENT
-      const r1 = r.records("derisk")[0]!;
+      await r.tick(); // repay SENT
+      const r1 = r.records("repay")[0]!;
       r.fake.mode = "observe-only";
       r.fake.confirmScript.push((rc) => ({ status: "SENT", txHash: rc.txHash!, note: OBSERVE_ONLY_SENT_NOTE }));
-      r.evm.scene(PERP_ACCOUNT_A, 40);
-      await r.tick(); // observe-only: R1 stays SENT; emergency fires and waits behind it
+      r.evm.scene(PERP_ACCOUNT_A, 20);
+      await r.tick(); // observe-only: R1 stays SENT; derisk fires and waits behind it
       assert.equal(r.store.getDispatch(r1.key)!.status, "SENT");
-      assert.equal(r.fake.rungCalls("emergency"), 0);
+      assert.equal(r.fake.rungCalls("derisk"), 0);
       r.fake.mode = "keeper";
       r.fake.confirmScript.push((rc) => ({ status: "SENT", txHash: rc.txHash!, note: "no receipt yet" }));
       await r.tick(); // keeper back, R1 still unmined
       assert.equal(r.store.getDispatch(r1.key)!.status, "SENT", "never superseded");
-      assert.equal(r.fake.rungCalls("emergency"), 0, "nothing planned beside an unjudged send");
-      await r.tick(); // R1 confirmed (default) → the emergency goes
-      assert.ok(r.fake.rungCalls("emergency") >= 1);
+      assert.equal(r.fake.rungCalls("derisk"), 0, "nothing planned beside an unjudged send");
+      await r.tick(); // R1 confirmed (default) → the derisk goes
+      assert.ok(r.fake.rungCalls("derisk") >= 1);
     } finally {
       await r.close();
     }
@@ -735,19 +764,19 @@ describe("RK-wait-1 · a keeper's send left SENT across an observe-only spell is
     const r = await monitorRig();
     try {
       r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B);
-      r.evm.scene(PERP_ACCOUNT_A, 20);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
       r.fake.script.push(async (i) => {
-        await i.persistBeforeSend?.({ nonce: 7, perp: { rung: 2, topUpE6: "0", reduceSz: "1", sziBefore: "-500", spotE6Before: "0" }, plan: {} as never });
+        await i.persistBeforeSend?.({ nonce: 7, perp: { rung: 1, topUpE6: "1", reduceSz: "0", sziBefore: "-500", spotE6Before: "0" }, plan: {} as never });
         return { status: "FAILED", error: "send failed: timeout" };
       });
       r.fake.script.push(() => ({ status: "FAILED", waiting: true, error: "a transaction under the persisted nonce 7 is still unmined" }));
       await r.tick();
-      const r1 = r.records("derisk")[0]!;
+      const r1 = r.records("repay")[0]!;
       assert.equal(r1.sentNonce, 7);
-      r.evm.scene(PERP_ACCOUNT_A, 40);
+      r.evm.scene(PERP_ACCOUNT_A, 20);
       await r.tick();
       assert.notEqual(r.store.getDispatch(r1.key)!.status, "SUPERSEDED");
-      assert.equal(r.fake.rungCalls("emergency"), 0);
+      assert.equal(r.fake.rungCalls("derisk"), 0);
     } finally {
       await r.close();
     }
