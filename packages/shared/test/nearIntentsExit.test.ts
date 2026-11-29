@@ -308,18 +308,22 @@ test("the open questions now ask the out-direction's three facts for each origin
 
 test("87(d), D39: a Solana ZEC → ZEC withdrawal fee above 1 % of the amount needs the holder's acceptance; at 1 % it does not", async () => {
   const shared = (await import("../dist/index.js")) as Record<string, unknown>;
-  const above = shared.exitFeeAboveLine as ((q: { origin: string; amountIn: string; withdrawFee: string | null }) => { feeZatoshi: string; percentText: string } | null) | undefined;
+  const above = shared.exitFeeAboveLine as ((q: { origin: string; amountIn: string; zatoshiOut: string; withdrawFee: string | null }) => { feeZatoshi: string; percentText: string; of: string } | null) | undefined;
   assert.equal(typeof above, "function", "there is no 1 % line to ask");
   assert.equal(shared.EXIT_ZEC_FEE_ACCEPT_BPS, 100);
   // the line compares the fee (zatoshi) with the amount (Solana ZEC base units): both must be 8 decimals
   assert.equal((shared.EXIT_ORIGIN_COIN as Record<string, { decimals: number }>).zecSolana.decimals, 8, "the 1 % line assumes Solana ZEC has 8 decimals, as zatoshi");
-  const q = (withdrawFee: string | null, origin = "zecSolana") => ({ origin, amountIn: "100000000", withdrawFee });
+  const q = (withdrawFee: string | null, origin = "zecSolana") => ({ origin, amountIn: "100000000", zatoshiOut: "99000000", withdrawFee });
   assert.equal(above!(q("1000000")), null, "exactly 1 % is at the line, not above it");
-  assert.deepEqual(above!(q("1000001")), { feeZatoshi: "1000001", percentText: "1.1" }, "one zatoshi over; the percentage rounds up");
-  assert.deepEqual(above!(q("5000000")), { feeZatoshi: "5000000", percentText: "5.0" });
+  assert.deepEqual(above!(q("1000001")), { feeZatoshi: "1000001", percentText: "1.1", of: "of what you send" }, "one zatoshi over; the percentage rounds up");
+  assert.deepEqual(above!(q("5000000")), { feeZatoshi: "5000000", percentText: "5.0", of: "of what you send" });
   assert.equal(above!(q("32000")), null, "the 2026-11-23 read's fee, 0.032 %");
   assert.equal(above!(q(null)), null, "no fee stated: the reader already refuses that for ZEC → ZEC");
-  assert.equal(above!(q("50000000", "usdcBase")), null, "USDC origins: fee in ZEC, amount in USDC — 87(a), not this line");
+  // A USDC origin's fee is measured against the ZEC it buys (fee in ZEC, amount in USDC), so a quote cannot hide a
+  // lowball in an inflated fee past 87(a)'s price check (fresh-eyes review of 87(a)).
+  const usdc = (zatoshiOut: string, withdrawFee: string) => ({ origin: "usdcBase", amountIn: "800000000", zatoshiOut, withdrawFee });
+  assert.equal(above!(usdc("106640435", "32000")), null, "the 2026-11-29 honest fee, 0.03 % of the ZEC bought");
+  assert.deepEqual(above!(usdc("53900000", "53900000")), { feeZatoshi: "53900000", percentText: "50.0", of: "of the ZEC your USDC buys" }, "half the ZEC moved into the fee");
 });
 
 test("87(b), D39: the bridge-out's least deposit window is 10 minutes; the bridge-in keeps 30", async () => {
@@ -331,4 +335,22 @@ test("87(b), D39: the bridge-out's least deposit window is 10 minutes; the bridg
   assert.equal(readExitQuote(201, fifteen.body, fifteen.sent, NOW, { addresses: [] }).kind, "quote", "15 minutes left is enough for a bridge-out");
   const nine = at(9);
   assert.equal(readExitQuote(201, nine.body, nine.sent, NOW, { addresses: [] }).kind, "unreadable", "9 minutes is not");
+});
+
+test("87(a), D39: a USDC → ZEC quote's price is measured against Kamino's Scope ZEC price, and over 1 % worse is out of band", async () => {
+  const shared = (await import("../dist/index.js")) as Record<string, unknown>;
+  const gapOf = shared.exitQuotePriceGapBps as ((q: { origin: string; amountIn: string; zatoshiOut: string; withdrawFee: string | null }, zecUsd: number) => number | null) | undefined;
+  assert.equal(typeof gapOf, "function", "there is no price check to ask");
+  assert.equal(shared.EXIT_PRICE_BAND_BPS, 100);
+  assert.equal(shared.EXIT_PRICE_MAX_AGE_S, 180, "Kamino's own price age limit (VERIFIED-SOLANA-FACTS)");
+  // A recorded honest row (docs/research/near-intents-exit-vs-scope-2026-11-29.json, trial round): 800 USDC on Base,
+  // 106,640,435 zatoshi out, fee 32,000, Scope at $746.004 — about 0.53 % worse before the fee.
+  const honest = { origin: "usdcBase", amountIn: "800000000", zatoshiOut: "106640435", withdrawFee: "32000" };
+  const g = gapOf!(honest, 746.004);
+  assert.ok(g !== null && g > 40 && g < 60, `honest gap ${g} bps`);
+  assert.ok(g! <= (shared.EXIT_PRICE_BAND_BPS as number), "inside the band");
+  const lowball = { ...honest, zatoshiOut: String(Math.floor(106640435 * 0.98)) };
+  assert.ok(gapOf!(lowball, 746.004)! > (shared.EXIT_PRICE_BAND_BPS as number), "2 % less ZEC is out of band");
+  assert.equal(gapOf!({ ...honest, origin: "zecSolana" }, 746.004), null, "ZEC → ZEC needs no price");
+  assert.equal(gapOf!(honest, 0), null, "no price, no gap");
 });

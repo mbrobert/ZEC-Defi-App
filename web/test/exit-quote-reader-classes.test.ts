@@ -38,7 +38,9 @@ const ask = async (tamper: Parameters<typeof bridge>[0], dry = false) => {
   const { requestExitQuote } = await import("../lib/exit");
   return requestExitQuote(
     { origin: "usdcBase", amount: "1000000", recipient: DEST, wallet: WALLET, forbidden: { addresses: [] }, dry },
-    { fetchImpl: bridge(tamper, NOW), now: () => NOW }
+    // Next up 87(a): a USDC quote is shown only against a fresh Scope ZEC price. This fixture's numbers (1 USDC for
+    // ~0.997 ZEC) imply a price near $1, so that is the price it is checked against: these classes test the reader.
+    { fetchImpl: bridge(tamper, NOW), now: () => NOW, zecPrice: async () => ({ priceUsd: 1, unixTimestamp: Math.floor(NOW / 1000) }) }
   );
 };
 

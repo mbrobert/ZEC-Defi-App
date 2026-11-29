@@ -23,7 +23,10 @@
 import {
   BASE_TOKENS,
   EXIT_MIN_DEPOSIT_WINDOW_MS,
+  EXIT_PRICE_BAND_BPS,
+  EXIT_PRICE_MAX_AGE_S,
   buildExitQuoteRequest,
+  exitQuotePriceGapBps,
   exitFeeAboveLine,
   formatZatoshi,
   oneClickBridgeNowMs,
@@ -46,7 +49,9 @@ import { peripheralCall, type WriteSpec } from "@/lib/plan";
 import { ERC20_ABI } from "@/lib/abi/aave";
 import { guardedWrite, type Emit, type RunContext } from "@/lib/execute";
 
-type Deps = { fetchImpl?: typeof fetch; now?: () => number };
+/** Kamino's Scope ZEC price as the page reads it (`readZecScopePrice`, web/lib/solana/reads.ts), or null when unreadable. */
+export type ZecPriceRead = { priceUsd: number; unixTimestamp: number } | null;
+type Deps = { fetchImpl?: typeof fetch; now?: () => number; zecPrice?: () => Promise<ZecPriceRead> };
 const timeout = (): AbortSignal | undefined => (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(ENTRY_FETCH_TIMEOUT_MS) : undefined);
 
 /** Whether this build offers Door 1 at all: the flag, which is all a browser can know by itself. */
@@ -133,7 +138,38 @@ export async function requestExitQuote(input: ExitQuoteInput, deps: Deps = {}): 
   } catch {
     return { kind: "unreadable", reason: "The bridge could not be reached, so there is no quote to show you. Nothing has been sent." };
   }
-  return readExitQuote(status, body, built.body, (deps.now ?? Date.now)(), input.forbidden);
+  const read = readExitQuote(status, body, built.body, (deps.now ?? Date.now)(), input.forbidden);
+  if (read.kind !== "quote" || read.quote.origin === "zecSolana") return read;
+  // Next up 87(a), D39: a USDC quote is checked against Kamino's Scope ZEC price before it is shown, preview and real.
+  let price: ZecPriceRead = null;
+  try {
+    price = deps.zecPrice ? await deps.zecPrice() : null;
+  } catch {
+    price = null;
+  }
+  const refused = exitPriceRefusal(read.quote, price, (deps.now ?? Date.now)());
+  return refused ? { kind: "refused", reason: refused } : read;
+}
+
+/**
+ * Why a USDC → ZEC quote is not shown on price (Next up 87(a), D39), or null: more than `EXIT_PRICE_BAND_BPS` worse
+ * than Kamino's Scope ZEC price before the stated fee, or no Scope price at most `EXIT_PRICE_MAX_AGE_S` old to check it
+ * against (fail closed). A Solana ZEC exit is not priced.
+ */
+export function exitPriceRefusal(q: ExitQuote, price: ZecPriceRead, nowMs: number): string | null {
+  if (q.origin === "zecSolana") return null;
+  const cannot = "ZEC's market price (Scope, the price Kamino uses) could not be read just now, so the bridge's quote cannot be checked against it. Nothing has been sent. Try again in a minute.";
+  if (!price || !(price.priceUsd > 0) || !Number.isFinite(price.unixTimestamp)) return cannot;
+  // its age on the latest the clock can be (the page's, or the bridge's stamp on this quote): a slow page clock does
+  // not make an old price look fresh, and no clock at all refuses (fresh-eyes review of 87(a))
+  const clockMs = oneClickBridgeNowMs(q, nowMs);
+  if (!Number.isFinite(clockMs) || clockMs / 1000 - price.unixTimestamp > EXIT_PRICE_MAX_AGE_S) return cannot;
+  const gap = exitQuotePriceGapBps(q, price.priceUsd);
+  if (gap === null) return cannot;
+  if (gap > EXIT_PRICE_BAND_BPS) {
+    return `The bridge quotes ${(gap / 100).toFixed(2)} % worse than ZEC's market price (Scope, the price Kamino uses); this page refuses a quote more than ${EXIT_PRICE_BAND_BPS / 100} % worse. Nothing has been sent. Ask again in a minute.`;
+  }
+  return null;
 }
 
 /** Ask the bridge where an issued exit stands. Reading only; behind the flag but not the service (see `lib/entry.ts`). */
@@ -217,8 +253,8 @@ export function exitSendRefusal(g: SendGate): string | null {
 }
 
 /** The fee above the 1 % line, in plain words: the quote's own figure in ZEC and its share of what is sent (D39). */
-export function exitFeeSentence(fee: { feeZatoshi: string; percentText: string }): string {
-  return `The bridge's fee is ${formatZatoshi(fee.feeZatoshi)} ZEC, ${fee.percentText} % of what you send, above Oilskin's 1 % line.`;
+export function exitFeeSentence(fee: { feeZatoshi: string; percentText: string; of: string }): string {
+  return `The bridge's fee is ${formatZatoshi(fee.feeZatoshi)} ZEC, ${fee.percentText} % ${fee.of}, above Oilskin's 1 % line.`;
 }
 
 /** The Base send: an ERC-20 `transfer` of USDC from the wallet to the deposit address for exactly `amountIn`. */

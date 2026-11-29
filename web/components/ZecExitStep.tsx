@@ -14,6 +14,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useConnection } from "@solana/wallet-adapter-react";
 import {
   BRIDGE_UNVERIFIED,
   ENTRY_SLIPPAGE_BPS,
@@ -35,6 +36,7 @@ import {
 } from "@zyo/shared";
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
+import { readZecScopePrice } from "@/lib/solana/reads";
 import { exitSendMayHaveGone, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered } from "@/lib/exit";
 
 const POLL_FIRST_MS = 5_000;
@@ -101,6 +103,8 @@ function Figures({ q, testId }: { q: ExitQuote; testId: string }) {
 }
 
 function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps) {
+  // Next up 87(a): every USDC quote is checked against Kamino's Scope ZEC price, read through the page's Solana connection.
+  const { connection } = useConnection();
   const [readiness, setReadiness] = useState<ZecExitReadiness | null>(null);
   const [origin, setOrigin] = useState<ExitOrigin>(origins[0]!);
   const [amount, setAmount] = useState("");
@@ -235,7 +239,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setAcknowledgedReal(false);
     setFeeAccepted(false);
     setBusy(true);
-    const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry });
+    const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry }, { zecPrice: () => readZecScopePrice(connection) });
     setBusy(false);
     askLatch.current = false;
     if (latestInputs.current !== asked) return;
@@ -467,7 +471,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                     data-testid="zec-exit-fee-accept"
                   />
                   <span>
-                    I accept a fee of {formatZatoshi(feeAbove.feeZatoshi)} ZEC ({feeAbove.percentText} % of what I send), above Oilskin&rsquo;s 1 % line.
+                    I accept a fee of {formatZatoshi(feeAbove.feeZatoshi)} ZEC ({feeAbove.percentText} % {feeAbove.of === "of what you send" ? "of what I send" : "of the ZEC my USDC buys"}), above Oilskin&rsquo;s 1 % line.
                   </span>
                 </label>
               )}

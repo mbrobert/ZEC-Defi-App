@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { PublicKey, SystemProgram, type Connection } from "@solana/web3.js";
 import { decodeFunctionData, getAddress, type Address } from "viem";
 import { BASE_TOKENS, type ExitQuote } from "@zyo/shared";
+import { ENV } from "../lib/env";
 import { baseExitTransfer, encodeSweepUsdcToWallet, exitDeadlineRefusal, exitSendRefusal, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitClosedReason, zecExitOffered } from "../lib/exit";
 import { solanaDepositRefusal, solanaExitForbidden, solanaExitIxs } from "../lib/solana/exit";
 import { PK, ata } from "../lib/solana/addresses";
@@ -235,4 +236,50 @@ test("87(b), D39: Send works with 15 minutes left on the bridge-out and refuses 
   const q = realQuote("zecSolana", DEPOSIT.toBase58());
   assert.equal(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 45 * 60 * 1000 }), null, "15 minutes left");
   assert.match(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 51 * 60 * 1000 })!, /too close to its deadline/, "9 minutes left");
+});
+
+test("87(a), D39: a USDC quote more than 1 % worse than Scope's ZEC price, or with no fresh price, is refused before it is shown", async () => {
+  (ENV as unknown as { zecExitEnabled: boolean }).zecExitEnabled = true;
+  const now = Date.parse("2026-11-29T18:08:16Z");
+  const answer = (zatoshiOut: string) => async (url: string, init?: { body?: string }) => {
+    if (url.includes("/v1/exit-readiness")) return new Response(JSON.stringify({ ready: true, blockedBy: null, reason: "" }), { status: 200 });
+    const sent = JSON.parse(init!.body!);
+    return new Response(
+      JSON.stringify({
+        quote: { amountIn: sent.amount, amountOut: zatoshiOut, minAmountOut: String(Math.floor(Number(zatoshiOut) * 0.99)), timeEstimate: 152, withdrawFee: "32000", refundFee: "2400" },
+        quoteRequest: { ...sent, depositMode: "SIMPLE" },
+        correlationId: "c",
+        timestamp: new Date(now).toISOString(),
+        signature: "ed25519:4ih4PemySdqoBgMGWqbye1krNcjAyohkz3XpCU8CkK4ALpkVji2QsjwTLbPrdiw9zSaSJ9haa5W7BuPfYpUNmNWz",
+      }),
+      { status: 201 }
+    );
+  };
+  const input = { origin: "usdcBase" as const, amount: "800000000", recipient: T1, wallet: "0x2527D02599Ba641c19FEa793cD0F167589a0f10D", forbidden: { addresses: [] }, dry: true };
+  const fresh = async () => ({ priceUsd: 746.004, unixTimestamp: Math.floor(now / 1000) - 7 });
+  const deps = (zatoshiOut: string, zecPrice: unknown) => ({ fetchImpl: answer(zatoshiOut) as unknown as typeof fetch, now: () => now, zecPrice } as Parameters<typeof requestExitQuote>[1]);
+  try {
+    assert.equal((await requestExitQuote(input, deps("106640435", fresh))).kind, "quote", "an honest quote, 0.53 % under Scope");
+    const low = await requestExitQuote(input, deps(String(Math.floor(106640435 * 0.98)), fresh));
+    assert.ok(low.kind === "refused" && /worse than ZEC's market price/.test(low.reason) && /1 %/.test(low.reason), JSON.stringify(low));
+    const stale = async () => ({ priceUsd: 746.004, unixTimestamp: Math.floor(now / 1000) - 181 });
+    assert.equal((await requestExitQuote(input, deps("106640435", stale))).kind, "refused", "a price older than 180 s");
+    assert.equal((await requestExitQuote(input, deps("106640435", async () => null))).kind, "refused", "an unreadable price");
+    assert.equal((await requestExitQuote(input, deps("106640435", undefined))).kind, "refused", "no price reader at all");
+    assert.equal((await requestExitQuote(input, deps("106640435", async () => ({ priceUsd: NaN, unixTimestamp: Math.floor(now / 1000) })))).kind, "refused", "a NaN price");
+    const thrown = async () => {
+      throw new Error("rpc down");
+    };
+    assert.equal((await requestExitQuote(input, deps("106640435", thrown))).kind, "refused", "a price read that throws");
+  } finally {
+    (ENV as unknown as { zecExitEnabled: boolean }).zecExitEnabled = false;
+  }
+});
+
+test("87(a) review: a USDC quote that hides a lowball in its stated fee passes the price check, but not the fee line", () => {
+  // half the ZEC moved into withdrawFee: the price before the fee looks fair, the fee is 50 % of the ZEC bought
+  const q = realQuote("usdcBase", "0x00000000000000000000000000000000000dead1", { amountIn: "800000000", zatoshiOut: "53900000", minZatoshiOut: "53361000", withdrawFee: "53900000" });
+  const refused = exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW });
+  assert.ok(refused && /50\.0 %/.test(refused), `the fee line names the fee: ${refused}`);
+  assert.equal(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW, feeAccepted: true }), null, "the holder may still accept it (D39)");
 });

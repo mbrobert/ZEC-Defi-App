@@ -288,17 +288,52 @@ export const EXIT_ZEC_FEE_ACCEPT_BPS = 100;
 export const EXIT_MIN_DEPOSIT_WINDOW_MS = 10 * 60 * 1000;
 
 /**
- * The fee of a Solana ZEC → ZEC quote above `EXIT_ZEC_FEE_ACCEPT_BPS` of `amountIn`, or null at or under it. Other
- * origins are not measured here: their fee is in ZEC and their amount in USDC (Next up 87(a)). `percentText` is
- * rounded UP to one decimal place, so the page never shows the fee as smaller than it is.
+ * D39 (Next up 87(a)): a USDC → ZEC quote may be at most this much worse than Kamino's Scope ZEC price, before the
+ * bridge's stated withdraw fee. Set from 60 honest quotes on 2026-11-29 (0.35 % to 0.81 % worse,
+ * docs/ZEC-ROUTES-PARTIAL-2026-11-22.md §7): the tightest band they allow; 0.1 % would have refused all of them.
  */
-export function exitFeeAboveLine(q: { origin: string; amountIn: string; withdrawFee: string | null }): { feeZatoshi: string; percentText: string } | null {
-  if (q.origin !== "zecSolana" || q.withdrawFee === null || !digits(q.withdrawFee) || !digits(q.amountIn)) return null;
+export const EXIT_PRICE_BAND_BPS = 100;
+/** The oldest Scope ZEC price the check accepts: the ZEC reserve's own `maxAgePriceSeconds` (VERIFIED-SOLANA-FACTS). */
+export const EXIT_PRICE_MAX_AGE_S = 180;
+
+/**
+ * How much worse than `zecUsd` a USDC → ZEC quote prices ZEC, in basis points (positive = the holder pays more per ZEC):
+ * USDC in ÷ (ZEC out + the stated withdraw fee) ÷ `zecUsd` − 1. USDC counted at $1. Null for a Solana ZEC exit (same
+ * coin both sides, no price needed) or an input that cannot be measured.
+ */
+export function exitQuotePriceGapBps(q: { origin: string; amountIn: string; zatoshiOut: string; withdrawFee: string | null }, zecUsd: number): number | null {
+  if ((q.origin !== "usdcSolana" && q.origin !== "usdcBase") || !(Number.isFinite(zecUsd) && zecUsd > 0)) return null;
+  if (!digits(q.amountIn) || !digits(q.zatoshiOut) || (q.withdrawFee !== null && !digits(q.withdrawFee))) return null;
+  const usdIn = Number(q.amountIn) / 1e6;
+  const zec = (Number(q.zatoshiOut) + Number(q.withdrawFee ?? "0")) / 1e8;
+  if (!(zec > 0)) return null;
+  return (usdIn / zec / zecUsd - 1) * 10_000;
+}
+
+/**
+ * A quote's withdraw fee above `EXIT_ZEC_FEE_ACCEPT_BPS` (D39), or null at or under it. A Solana ZEC → ZEC fee is
+ * measured against what is sent (both zatoshi). A USDC → ZEC fee (in ZEC) is measured against the ZEC the USDC buys
+ * (`zatoshiOut + fee`): 87(a)'s price check measures before the stated fee, so without this line a quote could hide a
+ * lowball in an inflated fee (fresh-eyes review of 87(a)). `percentText` is rounded UP to one decimal place, so the
+ * page never shows the fee as smaller than it is; `of` says what it is a share of.
+ */
+export function exitFeeAboveLine(q: { origin: string; amountIn: string; zatoshiOut: string; withdrawFee: string | null }): { feeZatoshi: string; percentText: string; of: string } | null {
+  if (q.withdrawFee === null || !digits(q.withdrawFee)) return null;
   const fee = BigInt(q.withdrawFee);
-  const inn = BigInt(q.amountIn);
-  if (inn === 0n || fee * 10_000n <= inn * BigInt(EXIT_ZEC_FEE_ACCEPT_BPS)) return null;
-  const tenths = (fee * 1_000n + inn - 1n) / inn;
-  return { feeZatoshi: q.withdrawFee, percentText: `${tenths / 10n}.${tenths % 10n}` };
+  let base: bigint;
+  let of: string;
+  if (q.origin === "zecSolana") {
+    if (!digits(q.amountIn)) return null;
+    base = BigInt(q.amountIn);
+    of = "of what you send";
+  } else if (q.origin === "usdcSolana" || q.origin === "usdcBase") {
+    if (!digits(q.zatoshiOut)) return null;
+    base = BigInt(q.zatoshiOut) + fee;
+    of = "of the ZEC your USDC buys";
+  } else return null;
+  if (base === 0n || fee * 10_000n <= base * BigInt(EXIT_ZEC_FEE_ACCEPT_BPS)) return null;
+  const tenths = (fee * 1_000n + base - 1n) / base;
+  return { feeZatoshi: q.withdrawFee, percentText: `${tenths / 10n}.${tenths % 10n}`, of };
 }
 
 /** Whether the real quote is worse for the holder than the preview: less ZEC arriving, a lower floor, or a dearer refund. */
