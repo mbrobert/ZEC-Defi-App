@@ -1096,27 +1096,56 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     return this.mutate((s) => {
       const id = this.id(rec.account);
       if (s.accounts.some((a) => a.account === id)) throw new DuplicateIdError("account", id);
-      const a: AccountRecord<Id> = {
-        account: id,
-        owner: this.id(rec.owner),
-        discoveredAtBlock: rec.discoveredAtBlock.toString(),
-        addedAt: now.toISOString(),
-        ladder: { fired: [] },
-        episode: null,
-        lastHf: null,
-        lastValuation: null,
-        lastEvaluatedAt: null,
-        unknownStreak: 0,
-      };
-      // Entries recorded before discovery reached this account (audit wave 2, N-MED-1).
-      const deferred = s.deferredNotify?.[id];
-      if (deferred && deferred.length) {
-        a.notifyHistory = deferred;
-        delete s.deferredNotify![id];
-      }
-      s.accounts.push(a);
-      return structuredClone(a);
+      return structuredClone(this.addAccount(s, rec, now));
     });
+  }
+
+  /**
+   * A discovery window's accounts and the cursor past it, in ONE whole-store write (RT-20261124-18: anyone can mint
+   * accounts, and one write per account cost 300 fsyncs for 300 minted ones). An account already registered (a
+   * window re-scanned after a crash) is skipped, as `registerAccount`'s `DuplicateIdError` was. Returns the ids
+   * registered now.
+   */
+  registerAccounts(list: readonly { account: Id; owner: Id; discoveredAtBlock: bigint }[], lastScannedBlock: bigint, now: Date): Promise<Id[]> {
+    return this.mutate((s) => {
+      const prev = s.cursor ? BigInt(s.cursor.lastScannedBlock) : -1n;
+      if (lastScannedBlock < prev) throw new StoreError(`cursor cannot move backwards (${prev} → ${lastScannedBlock})`);
+      const known = new Set(s.accounts.map((a) => a.account));
+      const added: Id[] = [];
+      for (const rec of list) {
+        const id = this.id(rec.account);
+        if (known.has(id)) continue;
+        known.add(id);
+        this.addAccount(s, rec, now);
+        added.push(id);
+      }
+      s.cursor = { lastScannedBlock: lastScannedBlock.toString() };
+      return added;
+    });
+  }
+
+  private addAccount(s: StoreState<Id, Tx>, rec: { account: Id; owner: Id; discoveredAtBlock: bigint }, now: Date): AccountRecord<Id> {
+    const id = this.id(rec.account);
+    const a: AccountRecord<Id> = {
+      account: id,
+      owner: this.id(rec.owner),
+      discoveredAtBlock: rec.discoveredAtBlock.toString(),
+      addedAt: now.toISOString(),
+      ladder: { fired: [] },
+      episode: null,
+      lastHf: null,
+      lastValuation: null,
+      lastEvaluatedAt: null,
+      unknownStreak: 0,
+    };
+    // Entries recorded before discovery reached this account (audit wave 2, N-MED-1).
+    const deferred = s.deferredNotify?.[id];
+    if (deferred && deferred.length) {
+      a.notifyHistory = deferred;
+      delete s.deferredNotify![id];
+    }
+    s.accounts.push(a);
+    return a;
   }
 
   updateAccount(account: Id, patch: Partial<Omit<AccountRecord<Id>, "account" | "owner">>): Promise<AccountRecord<Id>> {
@@ -1126,6 +1155,24 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
       if (!a) throw new StoreError(`account ${id} not registered`);
       Object.assign(a, patch);
       return structuredClone(a);
+    });
+  }
+
+  /**
+   * Several accounts' patches in ONE whole-store write (RT-20261124-18: the monitor's per-tick bookkeeping). Patches
+   * are applied in order; an unregistered account refuses the whole write, as `updateAccount` refuses one.
+   */
+  updateAccounts(patches: readonly { account: Id; patch: Partial<Omit<AccountRecord<Id>, "account" | "owner">> }[]): Promise<void> {
+    if (patches.length === 0) return Promise.resolve();
+    return this.mutate((s) => {
+      const byId = new Map(s.accounts.map((a) => [a.account, a]));
+      const found = patches.map((p) => {
+        const id = this.id(p.account);
+        const a = byId.get(id);
+        if (!a) throw new StoreError(`account ${id} not registered`);
+        return { a, patch: p.patch };
+      });
+      for (const { a, patch } of found) Object.assign(a, patch);
     });
   }
 
