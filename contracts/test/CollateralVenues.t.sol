@@ -188,6 +188,22 @@ contract AaveV3VenueTest is Fixture {
         assertEq(cbbtc.balanceOf(keeper), 0);
     }
 
+    /// RT-20261129-1: a keeper never borrows either — a grant aimed straight at the venue's `borrow` is refused, so the
+    /// keeper cannot push the owner's HF toward the floor.
+    function test_keeperDirectVenueBorrow_refused() public {
+        _supply(address(cbbtc), 1e8);
+        uint256 debt0 = aaveVenue.debt(address(acct), address(usdc));
+        vm.prank(alice);
+        acct.grant(keeper, _perm(address(aaveVenue), ICollateralVenue.borrow.selector, _limits1(address(usdc), 1e12), 0));
+        vm.prank(keeper);
+        (bool ok, bytes memory ret) = address(acct).call(
+            abi.encodeCall(acct.execAsKeeper, (_one(_call(address(aaveVenue), abi.encodeCall(ICollateralVenue.borrow, (address(usdc), 1_000e6))))))
+        );
+        assertFalse(ok, "a keeper borrowed straight from the venue");
+        assertEq(ret, abi.encodeWithSelector(bytes4(keccak256("KeeperCannotBorrow(address)")), address(acct)));
+        assertEq(aaveVenue.debt(address(acct), address(usdc)), debt0, "no debt was opened");
+    }
+
     function test_ownerDirectVenueWithdraw_stillPaysTheAccount() public {
         _supply(address(cbbtc), 1e8);
         uint256 wallet = cbbtc.balanceOf(address(acct));
@@ -587,6 +603,21 @@ contract MorphoBlueVenueTest is Fixture {
         assertEq(ret, abi.encodeWithSelector(bytes4(keccak256("KeeperCannotWithdraw(address)")), address(acct)));
         assertEq(cbbtc.balanceOf(address(acct)), wallet, "nothing left the venue");
         assertEq(cbbtc.balanceOf(keeper), 0);
+    }
+
+    /// RT-20261129-1: the Morpho venue refuses a keeper-driven borrow too (`borrowAgainst` and `borrow` share the check).
+    function test_keeperDirectVenueBorrow_refused() public {
+        _supply(address(cbbtc), ONE_CBBTC);
+        uint256 usdc0 = usdc.balanceOf(address(acct));
+        vm.prank(alice);
+        acct.grant(keeper, _perm(address(morphoVenue), ICollateralVenue.borrowAgainst.selector, _limits1(address(usdc), 1e12), 0));
+        vm.prank(keeper);
+        (bool ok, bytes memory ret) = address(acct).call(
+            abi.encodeCall(acct.execAsKeeper, (_one(_call(address(morphoVenue), abi.encodeCall(ICollateralVenue.borrowAgainst, (address(cbbtc), address(usdc), 1_000e6))))))
+        );
+        assertFalse(ok, "a keeper borrowed straight from the venue");
+        assertEq(ret, abi.encodeWithSelector(bytes4(keccak256("KeeperCannotBorrow(address)")), address(acct)));
+        assertEq(usdc.balanceOf(address(acct)), usdc0, "no USDC was borrowed");
     }
 
     function test_ownerDirectVenueWithdraw_stillPaysTheAccount() public {

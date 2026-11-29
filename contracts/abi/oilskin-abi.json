@@ -1634,6 +1634,9 @@
         "InsufficientLoanToken(address,uint256,uint256)": {
           "selector": "0xaed251f3"
         },
+        "KeeperCannotBorrow(address)": {
+          "selector": "0x0613f3b6"
+        },
         "KeeperCannotWithdraw(address)": {
           "selector": "0xbe9f78f6"
         },
@@ -2008,6 +2011,17 @@
         },
         {
           "type": "error",
+          "name": "KeeperCannotBorrow",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "KeeperCannotWithdraw",
           "inputs": [
             {
@@ -2148,6 +2162,9 @@
         },
         "EntryHfTooLow(uint256,uint256)": {
           "selector": "0xd40fd174"
+        },
+        "KeeperCannotBorrow(address)": {
+          "selector": "0x0613f3b6"
         },
         "KeeperCannotWithdraw(address)": {
           "selector": "0xbe9f78f6"
@@ -2684,6 +2701,17 @@
         },
         {
           "type": "error",
+          "name": "KeeperCannotBorrow",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "KeeperCannotWithdraw",
           "inputs": [
             {
@@ -2943,6 +2971,9 @@
         },
         "InvalidGuardConfig()": {
           "selector": "0x3d0a2535"
+        },
+        "KeeperCannotBorrow(address)": {
+          "selector": "0x0613f3b6"
         },
         "KeeperCannotWithdraw(address)": {
           "selector": "0xbe9f78f6"
@@ -3577,6 +3608,17 @@
           "type": "error",
           "name": "InvalidGuardConfig",
           "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "KeeperCannotBorrow",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
         },
         {
           "type": "error",
@@ -10268,6 +10310,9 @@
         "KeeperBurnWithBaseDebt(address,address,uint256)": {
           "selector": "0xa28866fd"
         },
+        "KeeperCannotBorrow(address)": {
+          "selector": "0x0613f3b6"
+        },
         "KeeperCannotSetAsset(address)": {
           "selector": "0x41898568"
         },
@@ -11905,6 +11950,17 @@
               "name": "owed",
               "type": "uint256",
               "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "KeeperCannotBorrow",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
             }
           ]
         },
@@ -15392,6 +15448,9 @@
       },
       "events": {},
       "errors": {
+        "KeeperCannotBorrow(address)": {
+          "selector": "0x0613f3b6"
+        },
         "KeeperCannotWithdraw(address)": {
           "selector": "0xbe9f78f6"
         }
@@ -15640,6 +15699,17 @@
             }
           ],
           "stateMutability": "nonpayable"
+        },
+        {
+          "type": "error",
+          "name": "KeeperCannotBorrow",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
         },
         {
           "type": "error",

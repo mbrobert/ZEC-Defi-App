@@ -106,6 +106,8 @@ contract AaveV3Venue is ICollateralVenue, Peripheral {
     }
 
     function _borrow(address asset, uint256 amount) internal {
+        // RT-20261129-1: a keeper never borrows, through the router or a grant aimed straight here (`borrowAgainst` too).
+        if (KeeperPath.onKeeperPath(msg.sender)) revert KeeperCannotBorrow(msg.sender);
         if (amount == 0) revert ZeroAmount();
         address pool = PROVIDER.getPool();
         _exec(
