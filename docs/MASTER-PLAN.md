@@ -533,7 +533,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proven by the test: that Base's Aave v3 turns a third party's first supply on as collateral; read the
    candidate reserves' configuration into `VERIFIED-BASE-FACTS.md` first (rule 3). Money path, plan mode.
    touches: `agent/src/engine`, `agent/src/monitors`, `agent/src/notify`, `agent/test`, `docs/VERIFIED-BASE-FACTS.md`.
-32. [ ] **Dust LP positions minted to an account block the emergency unwind** (RT-20261124-23, Medium, red team
+32. [~ 2026-11-29 builder] **Dust LP positions minted to an account block the emergency unwind** (RT-20261124-23, Medium, red team
    2026-11-24; proof: local `redteam/RT-20261124-23` @ `52fc3ff1`): anyone can mint up to 512 dust Slipstream LP
    (liquidity provision) positions in the victim's pool to the victim's account (the position manager's `mint`
    takes any recipient). `positionsOf` lists them (`contracts/src/venues/SlipstreamLpVenue.sol:354-382`), the
