@@ -214,3 +214,19 @@ test("item 96: an unreadable read never sends (item 87(c), answered 2026-11-28),
   assert.notEqual(exitDeadlineRefusal(mono, NOW + 10 * 60 * 1000, 1_000 + 70 * 60 * 1000), null, "seventy real minutes, ten on the page clock");
   assert.equal(exitDeadlineRefusal({ ...mono, readAtMonoMs: NaN }, NOW + 10 * 60 * 1000, NaN), null, "no monotonic clock: the page's own still stands");
 });
+
+test("87(d), D39: a fee above 1 % shuts Send until the holder ticks that they accept it; at or under 1 % it does not", async () => {
+  const fivePct = realQuote("zecSolana", DEPOSIT.toBase58(), { withdrawFee: "5000000", zatoshiOut: "95000000", minZatoshiOut: "94050000" });
+  const refused = exitSendRefusal({ quote: fivePct, status: PENDING, worseUnacknowledged: false, nowMs: NOW });
+  assert.ok(refused && /0\.05 ZEC/.test(refused) && /5\.0 %/.test(refused), `the refusal names the fee and its percentage: ${refused}`);
+  assert.equal(exitSendRefusal({ quote: fivePct, status: PENDING, worseUnacknowledged: false, nowMs: NOW, feeAccepted: true }), null, "accepted: Send works");
+  const onePct = realQuote("zecSolana", DEPOSIT.toBase58(), { withdrawFee: "1000000", zatoshiOut: "99000000", minZatoshiOut: "98010000" });
+  assert.equal(exitSendRefusal({ quote: onePct, status: PENDING, worseUnacknowledged: false, nowMs: NOW }), null, "at the line: no acceptance needed");
+  // the tick is reset by every new quote and by discard, and reaches the gate
+  const src = readFileSync(join(__dirname, "..", "components", "ZecExitStep.tsx"), "utf8");
+  const ask = src.slice(src.indexOf("const ask = async"), src.indexOf("const failure ="));
+  assert.match(ask, /setFeeAccepted\(false\)/, "a new quote request unticks the acceptance");
+  const discard = src.slice(src.indexOf("const discard = () => {"), src.indexOf("};", src.indexOf("const discard = () => {")));
+  assert.match(discard, /setFeeAccepted\(false\)/);
+  assert.match(src.slice(src.indexOf("const gateAt"), src.indexOf("const recheckNow")), /feeAccepted/);
+});

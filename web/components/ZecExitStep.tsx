@@ -22,6 +22,7 @@ import {
   ZCASH_ADDRESS_MAX_INPUT,
   ZEC_EXIT_TRANSPARENT_ONLY,
   checkZecExitDestination,
+  exitFeeAboveLine,
   exitQuoteWorseThan,
   formatUnitsExact,
   formatZatoshi,
@@ -117,6 +118,8 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const disownedRef = useRef<string | null>(null);
   // A send whose fate the wallet could not report (RT-20261128-2's `maybeSentUntilHeight`): treated as sent, never retried.
   const [maybeSent, setMaybeSent] = useState<string | null>(null);
+  // D39 (Next up 87(d)): the holder's tick that they accept a withdrawal fee above the 1 % line; any new quote unticks it.
+  const [feeAccepted, setFeeAccepted] = useState(false);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   // Set once a transfer has been broadcast for this deposit address; Send never comes back after it (review H1).
@@ -154,6 +157,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setLastGood(null);
     setDisowned(null);
     disownedRef.current = null;
+    setFeeAccepted(false);
     setMaybeSent(null);
     setSendError(null);
     setSubmitted(null);
@@ -229,6 +233,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       setReal(null);
     } else setReal(null);
     setAcknowledgedReal(false);
+    setFeeAccepted(false);
     setBusy(true);
     const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry });
     setBusy(false);
@@ -241,7 +246,8 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const worse = issued && shown ? exitQuoteWorseThan(issued, shown) : false;
   const revealed = issued !== null && (!worse || acknowledgedReal);
   // The LATEST status decides; lastGood is for display only (review M1).
-  const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, disowned, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
+  const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, disowned, feeAccepted, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
+  const feeAbove = issued ? exitFeeAboveLine(issued) : null;
   // The whole gate on a status read NOW, with the latch as it stands now (a ref, not this render's state): asked at the
   // click and, by a run with a wait inside it, right before the transfer (RT-20261128-3, round two).
   const recheckNow = async (): Promise<string | null> => {
@@ -253,7 +259,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       setDisowned(stop);
       disownedRef.current = stop;
     }
-    return exitSendRefusal({ quote: issued, status: s, disowned: disownedRef.current, worseUnacknowledged: worse && !acknowledgedReal, nowMs: Date.now() });
+    return exitSendRefusal({ quote: issued, status: s, disowned: disownedRef.current, feeAccepted, worseUnacknowledged: worse && !acknowledgedReal, nowMs: Date.now() });
   };
   const gate = submitted ? "A transfer to this address has been sent. Do not send again." : maybeSent ? maybeSent : gateAt(now);
   const doSend = async () => {
@@ -448,6 +454,22 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                 <p className="note note-warn text-[13.5px]" data-testid="zec-exit-do-not-send">
                   {gate}
                 </p>
+              )}
+              {feeAbove && !sent && !submitted && (
+                // D39 (Next up 87(d)): above the 1 % line the holder may still send, if they accept the fee in so many words
+                <label className="flex cursor-pointer items-start gap-2 text-[13.5px]" data-testid="zec-exit-fee-line">
+                  <input
+                    type="checkbox"
+                    className="mt-1 accent-brass"
+                    checked={feeAccepted}
+                    disabled={sending || maybeSent !== null}
+                    onChange={(e) => setFeeAccepted(e.target.checked)}
+                    data-testid="zec-exit-fee-accept"
+                  />
+                  <span>
+                    I accept a fee of {formatZatoshi(feeAbove.feeZatoshi)} ZEC ({feeAbove.percentText} % of what I send), above Oilskin&rsquo;s 1 % line.
+                  </span>
+                </label>
               )}
               {!sent && !submitted && (
                 <button className="btn-brass" disabled={gate !== null || sending} onClick={doSend} data-testid="zec-exit-send">

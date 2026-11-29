@@ -274,6 +274,27 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
   };
 }
 
+/**
+ * D39 (founder, 2026-11-29, Next up 87(d)): a Solana ZEC → ZEC withdrawal fee above 1 % of the amount sent is allowed
+ * only when the holder accepts it in so many words — "a user should have the ability to withdraw regardless of the
+ * fee size, as long as they are willing to pay". The reader's outer limit stays (a fee above what arrives is no quote).
+ */
+export const EXIT_ZEC_FEE_ACCEPT_BPS = 100;
+
+/**
+ * The fee of a Solana ZEC → ZEC quote above `EXIT_ZEC_FEE_ACCEPT_BPS` of `amountIn`, or null at or under it. Other
+ * origins are not measured here: their fee is in ZEC and their amount in USDC (Next up 87(a)). `percentText` is
+ * rounded UP to one decimal place, so the page never shows the fee as smaller than it is.
+ */
+export function exitFeeAboveLine(q: { origin: string; amountIn: string; withdrawFee: string | null }): { feeZatoshi: string; percentText: string } | null {
+  if (q.origin !== "zecSolana" || q.withdrawFee === null || !digits(q.withdrawFee) || !digits(q.amountIn)) return null;
+  const fee = BigInt(q.withdrawFee);
+  const inn = BigInt(q.amountIn);
+  if (inn === 0n || fee * 10_000n <= inn * BigInt(EXIT_ZEC_FEE_ACCEPT_BPS)) return null;
+  const tenths = (fee * 1_000n + inn - 1n) / inn;
+  return { feeZatoshi: q.withdrawFee, percentText: `${tenths / 10n}.${tenths % 10n}` };
+}
+
 /** Whether the real quote is worse for the holder than the preview: less ZEC arriving, a lower floor, or a dearer refund. */
 export function exitQuoteWorseThan(real: ExitQuote, preview: ExitQuote): boolean {
   if (real.amountIn !== preview.amountIn || real.origin !== preview.origin || real.recipient !== preview.recipient || real.refundTo !== preview.refundTo) return true;

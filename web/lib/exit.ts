@@ -24,6 +24,8 @@ import {
   BASE_TOKENS,
   ENTRY_MIN_DEPOSIT_WINDOW_MS,
   buildExitQuoteRequest,
+  exitFeeAboveLine,
+  formatZatoshi,
   oneClickBridgeNowMs,
   oneClickSendByMs,
   readExitQuote,
@@ -170,6 +172,8 @@ export type SendGate = {
    * past PENDING_DEPOSIT (the bridge has seen a transfer).
    */
   disowned?: string | null;
+  /** The holder ticked that they accept a withdrawal fee above the 1 % line (D39, Next up 87(d)). Absent = not accepted. */
+  feeAccepted?: boolean;
   /** The real quote was worse than the preview and the holder has not acknowledged it again. */
   worseUnacknowledged: boolean;
   nowMs: number;
@@ -207,7 +211,14 @@ export function exitSendRefusal(g: SendGate): string | null {
   // PENDING_DEPOSIT does (RT-20261128-3, round two).
   if (g.status.kind === "unreadable") return "The bridge's status for this address cannot be read right now, so nothing is sent to it. This page keeps asking.";
   if (g.status.kind === "status" && g.status.status !== "PENDING_DEPOSIT") return "The bridge already reports a transfer to this address. Do not send again.";
+  const fee = exitFeeAboveLine(q);
+  if (fee && g.feeAccepted !== true) return exitFeeSentence(fee) + " Tick the box below if you accept it.";
   return null;
+}
+
+/** The fee above the 1 % line, in plain words: the quote's own figure in ZEC and its share of what is sent (D39). */
+export function exitFeeSentence(fee: { feeZatoshi: string; percentText: string }): string {
+  return `The bridge's fee is ${formatZatoshi(fee.feeZatoshi)} ZEC, ${fee.percentText} % of what you send, above Oilskin's 1 % line.`;
 }
 
 /** The Base send: an ERC-20 `transfer` of USDC from the wallet to the deposit address for exactly `amountIn`. */

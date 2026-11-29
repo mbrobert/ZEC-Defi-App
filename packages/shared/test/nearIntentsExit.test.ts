@@ -304,3 +304,19 @@ test("the open questions now ask the out-direction's three facts for each origin
     assert.match(text, new RegExp(`${chain}: how many \\w+ confirmations`));
   }
 });
+
+test("87(d), D39: a Solana ZEC → ZEC withdrawal fee above 1 % of the amount needs the holder's acceptance; at 1 % it does not", async () => {
+  const shared = (await import("../dist/index.js")) as Record<string, unknown>;
+  const above = shared.exitFeeAboveLine as ((q: { origin: string; amountIn: string; withdrawFee: string | null }) => { feeZatoshi: string; percentText: string } | null) | undefined;
+  assert.equal(typeof above, "function", "there is no 1 % line to ask");
+  assert.equal(shared.EXIT_ZEC_FEE_ACCEPT_BPS, 100);
+  // the line compares the fee (zatoshi) with the amount (Solana ZEC base units): both must be 8 decimals
+  assert.equal((shared.EXIT_ORIGIN_COIN as Record<string, { decimals: number }>).zecSolana.decimals, 8, "the 1 % line assumes Solana ZEC has 8 decimals, as zatoshi");
+  const q = (withdrawFee: string | null, origin = "zecSolana") => ({ origin, amountIn: "100000000", withdrawFee });
+  assert.equal(above!(q("1000000")), null, "exactly 1 % is at the line, not above it");
+  assert.deepEqual(above!(q("1000001")), { feeZatoshi: "1000001", percentText: "1.1" }, "one zatoshi over; the percentage rounds up");
+  assert.deepEqual(above!(q("5000000")), { feeZatoshi: "5000000", percentText: "5.0" });
+  assert.equal(above!(q("32000")), null, "the 2026-11-23 read's fee, 0.032 %");
+  assert.equal(above!(q(null)), null, "no fee stated: the reader already refuses that for ZEC → ZEC");
+  assert.equal(above!(q("50000000", "usdcBase")), null, "USDC origins: fee in ZEC, amount in USDC — 87(a), not this line");
+});
