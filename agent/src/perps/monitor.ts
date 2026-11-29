@@ -289,6 +289,7 @@ export class PerpsMonitor {
           // A record whose last send may still be out is not abandoned until the replay guard says that nonce has
           // settled: abandoned, it would drop out of the in-flight view (`sendMayBeOut`) with its protect unconfirmed,
           // and a more severe rung could plan beside it (review of RT-20261127-10).
+          let dispatchPastCap = false;
           if (sendMayBeOut(rec) && this.d.dispatcher.sendSettled) {
             let settled = false;
             try {
@@ -298,28 +299,43 @@ export class PerpsMonitor {
               settled = false;
             }
             if (!settled) {
-              l.warn("at the attempt cap, but its last send may still be out — waiting for its nonce to settle before abandoning", { sentNonce: rec.sentNonce, attempts: rec.attempts });
+              // RT-20261128-1 (bypass of the gap fill): a replay pinned ABOVE the node's pending nonce can only be settled
+              // by its own fill, so held undispatched it never would be — it is dispatched again (each attempt fills
+              // what it can); every other unsettled record waits for its nonce as before.
+              let gap = false;
+              if (this.d.dispatcher.gapPinned) {
+                try {
+                  gap = await withDeadline(`gap ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () => this.d.dispatcher.gapPinned!(rec, handle.signal));
+                } catch (e) {
+                  if (e instanceof AbortedError || handle.signal.aborted) throw e;
+                  gap = false;
+                }
+              }
+              l.warn(gap ? "at the attempt cap with its replay pinned above the node's pending nonce — dispatched again to fill the gap" : "at the attempt cap, but its last send may still be out — waiting for its nonce to settle before abandoning", { sentNonce: rec.sentNonce, attempts: rec.attempts });
               // Told when the hold starts and again each time it outlasts another `waitingEscalateS`, the cadence any
               // other long wait gets: a nonce stuck pending, or reads failing closed, must not hold in silence.
               const nowMs = this.now().getTime();
               const last = this.capWaitToldAt.get(rec.key);
               if (last === undefined || nowMs - last >= (this.d.config.waitingEscalateS ?? 600) * 1000) {
                 this.capWaitToldAt.set(rec.key, nowMs);
-                await this.escalate(rec.account, [`dispatch ${rec.key} reached its attempt cap with a send still out under nonce ${rec.sentNonce} — it is abandoned once that send settles: ${rec.error ?? "?"}`], rec.attempts);
+                await this.escalate(rec.account, [gap ? `dispatch ${rec.key} reached its attempt cap with its replay pinned to nonce ${rec.sentNonce}, above the node's pending nonce — it keeps trying to fill the gap; a person should look: ${rec.error ?? "?"}` : `dispatch ${rec.key} reached its attempt cap with a send still out under nonce ${rec.sentNonce} — it is abandoned once that send settles: ${rec.error ?? "?"}`], rec.attempts);
               }
-              continue;
+              if (!gap) continue;
+              dispatchPastCap = true;
             }
           }
-          await this.setStatus(rec, "ABANDONED", `gave up after ${rec.attempts} attempts: ${rec.error ?? "?"}`, l);
-          l.error("dispatch ABANDONED — human intervention required", { attempts: rec.attempts, lastError: rec.error });
-          await this.escalate(rec.account, [`dispatch ${rec.key} abandoned: ${rec.error ?? "?"}`], rec.attempts);
-          continue;
+          if (!dispatchPastCap) {
+            await this.setStatus(rec, "ABANDONED", `gave up after ${rec.attempts} attempts: ${rec.error ?? "?"}`, l);
+            l.error("dispatch ABANDONED — human intervention required", { attempts: rec.attempts, lastError: rec.error });
+            await this.escalate(rec.account, [`dispatch ${rec.key} abandoned: ${rec.error ?? "?"}`], rec.attempts);
+            continue;
+          }
         }
       }
       let result: PerpsDispatchResult;
       try {
         result = await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
-          rec.status === "SENT" ? this.d.dispatcher.confirm(rec, handle.signal) : Promise.resolve(this.otherInFlight(rec)).then((other) => other ?? this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal))
+          rec.status === "SENT" ? this.d.dispatcher.confirm(rec, handle.signal) : this.otherInFlight(rec, handle.signal).then((other) => other ?? this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal))
         );
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
@@ -485,7 +501,7 @@ export class PerpsMonitor {
 
     let result: PerpsDispatchResult;
     try {
-      const other = this.otherInFlight(record);
+      const other = await this.otherInFlight(record, handle.signal);
       result = other
         ? other
         : await withDeadline(`dispatch ${record.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
@@ -673,10 +689,25 @@ export class PerpsMonitor {
    * snapshot that send has not changed counts the reserve twice and charges budget for a top-up HyperCore then
    * rejects (PK-8). Wait — not an attempt — until `confirm` has judged it.
    */
-  private otherInFlight(rec: Disp): PerpsDispatchResult | null {
+  private async otherInFlight(rec: Disp, signal: AbortSignal): Promise<PerpsDispatchResult | null> {
     if (rec.action === "notify") return null;
-    const other = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key !== rec.key && sendMayBeOut(d));
-    return other ? { status: "FAILED", waiting: true, error: `another protect for this account is in flight (${other.key}) — waiting for it to be judged before planning this one` } : null;
+    for (const other of this.d.store.listDispatches({ account: rec.account }).filter((d) => d.key !== rec.key && sendMayBeOut(d))) {
+      // RT-20261128-1: the last-resort rung is never held behind a record whose replay is pinned above the node's pending
+      // nonce — that record may never settle (a gap over the bound, fillers that keep failing), and the emergency rung
+      // waiting on it is the wedge the finding names. Only a send actually broadcast and unjudged (SENT) holds it then.
+      if (rec.rung === this.lastResortRung.id && other.status !== "SENT" && this.d.dispatcher.gapPinned) {
+        let gap = false;
+        try {
+          gap = await withDeadline(`gap ${other.key}`, this.d.config.dispatchDeadlineMs, signal, () => this.d.dispatcher.gapPinned!(other, signal));
+        } catch (e) {
+          if (e instanceof AbortedError || signal.aborted) throw e;
+          gap = false;
+        }
+        if (gap) continue;
+      }
+      return { status: "FAILED", waiting: true, error: `another protect for this account is in flight (${other.key}) — waiting for it to be judged before planning this one` };
+    }
+    return null;
   }
 
   private async setStatus(rec: Disp, status: "SUPERSEDED" | "ABANDONED", error: string, l: Logger): Promise<void> {

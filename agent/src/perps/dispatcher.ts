@@ -89,6 +89,12 @@ export interface PerpsDispatcher {
    * settled either, though the node may not show it yet (Next up 0). Optional: without it the cap abandons as before.
    */
   sendSettled?(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * Whether this record's replay is pinned ABOVE the node's pending nonce (RT-20261128-1): only its own fill can settle
+   * it, so the monitor keeps dispatching it past the cap, and never holds the last-resort rung behind it. Unreadable =
+   * false (the existing holds stay).
+   */
+  gapPinned?(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean>;
 }
 
 /** ABI for the `execAsKeeper` simulation and send: the account's functions plus every error the venue can bubble. */
@@ -419,6 +425,18 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       const g = await this.replayGuard(record, head.number, signal, this.d.log.child({ key: record.key, account: record.account }));
       // a pin above the node's pending nonce is not settled: an original under it may still mine (RT-20261128-1 review)
       return g === null || (!("error" in g) && !g.gap);
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return false;
+    }
+  }
+
+  async gapPinned(record: PerpsDispatchRecord, signal?: AbortSignal): Promise<boolean> {
+    if (record.sentNonce === undefined || this.broadcasting.has(record.sentNonce)) return false;
+    try {
+      const head = await this.d.reader.head(signal);
+      const g = await this.replayGuard(record, head.number, signal, this.d.log.child({ key: record.key, account: record.account }));
+      return g !== null && !("error" in g) && g.gap === true;
     } catch (e) {
       if (e instanceof AbortedError) throw e;
       return false;
