@@ -1610,9 +1610,11 @@ above the latest one (when the node reports sends pooled there, up to 128) with
 self-transfers priced above any unminable stale send, and sends no protect until
 they have mined or been refused as spent and the CoreWriter delay has passed (the
 flush is persisted, so a restart keeps its gate; fillers a fee rise prices out are
-re-priced). A stale send beyond the flush, one a node hides from its pending count,
-or one at a flush nonce the node falsely calls spent, can still mine beside a new
-protect. The startup seed is bounded by the node's count at the head; a node lying
+re-priced). A stale send beyond the flush, or one a node hides from its pending
+count, can still mine beside a new protect. And a flush nonce settles on the node
+refusing the keeper's own filler as "nonce too low" alone (not also its count some
+blocks back, which a lagging backend holds down): a node that lies "nonce too low" on
+the flush lets a stale protect from a previous process land beside a fresh plan. The startup seed is bounded by the node's count at the head; a node lying
 on both reads at that moment opens a gap the keeper fills eight nonces per attempt.
 (5) Two keeper processes on one key with separate stores double freely: each
 journal is blind to the other's sends. The store lock prevents two processes on
