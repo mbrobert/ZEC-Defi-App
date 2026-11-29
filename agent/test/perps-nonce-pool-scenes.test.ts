@@ -260,3 +260,72 @@ describe("RT-20261128-1 on a pooled node: the wedge and its bypasses", () => {
     });
   }
 });
+
+describe("RT-20261128-1 on a pooled node: lies on the LATEST nonce (the fifth design reads no pending nonce)", () => {
+  it("L1: latest (and the at-block read) answer one past an unmined original — it is not 'consumed': one protect", async () => {
+    const r = rig({ seed: 10 });
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const first = await r.d.dispatch({ record: record(PERP_ACCOUNT_A, "repay"), persistBeforeSend: async () => {} });
+    assert.equal(first.status, "SENT");
+    r.node.backend.latest = (h) => h + 1;
+    r.node.backend.at = (h) => h + 1;
+    for (let i = 1; i <= 3; i++) {
+      await r.d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { status: "FAILED", attempts: i, sentNonce: 10 }), persistBeforeSend: async () => {} });
+    }
+    r.node.backend = {};
+    await r.node.mineAll();
+    assert.deepEqual(r.minedRungs(PERP_ACCOUNT_A), [REPAY], "a lie that the nonce is consumed re-planned a second protect beside the original");
+  });
+
+  const highLies: { name: string; lie: (h: number) => number }[] = [
+    { name: "+5", lie: (h) => h + 5 },
+    { name: "+20", lie: (h) => h + 20 },
+    { name: "+1,000,000", lie: (h) => h + 1_000_000 },
+  ];
+  for (const c of highLies) {
+    it(`L2: latest answers ${c.name} for the first three reads, the gapped send refused — protection still comes, the emergency is not held`, async () => {
+      const r = rig({ blockSeconds: 30n, queuesGaps: false });
+      await r.tick();
+      r.evm.scene(PERP_ACCOUNT_A, 10);
+      let lies = 3;
+      r.node.backend.latest = (h) => (lies-- > 0 ? c.lie(h) : h);
+      for (let i = 0; i < 6; i++) {
+        await r.tick();
+        await r.node.mine();
+      }
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      for (let i = 0; i < 6; i++) {
+        await r.tick();
+        await r.node.mine();
+      }
+      await r.node.mine(2);
+      const rungs = r.minedRungs(PERP_ACCOUNT_A);
+      assert.equal(r.heldEmergency().length, 0, `held: ${JSON.stringify(r.records())}`);
+      assert.ok(rungs.includes(EMERGENCY), `the emergency never mined: ${JSON.stringify(rungs)} ${JSON.stringify(r.records())}`);
+      assert.ok(rungs.filter((x) => x === REPAY).length <= 1, `two repay protects for one need: ${JSON.stringify(rungs)}`);
+    });
+  }
+
+  it("L3: latest lags 70 behind for the whole scene — no nonce is reused, one repay, the emergency mines", async () => {
+    const r = rig({ blockSeconds: 30n, seed: 100 });
+    r.node.backend.latest = (h) => Math.max(0, h - 70);
+    r.node.backend.at = (h) => Math.max(0, h - 70);
+    await r.tick();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    for (let i = 0; i < 6; i++) {
+      await r.tick();
+      await r.node.mine();
+    }
+    r.evm.scene(PERP_ACCOUNT_A, 40);
+    for (let i = 0; i < 6; i++) {
+      await r.tick();
+      await r.node.mine();
+    }
+    await r.node.mine(2);
+    const rungs = r.minedRungs(PERP_ACCOUNT_A);
+    const tooLow = r.node.submissions.filter((s) => /nonce too low/.test(s.outcome) && s.tx.kind === "protect");
+    assert.equal(tooLow.length, 0, `a protect was signed under a nonce already used: ${tooLow.map((s) => s.tx.nonce).join(",")}`);
+    assert.ok(rungs.includes(EMERGENCY), `the emergency never mined: ${JSON.stringify(rungs)} ${JSON.stringify(r.records())}`);
+    assert.ok(rungs.filter((x) => x === REPAY).length <= 1, `two repay protects for one need: ${JSON.stringify(rungs)}`);
+  });
+});
