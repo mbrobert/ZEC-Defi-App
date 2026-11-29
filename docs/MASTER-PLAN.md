@@ -621,7 +621,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    UNKNOWN (`agent/src/engine/venueValuation.ts` ~178–188), which keeps it hot and escalating every tick. With no
    debt, collateral that cannot be valued should be counted as untracked, as `valuation.ts` does for Aave when nothing
    is owed. Money path (valuation), plan mode. touches: `agent/src/engine`, `agent/test`.
-118. [ ] **A donation into a debt-free Morpho market still blinds the keeper to an owing one** (fresh-eyes review of
+118. [~ 2026-11-29 builder] **A donation into a debt-free Morpho market still blinds the keeper to an owing one** (fresh-eyes review of
    `b41a804`, High once a Morpho venue lists two collaterals; latent today — the cbZEC venue lists one, cbBTC and WETH
    are on Aave): `MorphoBlueVenue.debt()` adds every market (`contracts/src/venues/MorphoBlueVenue.sol:259-265`), so
    item 111's dust test is per venue. An account owing at HF 1.10 in the cbBTC market goes UNKNOWN once anyone
