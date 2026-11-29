@@ -573,7 +573,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    on a fork), the account's own staked ids first, ids probed at 0 ranked last and never dropped. Not built: reading
    the account's `LpMinted` events to probe its UNSTAKED ids first (an unbounded log scan; an unstaked own position
    is item 73's gap) — items 107 and 108 carry what the review left.
-107. [ ] **A capped close must not spend a refire** (review of `8124add`, F2's second half, Medium while padding is
+107. [~ 2026-11-29 builder] **A capped close must not spend a refire** (review of `8124add`, F2's second half, Medium while padding is
    possible): a rung whose plan left ids for a later tick (`plan.leftOver > 0`) reports CONFIRMED, and
    `reArmIneffective` (`agent/src/monitors/healthMonitor.ts`) gives an episode only `maxRungRefires` (2) more sends, so
    an account padded past 3 × 18 ids by a stranger can still run out of sends with a non-own real position open (one
