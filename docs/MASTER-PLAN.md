@@ -495,7 +495,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    swap close, and the dashboard offers a "Quote again" that cannot work. Refuse non-Aerodrome engine pools at open
    (router or registry), and hide the retry for this refusal. Money path, plan first. touches: `contracts/src/router`,
    `web/app/dashboard`.
-29. [ ] **The Solana open and close report a farm init under the next step's number** (Low, review of `6ae2a76`):
+29. [~ 2026-11-29 builder] **The Solana open and close report a farm init under the next step's number** (Low, review of `6ae2a76`):
    `createFarmStatesFirst` calls `sendStep` with the borrow's or close's index, so the step can show "done" with the
    init's signature, or "declined" when the init lost a race the re-read then forgave. Give the init its own
    status line. touches: `web/lib/solana/execute.ts`, the Solana wizard's step list.
