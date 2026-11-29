@@ -1239,7 +1239,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    ZEC → ZEC quote may state (item 96 holds `out ≥ in − withdrawFee` and the fee under what arrives, so a quote can
    still deliver as little as half the coin behind an inflated fee until this is set; the 2026-11-23 read's fee was
    32,000 zatoshi on 1 ZEC). Money path, plan mode. touches: `packages/shared`, `web/lib/exit.ts`, `web/components`.
-88. [~ 2026-11-28 red team, with RT-20261128-17 and item 96's second round] **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
+88. [x] b34c977 **The entry's readers get the exit's fixes** (rule 6; item 20 review M3, L1): `readEntryStatus`
    (`packages/shared/src/nearIntents.ts`) accepts a 200 that names the address but carries no request, or another
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
    `readExitStatus`'s and `exitQuoteWorseThan`'s rules, with the entry's tests. Money path. touches:
@@ -1283,7 +1283,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    2026-11-28; proofs @ 8178a78, ee356d0): read chain time at the click for both sides of the compare and refresh the
    offer's clock; one exported `priorNoSell` helper used by both pages. The red team fixes them; money path, plan first.
    touches: `web/app/solana/page.tsx`, `web/app/solana/new/page.tsx`, `web/lib/solana/plan.ts`, `web/test`.
-96. [x] 0daa142 **The bridge-out's send gate and readers: RT-20261128-3 to -7, -14 and -60** (Low ×6 and a
+96. [x] 0daa142, b34c977 (round two: RT-20261128-3, -4, -5 reopened by `0f3f720`; item 87(c) answered by the founder 2026-11-28, an unreadable status never sends) **The bridge-out's send gate and readers: RT-20261128-3 to -7, -14 and -60** (Low ×6 and a
    Suspected, red team 2026-11-28; proofs `redteam/RT-20261128-3..7` @ cae7d6e, b657b01, bf08310, c0be91c, de27f63 and
    `redteam/RT-20261128-60` @ 63d5035): an unreadable status re-opens Send and a disowning 404 is not latched (-3); the
    deadline is measured on the page clock only (-4) and never against the request's own refund deadline (-60, with the
