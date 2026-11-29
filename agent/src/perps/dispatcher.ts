@@ -98,6 +98,12 @@ export const perpKeeperExecAbi = [...oilskinAccountAbi, ...hyperliquidPerpVenueA
 const PERMANENT_REFUSALS = new Set(["NotGranted", "NotActivePeripheral", "CallbackNotPermitted", "UnbudgetableSelector", "NotGrantedKeeper", "GrantExpired", "GrantEpochStale", "RungNotAllowed", "NoEntry", "NotKeeperPath", "ReduceNotAllowedAtRung"]);
 /** The world moved between valuation and send: re-evaluate rather than retry the same plan. */
 const SUPERSEDING = new Set(["RungNotCrossed", "NoPosition"]);
+/**
+ * The most nonces below a pinned replay this keeper fills with zero-value self-transfers before sending it
+ * (RT-20261128-1). The founder's number (2026-11-28): more than the protects one tick can have in flight across
+ * accounts; a larger gap is a counted failure for a person to look at.
+ */
+export const MAX_NONCE_GAP_FILL = 8;
 /** A bound that binds this tick and may not next: the plan is re-sized on the next tick. */
 const TRANSIENT_REFUSALS = new Set(["TopUpBudgetExceeded", "ReduceBudgetExceeded", "ReserveShort", "ReduceExceedsPosition", "NothingToDo", "OtherPositionsOpen", "OrderBelowMinimum"]);
 
@@ -239,6 +245,10 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     if (inFlight && "error" in inFlight) return { status: "FAILED", error: inFlight.error, waiting: inFlight.waiting };
     // A replay of a send that never reached the node goes out under THAT nonce or not at all (review of the races fix).
     const pinTo = inFlight?.pinTo;
+    // RT-20261128-1 review: with a gap below the pin an original may still be queued, so a recovered or closed position
+    // waits (and keeps the account's other rungs behind it) rather than ending the record while that send can land.
+    const gapPinned = !!inFlight && "gap" in inFlight && inFlight.gap === true;
+    const gapWait = (why: string): PerpsDispatchResult => ({ status: "FAILED", waiting: true, error: `${why} — but a send under the pinned nonce ${pinTo} may still be queued behind a gap; waiting rather than ending this record` });
     // An owner action (addMargin, reduce, withdrawToEvm) sent in the last `actionDelayBlocks` may not have landed on
     // HyperCore: the precompiles still show the position before it, and a plan sized against that closes more of
     // the short (or moves more reserve) than the owner left (K-3). The same delay `confirm` waits after a keeper send.
@@ -254,13 +264,16 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     }
     const snap = await this.d.reader.snapshot(account, head, signal);
     const valuation: PerpsValuation = evaluatePerps(snap, this.d.valuationParams, this.hostNowS());
-    if (valuation.kind === "NO_POSITION") return { status: "SUPERSEDED", reason: "no short left to protect" };
+    if (valuation.kind === "NO_POSITION") return gapPinned ? gapWait("no short left to protect") : { status: "SUPERSEDED", reason: "no short left to protect" };
     if (valuation.kind === "UNKNOWN") return { status: "FAILED", error: `valuation UNKNOWN before send: ${valuation.reasons.join("; ")}` };
     // The disarm level is the ACCOUNT's (the monitor derived its ladder from the recorded entry and wrote the
     // level on the record); the floor's ladder only for a record from before that.
     const disarmHfBps = record.disarmHf !== undefined ? Math.round(record.disarmHf * 10_000) : perpLadderFor(snap.params.minEntryDistanceBps)[rungIx]!.disarmHfBps;
     const rung: PerpRungTarget = { index: rungIx, disarmHfBps };
-    if (valuation.hfBps >= disarmHfBps) return { status: "SUPERSEDED", reason: `HF ${(valuation.hfBps / 10_000).toFixed(4)} already at or above the disarm level ${(disarmHfBps / 10_000).toFixed(4)}` };
+    if (valuation.hfBps >= disarmHfBps) {
+      const reason = `HF ${(valuation.hfBps / 10_000).toFixed(4)} already at or above the disarm level ${(disarmHfBps / 10_000).toFixed(4)}`;
+      return gapPinned ? gapWait(reason) : { status: "SUPERSEDED", reason };
+    }
     if (!valuation.entry) return { status: "REFUSED", permanent: true, reason: "the venue holds no entry record for this account — protect reverts NoEntry; any owner action (addMargin, reduce, withdrawToEvm) re-records it" };
 
     // 2. Both grants, as the venue will judge them.
@@ -326,8 +339,35 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       // The guard found nothing under the persisted nonce, so this replay is safe only pinned to it (the two sends can
       // then only collide). If the pending nonce moved while it was planned — the first send arrived late, or anything
       // else took that nonce — a send under the new one could land BESIDE the first: send nothing, judge it again.
-      if (pinTo !== undefined && nonce !== pinTo) {
+      if (pinTo !== undefined && nonce > pinTo) {
         return { status: "FAILED", waiting: true, error: `the persisted nonce ${pinTo} was taken while this replay was planned (pending is now ${nonce}) — not sent; the next attempt judges what landed` };
+      }
+      // RT-20261128-1: the node's pending nonce is BELOW the pin (one wrong pending read at allocation, or lower sends
+      // dropped). A pin there could never be sent, and a re-plan under the lower nonce could land beside a queued
+      // original once the gap fills (fresh-eyes review). So the gap is filled with zero-value transfers to the keeper
+      // itself, and the replay goes out under the pin: it and any queued original share one nonce, so at most one lands.
+      // A filler the node refuses ("nonce too low": the read was stale) stops the attempt before the replay is sent.
+      if (pinTo !== undefined && nonce < pinTo) {
+        const gap = pinTo - nonce;
+        if (gap > MAX_NONCE_GAP_FILL) {
+          return { status: "FAILED", error: `the keeper's persisted nonce ${pinTo} is ${gap} ahead of the node's pending nonce ${nonce} — more than the ${MAX_NONCE_GAP_FILL} this keeper fills on its own; not sent, a person must look` };
+        }
+        log.warn("filling the keeper's nonce gap below the pinned replay", { pinTo, pending: nonce, gap });
+        for (let k = nonce; k < pinTo; k++) {
+          try {
+            await this.call("sendTransaction (nonce gap filler)", signal, () =>
+              this.tracked(k, () => this.d.wallet.sendTransaction({ to: this.d.keeper, value: 0n, nonce: k, account: this.d.wallet.account, chain: this.d.wallet.chain }))
+            );
+          } catch (e) {
+            if (e instanceof AbortedError) throw e;
+            return { status: "FAILED", error: `filling the keeper's nonce gap failed at nonce ${k} (${errMsg(e)}) — the replay under ${pinTo} was not sent; the next attempt judges again` };
+          }
+        }
+        nonce = pinTo;
+        // the fill can outlast the dispatch deadline: the replay then waits for the next attempt, which finds pending == pin
+        if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
+          return { status: "FAILED", waiting: true, error: `the gap below the pinned nonce ${pinTo} is filled, but the dispatch deadline passed — the replay goes out on the next attempt` };
+        }
       }
       if (intent.persistBeforeSend) {
         try {
@@ -363,6 +403,10 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    *                             so the snapshot that sizes the replay includes what the first send did.
    *   pending == sent           it never reached the node: the replay is pinned to the same nonce, so the two
    *                             can only collide, never both land.
+   *   pending < sent            also pinned (RT-20261128-1): at send time the gap below the pin is filled with
+   *                             zero-value self-transfers (at most MAX_NONCE_GAP_FILL), then the replay goes out
+   *                             under the pin — never re-planned under a lower nonce, which a queued original could
+   *                             land beside once the gap fills.
    *
    * A read that fails is a fate that cannot be told: fail closed. Returns an error string, or null to proceed.
    */
@@ -373,14 +417,15 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     try {
       const head = await this.d.reader.head(signal);
       const g = await this.replayGuard(record, head.number, signal, this.d.log.child({ key: record.key, account: record.account }));
-      return g === null || !("error" in g);
+      // a pin above the node's pending nonce is not settled: an original under it may still mine (RT-20261128-1 review)
+      return g === null || (!("error" in g) && !g.gap);
     } catch (e) {
       if (e instanceof AbortedError) throw e;
       return false;
     }
   }
 
-  private async replayGuard(record: PerpsDispatchRecord, headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<{ error: string; waiting: boolean } | { pinTo: number } | null> {
+  private async replayGuard(record: PerpsDispatchRecord, headNumber: bigint, signal: AbortSignal | undefined, log: Logger): Promise<{ error: string; waiting: boolean } | { pinTo: number; gap?: true } | null> {
     const sent = record.sentNonce;
     if (sent === undefined) return null;
     // This process's own request under that nonce is still on its way: the node may not show it yet, and a replay
@@ -414,6 +459,13 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     }
     if (pending > sent) {
       return { error: `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — waiting for it rather than sending a second`, waiting: true };
+    }
+    if (pending < sent) {
+      // RT-20261128-1: a pin above the node's pending nonce. An original under it may sit queued behind the gap and
+      // mine once the gap fills, so this record is NOT settled (review of the gap fill): it is never abandoned or
+      // superseded while so, and the send fills the gap before the replay.
+      log.warn("the persisted pre-send nonce is above the node's pending nonce — the replay is pinned to it, the gap below to be filled", { sentNonce: sent, latest, pending });
+      return { pinTo: sent, gap: true };
     }
     log.warn("the persisted pre-send nonce never reached the node — the replay is pinned to it", { sentNonce: sent, pending });
     return { pinTo: sent };
