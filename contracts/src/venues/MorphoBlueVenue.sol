@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {Peripheral} from "../account/Peripheral.sol";
 import {Call} from "../interfaces/IOilskinAccount.sol";
 import {ICollateralVenue} from "../interfaces/ICollateralVenue.sol";
+import {KeeperPath} from "../libraries/KeeperPath.sol";
 import {ICollateralRegistry} from "../interfaces/ICollateralRegistry.sol";
 import {IIrm, IMorphoBlue, IMorphoOracle, Market, MarketParams} from "../interfaces/IMorphoBlue.sol";
 import {MorphoMath} from "../libraries/MorphoMath.sol";
@@ -145,6 +146,8 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     /// @dev Invariant: funds go to the calling account and nowhere else. Morpho itself refuses a
     ///      withdrawal that would leave the market position unhealthy.
     function withdraw(address asset, uint256 amount) external override returns (uint256 withdrawn) {
+        // Next up 22: a keeper never withdraws collateral, through the router or a grant aimed straight here.
+        if (KeeperPath.onKeeperPath(msg.sender)) revert KeeperCannotWithdraw(msg.sender);
         if (amount == 0) revert ZeroAmount();
         bytes32 id = _marketIdOf(asset);
         if (amount == type(uint256).max) {

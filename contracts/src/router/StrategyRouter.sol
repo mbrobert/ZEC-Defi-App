@@ -506,9 +506,10 @@ contract StrategyRouter is Peripheral {
 
         if (p.withdrawAmount != 0) {
             withdrawn = _withdrawAcross(venues, venue, p.collateralAsset, account, p.withdrawAmount);
-            // RT-20261126-12: a keeper never withdraws collateral. Checked AFTER the venue's floor check on purpose,
-            // so a withdraw under the floor keeps its own name (`ExitHfTooLow`); either way the whole call reverts and
-            // nothing moves. The owner's withdraw is unchanged.
+            // RT-20261126-12: a keeper never withdraws collateral. Since Next up 22 the venues refuse a keeper-driven
+            // withdraw themselves (`ICollateralVenue.KeeperCannotWithdraw`, the same selector), so with the in-repo
+            // venues this line is not reached; it stays as the backstop for any venue the registry later points at
+            // that does not. Either way the whole call reverts and nothing moves. The owner's withdraw is unchanged.
             if (keeper) revert KeeperCannotWithdraw(account);
         }
 

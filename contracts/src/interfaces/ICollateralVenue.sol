@@ -9,10 +9,15 @@ pragma solidity ^0.8.24;
 ///         explicitly and are plain reads. Risk parameters are read from the venue at call time —
 ///         a venue never carries a liquidation threshold or LTV constant.
 interface ICollateralVenue {
+    /// @notice A keeper never withdraws collateral (Next up 22; the router refuses it too, RT-20261126-12). Same
+    ///         signature, so the same selector, as `StrategyRouter.KeeperCannotWithdraw`.
+    error KeeperCannotWithdraw(address account);
+
     /// @notice Supply `amount` of `asset` from the calling account as collateral of that account.
     function supply(address asset, uint256 amount) external;
 
-    /// @notice Withdraw `amount` of `asset` (type(uint256).max = all) to the calling account.
+    /// @notice Withdraw `amount` of `asset` (type(uint256).max = all) to the calling account. Refused with
+    ///         `KeeperCannotWithdraw` while the account's keeper is driving the call.
     /// @return withdrawn Amount actually withdrawn.
     function withdraw(address asset, uint256 amount) external returns (uint256 withdrawn);
 

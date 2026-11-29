@@ -6,6 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Peripheral} from "../account/Peripheral.sol";
 import {Call} from "../interfaces/IOilskinAccount.sol";
 import {ICollateralVenue} from "../interfaces/ICollateralVenue.sol";
+import {KeeperPath} from "../libraries/KeeperPath.sol";
 import {ICollateralRegistry} from "../interfaces/ICollateralRegistry.sol";
 import {
     IAaveOracle,
@@ -86,6 +87,8 @@ contract AaveV3Venue is ICollateralVenue, Peripheral {
         override
         returns (uint256 withdrawn)
     {
+        // Next up 22: a keeper never withdraws collateral, through the router or a grant aimed straight here.
+        if (KeeperPath.onKeeperPath(msg.sender)) revert KeeperCannotWithdraw(msg.sender);
         if (amount == 0) revert ZeroAmount();
         address pool = PROVIDER.getPool();
         bytes memory ret =

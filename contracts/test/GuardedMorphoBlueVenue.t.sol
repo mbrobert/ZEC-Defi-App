@@ -111,6 +111,22 @@ contract GuardedMorphoBlueVenueTest is Fixture {
         zecFeed.setAnswer(int256(guard.twapPriceE8() * 1e10), block.timestamp);
     }
 
+    /// Next up 22: the guarded venue inherits Morpho's `withdraw`, and its keeper refusal with it.
+    function test_keeperDirectVenueWithdraw_refused() public {
+        _supply(10e8);
+        uint256 wallet = cbzec.balanceOf(address(acct));
+        vm.prank(alice);
+        acct.grant(keeper, _perm(address(venue), ICollateralVenue.withdraw.selector, _limits1(address(cbzec), 1), 0));
+        vm.prank(keeper);
+        (bool ok, bytes memory ret) = address(acct).call(
+            abi.encodeCall(acct.execAsKeeper, (_one(_call(address(venue), abi.encodeCall(ICollateralVenue.withdraw, (address(cbzec), 10e8))))))
+        );
+        assertFalse(ok, "a keeper withdrew cbZEC straight from the guarded venue");
+        assertEq(ret, abi.encodeWithSelector(bytes4(keccak256("KeeperCannotWithdraw(address)")), address(acct)));
+        assertEq(cbzec.balanceOf(address(acct)), wallet);
+        assertEq(cbzec.balanceOf(keeper), 0);
+    }
+
     function _supply(uint256 amount) internal {
         _ownerExec(address(venue), abi.encodeCall(ICollateralVenue.supply, (address(cbzec), amount)));
     }

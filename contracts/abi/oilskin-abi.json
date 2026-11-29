@@ -1634,6 +1634,9 @@
         "InsufficientLoanToken(address,uint256,uint256)": {
           "selector": "0xaed251f3"
         },
+        "KeeperCannotWithdraw(address)": {
+          "selector": "0xbe9f78f6"
+        },
         "NothingToRepay()": {
           "selector": "0xd32e7fc6"
         },
@@ -2005,6 +2008,17 @@
         },
         {
           "type": "error",
+          "name": "KeeperCannotWithdraw",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "NothingToRepay",
           "inputs": []
         },
@@ -2134,6 +2148,9 @@
         },
         "EntryHfTooLow(uint256,uint256)": {
           "selector": "0xd40fd174"
+        },
+        "KeeperCannotWithdraw(address)": {
+          "selector": "0xbe9f78f6"
         },
         "MarketIdMismatch(bytes32,bytes32)": {
           "selector": "0xe7c68339"
@@ -2667,6 +2684,17 @@
         },
         {
           "type": "error",
+          "name": "KeeperCannotWithdraw",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
           "name": "MarketIdMismatch",
           "inputs": [
             {
@@ -2915,6 +2943,9 @@
         },
         "InvalidGuardConfig()": {
           "selector": "0x3d0a2535"
+        },
+        "KeeperCannotWithdraw(address)": {
+          "selector": "0xbe9f78f6"
         },
         "MarketIdMismatch(bytes32,bytes32)": {
           "selector": "0xe7c68339"
@@ -3546,6 +3577,17 @@
           "type": "error",
           "name": "InvalidGuardConfig",
           "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "KeeperCannotWithdraw",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
         },
         {
           "type": "error",
@@ -15209,7 +15251,11 @@
         }
       },
       "events": {},
-      "errors": {},
+      "errors": {
+        "KeeperCannotWithdraw(address)": {
+          "selector": "0xbe9f78f6"
+        }
+      },
       "abi": [
         {
           "type": "function",
@@ -15454,6 +15500,17 @@
             }
           ],
           "stateMutability": "nonpayable"
+        },
+        {
+          "type": "error",
+          "name": "KeeperCannotWithdraw",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
         }
       ]
     },

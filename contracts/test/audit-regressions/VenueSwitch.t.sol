@@ -465,8 +465,9 @@ contract VenueSwitchRegressionTest is Fixture {
     }
 
     /// The keeper's grant is untouched by the change: its plan keeps `withdrawAmount = 0`, and a
-    /// keeper that set it is refused by the router (`KeeperCannotWithdraw`, RT-20261126-12; before
-    /// that, by the exit floor on the venue it drains) — the selector did not move, so the signed
+    /// keeper that set it is refused (`KeeperCannotWithdraw`: by the venue since Next up 22, by the
+    /// router since RT-20261126-12, the same selector; before that, by the exit floor on the venue it
+    /// drains) — the selector did not move, so the signed
     /// permission still fits.
     function test_FIX_M1q_theKeeperGrantAndSelectorAreUnchanged() public {
         _openOnAaveAndGrant();

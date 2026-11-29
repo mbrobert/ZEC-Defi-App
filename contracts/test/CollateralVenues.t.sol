@@ -169,16 +169,30 @@ contract AaveV3VenueTest is Fixture {
         );
     }
 
-    function test_keeperWithdrawAlwaysPaysTheAccount() public {
+    /// Next up 22: a keeper never withdraws collateral, not through the router (RT-20261126-12) and not through a
+    /// grant aimed straight at the venue either — the venue asks the account whether its keeper is driving.
+    function test_keeperDirectVenueWithdraw_refused() public {
         _supply(address(cbbtc), 1e8);
+        uint256 held = aaveVenue.collateral(address(acct), address(cbbtc));
+        uint256 wallet = cbbtc.balanceOf(address(acct));
         vm.prank(alice);
         acct.grant(keeper, _perm(address(aaveVenue), ICollateralVenue.withdraw.selector, _limits1(address(cbbtc), 1), 0));
         vm.prank(keeper);
-        acct.execAsKeeper(
-            _one(_call(address(aaveVenue), abi.encodeCall(ICollateralVenue.withdraw, (address(cbbtc), 1e8))))
+        (bool ok, bytes memory ret) = address(acct).call(
+            abi.encodeCall(acct.execAsKeeper, (_one(_call(address(aaveVenue), abi.encodeCall(ICollateralVenue.withdraw, (address(cbbtc), 1e8))))))
         );
-        assertEq(cbbtc.balanceOf(address(acct)), 10e8);
+        assertFalse(ok, "a keeper withdrew collateral straight from the venue");
+        assertEq(ret, abi.encodeWithSelector(bytes4(keccak256("KeeperCannotWithdraw(address)")), address(acct)));
+        assertEq(aaveVenue.collateral(address(acct), address(cbbtc)), held, "nothing left the venue");
+        assertEq(cbbtc.balanceOf(address(acct)), wallet);
         assertEq(cbbtc.balanceOf(keeper), 0);
+    }
+
+    function test_ownerDirectVenueWithdraw_stillPaysTheAccount() public {
+        _supply(address(cbbtc), 1e8);
+        uint256 wallet = cbbtc.balanceOf(address(acct));
+        _ownerExec(address(aaveVenue), abi.encodeCall(ICollateralVenue.withdraw, (address(cbbtc), 1e8)));
+        assertEq(cbbtc.balanceOf(address(acct)), wallet + 1e8);
     }
 }
 
@@ -557,18 +571,29 @@ contract MorphoBlueVenueTest is Fixture {
         );
     }
 
-    function test_keeperWithdrawAlwaysPaysTheAccount() public {
+    /// Next up 22: the Morpho venue refuses a keeper-driven withdraw too.
+    function test_keeperDirectVenueWithdraw_refused() public {
         _supply(address(cbbtc), ONE_CBBTC);
+        uint256 wallet = cbbtc.balanceOf(address(acct));
         vm.prank(alice);
         acct.grant(
             keeper, _perm(address(morphoVenue), ICollateralVenue.withdraw.selector, _limits1(address(cbbtc), 1), 0)
         );
         vm.prank(keeper);
-        acct.execAsKeeper(
-            _one(_call(address(morphoVenue), abi.encodeCall(ICollateralVenue.withdraw, (address(cbbtc), ONE_CBBTC))))
+        (bool ok, bytes memory ret) = address(acct).call(
+            abi.encodeCall(acct.execAsKeeper, (_one(_call(address(morphoVenue), abi.encodeCall(ICollateralVenue.withdraw, (address(cbbtc), ONE_CBBTC))))))
         );
-        assertEq(cbbtc.balanceOf(address(acct)), 10e8);
+        assertFalse(ok, "a keeper withdrew collateral straight from the venue");
+        assertEq(ret, abi.encodeWithSelector(bytes4(keccak256("KeeperCannotWithdraw(address)")), address(acct)));
+        assertEq(cbbtc.balanceOf(address(acct)), wallet, "nothing left the venue");
         assertEq(cbbtc.balanceOf(keeper), 0);
+    }
+
+    function test_ownerDirectVenueWithdraw_stillPaysTheAccount() public {
+        _supply(address(cbbtc), ONE_CBBTC);
+        uint256 wallet = cbbtc.balanceOf(address(acct));
+        _ownerExec(address(morphoVenue), abi.encodeCall(ICollateralVenue.withdraw, (address(cbbtc), ONE_CBBTC)));
+        assertEq(cbbtc.balanceOf(address(acct)), wallet + ONE_CBBTC);
     }
 
     // ------------------------------------------------------------ audit wave 2 (M-MED-1, M-MED-2, M-LOW-1)
