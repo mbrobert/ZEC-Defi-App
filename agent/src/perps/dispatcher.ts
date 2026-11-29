@@ -697,9 +697,26 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
       const st0 = this.journal.state();
       let open: number | null = null;
       for (const n of this.flushGate.nonces) {
-        const f = st0?.sends.filter((v) => v.nonce === n).at(-1);
+        const at = (this.journal.state()?.sends ?? []).filter((v) => v.nonce === n);
+        let f = at.at(-1);
         if (!f) continue;
         if (this.verdict.get(f.hash) !== "too-low" && !(await this.minedAt(n, signal))) {
+          // a filler priced out by a fee rise is replaced at its nonce, as a record's send is (second session, v5.1
+          // review: re-broadcasting the same bytes left the gate shut for as long as the base fee stayed up)
+          const base = await this.baseFee(signal);
+          if (this.underpriced(f, base)) {
+            const floorFee = base !== null ? (base * 11n + 9n) / 10n + 1n : 0n;
+            const over = this.feesOver(at);
+            const min = { maxFee: over && over.maxFee > floorFee ? over.maxFee : floorFee, tip: over && over.tip > floorFee ? over.tip : floorFee };
+            try {
+              const g = await this.sign(n, { to: this.d.keeper }, { kind: "filler" }, min, headNumber, signal);
+              await this.journal.add(g.version);
+              f = g.version;
+            } catch (e) {
+              if (e instanceof AbortedError) throw e;
+              log.warn("re-pricing a startup flush send failed — the next attempt tries again", { nonce: n, error: errMsg(e) });
+            }
+          }
           if (f.raw !== "0x") await this.broadcastVersion(f, signal).catch((e: unknown) => { if (e instanceof AbortedError) throw e; });
           if (this.verdict.get(f.hash) !== "too-low") {
             open = n;
@@ -755,7 +772,7 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
    * latest nonce (bounded by the count at the head, so one high latest read cannot set it far ahead), then — when the
    * node holds sends above that nonce — FLUSH: zero-value self-transfers from there (MAX_LATEST_JUMP plus the accounts
    * the store knows, or as many as the node holds),
-   * with tip = maxFee at least 110 % of the base fee. A stale send a previous process left that cannot mine (maxFee
+   * with tip and maxFee each at least 110 % of the base fee (maxFee may be higher: the node's own estimate). A stale send a previous process left that cannot mine (maxFee
    * under the base fee, hence tip too) is replaced; one that can mine refuses the replacement and mines. No protect is
    * allocated until the flush has mined and actionDelayBlocks has passed (review M2).
    */
