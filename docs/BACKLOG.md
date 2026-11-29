@@ -86,6 +86,12 @@ fuzz to them surfaced two things, neither a safety defect, both pinned by a test
 | **W-1** | No dashboard button returns collateral when no LP position is left. That covers a Close that kept it (the chain refused the withdrawal, FS-2) and a borrow-and-hold position, which has no Close at all (`buildUnwindPlan` refuses empty `positionIds`). The owner's raw `exec` of `StrategyRouter.unwind` with empty `positionIds` works (`FLOWS.md` §8) | A new screen, not a fix: it needs the accrued-interest top-up the Solana close already has. The Close that keeps the collateral says so before the button |
 | **W-2** | Claim sends one position per call (`ids = [p.positionId]`), so n positions in one pool take n signatures; the contracts take them all in one | A signature reduction (`FLOWS.md` §9 item 5). The gauges these positions sit in have paid nothing since 2026-10-22, so it waits for the D19 pool |
 
+## 9 · Queue items that fail the master plan's ZEC test (MASTER-PLAN §2)
+
+| # | What | Why it waits |
+|---|---|---|
+| **Z-1** (was Next up 108) | Measure the engine venue's (`SnuggleLpVenue`) close gas on a fork, as `contracts/test/fork/AeroCloseGas.t.sol` does for the direct Aero venue, and confirm the keeper's `MAX_CLOSE_IDS_PER_TX` = 18 holds for engine ids or give them their own bound (review of `8124add`, Low). | No ZEC holder can hold an engine position: its eight pools left the menu (D37) and nothing is deployed, so the bound can only matter for positions that will never be opened. Moved by the builder 2026-11-29 under §2. Take it back if the engine returns to the menu. |
+
 ---
 
 ## Done — removed from the lists above, kept here so the record is not just an absence

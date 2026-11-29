@@ -590,7 +590,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Built: the leftover goes on the record before the broadcast; a capped CONFIRMED re-arms uncounted while it falls
    below every earlier one, for at most ⌈first leftover / 18⌉ sends, never when `maxRungRefires` is 0 (Base, and the
    Solana monitor's Base burns). Items 113–115 carry what the review left.
-108. [ ] **Measure the engine venue's close gas** (review of `8124add`, Low): `SnuggleLpVenue` ids count against the
+108. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-1 (fails the §2 ZEC test: the engine's pools are off the menu and nothing is deployed, builder 2026-11-29). **Measure the engine venue's close gas** (review of `8124add`, Low): `SnuggleLpVenue` ids count against the
    same `MAX_CLOSE_IDS_PER_TX` = 18, which was derived from the direct Aero venue's close only (Addendum 33 §5). Its
    eight pools are off the menu (D37), so only positions opened before that can hold engine ids. A fork measurement
    like `contracts/test/fork/AeroCloseGas.t.sol`, then either confirm 18 or count engine ids by their own bound.
@@ -610,7 +610,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `agent/src/perps`, `agent/test`.
    Built for the Base keeper (one write per discovery window and per tick; cold accounts on a bounded
    least-recently-valued rotation; the router's `EntryHfRecorded` keeps new loans hot). Items 110–112 carry the rest.
-110. [ ] **The perps monitor's half of RT-20261124-18** (split from item 33): `agent/src/perps/monitor.ts` still registers
+110. [~ 2026-11-29 builder] **The perps monitor's half of RT-20261124-18** (split from item 33): `agent/src/perps/monitor.ts` still registers
    each discovered account in its own store write (`:323`) and bookkeeps every account every tick (`:714`). Port item
    33's batched writes (`registerAccounts`, `updateAccounts`, skip unchanged) and a hot/cold schedule with the perps
    path's own "a position was opened" signal (read the facts first). Money path, plan mode. touches:
