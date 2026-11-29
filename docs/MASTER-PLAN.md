@@ -455,7 +455,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    registry's timelock. Also from that review (Info): an owner-signed PLAIN grant on Aave `Pool.withdraw` or Morpho
    `withdrawCollateral` is neither decoded nor budgeted (`OilskinAccount._decodeTokenOp`) and may name any recipient;
    the web never issues one — say so in the grant copy or an audit record. Money path. touches: `contracts/test`.
-99. [~ 2026-11-29 red team RT-20261129-2] **Two facts errors under item 89** (Low, red team 2026-11-29): Addendum 31's
+99. [x] 7bb2ff1 **Two facts errors under item 89** (Low, red team 2026-11-29): Addendum 31's
    block date (63,191,981 is 2026-11-28 01:19:31 UTC) and Addendum 32's 149 s sentence (name the entry it takes, and
    that it is the minimum over every entry). Docs only. touches: `docs/VERIFIED-BASE-FACTS.md`.
 100. [ ] **RT-20261129-1: a keeper may still borrow, and re-record its own ladder** (Low, red team 2026-11-29; proof
