@@ -474,7 +474,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 25. [x] 25458aa **The keeper's reserve top-up threshold** (D29): the Solana-side reserve is topped up when it falls
    below 1× the repay rung's need. Read `MODEL-RESERVE-2026-09-19.md` §5 item 4 for the threshold before
    choosing one. Money path, plan mode. touches: `agent/src`, `agent/test`.
-26. [ ] **Beta scope redraft** (unblocked 2026-11-26 by D36): redraft
+26. [~ 2026-11-29 builder] **Beta scope redraft** (unblocked 2026-11-26 by D36): redraft
    `BETA-SCOPE-2026-09-13.md` against §4 of this file for the founder to sign (answer 19, 2026-11-26).
    touches: `docs/BETA-SCOPE-2026-09-13.md`.
 27. [ ] **D35 sweep** (rule 6): the code comments and docs that still name a "devnet ↔ Sepolia run" as the
