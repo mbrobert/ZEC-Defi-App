@@ -515,8 +515,11 @@ export class PerpsMonitor {
   private async reArmIneffective(rec: Rec, hf: number, l: Logger, ladder: readonly LadderRung[]): Promise<{ ladder: LadderState; refires: Record<string, number>; rearmedIds: string[] }> {
     const refires: Record<string, number> = { ...(rec.rungRefires ?? {}) };
     const rearmedIds: string[] = [];
-    const inFlight = this.d.store.listDispatches({ account: rec.account }).some((d) => d.status === "PENDING" || sendMayBeOut(d));
-    if (inFlight) return { ladder: rec.ladder, refires, rearmedIds };
+    const live = this.d.store.listDispatches({ account: rec.account }).filter((d) => d.status === "PENDING" || sendMayBeOut(d));
+    // RT-20261128-1, rule 4: with another protect in flight only the last resort may re-arm (its send replaces that
+    // one at its nonce); nothing re-arms beside a last-resort record that is itself in flight.
+    if (live.some((d) => d.rung === this.lastResortRung.id)) return { ladder: rec.ladder, refires, rearmedIds };
+    const onlyLastResort = live.length > 0;
     const fired = [...rec.ladder.fired];
     // The most severe rung with a live (retrying) record this episode: nothing milder re-arms beside it (RV-state-1).
     const sev = new Map(ladder.map((r) => [r.id, r.severity]));
@@ -529,6 +532,7 @@ export class PerpsMonitor {
     );
     for (const rung of ladder) {
       if (!fired.includes(rung.id) || !(hf < rung.hf)) continue;
+      if (onlyLastResort && rung.id !== this.lastResortRung.id) continue;
       if (rung.severity < liveSeverity) continue;
       const last = this.d.store
         .listDispatches({ account: rec.account })
@@ -584,6 +588,7 @@ export class PerpsMonitor {
     this.liveAttempt.set(record.key, attempt);
     return {
       record,
+      replaceInFlight: record.rung === this.lastResortRung.id,
       sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs,
       persistBeforeSend: async ({ nonce, perp }) => {
         await this.d.store.mutate((s) => {
@@ -675,6 +680,9 @@ export class PerpsMonitor {
    */
   private otherInFlight(rec: Disp): PerpsDispatchResult | null {
     if (rec.action === "notify") return null;
+    // RT-20261128-1, rule 4: the last resort is never held behind another protect — the dispatcher replaces that send
+    // at its own nonce (`replaceInFlight`), so the two can never both mine.
+    if (rec.rung === this.lastResortRung.id) return null;
     const other = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key !== rec.key && sendMayBeOut(d));
     return other ? { status: "FAILED", waiting: true, error: `another protect for this account is in flight (${other.key}) — waiting for it to be judged before planning this one` } : null;
   }
