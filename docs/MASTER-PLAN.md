@@ -615,7 +615,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    33's batched writes (`registerAccounts`, `updateAccounts`, skip unchanged) and a hot/cold schedule with the perps
    path's own "a position was opened" signal (read the facts first). Money path, plan mode. touches:
    `agent/src/perps`, `agent/test`.
-111. [ ] **Donated Morpho collateral keeps a spam account UNKNOWN, so HOT every tick** (review of `d7b1588`, Medium once
+111. [~ 2026-11-29 builder] **Donated Morpho collateral keeps a spam account UNKNOWN, so HOT every tick** (review of `d7b1588`, Medium once
    a Morpho venue is in the registry — the cbZEC lane is one): Morpho's `supplyCollateral` takes any `onBehalf`, so
    1 wei of a collateral that values to 0 base units (or cbZEC while its feed is stale) makes an account with no debt
    UNKNOWN (`agent/src/engine/venueValuation.ts` ~178–188), which keeps it hot and escalating every tick. With no
