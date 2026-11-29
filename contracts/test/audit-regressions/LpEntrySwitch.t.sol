@@ -108,6 +108,33 @@ contract LpEntrySwitchTest is RedTeamBase {
         assertTrue(ok, "protection never waits on the switch");
     }
 
+    /// Next up 105: the two exits item 24's review left unpinned. `_requireLpEntryOpen` has two call sites (the two LP
+    /// opens), so these are ungated by construction; the pins keep it that way.
+    function test_closed_theOwnersBurnToPerpStillRuns() public {
+        _ownerExecPlain(address(router), abi.encodeCall(StrategyRouter.setPerpRecipient, (makeAddr("perp-account"))));
+        usdc.mint(address(acct), 1_000e6);
+        _close("");
+        StrategyRouter.BurnToPerpParams memory p =
+            StrategyRouter.BurnToPerpParams({amount: 1_000e6, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 10 minutes});
+        uint256 burned = abi.decode(_ownerExec(address(router), abi.encodeCall(StrategyRouter.burnToPerp, (p))), (uint256));
+        assertEq(burned, 1_000e6, "the perp margin crossing is an exit path, never gated by the LP-entry switch");
+    }
+
+    function test_closed_aKeeperCloseLpAndBurnStillRuns() public {
+        _ownerExecPlain(address(router), abi.encodeCall(StrategyRouter.setSolanaRecipient, (RECIPIENT)));
+        _routerGrant(StrategyRouter.closeLpAndBurn.selector, 5_000e6);
+        usdc.mint(address(acct), 1_000e6);
+        _close("");
+        StrategyRouter.BurnParams memory b;
+        b.positionIds = new uint256[](0);
+        b.band = PriceBand({minSqrtPriceX96: 0, maxSqrtPriceX96: 0});
+        b.burnAmount = 1_000e6;
+        b.minFinalityThreshold = 2000;
+        b.deadline = block.timestamp + 10 minutes;
+        (bool ok,) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.closeLpAndBurn, (b)))));
+        assertTrue(ok, "the keeper's cross-chain rung never waits on the switch");
+    }
+
     function test_reopened_theOpensWorkAgain() public {
         _close("x");
         vm.prank(registryOwner);
