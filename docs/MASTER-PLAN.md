@@ -482,7 +482,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `docs/ROADMAP.md` §1 item 4 and §3, `docs/CROSSCHAIN-RUNBOOK-2026-09-13.md` — say the first mainnet
    crossing after the audit instead. Dated records (`BUILD-PLAN`, `PERPS-FEASIBILITY`, `MODEL-RESERVE`, the
    changelog) stay as written. touches: those files.
-27. [ ] **The web still quotes an unwind for the four Uniswap v3 entries** (Low, fresh-eyes review of
+27. [~ 2026-11-29 builder] **The web still quotes an unwind for the four Uniswap v3 entries** (Low, fresh-eyes review of
    `e2b2931`, pre-existing): `curatedPoolByAddress` returns them (pinned 10 / 60), the router's route check
    passes for a Uniswap LP pool, and the Slipstream swap adapter then resolves a *different* pool from
    (tokens, spacing); the minimum output and price band cap the loss at the slippage. No product path opens a
