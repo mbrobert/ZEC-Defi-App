@@ -610,7 +610,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `agent/src/perps`, `agent/test`.
    Built for the Base keeper (one write per discovery window and per tick; cold accounts on a bounded
    least-recently-valued rotation; the router's `EntryHfRecorded` keeps new loans hot). Items 110–112 carry the rest.
-110. [~ 2026-11-29 builder] **The perps monitor's half of RT-20261124-18** (split from item 33): `agent/src/perps/monitor.ts` still registers
+110. [x] 7473cb3 (settle window 120 blocks, PERPS_OPEN_SETTLE_BLOCKS; no-position judged before the pricing rules; the independent mark once per block) **The perps monitor's half of RT-20261124-18** (split from item 33): `agent/src/perps/monitor.ts` still registers
    each discovered account in its own store write (`:323`) and bookkeeps every account every tick (`:714`). Port item
    33's batched writes (`registerAccounts`, `updateAccounts`, skip unchanged) and a hot/cold schedule with the perps
    path's own "a position was opened" signal (read the facts first). Money path, plan mode. touches:
