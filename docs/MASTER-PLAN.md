@@ -489,12 +489,19 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (tokens, spacing); the minimum output and price band cap the loss at the slippage. No product path opens a
    Uniswap position (`offerablePools` is Aerodrome only). Refuse a non-Slipstream entry in `quoteUnwindSwap`
    (or quote only `dex === "AERODROME"`). Money path. touches: `web/lib/quote.ts`, `web/test`.
-102. [~ 2026-11-29 builder] **The router accepts a Uniswap engine pool at open** (fresh-eyes review of `b21aaf9`, Low, latent): `enginePools()`
+102. [x] a3f94ad **The router accepts a Uniswap engine pool at open** (fresh-eyes review of `b21aaf9`, Low, latent): `enginePools()`
    still lists the four Uniswap v3 entries and the router does not refuse their `poolId` at open, while since `b21aaf9`
    the web builds no unwind swap for them — such a position (none can be opened from the web today) would have no
    swap close, and the dashboard offers a "Quote again" that cannot work. Refuse non-Aerodrome engine pools at open
    (router or registry), and hide the retry for this refusal. Money path, plan first. touches: `contracts/src/router`,
    `web/app/dashboard`.
+116. [ ] **The engine venue's gate: the exact pool, not only its factory** (review of `a3f94ad`, Low): `open` trusts the
+   pool's own `factory()`; an engine entry whose contract claims the Slipstream CLFactory without being the pool that
+   factory maps to (tokens, spacing) passes, and its legs would have no swap close. Require
+   `ICLFactory(SWAP_FACTORY).getPool(t0, t1, pool.tickSpacing()) == pool` (`getPool` is verified, VERIFIED-BASE-FACTS),
+   failing closed. Needs a mock factory behind every mock pool and a factory contract on the Sepolia deploy (today a
+   code-less constant). The engine admin listing a fake pool is the residual RISKS §12 states. Money path, plan first.
+   touches: `contracts/src/venues/SnuggleLpVenue.sol`, `contracts/test`, `contracts/script/DeploySepolia.s.sol`.
 29. [x] 924dfc0 **The Solana open and close report a farm init under the next step's number** (Low, review of `6ae2a76`):
    `createFarmStatesFirst` calls `sendStep` with the borrow's or close's index, so the step can show "done" with the
    init's signature, or "declined" when the init lost a race the re-read then forgave. Give the init its own
