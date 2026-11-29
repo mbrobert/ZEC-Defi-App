@@ -130,7 +130,8 @@ export async function requestEntryQuote(input: EntryQuoteInput, deps: Deps = {})
   return readEntryQuote(status, body, built.body, (deps.now ?? Date.now)());
 }
 
-export type IssuedTransfer = { depositAddress: string; recipient: string; refundTo: string; zatoshiIn: string };
+/** The issued transfer a status is checked against: the request this page sent and the floor it showed (item 88). */
+export type IssuedTransfer = { depositAddress: string; recipient: string; refundTo: string; zatoshiIn: string; minZecOut: string; requestDeadline: string };
 
 /**
  * Ask the bridge where an issued transfer stands. Reading only. Behind the flag, but not the service:

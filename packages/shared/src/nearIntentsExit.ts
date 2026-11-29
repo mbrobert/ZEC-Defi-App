@@ -16,7 +16,18 @@
 
 import { BASE_TOKENS } from "./base.js";
 import { isSameAddress, isValidAddress, isZeroAddress } from "./evm.js";
-import { ENTRY_MIN_DEPOSIT_WINDOW_MS, ENTRY_REQUEST_DEADLINE_MS, ENTRY_SLIPPAGE_BPS, NEAR_INTENTS_VERIFIED_IN, ONECLICK_ASSET, checkSolanaRecipient, type EntryQuoteRequest } from "./nearIntents.js";
+import {
+  ENTRY_MIN_DEPOSIT_WINDOW_MS,
+  ENTRY_REQUEST_DEADLINE_MS,
+  ENTRY_SLIPPAGE_BPS,
+  NEAR_INTENTS_VERIFIED_IN,
+  ONECLICK_ASSET,
+  checkSolanaRecipient,
+  oneClickEchoExtrasOk,
+  oneClickMonoNowMs,
+  oneClickRecordIsOurs,
+  type EntryQuoteRequest,
+} from "./nearIntents.js";
 import { atomic, base58Bytes, digits, isObj, isoTime, isSignature } from "./oneClickRead.js";
 import { SOLANA_PROGRAMS, SOLANA_TOKENS } from "./solana.js";
 import { checkZecExitDestination } from "./zecExit.js";
@@ -118,6 +129,8 @@ export interface ExitQuote {
   quoteTimestamp: string;
   /** The page's clock when the answer was read: with `quoteTimestamp`, how far the two clocks differ (RT-20261128-4). */
   readAtMs: number;
+  /** The page's monotonic clock at the same moment, which a changed device clock cannot move (RT-20261128-4, round two). */
+  readAtMonoMs: number;
   verifiedIn: string;
 }
 
@@ -129,11 +142,6 @@ const MISMATCH = `The bridge answered for a different amount, address, allowance
 const BAD_DEPOSIT = (coin: string) => `The bridge returned a deposit address this page will not send ${coin} to, so it is not shown. ${NOTHING}`;
 
 const ECHOED: readonly (keyof EntryQuoteRequest)[] = ["dry", "swapType", "slippageTolerance", "originAsset", "depositType", "destinationAsset", "amount", "refundTo", "refundType", "recipient", "recipientType"];
-/**
- * Every key the service's echo carried in the 2026-11-23 reads. A key outside it (a virtual-chain recipient, a custom
- * message) could route the delivery elsewhere without changing a field above, so it is refused.
- */
-const ECHO_KEYS: ReadonlySet<string> = new Set([...ECHOED, "deadline", "depositMode", "appFees", "confidentiality", "quoteWaitingTimeMs", "insured"]);
 /** Solana program ids (the all-zero key is the System Program's): never a wallet, never a deposit address. */
 const SOLANA_PROGRAM_IDS: ReadonlySet<string> = new Set(Object.values(SOLANA_PROGRAMS));
 
@@ -177,7 +185,7 @@ export interface ExitDepositForbidden {
  * 20-byte hex address that is not the USDC token, the holder's wallet or their account. A memo is refused (no real
  * out-direction quote has been read; one with a memo is not the shape this page sends to).
  */
-export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuoteRequest, nowMs: number, forbidden: ExitDepositForbidden): ExitQuoteRead {
+export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuoteRequest, nowMs: number, forbidden: ExitDepositForbidden, monoMs: number = oneClickMonoNowMs()): ExitQuoteRead {
   const origin = originOf(sent.originAsset);
   if (!origin || sent.destinationAsset !== ONECLICK_ASSET.zecNative) return { kind: "unreadable", reason: UNREADABLE };
   const coin = EXIT_ORIGIN_COIN[origin];
@@ -189,15 +197,9 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
   if (typeof body.correlationId !== "string" || body.correlationId.length === 0 || stamped === null || !isSignature(body.signature)) return { kind: "unreadable", reason: UNREADABLE };
 
   for (const k of ECHOED) if (echo[k] !== sent[k]) return { kind: "unreadable", reason: MISMATCH };
-  for (const k of Object.keys(echo)) if (!ECHO_KEYS.has(k)) return { kind: "unreadable", reason: MISMATCH };
   if (isoTime(echo.deadline) !== Date.parse(sent.deadline)) return { kind: "unreadable", reason: MISMATCH };
-  if (echo.depositMode !== undefined && echo.depositMode !== "SIMPLE") return { kind: "unreadable", reason: MISMATCH };
-  if (echo.appFees !== undefined && !(Array.isArray(echo.appFees) && echo.appFees.length === 0)) return { kind: "unreadable", reason: MISMATCH };
-  // RT-20261128-14: the three keys this page never sends are taken only at the values every 2026-11-23 read echoed
-  // (`docs/research/near-intents-quotes-2026-11-23.json`): an insured or confidential swap is not the one asked for.
-  if (echo.confidentiality !== undefined && echo.confidentiality !== "public") return { kind: "unreadable", reason: MISMATCH };
-  if (echo.insured !== undefined && echo.insured !== false) return { kind: "unreadable", reason: MISMATCH };
-  if (echo.quoteWaitingTimeMs !== undefined && echo.quoteWaitingTimeMs !== 0) return { kind: "unreadable", reason: MISMATCH };
+  // No key this page never sends, a SIMPLE deposit, no app fees, and the unsent keys at the read values (RT-20261128-14).
+  if (!oneClickEchoExtrasOk(echo)) return { kind: "unreadable", reason: MISMATCH };
 
   if (!digits(q.amountIn) || q.amountIn !== sent.amount || !digits(q.amountOut) || !digits(q.minAmountOut)) return { kind: "unreadable", reason: UNREADABLE };
   const inn = BigInt(q.amountIn);
@@ -266,6 +268,7 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
       signature: body.signature,
       quoteTimestamp: body.timestamp as string,
       readAtMs: nowMs,
+      readAtMonoMs: monoMs,
       verifiedIn: NEAR_INTENTS_VERIFIED_IN,
     },
   };
@@ -321,7 +324,7 @@ export type ExitStatusRead =
 export function readExitStatus(
   httpStatus: number,
   body: unknown,
-  issued: { origin: ExitOrigin; depositAddress: string; recipient: string; refundTo: string; amountIn: string; minZatoshiOut: string }
+  issued: { origin: ExitOrigin; depositAddress: string; recipient: string; refundTo: string; amountIn: string; minZatoshiOut: string; requestDeadline: string }
 ): ExitStatusRead {
   const coin = EXIT_ORIGIN_COIN[issued.origin].label;
   if (httpStatus === 404) return { kind: "not-found", reason: `The bridge says it has no record of this deposit address. Do not send ${coin} to it.` };
@@ -335,33 +338,23 @@ export function readExitStatus(
   if (!quote || quote.depositAddress !== issued.depositAddress) {
     return { kind: "mismatch", reason: `The bridge answered about a different deposit address. Do not send ${coin} to this one until it answers about it.` };
   }
-  // The record must be for THIS exit, field by field: an answer that names the address but not the request is not proof.
+  // The record must be for THIS exit, field by field: an answer that names the address but not the request is not
+  // proof. Every field this page sends at its value, no key or extra it never sends, the request's own deadline, and a
+  // stored quote for the same amount with no memo and a floor no lower than the one shown (RT-20261128-5, round two).
+  // A missing field is a mismatch: no real out-direction status has been read (ZEC_EXIT_OPEN_QUESTIONS).
   const req = qr && isObj(qr.quoteRequest) ? qr.quoteRequest : null;
-  if (
-    !req ||
-    req.recipient !== issued.recipient ||
-    req.refundTo !== issued.refundTo ||
-    req.amount !== issued.amountIn ||
-    req.originAsset !== ONECLICK_EXIT_ORIGIN[issued.origin] ||
-    req.destinationAsset !== ONECLICK_ASSET.zecNative
-  ) {
-    return { kind: "mismatch", reason: `The bridge's record for this address names a different Zcash address, refund wallet, coin or amount. Do not send ${coin} to it.` };
-  }
-  // RT-20261128-5: the rest of the request, at the constants `buildExitQuoteRequest` always sends (a missing field
-  // is a mismatch: no real out-direction status has been read, ZEC_EXIT_OPEN_QUESTIONS), and a stored floor no lower
-  // than the one the holder was shown.
-  const floor = typeof quote.minAmountOut === "string" && digits(quote.minAmountOut) ? BigInt(quote.minAmountOut) : null;
-  if (
-    req.swapType !== "EXACT_INPUT" ||
-    req.slippageTolerance !== ENTRY_SLIPPAGE_BPS ||
-    req.depositType !== "ORIGIN_CHAIN" ||
-    req.refundType !== "ORIGIN_CHAIN" ||
-    req.recipientType !== "DESTINATION_CHAIN" ||
-    req.dry !== false ||
-    floor === null ||
-    !digits(issued.minZatoshiOut) ||
-    floor < BigInt(issued.minZatoshiOut)
-  ) {
+  const ours =
+    req !== null &&
+    oneClickRecordIsOurs(req, quote, {
+      originAsset: ONECLICK_EXIT_ORIGIN[issued.origin],
+      destinationAsset: ONECLICK_ASSET.zecNative,
+      amount: issued.amountIn,
+      recipient: issued.recipient,
+      refundTo: issued.refundTo,
+      minOut: issued.minZatoshiOut,
+      requestDeadline: issued.requestDeadline,
+    });
+  if (!ours) {
     return { kind: "mismatch", reason: `The bridge's record for this address does not show the swap this page asked for, or promises less ZEC than the quote you were shown. Do not send ${coin} to it.` };
   }
   const hashes = (v: unknown): string[] =>

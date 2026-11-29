@@ -51,8 +51,16 @@ export type ZecExitStepProps = {
    * Sign and send the one transfer for exactly `q.amountIn`; resolves with the transaction id. Calls `onSubmitted`
    * the moment the transfer is broadcast, so a lost confirmation can never re-enable Send.
    */
-  send: (q: ExitQuote, onSubmitted: (id: string) => void) => Promise<string>;
+  /** `recheck` is the page's whole send gate read fresh; a run with a wait inside it asks it again right before the transfer. */
+  send: (q: ExitQuote, onSubmitted: (id: string) => void, recheck: () => Promise<string | null>) => Promise<string>;
 };
+
+/** What, in a status read, shuts Send for this address until the quote is discarded (RT-20261128-3). */
+function stopReason(s: ExitStatusRead): string | null {
+  if (s.kind === "not-found" || s.kind === "mismatch") return s.reason;
+  if (s.kind === "status" && s.status !== "PENDING_DEPOSIT") return "The bridge already reports a transfer to this address. Do not send again.";
+  return null;
+}
 
 export default function ZecExitStep(props: ZecExitStepProps) {
   // Dark means absent. Read the flag before anything else and render nothing.
@@ -103,10 +111,10 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<ExitStatusRead | null>(null);
   const [lastGood, setLastGood] = useState<ExitStatusRead | null>(null);
-  // RT-20261128-3: a 404 or mismatch since the quote was issued shuts Send for good (only a new quote clears it), and an
-  // unreadable read lets a send go only once the bridge has answered about this address with a status.
+  // RT-20261128-3: a 404, a mismatch, or a status past PENDING_DEPOSIT since the quote was issued shuts Send for good
+  // (only a new quote clears it). The ref mirrors it for a re-check that runs inside a send (round two).
   const [disowned, setDisowned] = useState<string | null>(null);
-  const [answered, setAnswered] = useState(false);
+  const disownedRef = useRef<string | null>(null);
   // A send whose fate the wallet could not report (RT-20261128-2's `maybeSentUntilHeight`): treated as sent, never retried.
   const [maybeSent, setMaybeSent] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -145,7 +153,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setStatus(null);
     setLastGood(null);
     setDisowned(null);
-    setAnswered(false);
+    disownedRef.current = null;
     setMaybeSent(null);
     setSendError(null);
     setSubmitted(null);
@@ -173,9 +181,13 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       const s = await fetchExitStatus(issued);
       if (!live) return;
       setStatus(s);
-      if (s.kind === "not-found" || s.kind === "mismatch") setDisowned(s.reason);
+      // A 404 or a mismatch, or a status past PENDING_DEPOSIT, is latched; an unreadable read only waits.
+      const stop = s.kind === "not-found" || s.kind === "mismatch" || s.kind === "status" ? stopReason(s) : null;
+      if (stop) {
+        setDisowned(stop);
+        disownedRef.current = stop;
+      }
       if (s.kind === "status") {
-        setAnswered(true);
         setLastGood(s);
         delay = POLL_MS;
         if (EXIT_TERMINAL.has(s.status)) return;
@@ -229,7 +241,20 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const worse = issued && shown ? exitQuoteWorseThan(issued, shown) : false;
   const revealed = issued !== null && (!worse || acknowledgedReal);
   // The LATEST status decides; lastGood is for display only (review M1).
-  const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, answered, disowned, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
+  const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, disowned, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
+  // The whole gate on a status read NOW, with the latch as it stands now (a ref, not this render's state): asked at the
+  // click and, by a run with a wait inside it, right before the transfer (RT-20261128-3, round two).
+  const recheckNow = async (): Promise<string | null> => {
+    if (!issued) return "no quote";
+    const s = await fetchExitStatus(issued);
+    setStatus(s);
+    const stop = stopReason(s);
+    if (stop) {
+      setDisowned(stop);
+      disownedRef.current = stop;
+    }
+    return exitSendRefusal({ quote: issued, status: s, disowned: disownedRef.current, worseUnacknowledged: worse && !acknowledgedReal, nowMs: Date.now() });
+  };
   const gate = submitted ? "A transfer to this address has been sent. Do not send again." : maybeSent ? maybeSent : gateAt(now);
   const doSend = async () => {
     // Re-checked against the clock at the click, not the last 15-second tick (review M2); latched against a double click.
@@ -239,7 +264,12 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setSending(true);
     setSendError(null);
     try {
-      setSent(await send(issued, (id) => setSubmitted(id)));
+      const pre = await recheckNow();
+      if (pre) {
+        setSendError(pre);
+        return;
+      }
+      setSent(await send(issued, (id) => setSubmitted(id), recheckNow));
     } catch (e) {
       setSendError(e instanceof Error ? e.message : "The transfer was not sent.");
       // The wallet signed but could not say whether the transfer reached the network: it may still land, so Send stays
@@ -433,11 +463,6 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                 <p className="mono break-all text-[12px] text-oil-ink3" data-testid="zec-exit-sent">
                   Sent: {sent ?? submitted}
                   {!sent && " (its confirmation was not seen yet; the status below follows the bridge)"}
-                </p>
-              )}
-              {status?.kind === "unreadable" && !submitted && answered && !disowned && (
-                <p className="text-[12px] text-oil-ink3" data-testid="zec-exit-status-unreadable">
-                  The bridge&rsquo;s status cannot be read right now; it answered about this address before, so sending is still allowed.
                 </p>
               )}
             </>

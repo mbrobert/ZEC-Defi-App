@@ -29,6 +29,7 @@ import {
   checkZecExitDestination,
   entryQuoteWorseThan,
   formatZatoshi,
+  oneClickBridgeNowMs,
   oneClickSendByMs,
   type EntryQuote,
   type EntryQuoteRead,
@@ -140,7 +141,7 @@ function ZecBridgeInOpen() {
   // Once a deposit address exists, ask the bridge where the transfer stands until it is over.
   useEffect(() => {
     if (!issued || !depositAddress) return;
-    const transfer = { depositAddress, recipient: issued.recipient, refundTo: issued.refundTo, zatoshiIn: issued.zatoshiIn };
+    const transfer = { depositAddress, recipient: issued.recipient, refundTo: issued.refundTo, zatoshiIn: issued.zatoshiIn, minZecOut: issued.minZecOut, requestDeadline: issued.requestDeadline };
     let live = true;
     let delay = POLL_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -203,7 +204,9 @@ function ZecBridgeInOpen() {
   const revealed = issued !== null && (!worse || acknowledgedReal);
   // The earlier of the address's deadline and the request's refund deadline (RT-20261128-60's twin, rule 6).
   const deadlineMs = issued ? oneClickSendByMs(issued) : NaN;
-  const expired = Number.isFinite(deadlineMs) && now >= deadlineMs;
+  // On the latest the bridge's clock can be, like the exit's gate (RT-20261128-17, the exit's -4): a page clock running
+  // slow, or set back after the quote was read, does not keep the address on show past the bridge's deadline.
+  const expired = issued !== null && Number.isFinite(deadlineMs) && oneClickBridgeNowMs(issued, now) >= deadlineMs;
   const disowned = status?.kind === "not-found" || status?.kind === "mismatch";
   const seen = lastGood?.kind === "status" && lastGood.status !== "PENDING_DEPOSIT";
   const sendPrompt = revealed && !expired && !disowned && !seen;

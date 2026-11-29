@@ -207,7 +207,7 @@ test("status: a 404 is do-not-send; another address or another request is a mism
     updatedAt: "2026-11-23T20:30:00Z",
     // The whole request this page sends, and the floor it was shown (RT-20261128-5: a record missing any is a mismatch).
     quoteResponse: {
-      quote: { depositAddress: BASE_DEPOSIT, minAmountOut: "1000" },
+      quote: { depositAddress: BASE_DEPOSIT, amountIn: "800000000", minAmountOut: "1000" },
       quoteRequest: {
         dry: false,
         swapType: "EXACT_INPUT",

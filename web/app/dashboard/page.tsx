@@ -594,10 +594,10 @@ export default function DashboardPage() {
                         origins={["usdcBase"]}
                         wallet={s.address}
                         forbidden={{ addresses: view.accountAddr ? [view.accountAddr] : [] }}
-                        send={async (q, onSubmitted) => {
+                        send={async (q, onSubmitted, recheck) => {
                           const c = ctx();
                           if (!c) throw new Error("This page has no connection to Base right now. Nothing has been sent.");
-                          return runBaseExit(c, view.accountAddr, deployment.router, q, onSubmitted);
+                          return runBaseExit(c, view.accountAddr, deployment.router, q, onSubmitted, recheck);
                         }}
                       />
                     </div>

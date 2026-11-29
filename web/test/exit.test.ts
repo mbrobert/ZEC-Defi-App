@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { PublicKey, SystemProgram, type Connection } from "@solana/web3.js";
 import { decodeFunctionData, getAddress, type Address } from "viem";
 import { BASE_TOKENS, type ExitQuote } from "@zyo/shared";
-import { baseExitTransfer, encodeSweepUsdcToWallet, exitSendRefusal, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitClosedReason, zecExitOffered } from "../lib/exit";
+import { baseExitTransfer, encodeSweepUsdcToWallet, exitDeadlineRefusal, exitSendRefusal, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitClosedReason, zecExitOffered } from "../lib/exit";
 import { solanaDepositRefusal, solanaExitForbidden, solanaExitIxs } from "../lib/solana/exit";
 import { PK, ata } from "../lib/solana/addresses";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
@@ -82,6 +82,7 @@ function realQuote(origin: ExitQuote["origin"], depositAddress: string, over: Pa
     signature: "ed25519:x",
     quoteTimestamp: new Date(NOW).toISOString(),
     readAtMs: NOW,
+    readAtMonoMs: NaN,
     verifiedIn: "x",
     ...over,
   };
@@ -188,14 +189,14 @@ test("review H1: a Solana exit reports its signature the moment it is broadcast,
   assert.equal(sent, 0);
 });
 
-test("item 96: an unreadable read sends only after the bridge answered, a disowning answer is latched, and the request's refund deadline counts", () => {
+test("item 96: an unreadable read never sends (item 87(c), answered 2026-11-28), a latched stop holds, and the request's refund deadline counts", () => {
   const q = realQuote("zecSolana", DEPOSIT.toBase58());
   const unreadable = { kind: "unreadable" as const, reason: "cannot read" };
-  // RT-20261128-3: never answered → refused; answered before → still allowed (item 87(c)'s rule today)
-  assert.match(exitSendRefusal({ quote: q, status: unreadable, worseUnacknowledged: false, nowMs: NOW })!, /not yet answered/);
-  assert.equal(exitSendRefusal({ quote: q, status: unreadable, answered: true, worseUnacknowledged: false, nowMs: NOW }), null);
-  // a 404 since the quote was issued stops it, whatever the latest read says
-  assert.match(exitSendRefusal({ quote: q, status: PENDING, answered: true, disowned: "Do not send Solana ZEC to it.", worseUnacknowledged: false, nowMs: NOW })!, /Do not send/);
+  // RT-20261128-3, round two: whatever came before, an unreadable read refuses; the next readable PENDING_DEPOSIT sends
+  assert.match(exitSendRefusal({ quote: q, status: unreadable, worseUnacknowledged: false, nowMs: NOW })!, /cannot be read/);
+  assert.equal(exitSendRefusal({ quote: q, status: PENDING, worseUnacknowledged: false, nowMs: NOW }), null);
+  // a stop latched since the quote was issued (a 404, or a transfer the bridge reported) holds, whatever the latest read says
+  assert.match(exitSendRefusal({ quote: q, status: PENDING, disowned: "Do not send Solana ZEC to it.", worseUnacknowledged: false, nowMs: NOW })!, /Do not send/);
   // RT-20261128-60: a deposit window that outlives the request is measured to the request's deadline
   const long = realQuote("zecSolana", DEPOSIT.toBase58(), { depositDeadline: new Date(NOW + 24 * 60 * 60 * 1000).toISOString() });
   assert.equal(exitSendRefusal({ quote: long, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 60 * 60 * 1000 }), null);
@@ -207,4 +208,9 @@ test("item 96: an unreadable read sends only after the bridge answered, a disown
   const ahead = realQuote("zecSolana", DEPOSIT.toBase58(), { quoteTimestamp: new Date(NOW + 30 * 60 * 1000).toISOString() });
   assert.notEqual(exitSendRefusal({ quote: ahead, status: PENDING, worseUnacknowledged: false, nowMs: NOW + 35 * 60 * 1000 }), null);
   assert.equal(exitSendRefusal({ quote: realQuote("zecSolana", DEPOSIT.toBase58()), status: PENDING, worseUnacknowledged: false, nowMs: NOW + 5 * 60 * 1000 }), null, "control: no skew, the same moment sends");
+  // RT-20261128-4, round two: a page clock set back after the read; the monotonic clock says 70 minutes passed
+  const mono = realQuote("zecSolana", DEPOSIT.toBase58(), { readAtMonoMs: 1_000 });
+  assert.equal(exitDeadlineRefusal(mono, NOW + 10 * 60 * 1000, 1_000 + 10 * 60 * 1000), null, "control: ten honest minutes");
+  assert.notEqual(exitDeadlineRefusal(mono, NOW + 10 * 60 * 1000, 1_000 + 70 * 60 * 1000), null, "seventy real minutes, ten on the page clock");
+  assert.equal(exitDeadlineRefusal({ ...mono, readAtMonoMs: NaN }, NOW + 10 * 60 * 1000, NaN), null, "no monotonic clock: the page's own still stands");
 });

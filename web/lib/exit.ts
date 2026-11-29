@@ -24,6 +24,7 @@ import {
   BASE_TOKENS,
   ENTRY_MIN_DEPOSIT_WINDOW_MS,
   buildExitQuoteRequest,
+  oneClickBridgeNowMs,
   oneClickSendByMs,
   readExitQuote,
   readExitStatus,
@@ -148,6 +149,7 @@ export async function fetchExitStatus(issued: ExitQuote, deps: Deps = {}): Promi
       refundTo: issued.refundTo,
       amountIn: issued.amountIn,
       minZatoshiOut: issued.minZatoshiOut,
+      requestDeadline: issued.requestDeadline,
     });
   } catch {
     return { kind: "unreadable", reason: cannot };
@@ -164,11 +166,9 @@ export type SendGate = {
   /** The status last read for this deposit address, if any. */
   status: ExitStatusRead | null;
   /**
-   * Whether the bridge has ever answered about this address with a status since the quote was issued
-   * (RT-20261128-3). Absent = never: an unreadable read is then no reason to send.
+   * A stop latched since the quote was issued, until it is discarded (RT-20261128-3): a 404, a mismatch, or a status
+   * past PENDING_DEPOSIT (the bridge has seen a transfer).
    */
-  answered?: boolean;
-  /** The reason of a 404 or mismatch read since the quote was issued, latched until the quote is discarded (RT-20261128-3). */
   disowned?: string | null;
   /** The real quote was worse than the preview and the holder has not acknowledged it again. */
   worseUnacknowledged: boolean;
@@ -179,15 +179,12 @@ export type SendGate = {
  * Too close to the deposit deadline to send: the same least window the quote had to leave when it was read
  * (`ENTRY_MIN_DEPOSIT_WINDOW_MS`, a placeholder pending the founder's number), measured again at the click.
  */
-export function exitDeadlineRefusal(q: ExitQuote, nowMs: number): string | null {
+export function exitDeadlineRefusal(q: ExitQuote, nowMs: number, monoNowMs?: number): string | null {
   if (!q.depositDeadline) return "This is a preview; it has no deposit address. Ask for the real quote first.";
-  // Measured to the earlier of the address's deadline and the request's refund deadline (RT-20261128-60), on the later
-  // of the page's clock and the bridge's: the quote carries the bridge's clock when it answered, and the page's when it
-  // read it, so a page clock running slow cannot hold Send open past the bridge's deadline (RT-20261128-4). A bridge
-  // clock ahead of the page's can only shut Send early.
-  const skew = Date.parse(q.quoteTimestamp) - q.readAtMs;
-  const clock = Number.isFinite(skew) && skew > 0 ? nowMs + skew : nowMs;
-  const left = oneClickSendByMs(q) - clock;
+  // Measured to the earlier of the address's deadline and the request's refund deadline (RT-20261128-60), on the
+  // latest the bridge's clock can be (RT-20261128-4): a page clock running slow, or set back after the read, cannot
+  // hold Send open past the bridge's deadline. A bridge clock ahead of the page's can only shut Send early.
+  const left = oneClickSendByMs(q) - (monoNowMs === undefined ? oneClickBridgeNowMs(q, nowMs) : oneClickBridgeNowMs(q, nowMs, monoNowMs));
   if (!(left > 0)) return "This quote is past the bridge's deadline: a transfer now could be refunded instead of swapped, or lost. Ask for a new quote. Nothing has been sent.";
   if (left < ENTRY_MIN_DEPOSIT_WINDOW_MS) return "This deposit address is too close to its deadline for a transfer to be sure to reach it. Ask for a new quote. Nothing has been sent.";
   return null;
@@ -206,7 +203,9 @@ export function exitSendRefusal(g: SendGate): string | null {
   // and nothing is sent before the bridge has answered about this address at least once.
   if (g.status === null) return "Checking this address with the bridge before anything is sent…";
   if (g.status.kind === "not-found" || g.status.kind === "mismatch") return g.status.reason;
-  if (g.status.kind === "unreadable" && g.answered !== true) return "The bridge has not yet answered about this address, so nothing is sent to it. This page keeps asking.";
+  // Item 87(c), answered 2026-11-28: a status that cannot be read never lets a send go; the next readable
+  // PENDING_DEPOSIT does (RT-20261128-3, round two).
+  if (g.status.kind === "unreadable") return "The bridge's status for this address cannot be read right now, so nothing is sent to it. This page keeps asking.";
   if (g.status.kind === "status" && g.status.status !== "PENDING_DEPOSIT") return "The bridge already reports a transfer to this address. Do not send again.";
   return null;
 }
@@ -249,7 +248,15 @@ export function baseExitTransferSpec(q: ExitQuote): WriteSpec {
  * `guardedWrite` (chain and gas checked before the wallet is asked). Resolves with the transfer's hash; throws with a
  * plain sentence when anything stops it.
  */
-export async function runBaseExit(ctx: RunContext, account: Address | null, router: Address, q: ExitQuote, onSubmitted: (id: string) => void = () => {}): Promise<string> {
+export async function runBaseExit(
+  ctx: RunContext,
+  account: Address | null,
+  router: Address,
+  q: ExitQuote,
+  onSubmitted: (id: string) => void = () => {},
+  /** The page's whole send gate, read fresh, right before the transfer is asked for (RT-20261128-3, round two). */
+  recheck?: () => Promise<string | null>
+): Promise<string> {
   if (q.origin !== "usdcBase" || q.dry || !q.depositAddress) throw new Error("This is not a Base quote with a deposit address. Nothing has been sent.");
   const late = exitDeadlineRefusal(q, Date.now());
   if (late) throw new Error(late);
@@ -271,6 +278,9 @@ export async function runBaseExit(ctx: RunContext, account: Address | null, rout
   // (RT-20261128-7). The USDC stays in the holder's own wallet.
   const lateAfterSweep = exitDeadlineRefusal(q, Date.now());
   if (lateAfterSweep) throw new Error(`${lateAfterSweep} Your USDC is in your own wallet.`);
+  // A 404, a mismatch or a seen transfer that arrived while the sweep ran stops the transfer too.
+  const stop = recheck ? await recheck() : null;
+  if (stop) throw new Error(`${stop} Your USDC is in your own wallet.`);
   const hash = await guardedWrite(ctx, 2, baseExitTransferSpec(q), emit);
   if (!hash) throw new Error(stopped ?? "The transfer did not complete.");
   return hash;

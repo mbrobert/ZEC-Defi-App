@@ -234,6 +234,9 @@ export interface EntryQuote {
   refundTo: string;
   recipient: string;
   correlationId: string;
+  /** The page's wall clock and monotonic clock when the answer was read (RT-20261128-17, the exit's -4). */
+  readAtMs: number;
+  readAtMonoMs: number;
   /** The service's signature over the quote. No key to check it is published; it is kept for disputes, as the specification asks. */
   signature: string;
   quoteTimestamp: string;
@@ -285,9 +288,87 @@ const ECHOED: readonly (keyof EntryQuoteRequest)[] = [
 ];
 
 /**
- * Read the service's answer to `sent`. `httpStatus` and `body` are what the fetch returned (the body
- * parsed as JSON, or null). `nowMs` dates the deadline checks.
+ * The keys every 1Click echo carried in the 2026-11-23 reads (`docs/research/near-intents-quotes-2026-11-23.json`).
+ * A key outside it (a virtual-chain recipient, a custom message) could route the delivery elsewhere without changing
+ * a field this page compares, so it is refused (RT-20261128-14, -17).
  */
+export const ONECLICK_ECHO_KEYS: ReadonlySet<string> = new Set([...ECHOED, "deadline", "depositMode", "appFees", "confidentiality", "quoteWaitingTimeMs", "insured"]);
+
+/**
+ * The parts of a 1Click echo this page never sends: only absent, or at the values every 2026-11-23 read carried
+ * (SIMPLE deposit, no app fees, "public", not insured, no waiting time); and no key outside `ONECLICK_ECHO_KEYS`.
+ * An insured, confidential, memo-mode or fee-paying swap is not the one this page asked for.
+ */
+export function oneClickEchoExtrasOk(echo: Record<string, unknown>): boolean {
+  for (const k of Object.keys(echo)) if (!ONECLICK_ECHO_KEYS.has(k)) return false;
+  if (echo.depositMode !== undefined && echo.depositMode !== "SIMPLE") return false;
+  if (echo.appFees !== undefined && !(Array.isArray(echo.appFees) && echo.appFees.length === 0)) return false;
+  if (echo.confidentiality !== undefined && echo.confidentiality !== "public") return false;
+  if (echo.insured !== undefined && echo.insured !== false) return false;
+  if (echo.quoteWaitingTimeMs !== undefined && echo.quoteWaitingTimeMs !== 0) return false;
+  return true;
+}
+
+/**
+ * Is a status record's stored request and quote the one this page issued (RT-20261128-5, -17)? Every field this page
+ * sends, at the value it sent (a missing field is no proof: no real status for an issued address has been read); the
+ * echo's extras as `oneClickEchoExtrasOk`; the request's deadline, when the caller knows it; and the stored quote for
+ * the same amount, with no memo and a floor no lower than the one the holder was shown.
+ */
+export function oneClickRecordIsOurs(
+  req: Record<string, unknown>,
+  quote: Record<string, unknown>,
+  // `requestDeadline` is required of every typed caller (the fresh-eyes review of round two); a caller that still
+  // omits it at run time (an untyped one) skips only that one comparison, never the rest.
+  issued: { originAsset: string; destinationAsset: string; amount: string; recipient: string; refundTo: string; minOut: string; requestDeadline: string }
+): boolean {
+  if (
+    req.dry !== false ||
+    req.swapType !== "EXACT_INPUT" ||
+    req.slippageTolerance !== ENTRY_SLIPPAGE_BPS ||
+    req.depositType !== "ORIGIN_CHAIN" ||
+    req.refundType !== "ORIGIN_CHAIN" ||
+    req.recipientType !== "DESTINATION_CHAIN" ||
+    req.originAsset !== issued.originAsset ||
+    req.destinationAsset !== issued.destinationAsset ||
+    req.amount !== issued.amount ||
+    req.recipient !== issued.recipient ||
+    req.refundTo !== issued.refundTo ||
+    !oneClickEchoExtrasOk(req)
+  ) {
+    return false;
+  }
+  if (issued.requestDeadline !== undefined && (isoTime(req.deadline) === null || isoTime(req.deadline) !== Date.parse(issued.requestDeadline))) return false;
+  if (quote.amountIn !== issued.amount || quote.depositMemo !== undefined) return false;
+  if (!digits(quote.minAmountOut) || !digits(issued.minOut) || BigInt(quote.minAmountOut) < BigInt(issued.minOut)) return false;
+  return true;
+}
+
+/**
+ * The page's monotonic clock, where there is one (browsers and Node): it cannot be set back, so a deadline measured
+ * from it holds when the device clock is changed after a quote is read (RT-20261128-4). NaN where there is none.
+ */
+export function oneClickMonoNowMs(): number {
+  const perf = (globalThis as { performance?: { now(): number } }).performance;
+  return perf && typeof perf.now === "function" ? perf.now() : NaN;
+}
+
+/**
+ * The latest the bridge's clock can be now, for a quote read earlier (RT-20261128-4, both rounds): the page's wall
+ * clock; the page's clock plus how far the bridge's ran ahead of it at the read; and the bridge's stamp plus the
+ * monotonic time since the read, which a device clock set back after the read cannot shrink. Only finite candidates
+ * count, so a missing anchor never opens anything: the page's own clock always stands.
+ */
+export function oneClickBridgeNowMs(q: { quoteTimestamp: string; readAtMs: number; readAtMonoMs: number }, nowMs: number, monoNowMs: number = oneClickMonoNowMs()): number {
+  const stamp = Date.parse(q.quoteTimestamp);
+  const skew = stamp - q.readAtMs;
+  const elapsed = monoNowMs - q.readAtMonoMs;
+  const candidates = [nowMs, Number.isFinite(skew) && skew > 0 ? nowMs + skew : NaN, Number.isFinite(stamp) && Number.isFinite(elapsed) && elapsed >= 0 ? stamp + elapsed : NaN];
+  const finite = candidates.filter((c) => Number.isFinite(c));
+  // No finite clock at all is no clock: NaN, so every deadline compared against it refuses (never -Infinity).
+  return finite.length > 0 ? Math.max(...finite) : NaN;
+}
+
 /**
  * The time a transfer to an issued deposit address must be sent by: the earlier of the address's own deadline and the
  * request's refund deadline (RT-20261128-60). NaN when the quote has no deposit deadline (a dry quote) or either is
@@ -301,7 +382,11 @@ export function oneClickSendByMs(q: { depositDeadline: string | null; requestDea
   return Math.min(a, b);
 }
 
-export function readEntryQuote(httpStatus: number, body: unknown, sent: EntryQuoteRequest, nowMs: number): EntryQuoteRead {
+/**
+ * Read the service's answer to `sent`. `httpStatus` and `body` are what the fetch returned (the body
+ * parsed as JSON, or null). `nowMs` dates the deadline checks; `monoMs` is the monotonic clock at the same moment.
+ */
+export function readEntryQuote(httpStatus: number, body: unknown, sent: EntryQuoteRequest, nowMs: number, monoMs: number = oneClickMonoNowMs()): EntryQuoteRead {
   if (httpStatus === 400 && isObj(body) && typeof body.message === "string") return { kind: "refused", reason: refusalSentence(body.message) };
   if (httpStatus !== 201 && httpStatus !== 200) return { kind: "unreadable", reason: `The bridge did not answer with a quote (its server returned error code ${httpStatus}). Nothing has been sent.` };
   if (!isObj(body) || !isObj(body.quote) || !isObj(body.quoteRequest)) return { kind: "unreadable", reason: UNREADABLE };
@@ -315,8 +400,8 @@ export function readEntryQuote(httpStatus: number, body: unknown, sent: EntryQuo
   // no fee or deposit mode added on the way.
   for (const k of ECHOED) if (echo[k] !== sent[k]) return { kind: "unreadable", reason: MISMATCH };
   if (isoTime(echo.deadline) !== Date.parse(sent.deadline)) return { kind: "unreadable", reason: MISMATCH };
-  if (echo.depositMode !== undefined && echo.depositMode !== "SIMPLE") return { kind: "unreadable", reason: MISMATCH };
-  if (echo.appFees !== undefined && !(Array.isArray(echo.appFees) && echo.appFees.length === 0)) return { kind: "unreadable", reason: MISMATCH };
+  // RT-20261128-17 (the exit's -14, rule 6): no key this page never sends, and the unsent ones at the read values.
+  if (!oneClickEchoExtrasOk(echo)) return { kind: "unreadable", reason: MISMATCH };
 
   if (!digits(q.amountIn) || q.amountIn !== sent.amount || !digits(q.amountOut) || !digits(q.minAmountOut)) return { kind: "unreadable", reason: UNREADABLE };
   const inn = BigInt(q.amountIn);
@@ -375,6 +460,8 @@ export function readEntryQuote(httpStatus: number, body: unknown, sent: EntryQuo
       correlationId: body.correlationId,
       signature: body.signature,
       quoteTimestamp: body.timestamp as string,
+      readAtMs: nowMs,
+      readAtMonoMs: monoMs,
       verifiedIn: NEAR_INTENTS_VERIFIED_IN,
     },
   };
@@ -386,10 +473,11 @@ export function readEntryQuote(httpStatus: number, body: unknown, sent: EntryQuo
  * so a real quote often differs; a worse one is shown and acknowledged again before its address is.
  */
 export function entryQuoteWorseThan(real: EntryQuote, preview: EntryQuote): boolean {
-  if (real.zatoshiIn !== preview.zatoshiIn) return true;
+  // Item 88 (the exit's rules): another recipient or refund address, or a refund fee where the preview had none.
+  if (real.zatoshiIn !== preview.zatoshiIn || real.recipient !== preview.recipient || real.refundTo !== preview.refundTo) return true;
   if (BigInt(real.zecOut) < BigInt(preview.zecOut) || BigInt(real.minZecOut) < BigInt(preview.minZecOut)) return true;
   if (real.refundFee === null) return preview.refundFee !== null;
-  return preview.refundFee !== null && BigInt(real.refundFee) > BigInt(preview.refundFee);
+  return preview.refundFee === null || BigInt(real.refundFee) > BigInt(preview.refundFee);
 }
 
 // ---------------------------------------------------------------------------
@@ -426,7 +514,11 @@ export type EntryStatusRead =
  * never issued the address (observed 2026-11-23). The 200 shape follows the specification only, so it
  * must name THIS deposit address, and where it echoes the request, this request.
  */
-export function readEntryStatus(httpStatus: number, body: unknown, issued: { depositAddress: string; recipient: string; refundTo: string; zatoshiIn: string }): EntryStatusRead {
+export function readEntryStatus(
+  httpStatus: number,
+  body: unknown,
+  issued: { depositAddress: string; recipient: string; refundTo: string; zatoshiIn: string; minZecOut: string; requestDeadline: string }
+): EntryStatusRead {
   if (httpStatus === 404) return { kind: "not-found", reason: "The bridge says it has no record of this deposit address. Do not send ZEC to it." };
   if (httpStatus !== 200 || !isObj(body)) return { kind: "unreadable", reason: "This page cannot check on the transfer right now. That does not change a transfer you have already sent." };
   const status = body.status;
@@ -438,9 +530,22 @@ export function readEntryStatus(httpStatus: number, body: unknown, issued: { dep
   if (!quote || quote.depositAddress !== issued.depositAddress) {
     return { kind: "mismatch", reason: "The bridge answered about a different deposit address. Do not send ZEC to this one until it answers about it." };
   }
+  // Item 88 and RT-20261128-17 (the exit's rules, rule 6): the record must carry THIS request, field by field, and a
+  // stored quote for the same amount with a floor no lower than the one shown; an address alone is no proof.
   const req = qr && isObj(qr.quoteRequest) ? qr.quoteRequest : null;
-  if (req && ((req.recipient !== undefined && req.recipient !== issued.recipient) || (req.refundTo !== undefined && req.refundTo !== issued.refundTo) || (req.amount !== undefined && req.amount !== issued.zatoshiIn))) {
-    return { kind: "mismatch", reason: "The bridge's record for this address names a different wallet, refund address or amount. Do not send ZEC to it." };
+  const ours =
+    req !== null &&
+    oneClickRecordIsOurs(req, quote, {
+      originAsset: ONECLICK_ASSET.zecNative,
+      destinationAsset: ONECLICK_ASSET.zecSolana,
+      amount: issued.zatoshiIn,
+      recipient: issued.recipient,
+      refundTo: issued.refundTo,
+      minOut: issued.minZecOut,
+      requestDeadline: issued.requestDeadline,
+    });
+  if (!ours) {
+    return { kind: "mismatch", reason: "The bridge's record for this address does not show the swap this page asked for, or promises less than the quote you were shown. Do not send ZEC to it." };
   }
   const hashes = (v: unknown): string[] =>
     Array.isArray(v) ? v.map((h) => (isObj(h) && typeof h.hash === "string" && /^[0-9A-Za-z]{8,128}$/.test(h.hash) ? h.hash : null)).filter((h): h is string => h !== null) : [];

@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { ENTRY_SLIPPAGE_BPS, ONECLICK_ASSET } from "@zyo/shared";
 
 process.env.NEXT_PUBLIC_ZEC_ENTRY_ENABLED = "1";
 
@@ -22,7 +23,7 @@ const RECORDED = JSON.parse(readFileSync(join(__dirname, "..", "..", "docs", "re
 const LIVE = RECORDED.results.find((r: { label: string }) => r.label === "in: 1 ZEC -> Solana ZEC");
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 const INPUT = { zatoshiIn: "100000000", refundTo: T1, solanaRecipient: SOL };
-const ISSUED = { depositAddress: T3, recipient: SOL, refundTo: T1, zatoshiIn: "100000000" };
+const ISSUED = { depositAddress: T3, recipient: SOL, refundTo: T1, zatoshiIn: "100000000", minZecOut: "1000", requestDeadline: "2026-11-23T22:22:00.000Z" };
 const READY = { ready: true, blockedBy: null, reason: "" };
 
 type Call = { url: string; init?: RequestInit };
@@ -175,9 +176,18 @@ test("bad inputs are refused before the bridge is asked; the bridge's own refusa
 
 test("status: asked of the bridge directly, never of Oilskin's service; an answer about another transfer is flagged, not shown", async () => {
   const { fetchEntryStatus } = await import("../lib/entry");
+  // Item 88 (2026-11-28): a record must carry the whole request this page sent and its stored quote, so the honest
+  // answer here is the full one; `req` overrides a field of it.
+  const fullRequest = { dry: false, swapType: "EXACT_INPUT", slippageTolerance: ENTRY_SLIPPAGE_BPS, originAsset: ONECLICK_ASSET.zecNative, depositType: "ORIGIN_CHAIN", destinationAsset: ONECLICK_ASSET.zecSolana, amount: "100000000", refundTo: T1, refundType: "ORIGIN_CHAIN", recipient: SOL, recipientType: "DESTINATION_CHAIN", deadline: ISSUED.requestDeadline };
   const answer = (depositAddress: string, req: Record<string, unknown> = {}) => ({
     status: 200,
-    body: { correlationId: "c", status: "PROCESSING", updatedAt: "2026-11-23T20:40:00.000Z", quoteResponse: { quote: { depositAddress }, quoteRequest: req }, swapDetails: {} },
+    body: {
+      correlationId: "c",
+      status: "PROCESSING",
+      updatedAt: "2026-11-23T20:40:00.000Z",
+      quoteResponse: { quote: { depositAddress, amountIn: "100000000", minAmountOut: "1000" }, quoteRequest: { ...fullRequest, ...req } },
+      swapDetails: {},
+    },
   });
   // Even with the facts lock shut, a transfer already issued can be followed: the service is not asked.
   const f = fakeFetch({ ready: false, blockedBy: "facts-missing", reason: "x" }, () => answer(T3));

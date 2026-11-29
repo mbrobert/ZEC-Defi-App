@@ -15,6 +15,7 @@ import {
   ENTRY_STATUSES,
   ENTRY_STATUS_SENTENCE,
   ENTRY_TERMINAL,
+  ENTRY_SLIPPAGE_BPS,
   ONECLICK_ASSET,
   ZEC_ENTRY_FACTS_READY_LINE,
   ZEC_ENTRY_OPEN_QUESTIONS,
@@ -26,6 +27,7 @@ import {
   buildEntryQuoteRequest,
   checkSolanaRecipient,
   formatZatoshi,
+  oneClickBridgeNowMs,
   oneClickSendByMs,
   readEntryQuote,
   readEntryStatus,
@@ -245,6 +247,11 @@ test("a real quote: the deposit address must be a mainnet t1/t3 with a correct c
   assert.equal(oneClickSendByMs({ depositDeadline: "2026-11-24T22:22:00.000Z", requestDeadline: "2026-11-23T22:00:00.000Z" }), Date.parse("2026-11-23T22:00:00.000Z"));
   assert.ok(Number.isNaN(oneClickSendByMs({ depositDeadline: null, requestDeadline: sent.deadline })), "a dry quote has no send-by time");
   assert.ok(Number.isNaN(oneClickSendByMs({ depositDeadline: "junk", requestDeadline: sent.deadline })), "an unreadable deadline is no send-by time");
+  // the bridge's clock: the latest finite candidate, and NaN (refuse) when there is none
+  const q0 = { quoteTimestamp: "2026-11-23T20:22:00.000Z", readAtMs: NOW, readAtMonoMs: 100 };
+  assert.equal(oneClickBridgeNowMs(q0, NOW, 100), NOW);
+  assert.equal(oneClickBridgeNowMs(q0, NOW - 60_000, 100 + 60_000), NOW + 60_000, "a page clock set back after the read");
+  assert.ok(Number.isNaN(oneClickBridgeNowMs({ ...q0, quoteTimestamp: "junk" }, NaN, NaN)), "no finite clock is no clock");
   // timeWhenInactive is checked (a past one refuses the quote) but not carried: its meaning is the specification's only.
   assert.equal("timeWhenInactive" in ok.quote, false);
   assert.equal(ok.quote.dry, false);
@@ -283,7 +290,22 @@ test("a real quote: the deposit address must be a mainnet t1/t3 with a correct c
 });
 
 test("status: the recorded miss, every listed state, and an answer that is not about this transfer", () => {
-  const issued = { depositAddress: T3, recipient: SOL, refundTo: T1, zatoshiIn: "100000000" };
+  const issued = { depositAddress: T3, recipient: SOL, refundTo: T1, zatoshiIn: "100000000", minZecOut: "1000" };
+  // The whole request this page sends, and the stored quote (item 88, RT-20261128-17: anything less is a mismatch).
+  const fullRequest = {
+    dry: false,
+    swapType: "EXACT_INPUT",
+    slippageTolerance: ENTRY_SLIPPAGE_BPS,
+    originAsset: ONECLICK_ASSET.zecNative,
+    depositType: "ORIGIN_CHAIN",
+    destinationAsset: ONECLICK_ASSET.zecSolana,
+    amount: "100000000",
+    refundTo: T1,
+    refundType: "ORIGIN_CHAIN",
+    recipient: SOL,
+    recipientType: "DESTINATION_CHAIN",
+  };
+  const storedQuote = { depositAddress: T3, amountIn: "100000000", minAmountOut: "1000" };
   const miss = rec("status: an address the service never issued");
   const nf = readEntryStatus(miss.httpStatus, miss.response, { ...issued, depositAddress: T1 });
   assert.ok(nf.kind === "not-found" && /Do not send/.test(nf.reason));
@@ -291,7 +313,7 @@ test("status: the recorded miss, every listed state, and an answer that is not a
     correlationId: "c",
     status,
     updatedAt: "2026-11-23T20:30:00.000Z",
-    quoteResponse: { quote: { depositAddress: T3 }, quoteRequest: { recipient: SOL, refundTo: T1, amount: "100000000" } },
+    quoteResponse: { quote: storedQuote, quoteRequest: fullRequest },
     swapDetails: { intentHashes: [], nearTxHashes: [], originChainTxHashes: [{ hash: "ab12cd34ef", explorerUrl: "" }, { hash: "<script>", explorerUrl: "" }], destinationChainTxHashes: [] },
     ...over,
   });
@@ -308,11 +330,20 @@ test("status: the recorded miss, every listed state, and an answer that is not a
     ["no quoteResponse", { ...body("SUCCESS"), quoteResponse: undefined }],
     ["an empty quote", body("SUCCESS", { quoteResponse: { quote: {} } })],
     ["quoteResponse an array", body("REFUNDED", { quoteResponse: [] })],
-    ["another recipient", body("SUCCESS", { quoteResponse: { quote: { depositAddress: T3 }, quoteRequest: { recipient: "11111111111111111111111111111111" } } })],
-    ["another refund address", body("SUCCESS", { quoteResponse: { quote: { depositAddress: T3 }, quoteRequest: { refundTo: T3 } } })],
-    ["another amount", body("SUCCESS", { quoteResponse: { quote: { depositAddress: T3 }, quoteRequest: { amount: "1" } } })],
+    ["another recipient", body("SUCCESS", { quoteResponse: { quote: storedQuote, quoteRequest: { ...fullRequest, recipient: "11111111111111111111111111111111" } } })],
+    ["another refund address", body("SUCCESS", { quoteResponse: { quote: storedQuote, quoteRequest: { ...fullRequest, refundTo: T3 } } })],
+    ["another amount", body("SUCCESS", { quoteResponse: { quote: storedQuote, quoteRequest: { ...fullRequest, amount: "1" } } })],
+    // item 88 / RT-20261128-17: an address with only part of the request, an extra routing key, a lower floor, another deadline
+    ["the request with only three fields", body("SUCCESS", { quoteResponse: { quote: storedQuote, quoteRequest: { recipient: SOL, refundTo: T1, amount: "100000000" } } })],
+    ["a virtual-chain recipient", body("SUCCESS", { quoteResponse: { quote: storedQuote, quoteRequest: { ...fullRequest, virtualChainRecipient: "x.near" } } })],
+    ["insured", body("SUCCESS", { quoteResponse: { quote: storedQuote, quoteRequest: { ...fullRequest, insured: true } } })],
+    ["a lower floor", body("SUCCESS", { quoteResponse: { quote: { ...storedQuote, minAmountOut: "999" } , quoteRequest: fullRequest } })],
+    ["a memo", body("SUCCESS", { quoteResponse: { quote: { ...storedQuote, depositMemo: "1" }, quoteRequest: fullRequest } })],
   ];
   for (const [name, b] of wrong) assert.equal(readEntryStatus(200, b, issued).kind, "mismatch", name);
+  const withDeadline = body("PENDING_DEPOSIT", { quoteResponse: { quote: storedQuote, quoteRequest: { ...fullRequest, deadline: "2026-11-23T22:22:00.000Z" } } });
+  assert.equal(readEntryStatus(200, withDeadline, { ...issued, requestDeadline: "2026-11-23T22:22:00.000Z" }).kind, "status", "the deadline this page sent");
+  assert.equal(readEntryStatus(200, withDeadline, { ...issued, requestDeadline: "2026-11-23T23:22:00.000Z" }).kind, "mismatch", "another deadline");
   assert.equal(readEntryStatus(200, { ...body("DONE") }, issued).kind, "unreadable");
   assert.equal(readEntryStatus(200, body("SUCCESS", { updatedAt: "" }), issued).kind, "unreadable");
   assert.equal(readEntryStatus(200, body("SUCCESS", { updatedAt: "2026-11-23T20:30:00" }), issued).kind, "unreadable");
@@ -334,6 +365,10 @@ test("a real quote worse than the preview the holder read is flagged, and an equ
   assert.equal(entryQuoteWorseThan({ ...p, refundFee: "32001" }, p), true);
   assert.equal(entryQuoteWorseThan({ ...p, refundFee: null }, p), true, "a refund fee that disappeared is not a cheaper one");
   assert.equal(entryQuoteWorseThan({ ...p, zatoshiIn: "100000001" }, p), true);
+  // item 88: another recipient or refund address, or a refund fee where the preview had none
+  assert.equal(entryQuoteWorseThan({ ...p, recipient: "11111111111111111111111111111111" }, p), true, "another recipient");
+  assert.equal(entryQuoteWorseThan({ ...p, refundTo: "t3Vz22vK5z2LcKEdg16Yv4FFneEL1zg9ojd" }, p), true, "another refund address");
+  assert.equal(entryQuoteWorseThan({ ...p, refundFee: "1" }, { ...p, refundFee: null }), true, "a fee where the preview had none");
 });
 
 test("zatoshi are formatted without a float", () => {

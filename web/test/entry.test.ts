@@ -23,7 +23,7 @@ test("the entry is off in this build, and being off means no request leaves the 
   assert.deepEqual([r.ready, r.blockedBy], [false, "flag-off"]);
   const q = await requestEntryQuote({ zatoshiIn: "100000000", refundTo: T1, solanaRecipient: SOL, dry: true }, { fetchImpl: spy });
   assert.equal(q.kind, "refused");
-  const s = await fetchEntryStatus({ depositAddress: T1, recipient: SOL, refundTo: T1, zatoshiIn: "100000000" }, { fetchImpl: spy });
+  const s = await fetchEntryStatus({ depositAddress: T1, recipient: SOL, refundTo: T1, zatoshiIn: "100000000", minZecOut: "1000", requestDeadline: "2026-11-23T22:22:00.000Z" }, { fetchImpl: spy });
   assert.equal(s.kind, "unreadable");
   assert.equal(called, 0, "not the bridge, and not Oilskin's own service either");
 });
