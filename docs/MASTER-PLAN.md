@@ -459,7 +459,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `openLpOnly` and any other LP entry; closes, unwinds and exits stay open. Disclosed in `RISKS.md` and the
    copy. Money path, plan mode. touches: `contracts/src/router`, `contracts/src/registry`, `contracts/test`,
    `docs/RISKS.md`.
-25. [ ] **The keeper's reserve top-up threshold** (D29): the Solana-side reserve is topped up when it falls
+25. [~ 2026-11-29 builder] **The keeper's reserve top-up threshold** (D29): the Solana-side reserve is topped up when it falls
    below 1× the repay rung's need. Read `MODEL-RESERVE-2026-09-19.md` §5 item 4 for the threshold before
    choosing one. Money path, plan mode. touches: `agent/src`, `agent/test`.
 26. [ ] **Beta scope redraft** (unblocked 2026-11-26 by D36): redraft
