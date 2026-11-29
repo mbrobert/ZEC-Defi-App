@@ -200,6 +200,11 @@ export class MockOilskin {
   /** Ids on the direct venue, and a `PositionsUnreadable` fault per account for its `positionsOf`. */
   directIds = new Set<bigint>();
   directFault = new Map<string, Hex>();
+  /**
+   * Direct-venue ids a stranger minted to the account (Next up 32): listed AFTER the venue's own staked ids, as the
+   * real `positionsOf` lists the unstaked window after its record, and `positionRange` says they are not staked.
+   */
+  directStrangers = new Set<bigint>();
 
   /** Positions on the DIRECT venue: closable by the mock router like any other, listed only there. */
   setDirectPositions(account: Address, list: { id: bigint; poolId: Hex }[]): void {
@@ -363,13 +368,19 @@ export class MockOilskin {
           const [acct] = args as [Address];
           const fault = this.directFault.get(acct.toLowerCase());
           if (fault) throw revertWith(encodeErrorResult({ abi: directLpVenueAbi, errorName: "PositionsUnreadable", args: [fault] }));
-          const mine = (this.positions.get(acct.toLowerCase()) ?? []).filter((p) => this.directIds.has(p.id)).map((p) => p.id);
+          const listed = (this.positions.get(acct.toLowerCase()) ?? []).filter((p) => this.directIds.has(p.id)).map((p) => p.id);
+          const mine = [...listed.filter((id) => !this.directStrangers.has(id)), ...listed.filter((id) => this.directStrangers.has(id))];
           return encodeFunctionResult({ abi: lpVenueAbi, functionName, result: mine });
         }
         if (functionName === "ownedPool") {
           const [id, acct] = args as [bigint, Address];
           const p = (this.positions.get(acct.toLowerCase()) ?? []).find((x) => x.id === id && this.directIds.has(id));
           return encodeFunctionResult({ abi: lpVenueAbi, functionName, result: p ? [p.poolId, true] : [("0x" + "00".repeat(32)) as Hex, false] });
+        }
+        if (functionName === "positionRange") {
+          const [id, acct] = args as [bigint, Address];
+          const held = (this.positions.get(acct.toLowerCase()) ?? []).some((x) => x.id === id && this.directIds.has(id));
+          return encodeFunctionResult({ abi: directLpVenueAbi, functionName, result: [0, 0, 1n, held && !this.directStrangers.has(id)] });
         }
         if (functionName === "unstakedOverflow") {
           // Every direct id here is staked; the mock never pads an account with a stranger's tokens.

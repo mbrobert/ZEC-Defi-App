@@ -7,7 +7,7 @@ import { base } from "viem/chains";
 import { HF_LADDER, ladderFor, rungById } from "@zyo/shared";
 import { GRANT_SELECTORS, strategyRouterAbi } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, summarizeUnwinds, judgeUntouched, dustKeptNote, legsKeptNote, repaidNothingError } from "../src/dispatch/keeperDispatcher.js";
-import { CLOSE_FRACTION, bandFor, closeCount, isqrt, planAction, selectIds, type PoolInfo } from "../src/dispatch/policy.js";
+import { CLOSE_FRACTION, MAX_CLOSE_IDS_PER_TX, bandFor, closeCount, isqrt, planAction, selectIds, type PoolInfo } from "../src/dispatch/policy.js";
 import { NO_SWAP, quoteForPool, minOutFor } from "../src/dispatch/quote.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
 import { Logger, memorySink } from "../src/log.js";
@@ -191,7 +191,8 @@ describe("policy — pure planning", () => {
           },
         ])[0]
     );
-    assert.deepEqual([...decoded[0].positionIds], [1n, 3n]);
+    // Next up 32 (RT-20261124-23): within a pool the most valuable id goes first, so a capped close takes it first
+    assert.deepEqual([...decoded[0].positionIds], [3n, 1n]);
     assert.deepEqual([...decoded[1].positionIds], [2n]);
     assert.equal(decoded[0].repayAmount, 0n);
     assert.equal(decoded[1].repayAmount, (1n << 256n) - 1n);
@@ -944,6 +945,26 @@ describe("keeper dispatcher — two LP venues (the direct Slipstream venue), and
     assert.equal(r.oil.positions.get(ACCOUNT_A.toLowerCase())!.length, 0, "both ids closed");
     const c = await r.dispatcher.confirm(record("emergency-unwind", "emergency", 1.0, { status: "SENT", txHash: (res as { txHash: Hex }).txHash }));
     assert.equal(c.status, "CONFIRMED", JSON.stringify(c));
+  });
+
+  it("Next up 32 (RT-20261124-23): the account's own staked id goes first even when a stranger's dust spent every probe and the cap cuts the rest", async () => {
+    const r = await rig(1.0, { direct: true });
+    const dust = Array.from({ length: 40 }, (_, i) => ({ id: 1000n + BigInt(i), poolId: POOL_DIRECT }));
+    // the stranger's dust listed first in the account's holdings: the mock lists the venue's own staked id first anyway
+    r.oil.setDirectPositions(ACCOUNT_A, [...dust, { id: 7n, poolId: POOL_DIRECT }]);
+    for (const d of dust) r.oil.directStrangers.add(d.id);
+    r.oil.poolPrices.set(POOL_DIRECT, SQRT_P);
+    r.oil.defaultCloseYield = { usdc: 3n, other: 0n }; // each dust id is worth 3 units: every probe is positive
+    r.oil.setCloseYield(7n, 0n, 0n); // the real position probes at 0 (its leg kept): never dropped, still first
+    r.grantAll();
+    const res = await r.dispatcher.dispatch({ record: record("emergency-unwind", "emergency", 1.0), valuation: await r.valuation() });
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    const exec = r.oil.executed.filter((e) => e.mutate);
+    assert.equal(exec.length, 1);
+    const left = r.oil.positions.get(ACCOUNT_A.toLowerCase())!.map((p) => p.id);
+    assert.ok(!left.includes(7n), "the account's own position closed in this transaction");
+    assert.equal(left.length, 41 - MAX_CLOSE_IDS_PER_TX, "bounded: the rest of the dust waits");
+    assert.ok(r.sink.lines.some((l) => /close capped for one transaction/.test(l)), "the cut is logged");
   });
 
   it("without a direct venue on the router (null) the direct id is invisible and only the engine pool is planned — the pre-slice shape", async () => {

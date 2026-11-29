@@ -58,6 +58,12 @@ export interface PlannedPosition {
    * shortfall.
    */
   valueUsdc: bigint | null;
+  /**
+   * True for an id the direct venue staked for this account itself (its own record, `positionsOf`'s staked prefix):
+   * a position Oilskin opened. Strangers can mint NFTs to the account but cannot add to that record, so these ids
+   * go first in every close, whatever their probe said (RT-20261124-23, review of Next up 32).
+   */
+  own?: boolean;
 }
 
 export interface PoolInfo {
@@ -124,6 +130,8 @@ export type Plan =
       /** What the plan expects the closes to return, for the log and the escalation. */
       expectedProceedsUsdc: bigint | null;
       sizing: "value" | "count" | "mixed";
+      /** Ids the selection wanted but this transaction leaves for a later tick (`MAX_CLOSE_IDS_PER_TX`, RT-20261124-23). */
+      leftOver: number;
     }
   | { kind: "NOTHING"; reason: string }
   | { kind: "REFUSE"; reason: string };
@@ -167,6 +175,16 @@ export function bandFor(sqrtPriceX96: bigint, tolBps: number): { minSqrtPriceX96
   return { minSqrtPriceX96: min, maxSqrtPriceX96: max };
 }
 
+/**
+ * The most LP position ids one keeper transaction closes (RT-20261124-23, Next up 32). Anyone can mint dust
+ * positions to any account, and every id is a full close (gauge withdraw, decrease, collect, burn); the whole plan is
+ * ONE `execAsKeeper`, so with no bound 512 stranger ids put the last resort past Base's per-transaction gas limit
+ * and it could never be sent. The bound and how it was derived: VERIFIED-BASE-FACTS Addendum 33 (Base enforces
+ * 2^24 gas per transaction since Azul; the measured close of one staked Aero position). Ids beyond it are closed on
+ * a later tick, if the rung is still armed; the most valuable go first.
+ */
+export const MAX_CLOSE_IDS_PER_TX = 18;
+
 /** ceil(n × num/den) in integer arithmetic — the COUNT fallback when no id could be valued. */
 export function closeCount(n: number, action: string): number {
   const frac = CLOSE_FRACTION[action];
@@ -192,6 +210,38 @@ export interface Selection {
    * the count fallback, when nothing could be valued.
    */
   expectedProceedsUsdc: bigint | null;
+  /** Ids the rung wanted that this transaction leaves out: past `MAX_CLOSE_IDS_PER_TX`. */
+  leftOver: number;
+}
+
+/** The first `MAX_CLOSE_IDS_PER_TX` of an ordered selection, and how many were cut. */
+function capped(ids: PlannedPosition[]): { ids: PlannedPosition[]; leftOver: number } {
+  return ids.length > MAX_CLOSE_IDS_PER_TX ? { ids: ids.slice(0, MAX_CLOSE_IDS_PER_TX), leftOver: ids.length - MAX_CLOSE_IDS_PER_TX } : { ids, leftOver: 0 };
+}
+
+/**
+ * The account's own staked ids first; then the largest probed value first, an unprobed id after every positive one,
+ * an id probed at exactly 0 last; ties keep enumeration order (sort is stable). A 0 is never dropped: a real position
+ * probes at 0 when the router keeps its unsellable leg (`KeeperLegKept`) or every close in it failed, and a stranger's
+ * 1-unit dust would otherwise be the reason it was left open (review of Next up 32, F1).
+ */
+function rank(p: PlannedPosition): bigint {
+  return p.valueUsdc === null ? -1n : p.valueUsdc === 0n ? -2n : p.valueUsdc;
+}
+function byValue(a: PlannedPosition, b: PlannedPosition): number {
+  const av = rank(a);
+  const bv = rank(b);
+  return bv > av ? 1 : bv < av ? -1 : 0;
+}
+/** The account's own ids first, then `byValue`: the last resort's order. */
+function byOwnThenValue(a: PlannedPosition, b: PlannedPosition): number {
+  const ao = a.own === true ? 1 : 0;
+  const bo = b.own === true ? 1 : 0;
+  return ao !== bo ? bo - ao : byValue(a, b);
+}
+/** The account's own ids first, everything else in the order it came (stable). */
+function ownFirst(ids: PlannedPosition[]): PlannedPosition[] {
+  return [...ids.filter((p) => p.own === true), ...ids.filter((p) => p.own !== true)];
 }
 
 /**
@@ -216,31 +266,32 @@ export function selectIds(
 ): Selection {
   const frac = CLOSE_FRACTION[action];
   if (frac === undefined) throw new RangeError(`no close policy for action ${action}`);
-  if (positions.length === 0) return { ids: [], sizing: "value", expectedProceedsUsdc: 0n };
+  if (positions.length === 0) return { ids: [], sizing: "value", expectedProceedsUsdc: 0n, leftOver: 0 };
+  const inPlay = [...positions];
 
-  // The last resort closes the position, not a slice of it.
+  // The last resort closes the position, not a slice of it — at most MAX_CLOSE_IDS_PER_TX ids in one transaction
+  // (RT-20261124-23), the account's own staked positions first, then by probed value.
   if (frac[0] === frac[1]) {
+    const { ids, leftOver } = capped([...inPlay].sort(byOwnThenValue));
     // What is known is a lower bound on what the close returns. It used to become null — and a burn's fee bound
     // sized from null is 1 unit, which Circle downgrades from Fast to Standard on an emergency (KB-3).
-    const known = positions.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n);
-    const anyKnown = positions.some((p) => p.valueUsdc !== null);
-    const allKnown = positions.every((p) => p.valueUsdc !== null);
-    return { ids: [...positions], sizing: allKnown ? "value" : anyKnown ? "mixed" : "count", expectedProceedsUsdc: anyKnown ? known : null };
+    const known = ids.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n);
+    const anyKnown = ids.some((p) => p.valueUsdc !== null);
+    const allKnown = ids.every((p) => p.valueUsdc !== null);
+    return { ids, sizing: allKnown ? "value" : anyKnown ? "mixed" : "count", expectedProceedsUsdc: anyKnown ? known : null, leftOver };
   }
 
-  const valued = positions.filter((p) => p.valueUsdc !== null && p.valueUsdc > 0n);
+  const valued = inPlay.filter((p) => p.valueUsdc !== null && p.valueUsdc > 0n);
   if (valued.length === 0) {
     // Nothing could be valued: fall back to the id COUNT, in enumeration order,
     // and say so — the caller logs `sizing` so a fleet-wide fallback is visible.
-    const k = closeCount(positions.length, action);
-    return { ids: positions.slice(0, k), sizing: "count", expectedProceedsUsdc: null };
+    const k = closeCount(inPlay.length, action);
+    const { ids, leftOver } = capped(ownFirst(inPlay).slice(0, k));
+    return { ids, sizing: "count", expectedProceedsUsdc: null, leftOver };
   }
 
-  const sorted = [...positions].sort((a, b) => {
-    const av = a.valueUsdc ?? -1n;
-    const bv = b.valueUsdc ?? -1n;
-    return bv > av ? 1 : bv < av ? -1 : 0;
-  });
+  // by value alone: the loop below stops at the first unprobed id, so every valued id must come before it
+  const sorted = [...inPlay].sort(byValue);
   const totalValue = sorted.reduce((acc, p) => acc + (p.valueUsdc ?? 0n), 0n);
   const cap = fractionOf(totalValue, frac);
   const need = usdcNeeded === null ? cap : usdcNeeded > idleUsdc ? usdcNeeded - idleUsdc : 0n;
@@ -259,13 +310,18 @@ export function selectIds(
   // budget) the rung closed dust, reported CALLS and latched — C-MED-2 back through the side door. When what is
   // known does not cover the need, the rung's own share of the unvalued ids is closed too, by COUNT, in
   // enumeration order, and the plan says so.
-  const unvalued = positions.filter((p) => p.valueUsdc === null || p.valueUsdc === 0n);
+  const unvalued = inPlay.filter((p) => p.valueUsdc === null || p.valueUsdc === 0n);
   const short = usdcNeeded === null ? true : acc < need;
   if (short && unvalued.length > 0) {
-    chosen.push(...unvalued.slice(0, closeCount(unvalued.length, action)));
-    return { ids: chosen, sizing: "mixed", expectedProceedsUsdc: acc };
+    // the account's own ids among them first: a stranger's ids cannot take their share (review of Next up 32, F2)
+    const share = ownFirst(unvalued);
+    chosen.push(...share.slice(0, closeCount(share.length, action)));
+    // and own ids first in the transaction, so the cap can only cut a stranger's
+    const { ids, leftOver } = capped(ownFirst(chosen));
+    return { ids, sizing: "mixed", expectedProceedsUsdc: ids.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n), leftOver };
   }
-  return { ids: chosen, sizing: "value", expectedProceedsUsdc: acc };
+  const { ids, leftOver } = capped(ownFirst(chosen));
+  return { ids, sizing: "value", expectedProceedsUsdc: ids.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n), leftOver };
 }
 
 /** The burn's fraction of LP value per rung: the same shares as the single-chain rungs (BUILD-PLAN D6 / A5.2). */
@@ -375,7 +431,7 @@ export function planBurn(input: BurnPlanInput): Plan {
   }
   if (calls.length === 0) calls.push(burnCall([], { minSqrtPriceX96: 1n, maxSqrtPriceX96: 2n }, NO_SWAP, feeFor(input.idleUsdc)));
   const selector = calls[0].data.slice(0, 10) as Hex;
-  return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc: selection.expectedProceedsUsdc, sizing: selection.sizing };
+  return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc: selection.expectedProceedsUsdc, sizing: selection.sizing, leftOver: selection.leftOver };
 }
 
 export function planAction(input: PlanInput): Plan {
@@ -485,5 +541,6 @@ export function planAction(input: PlanInput): Plan {
     grantsNeeded: [{ target: input.router, selector }],
     expectedProceedsUsdc: selection.expectedProceedsUsdc,
     sizing: selection.sizing,
+    leftOver: selection.leftOver,
   };
 }

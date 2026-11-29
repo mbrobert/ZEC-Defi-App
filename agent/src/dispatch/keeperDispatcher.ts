@@ -693,6 +693,9 @@ export class KeeperDispatcher implements Dispatcher {
     });
     if (plan.kind === "NOTHING") return { status: "REFUSED", reason: plan.reason };
     if (plan.kind === "REFUSE") return { status: "REFUSED", reason: plan.reason };
+    // RT-20261124-23: one transaction closes at most MAX_CLOSE_IDS_PER_TX ids, most valuable first; the rest wait for a
+    // later tick. Many ids beyond the bound are most likely a stranger's dust minted to the account.
+    if (plan.leftOver > 0) log.warn("close capped for one transaction: ids left for a later tick", { leftOver: plan.leftOver, closing: plan.closeIds.length });
 
     const outside = plan.grantsNeeded.filter((g) => g.target !== this.d.router || g.selector !== selector);
     if (outside.length) {
@@ -874,6 +877,9 @@ export class KeeperDispatcher implements Dispatcher {
     });
     if (plan.kind === "NOTHING") return { status: "REFUSED", reason: plan.reason };
     if (plan.kind === "REFUSE") return { status: "REFUSED", reason: plan.reason };
+    // RT-20261124-23: one transaction closes at most MAX_CLOSE_IDS_PER_TX ids, most valuable first; the rest wait for a
+    // later tick. Many ids beyond the bound are most likely a stranger's dust minted to the account.
+    if (plan.leftOver > 0) log.warn("close capped for one transaction: ids left for a later tick", { leftOver: plan.leftOver, closing: plan.closeIds.length });
     const outside = plan.grantsNeeded.filter((g) => g.target !== this.d.router || g.selector !== selector);
     if (outside.length) return { status: "REFUSED", permanent: true, reason: `plan needs a grant outside the signed one: ${outside.map((g) => `${g.target}:${g.selector}`).join(", ")}` };
 
@@ -1179,8 +1185,26 @@ export class KeeperDispatcher implements Dispatcher {
           this.d.log.warn("direct venue: unstakedOverflow unreadable", { account, error: errMsg(e) });
         }
       }
+      // RT-20261124-23 (review of Next up 32, F2): `positionsOf` lists the ids this venue staked for the account first
+      // (its own record, which no stranger can add to), then the account's unstaked NFTs. Within that list the gauge
+      // says "staked" for exactly that prefix, so it is read until the first id that is not: those ids are the
+      // account's own positions and go first in any close. An unreadable answer ends the prefix there (the order then
+      // falls back to probed value, as before), never a refusal.
+      let ownPrefix = direct;
       for (const id of ids) {
         let poolId: Hex;
+        let own = false;
+        if (ownPrefix) {
+          try {
+            const [, , , staked] = await this.call(`positionRange(${id})`, signal, () =>
+              this.d.client.readContract({ address: venue, abi: directLpVenueAbi, functionName: "positionRange", args: [id, account] })
+            );
+            own = staked;
+          } catch (e) {
+            this.d.log.warn("direct venue: positionRange unreadable — the account's own positions are ranked by value from here", { account, id: id.toString(), error: errMsg(e) });
+          }
+          if (!own) ownPrefix = false;
+        }
         if (direct) {
           // A staked id is the gauge's on the NFT's books and the account's on the gauge's: ask
           // the venue whether the ACCOUNT owns it, never the NFT owner.
@@ -1194,7 +1218,7 @@ export class KeeperDispatcher implements Dispatcher {
             this.d.client.readContract({ address: venue, abi: lpVenueAbi, functionName: "poolOf", args: [id] })
           );
         }
-        positions.push({ id, poolId, valueUsdc: null });
+        positions.push(own ? { id, poolId, valueUsdc: null, own: true } : { id, poolId, valueUsdc: null });
         venueOfPool.set(poolId, venue);
       }
     }

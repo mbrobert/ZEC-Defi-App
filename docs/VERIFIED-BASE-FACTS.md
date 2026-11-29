@@ -2062,3 +2062,35 @@ rests on it (the replay of every entry at every poll phase, `agent/test/emergenc
 worst case; clarified 2026-11-29, RT-20261129-2). Tails above p99 rest on few independent windows and are not a
 stress bound. This is ZEC only; BTC/USD and ETH/USD (Aave's cbBTC/WETH triggers), Morpho's own oracle proxy and
 Kamino's Scope price were not measured.
+
+## Addendum 33 — 2026-11-29: what bounds one keeper transaction on Base, and what one LP close costs
+
+Read for Next up 32 (RT-20261124-23: strangers' dust LP positions padded the keeper's one emergency transaction
+past any gas limit). Read-only throughout; nothing was signed.
+
+1. **Per-transaction gas limit: 16,777,216 (2^24), enforced on Base mainnet since the Azul hardfork, live
+   2026-05-28.** Sources, read 2026-11-29: Base's Azul execution-engine spec
+   (`https://docs.base.org/base-chain/specs/upgrades/azul/exec-engine.md`: EIP-7825, a protocol-level maximum of
+   16,777,216 per transaction, rejected during validation; deposit transactions exempt, they are bounded at
+   20,000,000); the throughput page (`https://docs.base.org/base-chain/network-information/throughput-and-limits.md`);
+   the configuration changelog (`…/configuration-changelog.md`: mainnet 2026-05-28 "reduced per-transaction gas
+   maximum to 16,777,216", an earlier unstated maximum enabled 2025-09-17; Sepolia 2026-04-20); the Azul overview
+   (`https://docs.base.org/upgrades/azul/overview`: Mainnet live 2026-05-28). On chain: ten blocks sampled every 5,000
+   back from 63,928,912 — the largest non-deposit transaction gas limit was 11,708,061, none above 2^24.
+2. **Block gas limit: 40,000,000** at block 63,928,912 (2026-11-29 18:15:58 UTC, `eth_getBlockByNumber`), as the
+   throughput page states; it is set in the SystemConfig and can change without an upgrade. Not the binding limit.
+3. **Simulation cap: op-geth's default `RPCGasCap` is 50,000,000** (`eth/ethconfig/config.go`, op-geth at
+   `42cafb535f36`, 2026-04-06). An `eth_call` can therefore succeed on a plan the chain would refuse; the keeper's
+   bound must come from (1), not from a simulation passing.
+4. **Gas of closing staked Aero positions through `SlipstreamLpVenue.closeMany`**, measured on a fork at block
+   62,668,608 (`contracts/test/fork/AeroCloseGas.t.sol`, `FORK_URL=https://mainnet.base.org`; the WETH/USDC pool at
+   spacing 100 that `AeroFork.t.sol` uses, since cbZEC cannot trade in a fork EVM, Addendum 18): **1 id 892,882 gas;
+   4 ids 2,221,847 gas** — **442,988 per additional id**, 449,894 of fixed cost in the venue call. Each id is a gauge
+   withdraw, decrease, collect and burn, measured cold. Not measured: the router's own swap and repay around it.
+5. **The keeper's bound, derived (Next up 32): `MAX_CLOSE_IDS_PER_TX = 18`** = ⌊(16,777,216 / 2) / 442,988⌋: the ids
+   take at most half the per-transaction limit at the measured per-id cost (≈ 7.97M gas), leaving the other half for
+   the venue's fixed cost, the router's swap and repay, and the account's own overhead, none of which grows with the
+   id count (the fixed cost and the swap are per pool call: one pool on the direct venue). Pinned by
+   `agent/test/policy-dust-cap.test.ts`; `AeroCloseGas.t.sol` `test_fork_closeGas_keeperBoundHolds` fails if a
+   re-measure puts 18 × per-id above half the limit. Not measured: the engine venue's (`SnuggleLpVenue`) close, whose
+   ids count against the same 18 — its eight pools left the menu (D37), so no new position can be opened there.
