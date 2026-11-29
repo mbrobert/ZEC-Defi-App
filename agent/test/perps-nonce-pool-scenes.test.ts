@@ -163,7 +163,7 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
   });
 
   for (const persistent of [true, false]) {
-    it(`S2 (F1): a pending backend 70 behind latest${persistent ? "" : " for one read"}, the original pooled at the pin — one protect`, async () => {
+    it(`S2 (F1): a latest backend 70 behind${persistent ? "" : " for one read"}, the original pooled at the pin — one protect`, async () => {
       const r = rig({ seed: 100 });
       await r.d.init();
       r.evm.scene(PERP_ACCOUNT_A, 10);
