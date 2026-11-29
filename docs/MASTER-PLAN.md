@@ -378,7 +378,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 15. [x] 6424b86 **Say why signing is off** (Low): `useDeployment`'s `error` (a pin mismatch, a wrong Permit2) is
    never shown; `SignStep` gives one sentence for both "not configured" and "refused". Show the refusal
    in plain words on `/new` and the dashboard. touches: `web/app`, `web/components/wizard`, `web/lib/hooks.ts`.
-16. [ ] **When stage 4 wires the perps wizard**: `encodePerpArrival` (`web/lib/crosschain.ts:153-187`) takes
+16. [ ] blocked: until stage 4 wires the perps wizard (no HyperEVM venue is deployed or pinned to source; builder, 2026-11-29) — **When stage 4 wires the perps wizard**: `encodePerpArrival` (`web/lib/crosschain.ts:153-187`) takes
    its `callback: true` venue and its factory from the caller; both must come from env or `packages/shared`
    pins, never a read, or RT-20261124-8 repeats on HyperEVM. touches: `web/lib`.
 17. [x] 182ddc6 approved 2026-11-26 — the builder skill's step-1 grep used `\s`, which
@@ -489,7 +489,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (tokens, spacing); the minimum output and price band cap the loss at the slippage. No product path opens a
    Uniswap position (`offerablePools` is Aerodrome only). Refuse a non-Slipstream entry in `quoteUnwindSwap`
    (or quote only `dex === "AERODROME"`). Money path. touches: `web/lib/quote.ts`, `web/test`.
-102. [ ] **The router accepts a Uniswap engine pool at open** (fresh-eyes review of `b21aaf9`, Low, latent): `enginePools()`
+102. [~ 2026-11-29 builder] **The router accepts a Uniswap engine pool at open** (fresh-eyes review of `b21aaf9`, Low, latent): `enginePools()`
    still lists the four Uniswap v3 entries and the router does not refuse their `poolId` at open, while since `b21aaf9`
    the web builds no unwind swap for them — such a position (none can be opened from the web today) would have no
    swap close, and the dashboard offers a "Quote again" that cannot work. Refuse non-Aerodrome engine pools at open
