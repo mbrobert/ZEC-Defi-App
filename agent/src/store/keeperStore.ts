@@ -6,6 +6,7 @@ import { dirname, isAbsolute } from "node:path";
 import type { Address, Hex } from "../types/evm.js";
 import { isAddress, lowerAddress } from "../types/evm.js";
 import type { LadderState } from "../engine/ladder.js";
+import type { PerpSendJournalState } from "../perps/sendJournal.js";
 
 /**
  * How account ids and transaction ids look on the chain this store serves. The store is chain-agnostic in
@@ -333,6 +334,12 @@ export interface StoreState<Id extends string = Address, Tx extends string = Hex
    * Additive, no version bump; a store from before it adopts the keeper's identity on its next open.
    */
   identity?: StoreIdentity;
+  /**
+   * The perps keeper's journal of signed sends (RT-20261128-1, fifth design): every HyperEVM transaction it signed,
+   * raw bytes and fees, written before the broadcast. Additive, no version bump; absent on every other keeper's store
+   * and on a perps store from before it (the first allocation then seeds from the node's latest nonce).
+   */
+  perpSends?: PerpSendJournalState;
 }
 
 /** See `StoreState.identity`. `anchors` are the addresses or ids the records depend on, by name. */
@@ -468,6 +475,31 @@ export function validateState<Id extends string = Address, Tx extends string = H
       (id.discoveryFromBlock !== undefined && !(typeof id.discoveryFromBlock === "string" && /^\d+$/.test(id.discoveryFromBlock)))
     ) {
       throw new StoreError("identity malformed");
+    }
+  }
+
+  if (doc.perpSends !== undefined) {
+    const j = doc.perpSends;
+    const hex = (v: unknown, len?: number) => typeof v === "string" && /^0x[0-9a-fA-F]*$/.test(v) && (len === undefined || v.length === 2 + len * 2);
+    const dec = (v: unknown) => typeof v === "string" && /^\d+$/.test(v);
+    if (!isRecord(j) || !isNonNegInt(j.next) || !isNonNegInt(j.floor) || j.next < j.floor || !Array.isArray(j.sends)) throw new StoreError("perpSends malformed");
+    for (const v of j.sends as unknown[]) {
+      if (
+        !isRecord(v) ||
+        !isNonNegInt(v.nonce) ||
+        (v.nonce as number) + 64 < (j.floor as number) ||
+        (v.nonce as number) >= (j.next as number) ||
+        !hex(v.hash, 32) ||
+        !hex(v.raw) ||
+        !dec(v.maxFee) ||
+        !dec(v.tip) ||
+        !dec(v.atBlock) ||
+        !["protect", "filler", "canceller"].includes(v.kind as string) ||
+        (v.key !== undefined && typeof v.key !== "string") ||
+        (v.account !== undefined && !(typeof v.account === "string" && isAddress(v.account)))
+      ) {
+        throw new StoreError("perpSends: a version is malformed");
+      }
     }
   }
 
@@ -961,6 +993,12 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     if (a) return structuredClone(a.notifyHistory ?? []);
     // Not registered yet: whatever was recorded for it is waiting in the deferred bucket.
     return structuredClone(this.snapshot().deferredNotify?.[id] ?? []);
+  }
+
+  /** The perps send journal (see `StoreState.perpSends`), or null before the keeper has signed. */
+  snapshotPerpSends(): PerpSendJournalState | null {
+    const j = this.snapshot().perpSends;
+    return j ? structuredClone(j) : null;
   }
 
   getDispatch(key: string): DispatchRecord<Id, Tx> | undefined {

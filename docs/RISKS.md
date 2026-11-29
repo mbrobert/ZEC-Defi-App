@@ -1548,6 +1548,22 @@ reports the shortfall.
 beside its Base and Solana keys; how they live together is the founder's
 decision (`CROSSCHAIN-RUNBOOK-2026-09-13.md` §4).
 
+**Risk — the keeper's nonces rest on its own journal (RT-20261128-1, fifth
+design, 2026-11-29).** The perps keeper never reads the node's pending nonce: it
+writes every transaction it signs (raw bytes, fees) to its store before the
+broadcast, re-broadcasts those bytes when the node has no receipt, fills only
+nonces it never signed under, and lets the last-resort rung replace another
+rung's unmined protect at the same nonce. What is left: (1) a lying RPC that
+fabricates a receipt is believed, as everywhere else in the keeper; the
+CoreWriter-delay read then checks what landed. (2) A lost or rolled-back store
+file loses the journal: the keeper re-seeds from the node's latest nonce, and a
+send still pooled from before can only collide with a new one at the same nonce
+(one of the two mines), never land beside it — but the stale one may be the one
+that mines. (3) A latest nonce read more than 8 past the journal is not believed
+for an allocation; on a fresh journal the startup read is believed, so a lie at
+that moment queues the first protect behind holes the keeper then fills, eight
+per attempt.
+
 **Risk — an order that does not fill still costs budget (found building D4,
 2026-09-26).** `protect` charges the grant's reduce and top-up budgets when the
 EVM transaction lands, before HyperCore has acted; a reduce-only IOC the book
