@@ -538,7 +538,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proven by the test: that Base's Aave v3 turns a third party's first supply on as collateral; read the
    candidate reserves' configuration into `VERIFIED-BASE-FACTS.md` first (rule 3). Money path, plan mode.
    touches: `agent/src/engine`, `agent/src/monitors`, `agent/src/notify`, `agent/test`, `docs/VERIFIED-BASE-FACTS.md`.
-106. [~ 2026-11-29 builder] **Name the untracked reserve before counting it as zero** (fresh-eyes review of `4756149`, two Medium residuals of
+106. [x] 3250c8b **Name the untracked reserve before counting it as zero** (fresh-eyes review of `4756149`, two Medium residuals of
    RT-20261124-9's fix): since `4756149` any gap where the pool sees more collateral than the keeper values is counted as
    worth zero, so a real keeper fault — a lagging node's 0 read of a tracked reserve, a reserve missing from the tracked
    list, a low LT read — passes as "untracked" instead of failing closed (it errs toward acting early; the router's
