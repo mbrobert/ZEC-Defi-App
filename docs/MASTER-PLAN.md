@@ -1267,7 +1267,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    is shown exactly when the page has stopped trusting the chain's answers. Say only what the page knows (nothing was
    signed from it). Copy only, not a money path.
    touches: `web/lib/signingOff.ts`, `web/test`.
-92. [~ 2026-11-28 red team RT-20261128-1] (revised plan approved by the founder 2026-11-28: keep the pin, fill the nonce gap with no-op self-transfers, at most 8) **RT-20261128-1: a persisted perps nonce above the node's pending nonce wedges the account** (Medium, red team
+92. [x] 21c6135 **RT-20261128-1: a persisted perps nonce above the node's pending nonce wedges the account** (Medium, red team
    2026-11-28; proof `redteam/RT-20261128-1` @ e63876a): split the send-time pin check by direction (`nonce < pinTo`
    is not "taken") and keep `otherInFlight` from holding the last-resort rung behind such a record. The red team fixes
    it; money path, plan first. touches: `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`, `agent/test`.
