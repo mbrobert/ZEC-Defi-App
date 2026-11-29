@@ -1,7 +1,7 @@
 import { ladderFor, MIN_LADDER_ENTRY_HF } from "@zyo/shared";
 import { KEEPER_TWAP_WINDOW_S, type Dispatcher, type DispatchResult } from "../dispatch/types.js";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
-import { UNTRACKED_COLLATERAL, type Valuation } from "../engine/valuation.js";
+import { type Valuation } from "../engine/valuation.js";
 import type { Logger } from "../log.js";
 import { eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js";
 import type { AccountValuation } from "../engine/venueValuation.js";
@@ -151,6 +151,8 @@ export class HealthMonitor {
   private heldByGateTold = new Set<string>();
   /** Accounts already told about a live venue/feed price disagreement; cleared on a tick that reads none. */
   private readonly disagreementTold = new Set<string>();
+  /** RT-20261124-9: the untracked collateral last told per account (told again only when it has doubled). */
+  private readonly untrackedTold = new Map<string, bigint>();
   /** Accounts holding the guarded asset this tick, with the venues they hold it on (D22). */
   private guardHolders = new Map<string, { account: Address; venues: Set<string> }>();
   /**
@@ -297,6 +299,22 @@ export class HealthMonitor {
       this.d.log.error("escalation hook threw", { error: errMsg(e) });
     }
     await this.emit({ kind, severity: "critical", account, reasons, detail: { streak } });
+  }
+
+  /** RT-20261124-9: tell the owner once about collateral counted as zero, and again only if it doubles (a donated asset's own price moves are not news). */
+  private async noteUntracked(account: Address, untracked: bigint | undefined, l: Logger): Promise<void> {
+    const key = account.toLowerCase();
+    if (untracked === undefined) {
+      this.untrackedTold.delete(key);
+      return;
+    }
+    const prev = this.untrackedTold.get(key);
+    if (prev !== undefined && untracked <= prev * 2n) return;
+    this.untrackedTold.set(key, untracked);
+    const usd = Number(untracked) / 1e8;
+    const reason = `This account also holds about $${usd.toFixed(2)} of collateral Oilskin does not value. It may not be yours: anyone can send it. The keeper counts it as worth nothing, so protection stays on, and it may act a little earlier than it needs to.`;
+    l.warn("untracked collateral counted as zero (RT-20261124-9)", { untrackedCollateralBase: untracked.toString() });
+    await this.emit({ kind: "untracked-collateral", severity: "warn", account, reasons: [reason], detail: { untrackedCollateralBase: untracked.toString() } });
   }
 
   private fatal(e: unknown): boolean {
@@ -679,16 +697,15 @@ export class HealthMonitor {
         l,
         handle.signal
       );
-      const untracked = valuation.reasons.some((r) => r.startsWith(UNTRACKED_COLLATERAL));
-      if (untracked) {
-        // Actionable by THIS user, and by nobody else: they supplied a reserve
-        // Oilskin cannot value, so their protection is off (audit C-MED-5).
-        await this.escalate(rec.account, valuation.reasons, streak, "untracked-collateral");
-      } else if (streak >= this.d.config.unknownEscalationStreak) {
+      if (streak >= this.d.config.unknownEscalationStreak) {
         await this.escalate(rec.account, valuation.reasons, streak);
       }
       return { account: rec.account, valuation: "UNKNOWN", hf: null, fired: null, dispatch: null };
     }
+
+    // RT-20261124-9: collateral the pool counts and the keeper does not value no longer switches protection off — it
+    // is counted as worth zero. The owner is told once (and again if it grows), not blamed for it: anyone can send it.
+    await this.noteUntracked(rec.account, valuation.untrackedCollateralBase, l);
 
     // ---- NO_DEBT: everything re-arms (HF = +∞) -------------------------
     const hf = valuation.kind === "OK" ? valuation.hf : Number.POSITIVE_INFINITY;

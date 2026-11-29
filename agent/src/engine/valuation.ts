@@ -112,13 +112,6 @@ export function maxAgeFor(p: ValuationParams, symbol: string): number {
   return p.priceMaxAgeBySymbol?.get(symbol) ?? p.priceMaxAgeS;
 }
 
-/**
- * Reason prefix for "this account holds collateral Oilskin cannot value".
- * Distinct from every other G3 mismatch because it is ACTIONABLE by the user
- * (audit C-MED-5): the pool reports more collateral than the reserves the
- * keeper knows, so protection is off for that account and nobody else.
- */
-export const UNTRACKED_COLLATERAL = "G3 UNTRACKED_COLLATERAL";
 
 export interface CollateralShare {
   asset: Address;
@@ -159,7 +152,7 @@ export interface OracleDisagreement {
 }
 
 export type Valuation =
-  | { kind: "NO_DEBT"; collateralBase: bigint }
+  | { kind: "NO_DEBT"; collateralBase: bigint; untrackedCollateralBase?: bigint }
   | {
       kind: "OK";
       /** Recomputed health factor as a JS number (for the ladder). */
@@ -175,6 +168,12 @@ export type Valuation =
       debt: DebtShare[];
       /** The asset whose ladder applies (largest collateral share). */
       dominantCollateral: CollateralShare;
+      /**
+       * RT-20261124-9: collateral the pool counts and the keeper does not value (a reserve outside the tracked list —
+       * which anyone can supply onto an account). Counted as worth ZERO: `hf` is from the tracked reserves alone,
+       * a lower bound on the pool's, so a rung fires early, never late. Absent when there is none.
+       */
+      untrackedCollateralBase?: bigint;
     }
   | { kind: "UNKNOWN"; reasons: string[] };
 
@@ -334,18 +333,18 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
   if (hasDebt && s.totalDebtBase > 0n && anyReserveDebt && !withinBps(debtSum, s.totalDebtBase, p.hfToleranceBps)) {
     reasons.push(`G3 Σ reserve debt ${debtSum} ≠ pool totalDebtBase ${s.totalDebtBase}`);
   }
+  // RT-20261124-9 (reverses half of audit C-MED-5, founder 2026-11-29): the pool seeing MORE collateral than the
+  // keeper values means a reserve outside the tracked list — which ANYONE can supply onto an account, so failing
+  // closed on it let an outsider switch protection off. It is counted as worth zero instead: extra collateral only
+  // raises the pool's health, so the tracked-only HF is a lower bound and a rung fires early, never late. The
+  // other direction (the keeper values MORE than the pool sees) stays an accounting fault.
+  let untrackedCollateralBase: bigint | undefined;
   if (!withinBps(collateralSum, s.totalCollateralBase, p.hfToleranceBps)) {
-    // Which direction matters: the pool seeing MORE collateral than the keeper
-    // can value means the account holds a reserve outside AAVE_V3_RESERVES —
-    // a user action, permanent until they withdraw it, and something the
-    // dashboard can tell that one user. Anything else is an accounting fault.
-    reasons.push(
-      s.totalCollateralBase > collateralSum
-        ? `${UNTRACKED_COLLATERAL}: pool totalCollateralBase ${s.totalCollateralBase} exceeds Σ reserves the keeper values ${collateralSum} — this account holds collateral Oilskin cannot value, so protection is OFF for it`
-        : `G3 Σ reserve collateral ${collateralSum} ≠ pool totalCollateralBase ${s.totalCollateralBase}`
-    );
+    if (s.totalCollateralBase > collateralSum) untrackedCollateralBase = s.totalCollateralBase - collateralSum;
+    else reasons.push(`G3 Σ reserve collateral ${collateralSum} ≠ pool totalCollateralBase ${s.totalCollateralBase}`);
   }
-  if (collateralSum > 0n) {
+  // With untracked collateral the pool's LT is a blend that includes it, so it cannot be compared: skipped.
+  if (untrackedCollateralBase === undefined && collateralSum > 0n) {
     const ltLocal = weightedLt / collateralSum;
     if (absDiff(ltLocal, s.currentLiquidationThresholdBps) > BigInt(p.hfToleranceBps)) {
       reasons.push(`G3 weighted LT ${ltLocal} ≠ pool LT ${s.currentLiquidationThresholdBps}`);
@@ -361,7 +360,7 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
     if (!anyReserveDebt && s.totalDebtBase === 0n && s.healthFactorWad !== MAX_UINT256) reasons.push(`G4 no debt but pool HF ${s.healthFactorWad} ≠ MAX_UINT256`);
     if ((anyReserveDebt || s.totalDebtBase > 0n) && s.healthFactorWad === MAX_UINT256) reasons.push(`G4 dust debt but pool HF is MAX_UINT256 (infinite)`);
     if (reasons.length) return { kind: "UNKNOWN", reasons };
-    return { kind: "NO_DEBT", collateralBase: collateralSum };
+    return { kind: "NO_DEBT", collateralBase: collateralSum, ...(untrackedCollateralBase !== undefined ? { untrackedCollateralBase } : {}) };
   }
 
   if (s.healthFactorWad === MAX_UINT256) reasons.push("G4 debt present but pool HF is MAX_UINT256 (infinite)");
@@ -373,7 +372,12 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
   // hf = Σ(value_i × LT_i / 1e4) / debt, as a wad.
   const hfLocalWad = (weightedLt * WAD) / (debtSum * BPS);
   if (hfLocalWad === 0n) reasons.push("G4 recomputed HF is 0 with positive collateral");
-  if (!withinBps(hfLocalWad, s.healthFactorWad, p.hfToleranceBps)) {
+  if (untrackedCollateralBase !== undefined) {
+    // The tracked-only HF must not EXCEED the pool's (beyond the tolerance): untracked collateral can only add.
+    if (hfLocalWad * BPS > s.healthFactorWad * (BPS + BigInt(p.hfToleranceBps))) {
+      reasons.push(`G4 recomputed HF ${hfLocalWad} from the tracked reserves is above pool HF ${s.healthFactorWad} — untracked collateral can only raise the pool's`);
+    }
+  } else if (!withinBps(hfLocalWad, s.healthFactorWad, p.hfToleranceBps)) {
     reasons.push(`G4 recomputed HF ${hfLocalWad} ≠ pool HF ${s.healthFactorWad}`);
   }
   if (reasons.length) return { kind: "UNKNOWN", reasons };
@@ -393,5 +397,6 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
     collateral,
     debt: debtRows,
     dominantCollateral: dominant,
+    ...(untrackedCollateralBase !== undefined ? { untrackedCollateralBase } : {}),
   };
 }

@@ -184,7 +184,7 @@ describe("FIX C-3: one hung dispatch cannot starve the fleet", () => {
     await r.store.close();
   });
 
-  it("FIX C-5: untracked Aave collateral escalates IMMEDIATELY as its own actionable kind", async () => {
+  it("RT-20261124-9 (was FIX C-5): untracked Aave collateral is counted as worth zero — protection stays on, and the owner is told once, without blame", async () => {
     const chain = newMockChain();
     chain.emitAccountCreated(acct(201), acct(2), 1n);
     cbBtcPosition(chain, acct(2), debtForHf(1.6));
@@ -195,13 +195,15 @@ describe("FIX C-3: one hung dispatch cannot starve the fleet", () => {
     const dispatcher = new ScriptedDispatcher(async () => ({ status: "CONFIRMED", txHash: ("0x" + "33".repeat(32)) as `0x${string}` }));
     const r = await rig({ chain, dispatcher });
 
-    const rep = await r.tick(); // ONE tick, not three
-    assert.equal(rep.outcomes[0].valuation, "UNKNOWN");
-    const ev = r.events.find((e) => e.kind === "untracked-collateral");
-    assert.ok(ev, `expected an untracked-collateral event, got ${JSON.stringify(r.events.map((e) => e.kind))}`);
-    assert.ok(ev!.reasons!.some((x) => x.includes("collateral Oilskin cannot value")));
-    // …and the reason is stored so a dashboard can show that ONE user why.
-    assert.ok(r.store.getAccount(acct(2))?.lastReasons?.some((x) => x.includes("UNTRACKED_COLLATERAL")));
+    const rep = await r.tick();
+    assert.equal(rep.outcomes[0].valuation, "OK", "an untracked reserve no longer switches protection off");
+    const ev = r.events.filter((e) => e.kind === "untracked-collateral");
+    assert.equal(ev.length, 1, `told once: ${JSON.stringify(r.events.map((e) => e.kind))}`);
+    assert.equal(ev[0]!.severity, "warn");
+    assert.match(ev[0]!.reasons![0]!, /It may not be yours: anyone can send it\. The keeper counts it as worth nothing, so protection stays on/);
+    assert.doesNotMatch(ev[0]!.reasons![0]!, /protection is OFF/);
+    await r.tick();
+    assert.equal(r.events.filter((e) => e.kind === "untracked-collateral").length, 1, "not told again while it is unchanged");
     await r.store.close();
   });
 
@@ -270,12 +272,17 @@ describe("FIX C-2/C-5: the valuation names WHY protection is off", () => {
 
     chain.overrides.set(acct(5).toLowerCase(), { totalCollateralBase: totals[0] + 5_000_00000000n });
     const more = evaluateSnapshot(await reader.readAccount(acct(5), ctx, chain.blockNumber), params);
-    assert.ok(more.kind === "UNKNOWN" && more.reasons.some((r) => r.startsWith("G3 UNTRACKED_COLLATERAL")));
+    // RT-20261124-9: more collateral than the keeper values is counted as worth zero, not a fault.
+    assert.ok(more.kind === "OK" && more.untrackedCollateralBase === 5_000_00000000n, JSON.stringify(more, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
 
     chain.overrides.set(acct(5).toLowerCase(), { totalCollateralBase: totals[0] / 2n });
     const fewer = evaluateSnapshot(await reader.readAccount(acct(5), ctx, chain.blockNumber), params);
     assert.ok(fewer.kind === "UNKNOWN" && fewer.reasons.some((r) => r.startsWith("G3 Σ reserve collateral")));
-    assert.ok(fewer.kind === "UNKNOWN" && !fewer.reasons.some((r) => r.includes("UNTRACKED")));
+    assert.ok(fewer.kind === "UNKNOWN", "the other direction is still a fault");
+    // The tracked-only HF ABOVE the pool's is a fault too: untracked collateral can only raise the pool's HF.
+    chain.overrides.set(acct(5).toLowerCase(), { totalCollateralBase: totals[0] + 5_000_00000000n, healthFactor: totals[5] / 2n });
+    const above = evaluateSnapshot(await reader.readAccount(acct(5), ctx, chain.blockNumber), params);
+    assert.ok(above.kind === "UNKNOWN" && above.reasons.some((r) => r.startsWith("G4 recomputed HF") && r.includes("can only raise")), JSON.stringify(above));
     // The debt rows a repay is sized from are present on every OK valuation.
     chain.overrides.delete(acct(5).toLowerCase());
     const ok = evaluateSnapshot(await reader.readAccount(acct(5), ctx, chain.blockNumber), params);

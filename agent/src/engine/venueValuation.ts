@@ -316,12 +316,16 @@ export function evaluateVenues(input: VenueValuationInput, p: ValuationParams): 
   );
   if (reasons.length) return { valuation: { kind: "UNKNOWN", reasons: [...new Set(reasons)] }, aave: input.aave, venues: verdicts, oracleDisagreements };
 
+  // RT-20261124-9: collateral the Aave pool counts and the keeper does not value is carried on the ACCOUNT's verdict,
+  // whichever venue's HF is the worst, so the owner is told about it (it is counted as worth zero either way).
+  const untracked = input.aave.kind !== "UNKNOWN" ? input.aave.untrackedCollateralBase : undefined;
+  const withUntracked = <V extends Valuation>(v: V): V => (untracked !== undefined && v.kind !== "UNKNOWN" ? { ...v, untrackedCollateralBase: untracked } : v);
   const oks = parts.filter((v): v is Extract<Valuation, { kind: "OK" }> => v.kind === "OK");
   if (oks.length === 0) {
     const collateralBase = parts.reduce((acc, v) => acc + (v.kind === "NO_DEBT" ? v.collateralBase : 0n), 0n);
-    return { valuation: { kind: "NO_DEBT", collateralBase }, aave: input.aave, venues: verdicts, oracleDisagreements };
+    return { valuation: withUntracked({ kind: "NO_DEBT", collateralBase } as Valuation), aave: input.aave, venues: verdicts, oracleDisagreements };
   }
   let worst = oks[0];
   for (const v of oks) if (v.hfWad < worst.hfWad) worst = v;
-  return { valuation: worst, aave: input.aave, venues: verdicts, oracleDisagreements };
+  return { valuation: withUntracked(worst), aave: input.aave, venues: verdicts, oracleDisagreements };
 }

@@ -452,9 +452,12 @@ own proofs of concept, re-run with the expectations flipped.
    Chainlink read. Verdicts: `NO_DEBT` / `OK(hf)` / `UNKNOWN`. Guards, each
    sufficient alone to force `UNKNOWN`: an incomplete snapshot, a zero / stale /
    disagreeing price, reserve rows not reproducing the pool's totals or
-   weighted LT, the recomputed HF disagreeing with the pool's, and collateral
-   in a reserve the keeper does not track (a distinct, immediately escalated
-   `G3 UNTRACKED_COLLATERAL` reason). All time comes from the chain head, so a
+   weighted LT, and the recomputed HF disagreeing with the pool's. Collateral in
+   a reserve the keeper does not track — which anyone can supply onto an account
+   — is counted as worth ZERO instead (RT-20261124-9, reversing half of audit
+   C-MED-5): the HF from the tracked reserves is a lower bound on the pool's, the
+   weighted-LT check is skipped, the HF check becomes one-sided, and the owner is
+   told once, without blame. All time comes from the chain head, so a
    slow host clock cannot blind the fleet. The ladder never runs on `UNKNOWN`.
    **Venue-aware** (wave-2 M-HIGH-2, `services/venues.ts`, `engine/venueValuation.ts`):
    the registry's `venueOf` and `previousVenues` per collateral asset name every

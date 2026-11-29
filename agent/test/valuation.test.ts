@@ -176,7 +176,17 @@ describe("valuation — the four guards, each alone forces UNKNOWN", () => {
 
   it("G3: Σ collateral / Σ debt / weighted LT must reproduce the pool totals", () => {
     let s = consistent(base());
-    s.totalCollateralBase = s.totalCollateralBase * 2n; // e.g. an unlisted collateral asset
+    const tracked = evaluateSnapshot(s, PARAMS);
+    s.totalCollateralBase = s.totalCollateralBase * 2n; // an unlisted collateral asset — anyone can supply one
+    // RT-20261124-9: counted as worth zero, not a fault — the HF is the tracked reserves' alone, a lower bound.
+    const withUntracked = evaluateSnapshot(s, PARAMS);
+    assert.equal(withUntracked.kind, "OK");
+    if (withUntracked.kind === "OK" && tracked.kind === "OK") {
+      assert.equal(withUntracked.hfWad, tracked.hfWad, "the untracked part adds nothing to the HF the rungs use");
+      assert.equal(withUntracked.untrackedCollateralBase, s.totalCollateralBase / 2n);
+    }
+    s = consistent(base());
+    s.totalCollateralBase = s.totalCollateralBase / 2n; // the pool sees LESS than the keeper values: still a fault
     assert.equal(evaluateSnapshot(s, PARAMS).kind, "UNKNOWN");
     s = consistent(base());
     s.totalDebtBase = s.totalDebtBase / 2n;
@@ -343,7 +353,9 @@ function applyPoison(s: AccountSnapshot, p: Poison, sign: 1 | -1): boolean {
       return true;
     case "collTotalScale":
       if (s.totalCollateralBase === 0n) return false;
-      s.totalCollateralBase = (s.totalCollateralBase * BigInt(10_000 + sign * p.bps)) / 10_000n;
+      // RT-20261124-9: only DOWN is a poison (the pool sees less collateral than the keeper values). Up is collateral
+      // the keeper does not value — anyone can supply it — and is counted as worth zero, not a fault (its own test).
+      s.totalCollateralBase = (s.totalCollateralBase * BigInt(10_000 - p.bps)) / 10_000n;
       return true;
     case "ltZero": {
       const coll = rows.filter((r) => r.aTokenBalance > 0n && r.usingAsCollateral);
