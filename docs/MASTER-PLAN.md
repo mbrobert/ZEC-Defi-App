@@ -443,11 +443,18 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    setup reverting is the attack failing. Then: `CollateralRegistry._setEntryHfFloor`
    `wad < MIN_ENTRY_HF_FLOOR_WAD`, the `testFuzz_maxOfferedLtv…` bound and `test_floorBounds` edge, a pin
    test against shared. Money path. touches: `contracts/src/registry`, `contracts/test`.
-22. [~ 2026-11-28 builder] (plan approved by the founder 2026-11-28) **Collateral venues have no keeper-path guard** (Info, review of `7a702e5`): the keeper-withdraw
+22. [x] afbc3bb **Collateral venues have no keeper-path guard** (Info, review of `7a702e5`): the keeper-withdraw
    refusal lives only in the router. A grant aimed straight at a venue's `withdraw` (which the product never
    issues; `CollateralVenues.t.sol` shows it working) would still land the collateral in the account with no
    floor. Consider refusing `withdraw` from a keeper in `AaveV3Venue` and `MorphoBlueVenue` too. Money path.
    touches: `contracts/src/venues`.
+98. [ ] **A test of the router's keeper-withdraw backstop** (fresh-eyes review of `afbc3bb`, Low): since item 22 the
+   venues refuse a keeper withdraw first, so `StrategyRouter.unwind`'s own `KeeperCannotWithdraw` (`:512`) is no longer
+   reached by any test; deleting it would leave every suite green. Keep it (a venue the registry later points at may
+   lack the check) and prove it with a mock `ICollateralVenue` that has no keeper check, registered through the
+   registry's timelock. Also from that review (Info): an owner-signed PLAIN grant on Aave `Pool.withdraw` or Morpho
+   `withdrawCollateral` is neither decoded nor budgeted (`OilskinAccount._decodeTokenOp`) and may name any recipient;
+   the web never issues one — say so in the grant copy or an audit record. Money path. touches: `contracts/test`.
 24. [~ 2026-11-29 builder] **A registry switch that closes new LP entries** (D26): the registry owner can stop `openLeveragedLp`,
    `openLpOnly` and any other LP entry; closes, unwinds and exits stay open. Disclosed in `RISKS.md` and the
    copy. Money path, plan mode. touches: `contracts/src/router`, `contracts/src/registry`, `contracts/test`,
