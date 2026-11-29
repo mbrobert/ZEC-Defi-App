@@ -31,7 +31,10 @@ import {
  * own `collateral`, `debt` and `liquidationThresholdBps` reads. For the Aave venue that independent
  * view is the whole G1–G4 recomputation (and the venue's answers must match the pool snapshot). For
  * any other venue it is the bound below. Four guards, each sufficient on its own to force UNKNOWN,
- * mirroring G1–G4:
+ * mirroring G1–G4 — except that a collateral's OWN faults (its threshold unreadable, 0 or > 100 %, its
+ * feed unusable, its amount valuing to 0) count only while the venue's debt is above dust; with dust
+ * debt that collateral is set aside, out of the total, with no warning (Next up 111: anyone can donate
+ * to a Morpho account). A venue's own problems, negative fields and the V4 no-debt checks always count:
  *
  *   V1 completeness  — a registry pointer, a venue, a threshold or a per-account read that failed,
  *                      for any venue where the account has (or may have) exposure;
@@ -153,10 +156,16 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   const debtIsDust = isLoanDust(read.debtUsdc);
   const exposed = !debtIsDust || held.length > 0;
 
+  // Next up 111: with nothing owed there is nothing to protect, and Morpho's supplyCollateral takes any onBehalf — a
+  // donated 1 wei, or a feed gone stale, must not keep a debt-free account UNKNOWN (hot and escalating every tick).
+  // So with dust debt the PER-COLLATERAL reasons are set aside (nothing records or warns about that collateral) and it
+  // is left out of the total; the venue's own problems, negative fields and the V4 no-debt checks still fail closed.
+  // With debt, nothing changes.
+  const perCollateral: string[] = debtIsDust ? [] : reasons;
   // V1: a venue with problems this tick is inert only for an account with nothing on it.
   if (exposed && spec.problems.length) reasons.push(...spec.problems.map((x) => `V1 ${tag}: ${x}`));
   for (const c of held) {
-    if (c.liquidationThresholdBps === null) reasons.push(`V1 ${tag} ${c.symbol}: liquidation threshold unreadable for an asset with collateral`);
+    if (c.liquidationThresholdBps === null) perCollateral.push(`V1 ${tag} ${c.symbol}: liquidation threshold unreadable for an asset with collateral`);
   }
   if (read.debtUsdc < 0n || read.healthFactorWad < 0n) reasons.push(`V1 ${tag}: negative field`);
   for (const c of read.collateral) if (c.amount < 0n) reasons.push(`V1 ${tag} ${c.symbol}: negative collateral`);
@@ -169,13 +178,16 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   const shares: CollateralShare[] = [];
   for (const c of held) {
     const lt = c.liquidationThresholdBps ?? 0n;
-    if (lt === 0n) reasons.push(`V3 ${tag} ${c.symbol}: liquidation threshold is 0 for an asset with collateral`);
-    if (lt > BPS) reasons.push(`V3 ${tag} ${c.symbol}: liquidation threshold ${lt} > 100%`);
-    const price8 = usableFeedPrice8(c.symbol, feedOf(input.reserves, input.venueFeeds, c.symbol), p, reasons, `V2 ${tag}`);
+    const before = perCollateral.length;
+    if (lt === 0n) perCollateral.push(`V3 ${tag} ${c.symbol}: liquidation threshold is 0 for an asset with collateral`);
+    if (lt > BPS) perCollateral.push(`V3 ${tag} ${c.symbol}: liquidation threshold ${lt} > 100%`);
+    const price8 = usableFeedPrice8(c.symbol, feedOf(input.reserves, input.venueFeeds, c.symbol), p, perCollateral, `V2 ${tag}`);
     if (price8 === null) continue;
     const unit = 10n ** BigInt(c.decimals);
     const value = (c.amount * price8) / unit;
-    if (value === 0n) reasons.push(`V3 ${tag} ${c.symbol}: collateral ${c.amount} values to 0 base units — dust cannot be valued`);
+    if (value === 0n) perCollateral.push(`V3 ${tag} ${c.symbol}: collateral ${c.amount} values to 0 base units — dust cannot be valued`);
+    // A debt-free account's collateral that could not be valued is left out of the total (Next up 111).
+    if (debtIsDust && perCollateral.length > before) continue;
     collateralBase += value;
     const a = value * lt;
     sumA += a;

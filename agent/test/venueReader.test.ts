@@ -561,3 +561,60 @@ describe("rungs fire on a Morpho position", () => {
     assert.equal(valuationForWithdraw(av).kind, "UNKNOWN", "and a withdrawal would still be refused");
   });
 });
+
+describe("Next up 111 — donated Morpho collateral never keeps a debt-free account UNKNOWN", () => {
+  // Morpho's supplyCollateral takes any onBehalf: anyone can donate. With nothing owed there is nothing to protect, so
+  // collateral the keeper cannot value is left out of the total instead of failing the account (as valuation.ts G3 does
+  // for Aave). With debt, every reason still fails closed.
+  const donated = (collateral: bigint, debt: bigint, setup?: (oil: MockOilskin, chain: MockChain) => void, asset: Address = CBBTC) =>
+    world((oil, chain) => {
+      oil.setVenue(asset, MORPHO_VENUE_ADDR);
+      oil.setMorphoPosition(ACCOUNT_A, asset, { collateral, debt });
+      setup?.(oil, chain);
+    });
+  // 1 wei of WETH (18 decimals) values to 0 base units; 1 satoshi of cbBTC (8 decimals) does not.
+  const weiOfWeth = (debt: bigint) => donated(1n, debt, undefined, WETH);
+
+  it("1 wei of WETH donated to a debt-free account values to 0 — NO_DEBT, not UNKNOWN", async () => {
+    const av = await weiOfWeth(0n).value();
+    assert.equal(av.valuation.kind, "NO_DEBT", JSON.stringify(av.valuation, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+  });
+
+  it("a debt-free account holding cbBTC while the cbBTC feed is stale is NO_DEBT (a holder who repaid is not escalated)", async () => {
+    const av = await donated(ONE_BTC, 0n, (_, chain) => {
+      chain.reserves.get(CBBTC.toLowerCase())!.chainlink!.updatedAt = chain.nowS - 100_000n;
+    }).value();
+    assert.equal(av.valuation.kind, "NO_DEBT");
+  });
+
+  it("through the monitor: the donated account is never UNKNOWN, never escalated, and its record says NO_DEBT", async () => {
+    const w = weiOfWeth(0n);
+    w.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    const r = await monitorRig(w);
+    for (let i = 0; i < 4; i++) {
+      const rep = await r.tick();
+      assert.equal(rep.outcomes[0]?.valuation, "NO_DEBT", `tick ${i}`);
+    }
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.lastValuation, "NO_DEBT");
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.unknownStreak ?? 0, 0);
+    assert.deepEqual(r.escalations, []);
+    await r.store.close();
+  });
+
+  it("fail closed with debt: the same 1 wei, or a stale feed, on an account that owes is still UNKNOWN", async () => {
+    const dust = await weiOfWeth(1_000_000_000n).value();
+    assert.equal(dust.valuation.kind, "UNKNOWN");
+    if (dust.valuation.kind === "UNKNOWN") assert.match(dust.valuation.reasons.join("\n"), /values to 0 base units/);
+    const stale = await donated(ONE_BTC, morphoDebtForHf(1.72), (_, chain) => {
+      chain.reserves.get(CBBTC.toLowerCase())!.chainlink!.updatedAt = chain.nowS - 100_000n;
+    }).value();
+    assert.equal(stale.valuation.kind, "UNKNOWN");
+  });
+
+  it("fail closed without debt: a venue that cannot read its own threshold, or answers a finite HF with nothing owed, is still UNKNOWN", async () => {
+    const venueFault = await donated(ONE_BTC, 0n, (oil) => oil.failVenueCall(MORPHO_VENUE_ADDR, "liquidationThresholdBps")).value();
+    assert.equal(venueFault.valuation.kind, "UNKNOWN");
+    const finite = await donated(ONE_BTC, 0n, (oil) => oil.overrideVenueAnswer(MORPHO_VENUE_ADDR, "healthFactor", 10n ** 18n)).value();
+    assert.equal(finite.valuation.kind, "UNKNOWN");
+  });
+});

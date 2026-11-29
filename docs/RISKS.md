@@ -278,7 +278,13 @@ venue's own words and only the price can differ. Outside the band, or with
 anything unreadable (a registry pointer, a previous venue, a threshold, a
 feed), the account is UNKNOWN: no rung runs, the escalation fires after the
 configured streak, and the dashboard shows "unreadable", never "No debt"
-(`agent/src/engine/venueValuation.ts`, guards V1–V4). The ladder runs on the
+(`agent/src/engine/venueValuation.ts`, guards V1–V4). One exception
+(2026-11-29, MASTER-PLAN Next up 111): when the venue's debt is dust, a held
+collateral's own faults (its threshold, its feed, an amount that values to 0)
+no longer count — anyone can donate collateral to a Morpho account, and with
+nothing owed there is nothing to protect — so that collateral is set aside and
+the account reads "No debt"; the venue's own read problems and its no-debt
+health-factor checks still make it UNKNOWN. The ladder runs on the
 WORST venue. Startup is fatal only for a venue that does not answer the
 interface; a venue that answers but is not Aave is a warning, and the web marks
 an asset unsupported only on such a venue. **Accepting a venue switch on

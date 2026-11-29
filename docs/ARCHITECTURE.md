@@ -467,7 +467,10 @@ own proofs of concept, re-run with the expectations flipped.
    must lie inside the band the keeper's own Chainlink feeds imply from the
    venue's collateral, debt and threshold, within `ORACLE_DEVIATION_BPS` (V4);
    the combined verdict is the worst venue, and UNKNOWN if any venue is
-   unreadable (V1) or any feed fails the G2 rules (V2). Startup is fatal only
+   unreadable (V1) or any feed fails the G2 rules (V2) — except that, while a
+   venue's debt is dust, a held collateral's own faults (threshold, feed, an
+   amount that values to 0) set that collateral aside instead (Next up 111:
+   Morpho takes donations from anyone). Startup is fatal only
    for a venue that does not answer the interface.
 3. **Staleness is per feed and measured, not declared** (`engine/feeds.ts`).
    The keeper walks each aggregator's own recent rounds (`getRoundData`) at
