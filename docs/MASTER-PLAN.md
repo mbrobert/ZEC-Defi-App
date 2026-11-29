@@ -1360,7 +1360,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    coin; `entryQuoteWorseThan` misses a changed recipient or refund address and a fee where the preview had none. Port
    `readExitStatus`'s and `exitQuoteWorseThan`'s rules, with the entry's tests. Money path. touches:
    `packages/shared/src/nearIntents.ts`, `packages/shared/test`.
-89. [~ 2026-11-28 builder] **Lower the floor and the rungs toward Aave** (founder, 2026-11-28: "Lower toward Aave",
+89. [x] b15384d **Lower the floor and the rungs toward Aave** (founder, 2026-11-28: "Lower toward Aave",
    after the comparison in `VERIFIED-BASE-FACTS` Addendum 31). Aave lets a borrow open at LT ÷ LTV (≈ 1.037 on Base
    today) and liquidates below HF 1; Morpho allows entry at 1.0. Oilskin's floor was 1.25 with rungs
    1.23 / 1.16 / 1.09 / 1.05. Below an entry of ~1.20 today's rung formula collapses (1.15 merges two rungs, 1.10
@@ -1378,6 +1378,26 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    budgets count ticks, so it abandoned failing rungs ~6× sooner fleet-wide and anyone could switch it on with an
    account parked at HF 1.14. Not covered by the gate: a dispatch that fails and retries — on Solana the last resort
    is still abandoned after 5 failures (RT-20261126-1, Open, its own item) — and BTC/ETH price paths (not measured).
+   **Done 2026-11-29** in five commits:
+   - `bb4335d`, `9e83360`: the facts (Addenda 31 and 32: how Aave and Morpho bound, liquidate and warn; every
+     ZEC/USD round on Base and its short-window falls).
+   - `43d11b1`: Stage 1, the speed gate — met by today's keeper.
+   - `4909d06`: Stage 2 — the floor is 1.13 everywhere it lives (shared, contracts, the Solana program, the keeper,
+     web, yield, prototypes), and each milder rung sits a hysteresis above the next; the floor's ladder is
+     1.12 / 1.09 / 1.07 / 1.05, and every ladder from an entry of 1.19 up is unchanged.
+   - `b15384d`: Stage 3 — a 1.3 % cushion on cbZEC, 1 % on cbBTC / WETH at the stop (as Aave's app does), and a
+     second tick under 1.25 that quotes how often ZEC fell that much within 24 hours.
+
+   A correction the review of Stage 3 found: a hold position is NOT warn-only. The keeper repays from borrowed USDC
+   left in the account while its permission is live; only once that USDC is spent, swapped or moved out (or
+   protection is off) does nothing repay. Addendum 31 §6 said otherwise and carries a dated correction.
+117. [ ] **Keeper retry and escalation budgets in seconds, then a faster poll near the bottom** (Next up 89's
+   Stage 1 review, 2026-11-29). A 5 s poll below HF 1.15 widened the 2026-11-10 crash margin from 114 s to 139 s but
+   was dropped: `maxDispatchAttempts`, the stall and refire caps and the per-tick escalations count TICKS, so a
+   faster poll abandons a failing rung ~6x sooner fleet-wide and re-sends escalations ~6x as often, and one account
+   parked at HF 1.14 would switch it on for everyone. Move those budgets to wall-clock time first, decide the fast
+   poll per position from its own ladder, then add it. Money path (keeper rungs). touches: `agent/src`
+   (`monitors/healthMonitor.ts`, `solana/monitor.ts`, `perps/monitor.ts`, `config.ts`), `agent/test`.
 90. [ ] **A cap on the registry's asset list** (fresh-eyes review of item 86, Low, possibly Medium): after bootstrap
    `CollateralRegistry.register` pushes to `_assets` at once, with no timelock, no cap and no listing check for a
    disabled asset, and the keeper-burn debt check (`StrategyRouter._requireNoBaseDebt`) is O(n) over `assets()`, so
