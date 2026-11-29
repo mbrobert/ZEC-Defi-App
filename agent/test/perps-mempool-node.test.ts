@@ -153,4 +153,20 @@ describe("the pooled HyperEVM node", () => {
     await r.node.mine();
     assert.equal(r.node.protects(PERP_ACCOUNT_A).length, 2);
   });
+
+  it("a lagging receipt backend answers 'not found' for a mined transaction; drop() evicts a pooled one; a lost reply still pools the send", async () => {
+    const r = rig();
+    const h = await r.self(10);
+    await r.node.mine();
+    r.node.backend.receipt = () => false;
+    assert.equal(await r.client.getTransactionReceipt({ hash: h }).catch(() => null), null, "mined, but the lagging backend has no receipt");
+    r.node.backend.receipt = undefined;
+    assert.ok(await r.client.getTransactionReceipt({ hash: h }));
+    const h2 = await r.self(11);
+    assert.equal(r.node.drop(h2), true);
+    assert.equal(r.node.pooled(KEEPER).length, 0);
+    r.node.loseReplies = 1;
+    await assert.rejects(r.self(11), /connection closed/);
+    assert.equal(r.node.pooled(KEEPER).length, 1, "the node took it though the caller saw an error");
+  });
 });

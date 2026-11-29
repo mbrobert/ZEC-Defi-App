@@ -321,7 +321,10 @@ export class PerpsMonitor {
       if (handle.signal.aborted) break;
       const l = log.child({ key: rec.key, account: rec.account });
       const acct = this.d.store.getAccount(rec.account);
-      if (acct && acct.episode !== rec.episode) {
+      // RT-20261129-12: a record whose send may still be out is never superseded by an episode end — it would leave the
+      // in-flight view and the rung could fire again beside its pooled send. It runs on: `confirm` / the replay guard
+      // judge (and, if need be, cancel) what is under its nonce, and a world that recovered supersedes it there.
+      if (acct && acct.episode !== rec.episode && !sendMayBeOut(rec)) {
         await this.setStatus(rec, "SUPERSEDED", "episode ended before this record was resumed", l);
         continue;
       }
@@ -346,6 +349,16 @@ export class PerpsMonitor {
             }
             if (!settled) {
               l.warn("at the attempt cap, but its last send may still be out — waiting for its nonce to settle before abandoning", { sentNonce: rec.sentNonce, attempts: rec.attempts });
+              // RT-20261128-1 v5.1 (#6): held is not frozen — its send is kept alive (re-broadcast, cancelled at its nonce
+              // on price evidence), so a priced-out send never holds every later nonce, another account's included.
+              if (this.d.dispatcher.maintain) {
+                try {
+                  await withDeadline(`maintain ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () => this.d.dispatcher.maintain!(rec, handle.signal));
+                } catch (e) {
+                  if (e instanceof AbortedError || handle.signal.aborted) throw e;
+                  l.warn("keeping a held record's send alive failed — the next tick tries again", { error: errMsg(e) });
+                }
+              }
               // Told when the hold starts and again each time it outlasts another `waitingEscalateS`, the cadence any
               // other long wait gets: a nonce stuck pending, or reads failing closed, must not hold in silence.
               const nowMs = this.now().getTime();

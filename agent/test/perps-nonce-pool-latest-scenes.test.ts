@@ -145,7 +145,7 @@ describe("PORTED to latest (second session): the wedge's lies served where v5 re
       r.node.refuse = (tx) => (tx.kind === "self" && fails > 0 ? (fails--, "insufficient funds for gas * price + value") : null);
       await r.tick();
       let armed = true;
-      const lieOnce = (h) => { if (armed) { armed = false; return h + c.lie; } return h; };
+      const lieOnce = (h: number) => { if (armed) { armed = false; return h + c.lie; } return h; };
       r.evm.scene(PERP_ACCOUNT_A, c.deepFirst ? 40 : 10);
       r.node.backend.latest = lieOnce;
       await r.tick();

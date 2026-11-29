@@ -5,6 +5,7 @@ import { hostname } from "node:os";
 import { dirname, isAbsolute } from "node:path";
 import type { Address, Hex } from "../types/evm.js";
 import { isAddress, lowerAddress } from "../types/evm.js";
+import { keccak256, parseTransaction } from "viem";
 import type { LadderState } from "../engine/ladder.js";
 import type { PerpSendJournalState } from "../perps/sendJournal.js";
 
@@ -505,6 +506,16 @@ export function validateState<Id extends string = Address, Tx extends string = H
         (v.account !== undefined && !(typeof v.account === "string" && isAddress(v.account)))
       ) {
         throw new StoreError("perpSends: a version is malformed");
+      }
+      // the bytes a re-broadcast would send must be the version the journal names (review of v5, Low)
+      if (v.raw !== "0x") {
+        let ok = false;
+        try {
+          ok = keccak256(v.raw as Hex) === (v.hash as string).toLowerCase() && parseTransaction(v.raw as Hex).nonce === v.nonce;
+        } catch {
+          ok = false;
+        }
+        if (!ok) throw new StoreError(`perpSends: the bytes under nonce ${String(v.nonce)} are not the transaction the journal names`);
       }
     }
   }

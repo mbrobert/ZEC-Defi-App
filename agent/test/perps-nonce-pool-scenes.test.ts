@@ -12,7 +12,7 @@
  *                   never mine as it stands, so the emergency must still get out — it may not wait behind it for ever.
  *   W, A, B, C      the wedge (e63876a) and bypasses A, B (fc399e3/27b81a5) and C (a66563d) on this node, with the
  *                   gapped send refused ("nonce too high"), as each was proved.
- *   Q               the wedge's lie with the gapped send QUEUED (a node's default): one repay protect, and the emergency.
+ *   Q               the wedge's lie (on latest) with the gapped send QUEUED (a node's default): one repay protect, and the emergency.
  *
  * A protect is a mined execAsKeeper that passed the account's checks; the keeper's zero-value self-transfers are not.
  * The store is in memory (file I/O stubbed on the instance); nothing leaves the process.
@@ -140,7 +140,7 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
     r.evm.scene(PERP_ACCOUNT_A, 10);
     r.evm.scene(PERP_ACCOUNT_B, 10);
     await r.d.init();
-    r.node.script.pending = [18]; // one wrong read at A's allocation: the original is queued 8 above the node
+    r.node.script.latest = [18]; // one wrong read at A's allocation: the original is queued 8 above the node
     const a = record(PERP_ACCOUNT_A, "repay");
     const first = await r.d.dispatch({ record: a, persistBeforeSend: async () => {} });
     assert.equal(first.status, "SENT");
@@ -151,6 +151,15 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
     r.evm.scene(PERP_ACCOUNT_A, 40);
     const e = await r.d.dispatch({ record: record(PERP_ACCOUNT_A, "emergency"), persistBeforeSend: async () => {} });
     notCounted(e, "account A's emergency");
+    // and what was handed to the node mines: B's protect, and A gets protection (no double for A's repay)
+    for (let i = 0; i < 6; i++) {
+      await r.node.mine();
+      await r.d.dispatch({ record: { ...a, status: "FAILED", attempts: 2, sentNonce: 18 }, persistBeforeSend: async () => {} });
+    }
+    await r.node.mineAll();
+    assert.ok(r.minedRungs(PERP_ACCOUNT_B).includes(REPAY), `B's repay never mined: ${JSON.stringify(r.minedRungs(PERP_ACCOUNT_B))}`);
+    assert.ok(r.minedRungs(PERP_ACCOUNT_A).filter((x) => x === REPAY).length <= 1, `two repay protects for A: ${JSON.stringify(r.minedRungs(PERP_ACCOUNT_A))}`);
+    assert.ok(r.node.reads.some((x) => x.served !== x.honest), "the scene's lie was served (it tests nothing otherwise)");
   });
 
   for (const persistent of [true, false]) {
@@ -162,25 +171,26 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
       const first = await r.d.dispatch({ record: a, persistBeforeSend: async () => {} });
       assert.equal(first.status, "SENT");
       assert.equal(r.node.pending(KEEPER), 101, "the original is pooled at 100");
-      if (persistent) r.node.backend.pending = (h) => h - 70;
-      else r.node.script.pending = [30];
+      if (persistent) r.node.backend.latest = (h) => h - 70;
+      else r.node.script.latest = [30];
       let persisted: number | undefined;
       for (let i = 1; i <= 3; i++) {
         await r.d.dispatch({ record: { ...a, status: "FAILED", attempts: i, sentNonce: persisted ?? 100 }, persistBeforeSend: async (x) => void (persisted = x.nonce) });
       }
-      r.node.backend.pending = undefined;
+      r.node.backend.latest = undefined;
       await r.node.mineAll();
       assert.deepEqual(r.minedRungs(PERP_ACCOUNT_A), [REPAY], "exactly one repay protect for the one need");
       assert.ok(persisted === undefined || persisted >= 100, `the record's nonce was moved below the pin: ${persisted}`);
+      assert.ok(r.node.reads.some((x) => x.served !== x.honest), "the scene's lie was served (it tests nothing otherwise)");
     });
   }
 
-  it("S3 (F3): an original queued 20 above the node, the emergency sent under a lower nonce — the original never mines after it once the gap fills", async () => {
+  it("S3 (F3): an original repay and a later emergency — the original never mines after the emergency, and the emergency is planned only after the repay's action landed", async () => {
     const r = rig({ seed: 10 });
     r.evm.accounts.get(PERP_ACCOUNT_A.toLowerCase())!.grant!.reduceSzPerPeriod = 200n; // the emergency leaves a position
     await r.d.init();
     r.evm.scene(PERP_ACCOUNT_A, 10);
-    r.node.script.pending = [30];
+    r.node.script.latest = [30];
     const a = record(PERP_ACCOUNT_A, "repay");
     const first = await r.d.dispatch({ record: a, persistBeforeSend: async () => {} });
     assert.equal(first.status, "SENT");
@@ -203,6 +213,13 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
     const stale = r.node.mined.find((m) => m.hash === original);
     const em = r.node.protects(PERP_ACCOUNT_A).find((m) => r.node.rungOf(m) === EMERGENCY)!;
     assert.ok(!stale || stale.status === "0x0" || stale.nonce < em.nonce, `the original repay, sized before the emergency, mined at nonce ${stale?.nonce} after the emergency's ${em.nonce} (status ${stale?.status})`);
+    // planning order (second session's review): if the repay mined, the emergency was signed only once its action had
+    // landed (its block plus the CoreWriter delay), so the emergency was sized by a world that includes it
+    if (stale && stale.status === "0x1") {
+      const emSigned = r.node.submissions.find((x) => x.tx.hash === em.hash)!.tx.at;
+      assert.ok(emSigned >= stale.block + 1n, `the emergency was signed at block ${emSigned}, before the repay's action landed (mined ${stale.block}, delay 1)`);
+    }
+    assert.ok(r.node.reads.some((x) => x.served !== x.honest), "the scene's lie was served (it tests nothing otherwise)");
   });
 
   it("S4 (F4): the original pooled at a high tip, the base fee past its maxFee, the tip estimate down — the emergency still gets out", async () => {
@@ -225,11 +242,11 @@ describe("RT-20261128-1 on a pooled node: the review's four scenes", () => {
 
 describe("RT-20261128-1 on a pooled node: the wedge and its bypasses", () => {
   const cases: { name: string; lie: number; deepFirst: boolean; queuesGaps: boolean; fillerFails?: number }[] = [
-    { name: "W (the wedge, e63876a): one pending read of 5, the gapped send refused", lie: 5, deepFirst: false, queuesGaps: false },
-    { name: "A (fc399e3): one pending read of 20 — a gap over 8", lie: 20, deepFirst: false, queuesGaps: false },
-    { name: "B (fc399e3): one pending read of 1 and three refused fillers", lie: 1, deepFirst: false, queuesGaps: false, fillerFails: 3 },
-    { name: "C (a66563d): one pending read of 20 at the emergency record's own allocation", lie: 20, deepFirst: true, queuesGaps: false },
-    { name: "Q: the wedge's lie with the gapped send QUEUED, as a node does by default", lie: 5, deepFirst: false, queuesGaps: true },
+    { name: "W (the wedge, e63876a): one latest read of 5, the gapped send refused", lie: 5, deepFirst: false, queuesGaps: false },
+    { name: "A (fc399e3): one latest read of 20 — a gap over 8", lie: 20, deepFirst: false, queuesGaps: false },
+    { name: "B (fc399e3): one latest read of 1 and three refused fillers", lie: 1, deepFirst: false, queuesGaps: false, fillerFails: 3 },
+    { name: "C (a66563d): one latest read of 20 at the emergency record's own allocation", lie: 20, deepFirst: true, queuesGaps: false },
+    { name: "Q: the wedge's lie (on latest) with the gapped send QUEUED, as a node does by default", lie: 5, deepFirst: false, queuesGaps: true },
   ];
   for (const c of cases) {
     it(c.name, async () => {
@@ -239,7 +256,7 @@ describe("RT-20261128-1 on a pooled node: the wedge and its bypasses", () => {
       await r.tick(); // discover; healthy
       if (c.deepFirst) {
         r.evm.scene(PERP_ACCOUNT_A, 40);
-        r.node.script.pending = [c.lie];
+        r.node.script.latest = [c.lie];
         await r.tick();
         for (let i = 0; i < 12; i++) {
           await r.node.mine();
@@ -247,7 +264,7 @@ describe("RT-20261128-1 on a pooled node: the wedge and its bypasses", () => {
         }
       } else {
         r.evm.scene(PERP_ACCOUNT_A, 10);
-        r.node.script.pending = [c.lie];
+        r.node.script.latest = [c.lie];
         await r.tick();
         for (let i = 0; i < 6; i++) {
           await r.node.mine();
@@ -265,6 +282,7 @@ describe("RT-20261128-1 on a pooled node: the wedge and its bypasses", () => {
       assert.equal(r.heldEmergency().length, 0, `the emergency rung is held behind a record whose nonce cannot mine: ${JSON.stringify(r.records())}`);
       assert.ok(rungs.includes(EMERGENCY), `the emergency never mined: rungs ${JSON.stringify(rungs)}, ${JSON.stringify(r.records())}`);
       if (!c.deepFirst) assert.ok(rungs.filter((x) => x === REPAY).length <= 1, `two repay protects for one need: ${JSON.stringify(rungs)}`);
+      assert.ok(r.node.reads.some((x) => x.served !== x.honest), "the scene's lie was served (it tests nothing otherwise)");
     });
   }
 });
@@ -285,6 +303,7 @@ describe("RT-20261128-1 on a pooled node: lies on the LATEST nonce (the fifth de
     r.node.backend = {};
     await r.node.mineAll();
     assert.deepEqual(r.minedRungs(PERP_ACCOUNT_A), [REPAY], "a lie that the nonce is consumed re-planned a second protect beside the original");
+    assert.ok(r.node.reads.some((x) => x.served !== x.honest), "the scene's lie was served (it tests nothing otherwise)");
   });
 
   const highLies: { name: string; lie: (h: number) => number }[] = [
@@ -313,6 +332,7 @@ describe("RT-20261128-1 on a pooled node: lies on the LATEST nonce (the fifth de
       assert.equal(r.heldEmergency().length, 0, `held: ${JSON.stringify(r.records())}`);
       assert.ok(rungs.includes(EMERGENCY), `the emergency never mined: ${JSON.stringify(rungs)} ${JSON.stringify(r.records())}`);
       assert.ok(rungs.filter((x) => x === REPAY).length <= 1, `two repay protects for one need: ${JSON.stringify(rungs)}`);
+      assert.ok(r.node.reads.some((x) => x.served !== x.honest), "the scene's lie was served (it tests nothing otherwise)");
     });
   }
 
@@ -336,5 +356,46 @@ describe("RT-20261128-1 on a pooled node: lies on the LATEST nonce (the fifth de
     // a send refused "nonce too low" never mines (the node refuses it); what counts is what mined
     assert.ok(rungs.includes(EMERGENCY), `the emergency never mined: ${JSON.stringify(rungs)} ${JSON.stringify(r.records())}`);
     assert.ok(rungs.filter((x) => x === REPAY).length <= 1, `two repay protects for one need: ${JSON.stringify(rungs)}`);
+    assert.ok(r.node.reads.some((x) => x.served !== x.honest), "the scene's lie was served (it tests nothing otherwise)");
+  });
+});
+
+describe("RT-20261128-1 on a pooled node: lagging receipts and lost replies (v5.1)", () => {
+  it("R1: the repay mined but a lagging receipt backend hides it, latest is honest past it — the last resort is not planned before the repay's action lands", async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    const sent = await r.d.dispatch({ record: record(PERP_ACCOUNT_A, "repay"), persistBeforeSend: async () => {} });
+    const repayHash = (sent as { txHash: Hex }).txHash;
+    await r.node.mine(); // the repay mines at B; its action lands at B + 1
+    const minedAt = r.node.mined.find((m) => m.hash === repayHash)!.block;
+    r.node.backend.receipt = (h) => h !== repayHash; // the receipt backend lags behind the block
+    r.evm.scene(PERP_ACCOUNT_A, 40);
+    const em = record(PERP_ACCOUNT_A, "emergency");
+    let e = await r.d.dispatch({ record: em, persistBeforeSend: async () => {}, replaceInFlight: true });
+    for (let i = 0; i < 4 && e.status !== "SENT"; i++) {
+      await r.node.mine();
+      e = await r.d.dispatch({ record: em, persistBeforeSend: async () => {}, replaceInFlight: true });
+    }
+    await r.node.mineAll();
+    // what the node TOOK (a replacement under the spent nonce is refused "nonce too low" and can never land)
+    const taken = r.node.submissions.filter((x) => x.tx.kind === "protect" && x.tx.hash !== repayHash && !/nonce too low|underpriced|already known/.test(x.outcome));
+    assert.ok(taken.length > 0, `the emergency never went out: ${JSON.stringify(e)}`);
+    assert.ok(taken.every((x) => x.tx.at >= minedAt + 1n), `an emergency the node took was signed at ${JSON.stringify(taken.map((x) => String(x.tx.at)))}, before the repay's action landed (mined ${minedAt})`);
+    assert.ok(r.minedRungs(PERP_ACCOUNT_A).includes(EMERGENCY), "and it mined");
+  });
+
+  it("R2: the node took the repay but the reply was lost — the replay re-broadcasts the same bytes, one protect", async () => {
+    const r = rig({ seed: 10 });
+    await r.d.init();
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    r.node.loseReplies = 1;
+    const a = record(PERP_ACCOUNT_A, "repay");
+    const first = await r.d.dispatch({ record: a, persistBeforeSend: async () => {} });
+    assert.equal(first.status, "FAILED", "the caller saw a transport error");
+    const replay = await r.d.dispatch({ record: { ...a, status: "FAILED", attempts: 1, sentNonce: 10 }, persistBeforeSend: async () => {} });
+    assert.equal((replay as { waiting?: boolean }).waiting, true);
+    await r.node.mineAll();
+    assert.deepEqual(r.minedRungs(PERP_ACCOUNT_A), [REPAY]);
   });
 });

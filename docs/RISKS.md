@@ -1586,21 +1586,33 @@ reports the shortfall.
 beside its Base and Solana keys; how they live together is the founder's
 decision (`CROSSCHAIN-RUNBOOK-2026-09-13.md` §4).
 
-**Risk — the keeper's nonces rest on its own journal (RT-20261128-1, fifth
-design, 2026-11-29).** The perps keeper never reads the node's pending nonce: it
-writes every transaction it signs (raw bytes, fees) to its store before the
-broadcast, re-broadcasts those bytes when the node has no receipt, fills only
-nonces it never signed under, and lets the last-resort rung replace another
-rung's unmined protect at the same nonce. What is left: (1) a lying RPC that
-fabricates a receipt is believed, as everywhere else in the keeper; the
-CoreWriter-delay read then checks what landed. (2) A lost or rolled-back store
-file loses the journal: the keeper re-seeds from the node's latest nonce, and a
-send still pooled from before can only collide with a new one at the same nonce
-(one of the two mines), never land beside it — but the stale one may be the one
-that mines. (3) A latest nonce read more than 8 past the journal is not believed
-for an allocation; on a fresh journal the startup read is believed, so a lie at
-that moment queues the first protect behind holes the keeper then fills, eight
-per attempt.
+**Risk — the keeper's nonces rest on its own journal (RT-20261128-1, v5.1,
+2026-11-29).** The perps keeper writes every transaction it signs (raw bytes,
+fees) to its store before the broadcast, and answers "what is under nonce n?"
+from that record and from receipts it can read — not from the node's pending
+count (read once at startup, only to decide whether to flush). It re-broadcasts
+its own bytes when there is no receipt, fills only nonces it never signed under,
+replaces a send at its own nonce only when it is priced out (fees follow the
+node's estimate — no fixed ceiling, the founder's choice of 2026-11-29), and the
+last-resort rung replaces another rung's unmined protect at the same nonce. Only
+a receipt moves the journal's floor; no single node answer moves its next nonce
+more than 8. What is left:
+(1) A lying RPC that fabricates a receipt is believed, as everywhere else in the
+keeper; the CoreWriter-delay read then checks what landed.
+(2) A node that fabricates BOTH a "nonce too low" refusal of the keeper's own
+bytes AND its nonce count at an earlier block can make the keeper leave a nonce
+whose original is still pooled, and plan beside it.
+(3) A lying fee estimate: replacements pay the larger of 112.5 % of the last
+accepted fee and the estimate, so an inflated estimate is paid when the send mines.
+(4) A lost or rolled-back store: on a fresh journal the keeper flushes the nonces
+above the latest one (when the node reports sends pooled there, up to 128) with
+self-transfers priced above any unminable stale send, and sends no protect until
+they have mined or been refused as spent and the CoreWriter delay has passed. A
+stale send beyond the flush, or one a node hides from its pending count, can still
+mine beside a new protect.
+(5) Two keeper processes on one key with separate stores double freely: each
+journal is blind to the other's sends. The store lock prevents two processes on
+one store only.
 
 **Risk — an order that does not fill still costs budget (found building D4,
 2026-09-26).** `protect` charges the grant's reduce and top-up budgets when the

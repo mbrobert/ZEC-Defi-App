@@ -135,15 +135,12 @@ describe("red team v5: one account's frozen, underpriced protect wedges another 
     r.evm.scene(PERP_ACCOUNT_A, 10); // the mark moves; only A crosses (repay)
     b.accountValueE6 = 3n * 3_900_000_000n;
     await r.tick(); // A's repay is pooled at nonce 0 (attempt 1)
-    // a node that acknowledges and drops the keeper's sends for a few minutes: A's own replacements (each a counted
-    // attempt) bring it to the cap with a send out
-    for (let i = 0; i < 20; i++) {
-      const a = r.store.listDispatches({ account: PERP_ACCOUNT_A })[0]!;
-      if (a.attempts >= 3 && a.status === "SENT") break;
-      r.node.pool.get(KEEPER)?.clear();
-      await r.node.mine(3);
-      await r.tick();
-    }
+    // (v5.1: a dropped send is re-broadcast as itself and never counted, so the dropping node no longer brings a record
+    // to the cap — the route this setup used on 22ce4f4. The record is put at the cap directly, its send still out.)
+    await r.store.mutate((st) => {
+      const d = st.dispatches.find((x) => x.account.toLowerCase() === PERP_ACCOUNT_A.toLowerCase())!;
+      d.attempts = 3;
+    });
     const atCap = r.store.listDispatches({ account: PERP_ACCOUNT_A })[0]!;
     assert.ok(atCap.attempts >= 3 && atCap.status === "SENT", `rig: A's repay did not reach the cap with a send out: ${JSON.stringify(r.records())}`);
     // the node is honest again, but the base fee spikes (2 × — sustained) above A's pooled, already-signed replacement
