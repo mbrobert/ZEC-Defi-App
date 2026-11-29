@@ -110,7 +110,7 @@ describe("RT-20261128-1: a pin above the node's pending nonce", () => {
     assert.equal(persisted, 5, "the pin is kept, never a lower nonce");
   });
 
-  it("one wrong pending read at allocation, the gapped original REFUSED: the gap is filled and the replay goes out under the pin — exactly one protect", async () => {
+  it("one wrong pending read at allocation, the gapped original REFUSED: the gap and the pin are cancelled, and the next attempt re-plans under a fresh nonce — exactly one protect", async () => {
     const evm = new FakeHyperEvm();
     evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
     evm.scene(PERP_ACCOUNT_A, 10);
@@ -118,10 +118,17 @@ describe("RT-20261128-1: a pin above the node's pending nonce", () => {
     node.lie = [5];
     const first = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { status: "PENDING", attempts: 0 }), persistBeforeSend: async () => {} });
     assert.equal(first.status, "FAILED", "nonce too high");
-    const replay = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
-    assert.equal(replay.status, "SENT", "protection comes back once the RPC is honest");
+    const cancel = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
+    assert.equal(cancel.status, "FAILED");
+    assert.equal((cancel as { waiting?: boolean }).waiting, true, "a cancel is a wait, never a counted attempt");
+    assert.equal(node.sends.filter((x) => x.kind === "filler").map((x) => x.nonce).join(","), "0,1,2,3,4,5", "the gap AND the pin are filled");
+    assert.equal(protects().length, 0, "no replay under a gap");
+    let persisted: number | undefined;
+    const replan = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async (i) => void (persisted = i.nonce) });
+    assert.equal(replan.status, "SENT", "protection comes back once the pin is consumed");
+    assert.equal(persisted, 6, "under a fresh nonce above the cancelled pin");
     assert.equal(protects().length, 1);
-    assert.equal(protects()[0]!.nonce, 5);
+    assert.ok(protects()[0]!.rung >= 0);
   });
 
   it("review finding 1 — a lagging read below the original (which already landed): the filler is refused as too low and no second protect is sent", async () => {
@@ -188,18 +195,42 @@ describe("RT-20261128-1: a pin above the node's pending nonce", () => {
     assert.equal(await d.sendSettled(record(PERP_ACCOUNT_A, "repay", { sentNonce: 0 })), true, "pending == sent, nothing in flight here: settled, as before");
   });
 
-  it("review: a position that recovered (or closed) while a gap pin stands waits — it is not SUPERSEDED while the queued original can still land; the plain pin still supersedes", async () => {
+  it("a position that recovered while a gap pin stands is still cancelled at once (no permanent wait), and then the record supersedes", async () => {
     const evm = new FakeHyperEvm();
     evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
     evm.scene(PERP_ACCOUNT_A, 0); // healthy: above every disarm level
     const { node, d, protects } = orderedNode(evm, { queuesGaps: true });
-    const gap = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
-    assert.equal(gap.status, "FAILED");
-    assert.equal((gap as { waiting?: boolean }).waiting, true);
-    assert.match((gap as { error: string }).error, /may still be queued behind a gap/);
-    assert.equal(node.sends.length, 0, "nothing sent: no fillers, no replay");
-    const plain = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 0 }), persistBeforeSend: async () => {} });
-    assert.equal(plain.status, "SUPERSEDED");
+    const cancel = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
+    assert.equal((cancel as { waiting?: boolean }).waiting, true);
+    assert.match((cancel as { error: string }).error, /pin cancelled/);
+    assert.equal(node.sends.filter((x) => x.kind === "filler").length, 6, "filled before the account is valued");
+    const after = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
+    assert.equal(after.status, "SUPERSEDED", "the nonce is consumed; the recovered position needs nothing");
     assert.equal(protects().length, 0);
+  });
+
+  it("the canceller refused as underpriced (the node holds an original at the pin) is a wait, not a counted failure", async () => {
+    const evm = new FakeHyperEvm();
+    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    evm.scene(PERP_ACCOUNT_A, 10);
+    const { node, d } = orderedNode(evm, { queuesGaps: true });
+    node.mined = 3;
+    node.queued.set(5, async () => undefined); // an original queued at the pin, with a gap at 3 and 4 the fill closes
+    const r = await d.dispatch({ record: record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 }), persistBeforeSend: async () => {} });
+    assert.equal(r.status, "FAILED");
+    assert.equal((r as { waiting?: boolean }).waiting, true);
+    assert.match((r as { error: string }).error, /already holds a transaction under 5|pin cancelled|is consumed/);
+  });
+
+  it("gapPinned: true only for a pin above the node's pending nonce; false while this keeper's request is on its way, when the nonce is consumed, or when unreadable", async () => {
+    const evm = new FakeHyperEvm();
+    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    evm.scene(PERP_ACCOUNT_A, 10);
+    const { node, d } = orderedNode(evm, { queuesGaps: true });
+    assert.equal(await d.gapPinned(record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 })), true, "pending 0 < 5");
+    assert.equal(await d.gapPinned(record(PERP_ACCOUNT_A, "repay", { sentNonce: 0 })), false, "pending == sent is the plain pin");
+    node.mined = 9;
+    assert.equal(await d.gapPinned(record(PERP_ACCOUNT_A, "repay", { sentNonce: 5 })), false, "latest > sent: consumed");
+    assert.equal(await d.gapPinned(record(PERP_ACCOUNT_A, "repay")), false, "no persisted nonce");
   });
 });

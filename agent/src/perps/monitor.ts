@@ -26,7 +26,7 @@ import type { AccountDiscovery } from "../services/discovery.js";
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
-import { OBSERVE_ONLY_SENT_NOTE, type PerpsDispatchIntent, type PerpsDispatchResult, type PerpsDispatcher } from "./dispatcher.js";
+import { MAX_NONCE_GAP_FILL, OBSERVE_ONLY_SENT_NOTE, type PerpsDispatchIntent, type PerpsDispatchResult, type PerpsDispatcher } from "./dispatcher.js";
 import type { PerpsEntry, PerpsReader } from "./reader.js";
 import { evaluatePerps, type PerpsValuation, type PerpsValuationParams } from "./valuation.js";
 
@@ -318,7 +318,7 @@ export class PerpsMonitor {
               const last = this.capWaitToldAt.get(rec.key);
               if (last === undefined || nowMs - last >= (this.d.config.waitingEscalateS ?? 600) * 1000) {
                 this.capWaitToldAt.set(rec.key, nowMs);
-                await this.escalate(rec.account, [gap ? `dispatch ${rec.key} reached its attempt cap with its replay pinned to nonce ${rec.sentNonce}, above the node's pending nonce — it keeps trying to fill the gap; a person should look: ${rec.error ?? "?"}` : `dispatch ${rec.key} reached its attempt cap with a send still out under nonce ${rec.sentNonce} — it is abandoned once that send settles: ${rec.error ?? "?"}`], rec.attempts);
+                await this.escalate(rec.account, [gap ? `dispatch ${rec.key} reached its attempt cap with its replay pinned to nonce ${rec.sentNonce}, above the node's pending nonce — it is dispatched again each tick and cancels the pin once the gap is within ${MAX_NONCE_GAP_FILL} nonces; a person should look: ${rec.error ?? "?"}` : `dispatch ${rec.key} reached its attempt cap with a send still out under nonce ${rec.sentNonce} — it is abandoned once that send settles: ${rec.error ?? "?"}`], rec.attempts);
               }
               if (!gap) continue;
               dispatchPastCap = true;
@@ -334,9 +334,13 @@ export class PerpsMonitor {
       }
       let result: PerpsDispatchResult;
       try {
-        result = await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
-          rec.status === "SENT" ? this.d.dispatcher.confirm(rec, handle.signal) : this.otherInFlight(rec, handle.signal).then((other) => other ?? this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal))
-        );
+        // the in-flight check (with its own bounded reads) runs before the dispatch's deadline, not inside it (RT-20261128-1 review)
+        const other = rec.status === "SENT" ? null : await this.otherInFlight(rec, handle.signal);
+        result =
+          other ??
+          (await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
+            rec.status === "SENT" ? this.d.dispatcher.confirm(rec, handle.signal) : this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal)
+          ));
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         if (e instanceof DeadlineError) {
@@ -531,8 +535,22 @@ export class PerpsMonitor {
   private async reArmIneffective(rec: Rec, hf: number, l: Logger, ladder: readonly LadderRung[]): Promise<{ ladder: LadderState; refires: Record<string, number>; rearmedIds: string[] }> {
     const refires: Record<string, number> = { ...(rec.rungRefires ?? {}) };
     const rearmedIds: string[] = [];
-    const inFlight = this.d.store.listDispatches({ account: rec.account }).some((d) => d.status === "PENDING" || sendMayBeOut(d));
-    if (inFlight) return { ladder: rec.ladder, refires, rearmedIds };
+    // RT-20261128-1 review: a record whose replay is pinned above the node's pending nonce (a gap over the fill bound)
+    // may never settle on its own; it holds every re-arm but the last resort's, which never waits on it.
+    let onlyLastResort = false;
+    for (const d of this.d.store.listDispatches({ account: rec.account }).filter((x) => x.status === "PENDING" || sendMayBeOut(x))) {
+      let gap = false;
+      if (d.status !== "SENT" && d.status !== "PENDING" && this.d.dispatcher.gapPinned) {
+        try {
+          gap = await this.d.dispatcher.gapPinned(d);
+        } catch (e) {
+          if (e instanceof AbortedError) throw e;
+          gap = false;
+        }
+      }
+      if (!gap) return { ladder: rec.ladder, refires, rearmedIds };
+      onlyLastResort = true;
+    }
     const fired = [...rec.ladder.fired];
     // The most severe rung with a live (retrying) record this episode: nothing milder re-arms beside it (RV-state-1).
     const sev = new Map(ladder.map((r) => [r.id, r.severity]));
@@ -545,6 +563,7 @@ export class PerpsMonitor {
     );
     for (const rung of ladder) {
       if (!fired.includes(rung.id) || !(hf < rung.hf)) continue;
+      if (onlyLastResort && rung.id !== this.lastResortRung.id) continue;
       if (rung.severity < liveSeverity) continue;
       const last = this.d.store
         .listDispatches({ account: rec.account })
