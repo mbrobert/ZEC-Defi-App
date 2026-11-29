@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {MOCK_SWAP_FACTORY} from "./MockCLPool.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {IAerodromeSwapRouter} from "../../src/interfaces/IAerodromeSwapRouter.sol";
 
@@ -30,7 +31,7 @@ contract MockAerodromeSwapRouter is IAerodromeSwapRouter {
     ///      instead of this mock's own `TooLittleReceived()`.
     bool public realRevert;
     /// @dev What `factory()` answers (the deploy's Next up 11 check); the verified router's is the CLFactory.
-    address public factory;
+    address public factory = MOCK_SWAP_FACTORY;
 
     function setFactory(address f) external {
         factory = f;

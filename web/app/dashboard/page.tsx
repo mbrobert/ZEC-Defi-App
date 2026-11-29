@@ -12,7 +12,7 @@ import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
 import { accountHf, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
 import { fromDemo, mergePositions, type PositionView } from "@/lib/positions";
 import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
-import { QuoteRefused, quoteUnwindSwap } from "@/lib/quote";
+import { quoteErrorView, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
 import { cbZecCapNeeded, cbZecGrantPriceUsd, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
 import { cbzecPins } from "@/lib/env";
@@ -67,7 +67,7 @@ export default function DashboardPage() {
   const [unwindDone, setUnwindDone] = useState(false);
   useEffect(() => setUnwindDone(false), [action]);
   const [lastQuote, setLastQuote] = useState<QuotedSwap | null>(null);
-  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteError, setQuoteError] = useState<{ text: string; retryable: boolean } | null>(null);
   // FS-2: the chain's answer to "may this Close return the collateral?", fetched with the quote.
   const [withdrawDecision, setWithdrawDecision] = useState<UnwindWithdrawDecision | null>(null);
   // Bumped by "Quote again" and by runUnwind when the chain's answer changed at sign time.
@@ -339,7 +339,7 @@ export default function DashboardPage() {
       setWithdrawDecision(decision);
       setLastQuote(quote);
     })().catch((e) => {
-      if (current) setQuoteError(e instanceof QuoteRefused ? e.plain : `The swap could not be quoted, so the Close cannot be signed yet: ${(e as Error).message}`);
+      if (current) setQuoteError(quoteErrorView(e));
     });
     return () => {
       current = false;
@@ -565,10 +565,13 @@ export default function DashboardPage() {
                   )}
                   {action.kind === "unwind" && quoteError && (
                     <div className="note note-warn" data-testid="unwind-quote-error">
-                      {quoteError}{" "}
-                      <button className="btn-quiet" onClick={() => setQuoteAttempt((n) => n + 1)} data-testid="unwind-quote-retry">
-                        Quote again
-                      </button>
+                      {quoteError.text}{" "}
+                      {/* Next up 102: a permanent refusal offers no retry that cannot work. */}
+                      {quoteError.retryable && (
+                        <button className="btn-quiet" onClick={() => setQuoteAttempt((n) => n + 1)} data-testid="unwind-quote-retry">
+                          Quote again
+                        </button>
+                      )}
                     </div>
                   )}
                   <SignStep

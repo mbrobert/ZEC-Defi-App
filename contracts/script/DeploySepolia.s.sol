@@ -255,6 +255,9 @@ contract DeploySepolia is Deploy {
         // divides by it.
         uint256 sqrtP2 = uint256(sqrtP) * uint256(sqrtP);
         s.swapRouter = new MockAerodromeSwapRouter();
+        // Next up 102: the engine venue is built with the swap router's `factory()` and refuses an engine pool from any
+        // other factory, so the mock router answers the factory its mock pool reports — as Base's does (CLFactory).
+        s.swapRouter.setFactory(s.cbzecUsdcPool.factory());
         s.swapRouter.setRate(BaseSepoliaAddresses.USDC, address(s.cbzec), sqrtP2, Q192);
         s.swapRouter.setRate(address(s.cbzec), BaseSepoliaAddresses.USDC, Q192, sqrtP2);
     }

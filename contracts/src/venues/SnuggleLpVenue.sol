@@ -55,6 +55,11 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
     address public immutable override treasury;
     /// @inheritdoc ILpVenue
     uint256 public immutable override performanceBps;
+    /// @notice The concentrated-liquidity factory the unwind's swap resolves pools on (the Aerodrome Slipstream
+    ///         SwapRouter's `factory()`, read at deploy). An engine pool from any other factory — the engine also
+    ///         lists Uniswap v3 pools — is refused at `open`, because the router's swap route for its legs would
+    ///         reach a different pool (MASTER-PLAN Next up 102). Nothing but `open` reads it.
+    address public immutable SWAP_FACTORY;
 
     /// @notice Hard ceiling on the performance fee. Immutable by construction (a constant).
     uint256 public constant MAX_PERFORMANCE_BPS = 2000;
@@ -133,6 +138,9 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
     error Expired(uint256 deadline);
     error ZeroAmounts();
     error PoolInactive(bytes32 poolId);
+    /// @notice `open` named an engine pool whose `factory()` is not SWAP_FACTORY (`factory` = 0 when the pool did
+    ///         not answer one): the unwind's swap could not reach it, so a position there would have no swap close.
+    error PoolNotOnSwapFactory(bytes32 poolId, address pool, address factory);
     error BandRequired();
     error PriceUnreadable(address pool);
     error PriceOutOfBand(uint256 sqrtPriceX96, uint160 min, uint160 max);
@@ -171,8 +179,8 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
         uint256 deadline;
     }
 
-    constructor(ISnuggleVault engine, address rewardToken, address treasury_, uint256 performanceBps_) {
-        if (address(engine) == address(0) || rewardToken == address(0) || treasury_ == address(0)) {
+    constructor(ISnuggleVault engine, address rewardToken, address treasury_, uint256 performanceBps_, address swapFactory) {
+        if (address(engine) == address(0) || rewardToken == address(0) || treasury_ == address(0) || swapFactory == address(0)) {
             revert ZeroAddress();
         }
         if (performanceBps_ > MAX_PERFORMANCE_BPS) {
@@ -182,6 +190,7 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
         REWARD_TOKEN = rewardToken;
         treasury = treasury_;
         performanceBps = performanceBps_;
+        SWAP_FACTORY = swapFactory;
     }
 
     // ------------------------------------------------------------------ open
@@ -200,6 +209,7 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
         // the way IN. Exits never consult this: a position that somehow exists must still close.
         if (t0 == t1) revert DegeneratePool(p.poolId, t0);
         _checkBand(pool, p.band);
+        _requireOnSwapFactory(p.poolId, pool);
         Ctx memory ctx = Ctx(p.poolId, t0, t1, p.rangeWidthBps, p.rebalanceDelay, p.autoCompound, p.deadline);
         positionId = _deposit(ctx, p.amount0, p.amount1);
         emit LpOpened(msg.sender, p.poolId, positionId, p.amount0, p.amount1, p.rangeWidthBps);
@@ -714,6 +724,16 @@ contract SnuggleLpVenue is ILpVenue, Peripheral {
         returns (address t0, address t1, address pool, bool active)
     {
         (pool, t0, t1,,, active,,) = ENGINE.approvedPools(poolId);
+    }
+
+    /// @dev Next up 102: the pool must answer `factory()` = SWAP_FACTORY. A bounded staticcall; a revert, a short or
+    ///      long answer, or no code all refuse (fails closed). Entry only — `increase` and every exit never call it.
+    function _requireOnSwapFactory(bytes32 poolId, address pool) internal view {
+        (bool ok, bytes memory r) = pool.staticcall{gas: 30_000}(abi.encodeWithSignature("factory()"));
+        // One word, read as a number: an answer with bits above an address is no factory (named, not a bare revert).
+        uint256 w = ok && r.length == 32 ? uint256(bytes32(r)) : 0;
+        address f = w >> 160 == 0 ? address(uint160(w)) : address(0);
+        if (f != SWAP_FACTORY) revert PoolNotOnSwapFactory(poolId, pool, f);
     }
 
     function _validate(uint24 width, uint64 delay, uint256 deadline) internal view {

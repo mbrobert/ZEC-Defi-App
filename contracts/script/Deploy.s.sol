@@ -540,7 +540,11 @@ contract Deploy is Script {
 
     function deploy(Config memory c) public returns (Deployed memory d) {
         d.factory = new OilskinAccountFactory(c.permit2);
-        d.lpVenue = new SnuggleLpVenue(ISnuggleVault(c.engine), c.engineRewardToken, c.treasury, c.performanceBps);
+        // Next up 102: the factory the swap adapter's router resolves pools on (on Base mainnet, asserted above to be
+        // BaseAddresses.AERODROME_CL_FACTORY by `requireEngineRouteFactories`), so venue and adapter agree by construction.
+        d.lpVenue = new SnuggleLpVenue(
+            ISnuggleVault(c.engine), c.engineRewardToken, c.treasury, c.performanceBps, IFactoryView(c.aerodromeSwapRouter).factory()
+        );
         // Registry FIRST: the collateral venue enforces the registry's entry floor and offer flags
         // itself, so it needs the registry address at construction (and the registry only needs the
         // venue when an asset is registered, after both exist).

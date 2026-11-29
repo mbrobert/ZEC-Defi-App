@@ -44,10 +44,23 @@ import { CBZEC_PRICE_MAX_AGE_S, readZecUsd } from "./cbzec";
 export const MAX_QUOTE_DIVERGENCE = 0.03;
 
 export class QuoteRefused extends Error {
-  constructor(public readonly plain: string) {
+  /**
+   * `retryable` false (Next up 102) for a refusal no retry can change — a pool off Oilskin's list, a route that would
+   * reach another pool, a pool without USDC — so the screen offers no "Quote again" that cannot work.
+   */
+  constructor(
+    public readonly plain: string,
+    public readonly retryable: boolean = true,
+  ) {
     super(plain);
     this.name = "QuoteRefused";
   }
+}
+
+/** What the Close screen shows for a failed quote, and whether a retry can help (Next up 102). */
+export function quoteErrorView(e: unknown): { text: string; retryable: boolean } {
+  if (e instanceof QuoteRefused) return { text: e.plain, retryable: e.retryable };
+  return { text: `The swap could not be quoted, so the Close cannot be signed yet: ${(e as Error)?.message ?? String(e)}`, retryable: true };
 }
 
 const USDC = BASE_TOKENS.USDC;
@@ -85,14 +98,14 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
   // spacing names the pool the swap runs through, so the read RPC's answer is checked against the pin, never used.
   const pinned = curatedPoolByAddress(i.poolAddress);
   if (!pinned) {
-    throw new QuoteRefused("This pool is not on Oilskin's list, so the app will not build a swap route for it. Nothing was signed.");
+    throw new QuoteRefused("This pool is not on Oilskin's list, so the app will not build a swap route for it. Nothing was signed.", false);
   }
   // Next up 27: the route is (tokens, spacing). For an engine pool the Slipstream swap router resolves it on the
   // Aerodrome factory, so only an Aerodrome engine pool is the pool it reaches; a DIRECT pool's legs go to that
   // venue's own pool-bound adapter (`StrategyRouter._lpVenueForIds`, `SWAP_DIRECT`). For a Uniswap, Pancake or Sushi
   // engine entry the route would reach a different pool. Keyed on `protocol` (how the router routes), not on `dex`.
   if (!(pinned.protocol === "DIRECT" || (pinned.protocol === "SNUGGLEFI" && pinned.dex === "AERODROME"))) {
-    throw new QuoteRefused("Oilskin cannot build a swap for this pool: the swap would run through a different pool than the one your position is in. Your position is untouched. Nothing was signed.");
+    throw new QuoteRefused("Oilskin cannot build a swap for this pool: the swap would run through a different pool than the one your position is in. Your position is untouched. Nothing was signed.", false);
   }
   const [slot0, tickSpacingRaw, token0Raw, token1Raw] = await safeMulticall(i.read, [
     { address: i.poolAddress, abi: AERODROME_CLPOOL_ABI, functionName: "slot0" },
@@ -137,7 +150,7 @@ export async function quoteUnwindSwap(i: QuoteInputs): Promise<QuotedSwap> {
   const usdcIsToken0 = sameAddress(token0, USDC.address);
   const usdcIsToken1 = sameAddress(token1, USDC.address);
   if (!usdcIsToken0 && !usdcIsToken1) {
-    throw new QuoteRefused("This pool does not hold USDC, so Oilskin cannot close it through the router. Your position is untouched; close it from your account directly.");
+    throw new QuoteRefused("This pool does not hold USDC, so Oilskin cannot close it through the router. Your position is untouched; close it from your account directly.", false);
   }
   const token = usdcIsToken0 ? token1 : token0;
   const legPin = [pin0, pin1].find((p) => p !== undefined && sameAddress(p.address, token));

@@ -4359,6 +4359,11 @@
           "stateMutability": "view",
           "outputs": "address"
         },
+        "SWAP_FACTORY()": {
+          "selector": "0xc4a0c25a",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
         "claim(uint256[],(uint160,uint160),uint256)": {
           "selector": "0x388a2c47",
           "stateMutability": "nonpayable",
@@ -4544,6 +4549,9 @@
         "PoolInactive(bytes32)": {
           "selector": "0x3ec8a600"
         },
+        "PoolNotOnSwapFactory(bytes32,address,address)": {
+          "selector": "0xabd3fcbe"
+        },
         "PriceOutOfBand(uint256,uint160,uint160)": {
           "selector": "0xd92331cf"
         },
@@ -4589,6 +4597,11 @@
               "name": "performanceBps_",
               "type": "uint256",
               "internalType": "uint256"
+            },
+            {
+              "name": "swapFactory",
+              "type": "address",
+              "internalType": "address"
             }
           ],
           "stateMutability": "nonpayable"
@@ -4726,6 +4739,19 @@
         {
           "type": "function",
           "name": "REWARD_TOKEN",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "SWAP_FACTORY",
           "inputs": [],
           "outputs": [
             {
@@ -5603,6 +5629,27 @@
               "name": "poolId",
               "type": "bytes32",
               "internalType": "bytes32"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "PoolNotOnSwapFactory",
+          "inputs": [
+            {
+              "name": "poolId",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "factory",
+              "type": "address",
+              "internalType": "address"
             }
           ]
         },

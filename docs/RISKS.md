@@ -750,6 +750,29 @@ indistinguishable from a list one shorter — the k + 1 probe below cannot see
 it — a property of the engine's generated getter that no amount of care in our
 venue removes; the two residuals the design leaves are stated under it.
 
+**An engine pool the unwind cannot swap in (Next up 102, 2026-11-29).** The
+engine lists Uniswap v3 pools beside the Aerodrome ones, and the router's
+unwind sells a leg through the Slipstream SwapRouter, which resolves its pool
+from (tokens, tick spacing) on its own factory, the Slipstream CLFactory. A
+position in an engine pool from any other factory would therefore have no swap
+close: the route would reach a different pool, and the web already refuses to
+quote it (`b21aaf9`). `SnuggleLpVenue.open` now refuses such a pool
+(`PoolNotOnSwapFactory`, whoever calls; the venue checks it before its own
+deposit, and the whole open reverts) unless the
+pool's `factory()` is the venue's immutable `SWAP_FACTORY`. The deploy script
+sets that immutable from the swap router's own `factory()`, so the venue and
+the swap adapter agree by construction. A pool that answers no `factory()` is
+refused too. Only `open` reads it: `close`, `claim` and every exit do not, so a
+position that exists always closes; `increase`, which adds money to an existing
+position, is left ungated too (the founder's answer, 2026-11-29: opens only), so
+a position opened outside the product, straight at the engine, in such a pool
+can still be topped up by its owner (pinned by
+`contracts/test/audit-regressions/EngineSwapFactoryGate.t.sol`; on the live
+engine by `test_fork_venueRefusesAnEngineEntryOffTheSwapFactory`). The residual
+is the engine's own trust: a pool contract that claims the Slipstream factory
+without being one is the engine admin's listing, not Oilskin's, and the
+router's tokens-and-spacing route binding (RT-20261124-6) still holds the swap.
+
 **Measured 2026-09-10 (fork at block 51,127,409; `VERIFIED-BASE-FACTS.md`
 Addendum 3).** The live engine's end-of-list revert is *empty*:
 `userPositions(account, 0)` for a fresh address and the canary at 2^256 − 1

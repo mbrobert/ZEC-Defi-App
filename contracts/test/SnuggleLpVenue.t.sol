@@ -6,7 +6,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {ILpVenue, LpOpenParams, PriceBand} from "../src/interfaces/ILpVenue.sol";
 import {ISnuggleVault} from "../src/interfaces/ISnuggleVault.sol";
 import {SnuggleLpVenue} from "../src/venues/SnuggleLpVenue.sol";
-import {MockCLPool} from "./mocks/MockCLPool.sol";
+import {MockCLPool, MOCK_SWAP_FACTORY} from "./mocks/MockCLPool.sol";
 import {MockSnuggleVault} from "./mocks/MockSnuggleVault.sol";
 import {OilskinAccount} from "../src/account/OilskinAccount.sol";
 import {Call} from "../src/interfaces/IOilskinAccount.sol";
@@ -49,13 +49,13 @@ contract SnuggleLpVenueTest is Fixture {
         assertEq(lpVenue.MAX_PERFORMANCE_BPS(), 2000);
         assertEq(lpVenue.performanceBps(), PERF_BPS);
         assertEq(lpVenue.treasury(), treasury);
-        new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), treasury, 2000);
+        new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), treasury, 2000, MOCK_SWAP_FACTORY);
         vm.expectRevert(abi.encodeWithSelector(SnuggleLpVenue.FeeAboveCap.selector, 2001, 2000));
-        new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), treasury, 2001);
+        new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), treasury, 2001, MOCK_SWAP_FACTORY);
         vm.expectRevert(SnuggleLpVenue.ZeroAddress.selector);
-        new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), address(0), 1000);
+        new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), address(0), 1000, MOCK_SWAP_FACTORY);
         vm.expectRevert(SnuggleLpVenue.ZeroAddress.selector);
-        new SnuggleLpVenue(ISnuggleVault(address(0)), address(aero), treasury, 1000);
+        new SnuggleLpVenue(ISnuggleVault(address(0)), address(aero), treasury, 1000, MOCK_SWAP_FACTORY);
     }
 
     function test_dustFloorIsDecimalsAware() public {

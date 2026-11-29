@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Address } from "viem";
 import { AAVE_V3, BASE_TOKENS } from "@zyo/shared";
-import { MAX_QUOTE_DIVERGENCE, QuoteRefused, poolPriceToken0InToken1, quoteUnwindSwap } from "../lib/quote";
+import { MAX_QUOTE_DIVERGENCE, QuoteRefused, poolPriceToken0InToken1, quoteErrorView, quoteUnwindSwap } from "../lib/quote";
 import { poolById } from "@zyo/shared";
 import { DEMO_DEPLOYMENT, MAX_SWAP_SLIPPAGE_BPS, type Deployment } from "../lib/plan";
 import type { ReadClient } from "../lib/reads";
@@ -155,6 +155,7 @@ test("a pool that does not hold USDC is refused, and says the position is untouc
       assert.ok(e instanceof QuoteRefused);
       assert.match((e as QuoteRefused).plain, /does not hold USDC/);
       assert.match((e as QuoteRefused).plain, /Your position is untouched/);
+      assert.equal((e as QuoteRefused).retryable, false, "Next up 102: a retry cannot change a pool's tokens");
       return true;
     },
   );
@@ -202,6 +203,7 @@ test("a pool that is not on the curated list is refused before any read", async 
     (e: unknown) => {
       assert.ok(e instanceof QuoteRefused, String(e));
       assert.match(e.plain, /not on Oilskin's list/);
+      assert.equal(e.retryable, false, "Next up 102: a retry cannot put the pool on the list");
       return true;
     },
   );
@@ -299,6 +301,7 @@ test("a curated Uniswap v3 pool is refused before any read: the swap router woul
       assert.match(e.plain, /cannot build a swap for this pool/);
       assert.match(e.plain, /Your position is untouched/);
       assert.match(e.plain, /Nothing was signed/);
+      assert.equal(e.retryable, false, "Next up 102: a retry cannot move the route to the position's pool");
       return true;
     },
   );
@@ -316,4 +319,12 @@ test("the pools the route does reach get past that gate: an Aerodrome engine poo
       assert.doesNotMatch(String((e as { plain?: string }).plain ?? e), /cannot build a swap for this pool/, id);
     }
   }
+});
+
+test("quoteErrorView (Next up 102): a permanent refusal offers no retry; a passing one, and any other failure, do", () => {
+  assert.deepEqual(quoteErrorView(new QuoteRefused("off the route", false)), { text: "off the route", retryable: false });
+  assert.deepEqual(quoteErrorView(new QuoteRefused("price unreadable")), { text: "price unreadable", retryable: true });
+  const other = quoteErrorView(new Error("rpc timeout"));
+  assert.equal(other.retryable, true);
+  assert.match(other.text, /could not be quoted.*rpc timeout/);
 });

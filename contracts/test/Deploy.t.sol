@@ -244,6 +244,15 @@ contract DeployTest is Fixture {
         script.guard(c); // everything present → passes
     }
 
+    /// Next up 102: the engine venue's SWAP_FACTORY is read from the swap router the adapter is built on — not a default.
+    function test_theEngineVenueTakesTheSwapRoutersFactory() public {
+        address f = makeAddr("another-cl-factory");
+        aeroRouter.setFactory(f);
+        Deploy.Deployed memory d = script.deploy(_config());
+        assertEq(d.lpVenue.SWAP_FACTORY(), f);
+        assertEq(address(d.swapAdapter.ROUTER()), address(aeroRouter), "the venue and the adapter read one router");
+    }
+
     function test_deployWiresEverything() public {
         Deploy.Config memory c = _config();
         Deploy.Deployed memory d = script.deploy(c);
@@ -258,6 +267,7 @@ contract DeployTest is Fixture {
         assertEq(d.lpVenue.performanceBps(), 1000);
         assertEq(d.lpVenue.treasury(), treasury);
         assertEq(d.lpVenue.REWARD_TOKEN(), address(aero));
+        assertEq(d.lpVenue.SWAP_FACTORY(), aeroRouter.factory(), "Next up 102: the swap router's own factory");
         assertEq(d.registry.entryHfFloorWad(), 1.25e18);
         assertTrue(d.registry.isEnabled(address(cbbtc)));
         assertTrue(d.registry.isEnabled(address(weth)));

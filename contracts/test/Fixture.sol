@@ -25,7 +25,7 @@ import {MockB20} from "./mocks/MockB20.sol";
 import {MockAave} from "./mocks/MockAave.sol";
 import {MockIrm, MockMorpho, MockMorphoOracle} from "./mocks/MockMorpho.sol";
 import {MockPermit2} from "./mocks/MockPermit2.sol";
-import {MockCLPool} from "./mocks/MockCLPool.sol";
+import {MockCLPool, MOCK_SWAP_FACTORY} from "./mocks/MockCLPool.sol";
 import {MockSnuggleVault} from "./mocks/MockSnuggleVault.sol";
 import {MockAerodromeSwapRouter} from "./mocks/MockAerodromeSwapRouter.sol";
 import {MockCLGauge, MockSlipstreamNpm, MockVoter} from "./mocks/MockSlipstream.sol";
@@ -184,10 +184,13 @@ abstract contract Fixture is Test {
         // Aero: the USDC/cbZEC pool's own position manager and gauge, the LeafVoter that says the
         // gauge is activated, and the pool funded to fill the to-ratio swaps.
         voter = new MockVoter();
-        npmCbzec = new MockSlipstreamNpm(poolCbzecUsdc, makeAddr("clfactory-2"));
+        // One mock factory for every pool (Next up 102): the engine venue opens only in pools the swap's factory made,
+        // and suites here open cbZEC through the engine too. On Base the cbZEC pool is on Aero's SECOND factory and the
+        // engine does not list it — the engine venue would refuse it (RISKS §12); the fork tests read the real split.
+        npmCbzec = new MockSlipstreamNpm(poolCbzecUsdc, MOCK_SWAP_FACTORY);
         gaugeCbzec = new MockCLGauge(poolCbzecUsdc, npmCbzec, address(aero), voter);
         voter.setActivated(address(gaugeCbzec), true);
-        poolCbzecUsdc.setGaugeAndNft(address(gaugeCbzec), address(npmCbzec), makeAddr("clfactory-2"));
+        poolCbzecUsdc.setGaugeAndNft(address(gaugeCbzec), address(npmCbzec), MOCK_SWAP_FACTORY);
         usdc.mint(address(poolCbzecUsdc), 5_000_000e6);
         cbzec.mint(address(poolCbzecUsdc), 5_000e8);
         aero.mint(address(gaugeCbzec), 100_000e18);
@@ -213,7 +216,7 @@ abstract contract Fixture is Test {
         morphoVenue = new MorphoBlueVenue(
             IMorphoBlue(address(morpho)), ICollateralRegistry(address(registry)), address(usdc), _morphoIds()
         );
-        lpVenue = new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), treasury, PERF_BPS);
+        lpVenue = new SnuggleLpVenue(ISnuggleVault(address(engine)), address(aero), treasury, PERF_BPS, MOCK_SWAP_FACTORY);
         vm.startPrank(registryOwner);
         registry.register(address(cbbtc), address(aaveVenue), makeAddr("feed-cbbtc"), true, "");
         registry.register(address(weth), address(aaveVenue), makeAddr("feed-eth"), true, "");

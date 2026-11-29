@@ -5,6 +5,7 @@ import {Fixture} from "../Fixture.sol";
 import {ILpVenue} from "../../src/interfaces/ILpVenue.sol";
 import {ISnuggleVault} from "../../src/interfaces/ISnuggleVault.sol";
 import {SnuggleLpVenue} from "../../src/venues/SnuggleLpVenue.sol";
+import {MOCK_SWAP_FACTORY} from "../mocks/MockCLPool.sol";
 import {MockSnuggleVault} from "../mocks/MockSnuggleVault.sol";
 
 /// @notice An engine whose every enumeration failure mode is a switch. Only the surface
@@ -158,7 +159,7 @@ contract EnumerationAmbiguityRegressionTest is Fixture {
     function setUp() public override {
         super.setUp();
         adv = new AmbiguousEngine();
-        v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000);
+        v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000, MOCK_SWAP_FACTORY);
     }
 
     function _ids(uint256 n) internal pure returns (uint256[] memory out) {

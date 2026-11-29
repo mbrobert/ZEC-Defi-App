@@ -38,6 +38,10 @@ import {ChainlinkOracleAdapter} from "../../src/oracle/ChainlinkOracleAdapter.so
 /// are about SHAPES (selectors answer, getters revert past the end, token order, decimals, flags)
 /// and about our flows landing under the account; they are not about live numbers, which the
 /// fixture mirrors from VERIFIED-BASE-FACTS and which change.
+interface IFactoryOf {
+    function factory() external view returns (address);
+}
+
 contract BaseForkTest is Test {
     bool forked;
     OilskinAccountFactory factory;
@@ -68,7 +72,7 @@ contract BaseForkTest is Test {
         );
         registry.register(BaseAddresses.CBBTC, address(aaveVenue), address(0), true, "");
         registry.register(BaseAddresses.WETH, address(aaveVenue), address(0), true, "");
-        lpVenue = new SnuggleLpVenue(ISnuggleVault(BaseAddresses.SNUGGLE_ENGINE), BaseAddresses.AERODROME_AERO, treasury, 1000);
+        lpVenue = new SnuggleLpVenue(ISnuggleVault(BaseAddresses.SNUGGLE_ENGINE), BaseAddresses.AERODROME_AERO, treasury, 1000, BaseAddresses.AERODROME_CL_FACTORY);
     }
 
     modifier onlyForked() {
@@ -518,17 +522,43 @@ contract BaseForkTest is Test {
     /// engine never stakes), raw from the account, for the mocks to reproduce (slice B): a foreign id
     /// and a never-minted id on `withdraw`, `harvest` and `claimStakingRewards`; `harvest` on a fresh
     /// id with nothing to collect; `claimStakingRewards` where there is no gauge.
+    /// Next up 102: the engine also lists Uniswap v3 pools, and the unwind's swap resolves its pool on the Aerodrome
+    /// Slipstream factory — so the product's venue refuses, at open, an engine entry whose pool is from another factory,
+    /// before anything moves; the Aerodrome entry passes that check (its open is proven above).
+    function test_fork_venueRefusesAnEngineEntryOffTheSwapFactory() public onlyForked {
+        (Entry memory aero, Entry memory uni) = _mintableWethUsdcEntries();
+        vm.skip(uni.pool == address(0));
+        address uniFactory = IFactoryOf(uni.pool).factory();
+        assertTrue(uniFactory != BaseAddresses.AERODROME_CL_FACTORY, "the unstaked entry is off the Slipstream factory");
+        if (aero.pool != address(0)) assertEq(IFactoryOf(aero.pool).factory(), lpVenue.SWAP_FACTORY());
+        uint256 amount = 500e6;
+        deal(BaseAddresses.USDC, address(acct), amount);
+        LpOpenParams memory p = _openParamsFor(uni, amount, lpVenue.poolSqrtPriceX96(uni.poolId));
+        bytes memory data = abi.encodeCall(ILpVenue.open, (p));
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(SnuggleLpVenue.PoolNotOnSwapFactory.selector, uni.poolId, uni.pool, uniFactory));
+        acct.execWithCallback(address(lpVenue), 0, data);
+    }
+
     function test_fork_engineRefusalShapesOnUnstakedEntry() public onlyForked {
         (, Entry memory e) = _mintableWethUsdcEntries();
         vm.skip(e.pool == address(0)); // no mintable un-gauged WETH/USDC entry: nothing to measure
         _logEntry("unstaked WETH/USDC entry:", e);
+        // Next up 102: the product's venue (`lpVenue`) refuses this entry at open (its pool is not on the swap's factory, pinned
+        // by test_fork_venueRefusesAnEngineEntryOffTheSwapFactory). The ENGINE's shapes are what is measured here, so
+        // a venue built on this pool's own factory (read from the pool) stands in for the open.
+        (bool fOk, bytes memory fRet) = e.pool.staticcall(abi.encodeWithSignature("factory()"));
+        assertTrue(fOk && fRet.length == 32, "the unstaked entry's pool answers factory()");
+        SnuggleLpVenue shapeVenue = new SnuggleLpVenue(
+            ISnuggleVault(BaseAddresses.SNUGGLE_ENGINE), BaseAddresses.AERODROME_AERO, treasury, 1000, abi.decode(fRet, (address))
+        );
         uint256 amount = 500e6;
         deal(BaseAddresses.USDC, address(acct), amount);
-        uint256 price = lpVenue.poolSqrtPriceX96(e.poolId);
+        uint256 price = shapeVenue.poolSqrtPriceX96(e.poolId);
         LpOpenParams memory p = _openParamsFor(e, amount, price);
         vm.prank(alice);
         bytes memory ret;
-        try acct.execWithCallback(address(lpVenue), 0, abi.encodeCall(ILpVenue.open, (p))) returns (bytes memory r) {
+        try acct.execWithCallback(address(shapeVenue), 0, abi.encodeCall(ILpVenue.open, (p))) returns (bytes memory r) {
             ret = r;
         } catch (bytes memory r) {
             console2.log("open on the unstaked entry reverted with:");
@@ -537,7 +567,7 @@ contract BaseForkTest is Test {
         }
         uint256 id = abi.decode(ret, (uint256));
         console2.log("minted id", id);
-        assertEq(lpVenue.positionsOf(address(acct)).length, 1);
+        assertEq(shapeVenue.positionsOf(address(acct)).length, 1);
 
         bytes4 notOwner = bytes4(keccak256("NotPositionOwner()"));
         // A live id owned by someone else: the engine's global list at index 0.
@@ -572,7 +602,7 @@ contract BaseForkTest is Test {
             one[0] = foreign;
             PriceBand memory band = PriceBand(uint160((price * 90) / 100), uint160((price * 110) / 100));
             vm.prank(alice);
-            bytes memory cret = acct.execWithCallback(address(lpVenue), 0, abi.encodeCall(ILpVenue.claim, (one, band, block.timestamp + 60)));
+            bytes memory cret = acct.execWithCallback(address(shapeVenue), 0, abi.encodeCall(ILpVenue.claim, (one, band, block.timestamp + 60)));
             (,,, uint256[] memory failed) = abi.decode(cret, (uint256, uint256, uint256, uint256[]));
             assertEq(failed.length, 1);
             assertEq(failed[0], foreign);
@@ -581,11 +611,11 @@ contract BaseForkTest is Test {
         vm.warp(block.timestamp + 2 minutes);
         PriceBand memory closeBand = PriceBand(uint160((price * 90) / 100), uint160((price * 110) / 100));
         vm.prank(alice);
-        bytes memory closed = acct.execWithCallback(address(lpVenue), 0, abi.encodeCall(ILpVenue.close, (id, closeBand)));
+        bytes memory closed = acct.execWithCallback(address(shapeVenue), 0, abi.encodeCall(ILpVenue.close, (id, closeBand)));
         (uint256 out0, uint256 out1,) = abi.decode(closed, (uint256, uint256, uint256));
         console2.log("closed (unstaked): out0", out0, "out1", out1);
         assertGt(out0 + out1, 0);
-        assertEq(lpVenue.positionsOf(address(acct)).length, 0);
+        assertEq(shapeVenue.positionsOf(address(acct)).length, 0);
     }
 
     function test_fork_permit2Present() public onlyForked {

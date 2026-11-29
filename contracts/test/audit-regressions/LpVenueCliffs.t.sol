@@ -8,7 +8,7 @@ import {ILpVenue, LpOpenParams, PriceBand} from "../../src/interfaces/ILpVenue.s
 import {ISnuggleVault} from "../../src/interfaces/ISnuggleVault.sol";
 import {SnuggleLpVenue} from "../../src/venues/SnuggleLpVenue.sol";
 import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
-import {MockCLPool} from "../mocks/MockCLPool.sol";
+import {MockCLPool, MOCK_SWAP_FACTORY} from "../mocks/MockCLPool.sol";
 
 /// @notice An engine whose end-of-list behaviour is configurable (from `test/poc/LensB_Lp.t.sol`):
 ///         which index reverts, whether the revert carries data, and whether a far "canary" index
@@ -199,7 +199,7 @@ contract LpVenueCliffsRegressionTest is Fixture {
 
     function test_FIX_B11_theEmptyShapeEnumeratesAndAnIsolatedFailureBeforeTheEndFailsClosed() public {
         AdversarialEngine adv = new AdversarialEngine();
-        SnuggleLpVenue v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000);
+        SnuggleLpVenue v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000, MOCK_SWAP_FACTORY);
         uint256[] memory five = new uint256[](5);
         for (uint256 i = 0; i < 5; i++) five[i] = 100 + i;
         adv.configure(address(acct), five, AdversarialEngine.EndShape.EmptyRevert);
@@ -234,7 +234,7 @@ contract LpVenueCliffsRegressionTest is Fixture {
 
     function test_FIX_B11b_thePanicShapeStillEnumeratesAndAMidListFailureFailsClosed() public {
         AdversarialEngine adv = new AdversarialEngine();
-        SnuggleLpVenue v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000);
+        SnuggleLpVenue v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000, MOCK_SWAP_FACTORY);
         uint256[] memory three = new uint256[](3);
         (three[0], three[1], three[2]) = (7, 8, 9);
         adv.configure(address(acct), three, AdversarialEngine.EndShape.Panic32);
@@ -257,7 +257,7 @@ contract LpVenueCliffsRegressionTest is Fixture {
 
     function test_FIX_B11c_canaryThatAnswersStillFailsClosed() public {
         AdversarialEngine adv = new AdversarialEngine();
-        SnuggleLpVenue v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000);
+        SnuggleLpVenue v = new SnuggleLpVenue(ISnuggleVault(address(adv)), address(aero), treasury, 1000, MOCK_SWAP_FACTORY);
         uint256[] memory two = new uint256[](2);
         (two[0], two[1]) = (1, 2);
         adv.configure(address(acct), two, AdversarialEngine.EndShape.Answers);

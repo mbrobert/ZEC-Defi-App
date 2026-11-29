@@ -6,6 +6,10 @@ import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 import {ICLSwapCallback} from "../../src/interfaces/ISlipstream.sol";
 
+/// @dev The factory every mock pool reports by default, and the one the test venues are built with: a mock pool is
+///      "on the swap's factory" unless a test moves it (`setFactory`, MASTER-PLAN Next up 102).
+address constant MOCK_SWAP_FACTORY = address(0x5aF5Fac7);
+
 /// @notice Test double for an Aerodrome Slipstream (CL) pool: the verified surface (FACT 5) —
 ///         `slot0()`, `liquidity()`, `token0()`, `token1()`, `tickSpacing()`, `fee()` — plus a
 ///         UniV3-style `observe()` for the TWAP breaker, switches that make `slot0()` revert or
@@ -38,7 +42,7 @@ contract MockCLPool {
 
     address public gauge;
     address public nft;
-    address public factory;
+    address public factory = MOCK_SWAP_FACTORY;
 
     /// @dev Basis points the price moves AGAINST the swapper after each swap (a modelled impact).
     uint256 public impactBps;
@@ -102,6 +106,10 @@ contract MockCLPool {
 
     function setFee(uint24 f) external {
         fee = f;
+    }
+
+    function setFactory(address factory_) external {
+        factory = factory_;
     }
 
     function setGaugeAndNft(address gauge_, address nft_, address factory_) external {
