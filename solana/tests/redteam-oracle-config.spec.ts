@@ -244,7 +244,7 @@ describe("red team RT-20261127-2 (localnet): a Kamino price-feed move must not l
     await stamp();
     await program.methods.deposit(new BN((10n * ONE_ZEC).toString())).accounts({ owner: owner.publicKey, account, obligation, userMetadata: metadataOf(account), rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID, zecFarm: NO_FARM } as any).preInstructions(cu).signers([owner]).rpc();
     await stamp();
-    await program.methods.borrow(new BN((2_000n * ONE_USDC).toString())).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino, usdcFarm: NO_FARM } as any).preInstructions(cu).signers([owner]).rpc();
+    await program.methods.borrow(new BN((2_000n * ONE_USDC).toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ owner: owner.publicKey, account, obligation, accountUsdc, kamino, usdcFarm: NO_FARM } as any).preInstructions(cu).signers([owner]).rpc();
     await provider.sendAndConfirm(new Transaction().add(createMintToInstruction(USDC_MINT, accountUsdc, usdcAuthority.publicKey, 500n * ONE_USDC)), [usdcAuthority]);
     const l = ladderBpsFor(Number((await program.account.userAccount.fetch(account)).entryHfBps));
     const asRung = (i: number): HfRung => ({ ...rungById(l[i].id), hf: l[i].hfBps / 10_000, disarmHf: l[i].disarmHfBps / 10_000 });

@@ -205,7 +205,7 @@ describe("owner path (localnet)", () => {
     await stamp();
     let code = "";
     try {
-      await ownerCall(program.methods.borrow(new BN(tooMuch.toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+      await ownerCall(program.methods.borrow(new BN(tooMuch.toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     } catch (e: any) {
       code = e?.error?.errorCode?.code ?? String(e);
     }
@@ -216,7 +216,7 @@ describe("owner path (localnet)", () => {
 
   it("borrow at Kamino's 40 % cap (the top of the slider on this market) lands USDC in the Account at HF ≈ 1.625 ≥ the 1.25 floor", async () => {
     await stamp();
-    await ownerCall(program.methods.borrow(new BN(topBorrowUsdc.toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.borrow(new BN(topBorrowUsdc.toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     expect((await getAccount(conn, accountUsdc)).amount).to.equal(topBorrowUsdc);
     const ob = await readObligation();
     expect(ob.hasDebt).to.equal(true);
@@ -276,6 +276,29 @@ describe("owner path (localnet)", () => {
     // D9: no debt, so there is no entry to derive a ladder from — the record is cleared, and the
     // keeper's documented reading of 0 (run the registry floor's ladder) is what applies.
     expect(Number((await program.account.userAccount.fetch(account)).entryHfBps)).to.equal(0, "D9: cleared with the debt");
+  });
+
+  it("RT-20261128-2: a borrow signs the most debt it expects after it; a duplicate with the same bound is refused DebtAboveExpected, on chain", async () => {
+    const acc = { usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any;
+    const small = 100n * ONE_USDC;
+    const bound = small + ONE_USDC; // the debt read at signing (none) + this borrow + the 1 USDC slack floor
+    await stamp();
+    await ownerCall(program.methods.borrow(new BN(small.toString()), new BN(bound.toString())).accounts(acc));
+    expect((await readObligation()).hasDebt).to.equal(true, "the honest borrow lands within its bound");
+    // the same borrow signed again (its first send threw after it was broadcast; the page's RPC ended the hold early)
+    let code = "";
+    await stamp();
+    try {
+      await ownerCall(program.methods.borrow(new BN(small.toString()), new BN(bound.toString())).accounts(acc));
+    } catch (e: any) {
+      code = e?.error?.errorCode?.code ?? String(e);
+    }
+    expect(code, "the duplicate is refused by the program, whatever the page's RPC said").to.equal("DebtAboveExpected");
+    // leave the account with no debt, as the next test expects
+    await mintUsdcToAccount(ONE_USDC); // the interest accrued since the borrow
+    await stamp();
+    await ownerCall(program.methods.repay(U64_MAX).accounts(acc));
+    expect((await readObligation()).hasDebt).to.equal(false);
   });
 
   it("withdraw everything is allowed once there is no debt; the ZEC is back in the Account", async () => {
@@ -346,7 +369,7 @@ describe("owner path (localnet)", () => {
     await ownerCall(program.methods.deposit(new BN((5n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
     expect((await readObligation()).owner.equals(account)).to.equal(true);
     await stamp();
-    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     await mintUsdcToAccount(10n * ONE_USDC);
     await stamp();
     await ownerCall(program.methods.closePosition().accounts({ zecFarm: { farmState: null, userState: null }, usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountZec, accountUsdc, kamino } as any));
@@ -362,7 +385,7 @@ describe("owner path (localnet)", () => {
     await stamp();
     await ownerCall(program.methods.deposit(new BN((5n * ONE_ZEC).toString())).accounts({ zecFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, userMetadata, rent: SYSVAR_RENT_PUBKEY, systemProgram: SystemProgram.programId, ownerZec, accountZec, kamino, tokenProgram: TOKEN_PROGRAM_ID } as any));
     await stamp();
-    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
+    await ownerCall(program.methods.borrow(new BN((1000n * ONE_USDC).toString()), new BN("18446744073709551615") /* no debt bound (RT-20261128-2) */).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any));
     // Repay all but 50 base units (0.00005 USDC): under the shared LOAN_DUST_UNITS of 100, so the health
     // factor reads "no debt" — but the obligation still owes it, and klend will not release the collateral
     // against it. Before the fix close_position skipped the repay here and went straight to the withdraw.

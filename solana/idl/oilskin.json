@@ -367,6 +367,10 @@
         {
           "name": "amount_usdc",
           "type": "u64"
+        },
+        {
+          "name": "max_debt_after_usdc",
+          "type": "u64"
         }
       ]
     },
@@ -4455,6 +4459,11 @@
       "code": 6037,
       "name": "SaleOracleNotScopeOnly",
       "msg": "The ZEC reserve is priced by an oracle besides its Scope feed (Pyth or Switchboard); the keeper's sale floor reads only Scope"
+    },
+    {
+      "code": 6038,
+      "name": "DebtAboveExpected",
+      "msg": "The debt after this borrow is above what the owner signed for: another borrow landed first, or interest beyond the slack"
     }
   ],
   "types": [

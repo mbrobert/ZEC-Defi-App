@@ -2,7 +2,8 @@
 //! after the borrow the refreshed HF must be ≥ ENTRY_HF_FLOOR (1.25) and the LTV ≤ the reserve's own LTV — the
 //! only two ceilings since 2026-09-12 (no product-wide cap; BUILD-PLAN D7). The refreshed HF is then RECORDED
 //! on the Account (`entry_hf_bps`, the twin of `StrategyRouter.entryHfWad`): the ladder `keeper_protect` judges
-//! against derives from it (SOLANA-ARCHITECTURE §14.2), and the last borrow is the record.
+//! against derives from it (SOLANA-ARCHITECTURE §14.2), and the last borrow is the record. The owner also signs
+//! `max_debt_after_usdc`, the most debt they expect after this borrow (RT-20261128-2), so a duplicate is refused.
 
 use crate::errors::OilskinError;
 use crate::events::Borrowed;
@@ -27,7 +28,7 @@ pub struct Borrow<'info> {
     pub usdc_farm: FarmPair<'info>,
 }
 
-pub fn handler<'info>(ctx: Context<'info, Borrow<'info>>, amount_usdc: u64) -> Result<()> {
+pub fn handler<'info>(ctx: Context<'info, Borrow<'info>>, amount_usdc: u64, max_debt_after_usdc: u64) -> Result<()> {
     require!(amount_usdc > 0, OilskinError::ZeroAmount);
     let owner_key = ctx.accounts.owner.key();
     let bump = [ctx.accounts.account.bump];
@@ -41,6 +42,11 @@ pub fn handler<'info>(ctx: Context<'info, Borrow<'info>>, amount_usdc: u64) -> R
     kamino::refresh_after(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
 
     let view = kamino::read_obligation(&ctx.accounts.obligation, Clock::get()?.slot)?;
+    // RT-20261128-2: the owner signs the most debt they expect after this borrow (what they owed, this borrow, a small
+    // slack for interest). A duplicate of this borrow — one whose send threw after it was broadcast, signed again on a
+    // page whose RPC lied about when the first could still land — is refused here, on chain, whatever the RPC said.
+    let owed = health::owed_to_close(&view).unwrap_or(0);
+    require!(owed <= max_debt_after_usdc as u128, OilskinError::DebtAboveExpected);
     let zec = kamino::read_reserve(&k.zec_reserve)?;
     let hf = health::require_entry_floor(&view, OilskinError::EntryHfTooLow)?;
     let ltv = health::ltv_bps(&view)?;

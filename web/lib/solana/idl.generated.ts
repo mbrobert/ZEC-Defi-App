@@ -2,7 +2,7 @@
 // The web's Solana encoders read this and nothing else; test/solana-idl.test.ts fails on drift from the committed IDL.
 export const OILSKIN_SOLANA_IDL = {
   "address": "Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog",
-  "sha256": "3274608f1d6ca95bda3874f829b747c39735938a2ea51af5f60bee81311b3e3f",
+  "sha256": "5460806f85943ec4659511501316afb25494887c050bb471d33a696929b390a3",
   "instructions": {
     "borrow": {
       "discriminator": [
@@ -174,6 +174,10 @@ export const OILSKIN_SOLANA_IDL = {
       "args": [
         [
           "amount_usdc",
+          "u64"
+        ],
+        [
+          "max_debt_after_usdc",
           "u64"
         ]
       ]
@@ -2105,6 +2109,11 @@ export const OILSKIN_SOLANA_IDL = {
       "code": 6037,
       "name": "SaleOracleNotScopeOnly",
       "msg": "The ZEC reserve is priced by an oracle besides its Scope feed (Pyth or Switchboard); the keeper's sale floor reads only Scope"
+    },
+    {
+      "code": 6038,
+      "name": "DebtAboveExpected",
+      "msg": "The debt after this borrow is above what the owner signed for: another borrow landed first, or interest beyond the slack"
     }
   ]
 } as const;
