@@ -1,5 +1,19 @@
 # Red team — 2026-11-29
 
+## Second session (97d403), later — c5e72ff (D39, the bridge-out fee line), read clean
+
+`c5e72ff` (Next up 87(d), written by the third red-team session, so read here by another): a Solana ZEC → ZEC
+withdrawal fee above 1 % of the amount sent now needs the holder's tick instead of a refusal. What was tried:
+- **The fee hiding in the rate instead of the stated fee.** `exitFeeAboveLine` measures only `withdrawFee`, but the
+  reader already refuses a Solana-ZEC quote that states no fee or promises less than the amount in minus that fee
+  (`packages/shared/src/nearIntentsExit.ts:217`, RT-20261128-6), so the stated fee bounds the whole loss. The page's
+  own slippage tolerance sits on top, as it did before.
+- **A tick carried to a dearer quote.** Every quote request (`setFeeAccepted(false)` beside `setAcknowledgedReal(false)`)
+  and every discard unticks it, and the gate (`exitSendRefusal`) is asked again at the click and before the transfer
+  with the issued quote's own fee.
+- **Rounding.** At exactly 1 % no tick is needed; above it the percentage shown rounds up (1 % + 1 zatoshi reads 1.1 %),
+  never smaller than it is. USDC origins are not measured (fee in ZEC, amount in USDC), as the commit says (87(a)).
+
 ## Second session (97d403) — 25458aa, b21aaf9 and the carried 3b2b89c, read clean
 
 Three commits, by agreement with the cursor owner: the two money-path commits after its cursor (`4085bc9`) and the
