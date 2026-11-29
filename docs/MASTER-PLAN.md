@@ -516,7 +516,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    ATA for `transfer_out` (and Token-2022 support in `transfer_out` if the reward mint is one). Founder question:
    build it before the audit (more audited scope for yield that does not exist yet) or only when a farm appears.
    Money path, plan mode. touches: `solana/programs/oilskin`, `solana/tests`, `web/lib/solana`.
-31. [ ] **A cent of donated Aave collateral switches an account's protection off** (RT-20261124-9, Medium, red team
+31. [~ 2026-11-29 builder] **A cent of donated Aave collateral switches an account's protection off** (RT-20261124-9, Medium, red team
    2026-11-24; proof: local `redteam/RT-20261124-9` @ `8a5ea75e`): anyone can supply dust of an Aave reserve the
    keeper does not track (loan-to-value above 0, not isolated, under its supply cap) on the victim's behalf.
    `agent/src/engine/valuation.ts:337-346` then fails closed with `G3 UNTRACKED_COLLATERAL`, and the combine in
