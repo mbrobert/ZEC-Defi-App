@@ -225,19 +225,39 @@ function capped(ids: PlannedPosition[]): { ids: PlannedPosition[]; leftOver: num
  * probes at 0 when the router keeps its unsellable leg (`KeeperLegKept`) or every close in it failed, and a stranger's
  * 1-unit dust would otherwise be the reason it was left open (review of Next up 32, F1).
  */
-function rank(p: PlannedPosition): bigint {
-  return p.valueUsdc === null ? -1n : p.valueUsdc === 0n ? -2n : p.valueUsdc;
+function rank(p: PlannedPosition, burn: boolean): bigint {
+  if (p.valueUsdc === null) return -1n;
+  if (p.valueUsdc === 0n) return -2n;
+  // RT-20261129-10 (founder, 2026-11-29): in a BURN plan a probed value too small to carry any fee under the router's
+  // cap (`unfeeable`) ranks after the unprobed ids AND after a 0 (a real position whose unsellable leg the router kept
+  // probes at 0; a stranger's 3-unit dust is known worthless).
+  if (burn && unfeeable(p.valueUsdc)) return -3n;
+  return p.valueUsdc;
 }
-function byValue(a: PlannedPosition, b: PlannedPosition): number {
-  const av = rank(a);
-  const bv = rank(b);
+const byValueFor = (burn: boolean) => (a: PlannedPosition, b: PlannedPosition): number => {
+  const av = rank(a, burn);
+  const bv = rank(b, burn);
   return bv > av ? 1 : bv < av ? -1 : 0;
-}
-/** The account's own ids first, then `byValue`: the last resort's order. */
-function byOwnThenValue(a: PlannedPosition, b: PlannedPosition): number {
+};
+/** The account's own ids first, then by value: the last resort's order. */
+const byOwnThenValueFor = (burn: boolean) => (a: PlannedPosition, b: PlannedPosition): number => {
   const ao = a.own === true ? 1 : 0;
   const bo = b.own === true ? 1 : 0;
-  return ao !== bo ? bo - ao : byValue(a, b);
+  return ao !== bo ? bo - ao : byValueFor(burn)(a, b);
+};
+
+/**
+ * `StrategyRouter.MAX_CCTP_FEE_BPS` (`StrategyRouter.sol:63`, pinned by `policy-burn-fee-cap.test.ts`): the router
+ * refuses a `closeLpAndBurn` whose `maxFee` is above this share of what that call burns.
+ */
+export const MAX_CCTP_FEE_BPS = 100n;
+/** The router's cap on `maxFee` for a burn of `burned` (floor, as the router computes it). */
+export function routerFeeCap(burned: bigint): bigint {
+  return (burned * MAX_CCTP_FEE_BPS) / BPS;
+}
+/** A burn of `v` can carry no fee at all under the router's cap (under 100 units). */
+function unfeeable(v: bigint): boolean {
+  return v > 0n && routerFeeCap(v) === 0n;
 }
 /** The account's own ids first, everything else in the order it came (stable). */
 function ownFirst(ids: PlannedPosition[]): PlannedPosition[] {
@@ -262,12 +282,19 @@ export function selectIds(
   positions: readonly PlannedPosition[],
   action: string,
   usdcNeeded: bigint | null,
-  idleUsdc: bigint
+  idleUsdc: bigint,
+  /** A burn plan (RT-20261129-10): unfeeable probed values rank after the unprobed ids. */
+  burn = false
 ): Selection {
+  const byValue = byValueFor(burn);
+  const byOwnThenValue = byOwnThenValueFor(burn);
   const frac = CLOSE_FRACTION[action];
   if (frac === undefined) throw new RangeError(`no close policy for action ${action}`);
   if (positions.length === 0) return { ids: [], sizing: "value", expectedProceedsUsdc: 0n, leftOver: 0 };
   const inPlay = [...positions];
+  // RT-20261129-10, review F1/F2: in a burn plan unfeeable dust is not "valued" — it never takes the value loop's share
+  // (where a zero-probed real position would lose its place to it) and is listed once, with the unvalued.
+  const isDust = (p: PlannedPosition) => burn && p.valueUsdc !== null && unfeeable(p.valueUsdc);
 
   // The last resort closes the position, not a slice of it — at most MAX_CLOSE_IDS_PER_TX ids in one transaction
   // (RT-20261124-23), the account's own staked positions first, then by probed value.
@@ -281,17 +308,18 @@ export function selectIds(
     return { ids, sizing: allKnown ? "value" : anyKnown ? "mixed" : "count", expectedProceedsUsdc: anyKnown ? known : null, leftOver };
   }
 
-  const valued = inPlay.filter((p) => p.valueUsdc !== null && p.valueUsdc > 0n);
+  const valued = inPlay.filter((p) => p.valueUsdc !== null && p.valueUsdc > 0n && !isDust(p));
   if (valued.length === 0) {
     // Nothing could be valued: fall back to the id COUNT, in enumeration order,
     // and say so — the caller logs `sizing` so a fleet-wide fallback is visible.
     const k = closeCount(inPlay.length, action);
-    const { ids, leftOver } = capped(ownFirst(inPlay).slice(0, k));
+    // (in a burn plan, by the burn order: unprobed, 0, then unfeeable dust — RT-20261129-10, review F1)
+    const { ids, leftOver } = capped(ownFirst(burn ? [...inPlay].sort(byValue) : inPlay).slice(0, k));
     return { ids, sizing: "count", expectedProceedsUsdc: null, leftOver };
   }
 
   // by value alone: the loop below stops at the first unprobed id, so every valued id must come before it
-  const sorted = [...inPlay].sort(byValue);
+  const sorted = inPlay.filter((p) => !isDust(p)).sort(byValue);
   const totalValue = sorted.reduce((acc, p) => acc + (p.valueUsdc ?? 0n), 0n);
   const cap = fractionOf(totalValue, frac);
   const need = usdcNeeded === null ? cap : usdcNeeded > idleUsdc ? usdcNeeded - idleUsdc : 0n;
@@ -310,12 +338,14 @@ export function selectIds(
   // budget) the rung closed dust, reported CALLS and latched — C-MED-2 back through the side door. When what is
   // known does not cover the need, the rung's own share of the unvalued ids is closed too, by COUNT, in
   // enumeration order, and the plan says so.
-  const unvalued = inPlay.filter((p) => p.valueUsdc === null || p.valueUsdc === 0n);
+  const unvalued = inPlay.filter((p) => p.valueUsdc === null || p.valueUsdc === 0n || isDust(p));
   const short = usdcNeeded === null ? true : acc < need;
   if (short && unvalued.length > 0) {
     // the account's own ids among them first: a stranger's ids cannot take their share (review of Next up 32, F2)
-    const share = ownFirst(unvalued);
-    chosen.push(...share.slice(0, closeCount(share.length, action)));
+    // in a burn plan, within them: unprobed, then 0, then unfeeable dust (RT-20261129-10; founder 2026-11-29), the order
+    // kept within each; an unwind keeps them as they came (review F3)
+    const share = ownFirst(burn ? [...unvalued].sort(byValue) : unvalued);
+    for (const p of share.slice(0, closeCount(share.length, action))) if (!chosen.includes(p)) chosen.push(p);
     // and own ids first in the transaction, so the cap can only cut a stranger's
     const { ids, leftOver } = capped(ownFirst(chosen));
     return { ids, sizing: "mixed", expectedProceedsUsdc: ids.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n), leftOver };
@@ -372,7 +402,7 @@ export function planBurn(input: BurnPlanInput): Plan {
   let selection: Selection;
   try {
     // selectIds keys the fraction by action name: map the burn's onto the single-chain names it mirrors.
-    selection = selectIds(input.positions, input.action === "burn-emergency" ? "emergency-unwind" : "derisk", grossNeeded, input.idleUsdc);
+    selection = selectIds(input.positions, input.action === "burn-emergency" ? "emergency-unwind" : "derisk", grossNeeded, input.idleUsdc, true);
   } catch (e) {
     return { kind: "REFUSE", reason: (e as Error).message };
   }
@@ -399,7 +429,15 @@ export function planBurn(input: BurnPlanInput): Plan {
   // for any pool under maxFeeBps / 100 of the whole — 2 % at 2 bp — and that one call reverted the batch, on every
   // retry. Each call now carries the bound for what it is expected to burn.
   const bps = BigInt(Math.max(0, Math.floor(input.maxFeeBps)));
-  const feeFor = (expected: bigint) => (expected * bps + BPS - 1n) / BPS + 1n;
+  // RT-20261129-10 (founder, 2026-11-29): and never above the router's own cap for that expected burn — a bound the
+  // router refuses reverts the whole batch on every retry (`MaxFeeTooLarge`). 0 is Circle's Standard transfer (its
+  // minimum fee at finality 2000 is 0; a Fast request under the fee is degraded to Standard, VERIFIED-SOLANA-FACTS
+  // Addendum 5). A probe (expected 0) therefore sends 0 and passes the router's checks for a burn of any size.
+  const feeFor = (expected: bigint) => {
+    const want = (expected * bps + BPS - 1n) / BPS + 1n;
+    const cap = routerFeeCap(expected);
+    return want < cap ? want : cap;
+  };
   const burnCall = (positionIds: bigint[], band: { minSqrtPriceX96: bigint; maxSqrtPriceX96: bigint }, swap: SwapQuote, maxFee: bigint): KeeperCall => ({
     target: input.router,
     value: 0n,
