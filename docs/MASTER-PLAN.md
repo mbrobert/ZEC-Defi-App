@@ -648,7 +648,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    team 2026-11-29; proof `redteam/RT-20261129-9` @ 747d42e): `readUntrackedCollateral` reads three legs per collateral bit
    outside the tracked reserves on every account, every tick, gap or not. Read them only when the pool's total exceeds
    the tracked sum beyond the tolerance (or batch them). touches: `agent/src/services/chain.ts`, `agent/test`.
-121. [ ] **The pooled-node tests' remaining gaps** (second session's audit of RT-20261128-1, 2026-11-29; Low): assert each
+121. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-7 (founder-approved triage, 2026-11-29). **The pooled-node tests' remaining gaps** (second session's audit of RT-20261128-1, 2026-11-29; Low): assert each
    scene's lie reached a decision (not only that a read diverged); R1/R2's served-lie checks; a block gas limit on the
    node (128 fillers mine in one block today); the cap-frozen scene's bump from a bump. And a typed reason on a perps
    SUPERSEDED result: the last resort's re-arm rests on the string "nonce N was taken by …" not starting with
@@ -689,7 +689,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `collaterals()` and two views per market every tick, the dispatcher's calls included, although `MORPHO` is
    immutable and `_marketOf` is set only in the constructor. Cache a proven shape per venue address (and code hash).
    touches: `agent/src/services`, `agent/test`.
-112. [ ] **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
+112. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-6 (founder-approved triage, 2026-11-29). **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
    range in halves, but the router could refuse an open that leaves no debt, or a caller the factory did not make.
@@ -955,7 +955,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Lines moved (row: `:531`, `:570`, `:972-980`). proof: local `redteam/RT-20261124-25` @ `a5380c71`
    (`web/test/redteam-provider-row.test.ts`). Money path (grant sizing), plan mode.
    touches: `web/lib`, `web/test`.
-53. [ ] **A contract-wallet owner's perps margin is stranded on HyperEVM** (RT-20261124-26, Low; latent, no screen calls
+53. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-2 (founder-approved triage, 2026-11-29). **A contract-wallet owner's perps margin is stranded on HyperEVM** (RT-20261124-26, Low; latent, no screen calls
    it yet): `setPerpRecipient` (`contracts/src/router/StrategyRouter.sol:692-702`) certifies the HyperEVM account
    of any owner, a Safe or a Coinbase Smart Wallet included, and with `PERP_FACTORY` = 0 (the default,
    `contracts/script/Deploy.s.sol:335`) checks nothing; `burnToPerp` (`:713-742`) then mints the margin to an
@@ -1020,7 +1020,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `redteam/RT-20261126-23` @ `1babcb5e`. Money path, plan mode (a struct change: regenerate the ABI, run the
    agent's ABI seam). touches: `contracts/src/router`, `contracts/test`, `contracts/abi`, `web/lib`,
    `web/test`, `agent/src/abi`.
-58. [ ] **RT-20261126-26: klend's obligation rent is stranded in the Account PDA** (Low, red team 2026-11-26).
+58. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-3 (founder-approved triage, 2026-11-29). **RT-20261126-26: klend's obligation rent is stranded in the Account PDA** (Low, red team 2026-11-26).
    The wallet pays each obligation's rent (fee payer in `kamino::ix_init_obligation`, `kamino.rs:498`, called
    from `solana/programs/oilskin/src/instructions/deposit.rs:61` on a reopen and `init_account.rs:101` on the
    first open); klend refunds it to the Account PDA (program-derived address) when it closes an emptied
@@ -1032,7 +1032,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    returns where it came from. Take it after item 0's RT-20261124-19 (same program). proof: local
    `redteam/RT-20261126-26` @ `59ccc0a4` (`solana/tests/redteam-rent-sink.spec.ts`, keyless localnet).
    Money path, plan mode. touches: `solana/programs/oilskin`, `solana/tests`, `solana/idl`.
-59. [ ] **RT-20261126-31: the cbZEC feed-age override the comment names is ignored** (Low, red team
+59. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-4 (founder-approved triage, 2026-11-29). **RT-20261126-31: the cbZEC feed-age override the comment names is ignored** (Low, red team
    2026-11-26). The comment on `FEED_AGE_FLOORS_S` (`agent/src/keeper.ts:63-65`) names
    `PRICE_MAX_AGE_S_CBZEC`; `readPriceMaxAgeOverrides` (`agent/src/config.ts:246-254`) keeps the suffix's
    case and stores `CBZEC`; `buildFeedPolicies` looks up the exact symbol `cbZEC` (`agent/src/engine/feeds.ts:128`).
@@ -1360,7 +1360,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    the price source with item 1 (it adds the dashboard's own Chainlink ZEC/USD read, founder answers (a) and (e)),
    and land in sequence with item 35 (same merge path). Money path, plan mode. touches: `web/lib`,
    `web/app/dashboard`, `web/test`.
-83. [ ] **The Solana position card trusts a stale "live" view** (RT-20261127-19, Low, red team 2026-11-27,
+83. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-5 (founder-approved triage, 2026-11-29). **The Solana position card trusts a stale "live" view** (RT-20261127-19, Low, red team 2026-11-27,
    eighth pass; proof: local `redteam/RT-20261127-19` @ `2cbb931a`,
    `web/test/redteam-solana-card-stale-view.test.ts`, 1 pass, 2 fail): `SolanaPositionCard.tsx:26-28`
    (`web/components/solana`) prices from any view whose `source` is `live` and never reads `view.stale` or
