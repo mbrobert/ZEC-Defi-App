@@ -650,7 +650,10 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    the tracked sum beyond the tolerance (or batch them). touches: `agent/src/services/chain.ts`, `agent/test`.
 121. [ ] **The pooled-node tests' remaining gaps** (second session's audit of RT-20261128-1, 2026-11-29; Low): assert each
    scene's lie reached a decision (not only that a read diverged); R1/R2's served-lie checks; a block gas limit on the
-   node (128 fillers mine in one block today); the cap-frozen scene's bump from a bump. touches: `agent/test`.
+   node (128 fillers mine in one block today); the cap-frozen scene's bump from a bump. And a typed reason on a perps
+   SUPERSEDED result: the last resort's re-arm rests on the string "nonce N was taken by …" not starting with
+   "superseded by " (`PerpsMonitor.supersededByWorld`; pinned today only by the rule-4-converse scene). touches:
+   `agent/test`, `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`.
 112. [ ] **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
