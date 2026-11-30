@@ -381,4 +381,31 @@ the open is the only caller of `ixBorrow`, and the keeper never borrows. The on-
 localnet run (owner-path 13/13), not re-run here. Residuals: a reload drops the page's hold (the chain bound now
 covers it); RT-20261128-16 (a lagging node's "not found") is bounded the same way.
 
+## Verification of RT-20261128-1's journal design on main (00ca504, 398e5fe..4a9da23) — the second session, 2026-11-29
+
+Run on main at `37a00bf` (the landed head plus a doc fix), its own `packages/shared` built in the worktree; `npm test
+-w @zyo/agent` 844 / 844 (TESTING says 848: the same 94 test files, so re-measure the row rather than read this as a
+loss). Every proof was run byte-identical from its recorded sha; the controls ran on `beeb2a7`, the last commit before
+the fifth design:
+
+| Proof (sha) | main | control `beeb2a7` |
+|---|---|---|
+| bypasses A, B, C and the wedge, `redteam/RT-20261128-1-bypass` @ `5fb7606` | 4 / 4 | 0 / 4 — "the account is wedged" |
+| C1 (`nonce too low` raises the floor), `redteam/RT-20261128-1-v5-c1` @ `047f5fa` | 2 / 2 | cannot run (`d.init`); on `22ce4f4` the attack failed 0 / 1, its in-file control passed |
+| the 16 latest-lie scenes ported to v5 (scratchpad, recorded in the second session's notes) | 16 / 16 | cannot run (`d.init`) |
+| the flush under a fee rise, 8 and 128 fillers, `redteam/RT-20261128-1-v51-flush` @ `1568bc9` | 4 / 4 | cannot run; the attack failed 0 / 1 on `8435714`, and the 128-filler attack 0 / 1 on `a619f6a` |
+| one lie leaves a hole (F1 seed, F2 fabricated receipt) @ `29542a6`, as re-issued in `redteam-v51-one-lie-hole.test.ts` | 4 / 4 | cannot run; both attacks failed (0 / 2) on `8435714`, both controls passed |
+| the test auditor's four CoreWriter-delay probes (P1-P4) | 5 / 5 | — |
+
+The re-issue of `29542a6` changes only its "lie was served" check (the journal can no longer be seeded at 1,000,000,
+so the read itself is checked); the original copy fails on main only there (`journal.state()` is null: unseeded, fail
+closed). Mutation checks on main, each alone: dropping `consumedLongAgo` from `resolve` (G1) or `inFlightOf` (G2), the
+`minedSeen` wait (G3), `inFlightOf`'s mined-protect wait (G4), and the re-arm of a record SUPERSEDED as "was taken by"
+(rule 4's converse) each turn exactly their own scene red in `perps-nonce-delay-guards.test.ts` /
+`perps-nonce-pool-scenes.test.ts` (22 / 23 each). The send journal (`dispatcher.ts`, `sendJournal.ts`) landed identical
+to the reviewed `a706241`; the monitor carries item 110's hot/cold schedule beside it, and the monitor-driven scenes
+pass on main. Residuals are the five in RISKS (a fabricated receipt; a fabricated "too low" plus an at-block count, and
+on the flush a "too low" alone; a lying estimate; the flush's reach; two processes on one key) and Next up 121's test
+gaps. Nothing found; the row is the cursor owner's to close.
+
 Red team reviewed through: `fa1d74fc784148f476727fb8acfa89aab764bfb6`

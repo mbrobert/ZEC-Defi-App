@@ -36,6 +36,12 @@ refused at both opens and again before `entryHfWad` is written. `CollateralVenue
 unspent). Nothing found; the row is the cursor owner's to close. RT-20261129-60 is unchanged by the fix (the router's
 NatSpec now names it) and stays Suspected.
 
+Verification of RT-20261129-12 (the episode-end double, fixed in 398e5fe), the second session, 2026-11-29. The proof
+`redteam/RT-20261129-12` @ `c9e7cab` (`agent/test/redteam-perps-episode-end-pooled.test.ts`), run byte-identical,
+passes on main at `37a00bf` (1 / 1) and fails on `beeb2a7` with its recorded attack ("two repay protects for one need",
+the second at nonce 1 after the first record was SUPERSEDED as "episode ended"). The monitor's episode-end supersede now
+waits on `sendMayBeOut`; nothing found. The row is the cursor owner's to close.
+
 ## Second session (97d403), later — c5e72ff (D39, the bridge-out fee line), read clean
 
 `c5e72ff` (Next up 87(d), written by the third red-team session, so read here by another): a Solana ZEC → ZEC
