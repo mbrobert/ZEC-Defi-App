@@ -205,7 +205,7 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     function repay(address asset, uint256 amount) external override returns (uint256 repaid) {
         if (amount == 0) revert ZeroAmount();
         if (asset != LOAN_TOKEN) revert NotLoanToken(asset);
-        (bytes32[] memory ids, uint256[] memory owed, uint256[] memory shares, uint256 totalOwed) =
+        (bytes32[] memory ids,, uint256[] memory owed, uint256[] memory shares,, uint256 totalOwed) =
             _debtsWorstFirst(msg.sender);
         if (totalOwed == 0) revert NothingToRepay();
 
@@ -316,6 +316,18 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     }
 
     /// @notice Every collateral token this venue has a market for.
+    /// @notice Each of `account`'s markets in the order `repay` pays them (worst health first): the collateral asset,
+    ///         the debt in loan-token units with interest accrued to this block, and the market's health factor (WAD;
+    ///         `type(uint256).max` with no debt, 0 when its oracle cannot be read). MASTER-PLAN Next up 122: what the
+    ///         keeper judges a two-market account by, and sizes a repay against.
+    function marketsOf(address account)
+        external
+        view
+        returns (address[] memory assets, uint256[] memory owed, uint256[] memory hfWad)
+    {
+        (, assets, owed,, hfWad,) = _debtsWorstFirst(account);
+    }
+
     function collaterals() external view returns (address[] memory) {
         return _collaterals;
     }
@@ -434,28 +446,41 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
 
     /// @dev Every market's debt for `account`, ordered worst health factor first (insertion sort;
     ///      the list is the venue's handful of markets).
+    /// @dev Every market of `account`, worst health first — the order `repay` pays and `marketsOf` reports (Next up 122:
+    ///      one ordering for both, so the keeper's simulation of a repay is the repay). Insertion sort, stable.
     function _debtsWorstFirst(address account)
         internal
         view
-        returns (bytes32[] memory ids, uint256[] memory owed, uint256[] memory shares, uint256 total)
+        returns (
+            bytes32[] memory ids,
+            address[] memory assets,
+            uint256[] memory owed,
+            uint256[] memory shares,
+            uint256[] memory hfs,
+            uint256 total
+        )
     {
         uint256 n = _collaterals.length;
         ids = new bytes32[](n);
+        assets = new address[](n);
         owed = new uint256[](n);
         shares = new uint256[](n);
-        uint256[] memory hfs = new uint256[](n);
+        hfs = new uint256[](n);
         for (uint256 i = 0; i < n; i++) {
-            bytes32 id = _marketOf[_collaterals[i]];
+            address asset = _collaterals[i];
+            bytes32 id = _marketOf[asset];
             (uint256 hf, uint256 o, uint256 s) = _marketHealth(id, account);
             uint256 j = i;
             while (j > 0 && hfs[j - 1] > hf) {
                 ids[j] = ids[j - 1];
+                assets[j] = assets[j - 1];
                 owed[j] = owed[j - 1];
                 shares[j] = shares[j - 1];
                 hfs[j] = hfs[j - 1];
                 j--;
             }
             ids[j] = id;
+            assets[j] = asset;
             owed[j] = o;
             shares[j] = s;
             hfs[j] = hf;

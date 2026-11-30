@@ -293,7 +293,16 @@ band, the shares and the collateral an unwind names. The split is used only when
 the venue's `MORPHO()` is the pinned Morpho Blue, Morpho confirms every one of its
 market ids, every market that owes is one the keeper values (not a disabled asset's,
 not one the registry routes elsewhere) and the venue's debt did not move across the
-reads; otherwise that account is valued venue-wide for the tick, as before. The ladder runs on the
+reads; otherwise that account is valued venue-wide for the tick, as before. With MORE
+THAN ONE market owing (2026-11-29, Next up 122), the keeper also asks the venue for each
+market's own debt and health in the order its `repay` pays them (`marketsOf`, worst
+first, interest accrued). The account is then judged at the worst market's own
+feed-implied health, not at a floor of the smallest collateral over the whole debt,
+which sat below every market and over-acted when the venue's oracle was the
+optimist. A repay is sized by replaying the venue's order: every market ahead of
+the last one under the target is paid off in full, then that one's need. A view
+that disagrees with Morpho's borrow shares or with `debt()`, or a venue without it,
+falls back to the one-book rule. The ladder runs on the
 WORST venue. Startup is fatal only for a venue that does not answer the
 interface; a venue that answers but is not Aave is a warning, and the web marks
 an asset unsupported only on such a venue. **Accepting a venue switch on

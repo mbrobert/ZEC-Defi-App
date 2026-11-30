@@ -360,6 +360,30 @@ export class MockOilskin {
   private assetDecimals(asset: string): number {
     return this.chain.reserves.get(asset)?.decimals ?? this.tokenDecimals.get(asset) ?? 18;
   }
+  /** Next up 122: venues (lower-cased) answering no `marketsOf` — a venue from before the view. */
+  marketsOfMissing = new Set<string>();
+  /** `MorphoBlueVenue.marketsOf`: every collateral market, worst health first (stable), debt and health per market. */
+  morphoMarketsOf(account: Address): { assets: Address[]; owed: bigint[]; hf: bigint[] } {
+    const rows = COLLATERAL_SYMBOLS.map((s) => {
+      const asset = COLLATERAL_ASSETS[s].address.toLowerCase();
+      const pos = this.morpho.positions.get(account.toLowerCase())?.get(asset) ?? { collateral: 0n, debt: 0n };
+      let hf = MAX_UINT256;
+      if (pos.debt > 0n) {
+        const value8 = (pos.collateral * this.morphoPrice8(asset)) / 10n ** BigInt(this.assetDecimals(asset));
+        const maxBorrow8 = (value8 * (this.morpho.lltvBps.get(asset) ?? 0n)) / 10_000n;
+        hf = (maxBorrow8 * 10n ** 18n) / (pos.debt * 100n);
+      }
+      return { asset: getAddress(asset) as Address, owed: pos.debt, hf };
+    });
+    const sorted: typeof rows = [];
+    for (const r of rows) {
+      let j = sorted.length;
+      while (j > 0 && sorted[j - 1]!.hf > r.hf) j--;
+      sorted.splice(j, 0, r);
+    }
+    return { assets: sorted.map((r) => r.asset), owed: sorted.map((r) => r.owed), hf: sorted.map((r) => r.hf) };
+  }
+
   /** Worst-market health factor, WAD, as `MorphoBlueVenue._healthFactor` computes it; MAX with no debt. */
   morphoHealthFactor(account: Address): bigint {
     let worst = MAX_UINT256;
@@ -590,6 +614,12 @@ export class MockOilskin {
         if (!this.morphoOfVenue.get(key)) throw revert("mock venue: no collaterals() here");
         // Like the mainnet deploy: one venue over every collateral's market (Deploy.s.sol defaultMorphoMarketIds).
         return encodeFunctionResult({ abi, functionName, result: COLLATERAL_SYMBOLS.map((s) => getAddress(COLLATERAL_ASSETS[s].address) as Address) });
+      }
+      if (functionName === "marketsOf") {
+        if (!this.morphoOfVenue.get(key) || this.marketsOfMissing.has(key)) throw revert("mock venue: no marketsOf() here");
+        const [acct] = args as [Address];
+        const m = this.morphoMarketsOf(acct);
+        return encodeFunctionResult({ abi, functionName, result: [m.assets, m.owed, m.hf] });
       }
       if (functionName === "marketIdOf") {
         if (!this.morphoOfVenue.get(key)) throw revert("mock venue: no marketIdOf() here");

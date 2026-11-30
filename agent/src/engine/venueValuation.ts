@@ -189,6 +189,8 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   let minA = -1n;
   let collateralBase = 0n;
   const shares: CollateralShare[] = [];
+  /** Next up 122: Σ value × LT per collateral asset that backs the venue's debt (lower-cased asset → base × bps). */
+  const aByAsset = new Map<string, bigint>();
   for (const c of held) {
     const lt = c.liquidationThresholdBps ?? 0n;
     const sink = sinkFor(c);
@@ -209,6 +211,7 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
     sumA += a;
     minA = minA < 0n || a < minA ? a : minA;
     shares.push({ asset: c.asset, symbol: c.symbol, valueBase: value, liquidationThresholdBps: lt });
+    aByAsset.set(c.asset.toLowerCase(), a);
   }
 
   if (debtIsDust) {
@@ -234,8 +237,38 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   if (sumA === 0n) return { kind: "UNKNOWN", reasons: [`V4 ${tag}: debt with zero valued collateral — nothing to protect, escalate`] };
 
   // V4: the feed-implied band. hf = a / D, as a wad: a × WAD / (D × BPS).
-  const upper = (sumA * WAD) / (debtBase * BPS);
-  const lower = (minA * WAD) / (debtBase * BPS);
+  let upper = (sumA * WAD) / (debtBase * BPS);
+  let lower = (minA * WAD) / (debtBase * BPS);
+  // Next up 122: with the venue's own per-market debts (marketsOf, coherent with the Morpho reads and debt()) and more
+  // than one market owing, the venue's HF is the WORST market's own a_i / d_i — a point, not the band [min a / D, Σa / D]
+  // whose floor sits far below every market (it made a venue-optimistic verdict over-act). The repay is then sized by
+  // simulating the venue's worst-first order (`repayMarkets`, read by usdcNeededFor).
+  let repayMarkets: { owedUsdc: bigint; capacityUsdc: bigint }[] | undefined;
+  const owingMarkets = perMarket && read.markets ? read.markets.filter((m) => m.owedUsdc > 0n) : [];
+  if (owingMarkets.length > 1 && owingMarkets.every((m) => aByAsset.has(m.asset.toLowerCase()))) {
+    const usdcUnit = 10n ** BigInt(input.usdc.decimals);
+    let point = -1n;
+    const rows: { owedUsdc: bigint; capacityUsdc: bigint }[] = [];
+    for (const m of owingMarkets) {
+      const a = aByAsset.get(m.asset.toLowerCase())!;
+      const owedBase = (m.owedUsdc * usdcPrice8) / usdcUnit;
+      if (owedBase === 0n) {
+        point = -1n;
+        break;
+      }
+      const hfi = (a * WAD) / (owedBase * BPS);
+      point = point < 0n || hfi < point ? hfi : point;
+      // capacity in USDC units at HF 1: the feed's (a / BPS in base, to USDC) and the venue's own maxBorrow (hf × owed)
+      const feedCap = (a * usdcUnit) / (BPS * usdcPrice8);
+      const venueCap = (m.hfWad * m.owedUsdc) / WAD;
+      rows.push({ owedUsdc: m.owedUsdc, capacityUsdc: feedCap < venueCap ? feedCap : venueCap });
+    }
+    if (point >= 0n) {
+      upper = point;
+      lower = point;
+      repayMarkets = rows;
+    }
+  }
   const hf = read.healthFactorWad;
   const disagreement: string[] = [];
   let direction: OracleDisagreement["direction"] | null = null;
@@ -276,6 +309,7 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
     // The venue's own debt, priced at the keeper's USDC feed — what a repay is sized against.
     debt: [{ asset: input.usdc.asset, symbol: "USDC", decimals: input.usdc.decimals, amount: read.debtUsdc, price8: usdcPrice8, valueBase: debtBase }],
     dominantCollateral: shares[0],
+    ...(repayMarkets ? { repayMarkets } : {}),
     ...(direction !== null
       ? { oracleDisagreement: { venueHfWad: hf, impliedFloorWad: lower, impliedCeilingWad: upper, direction, reasons: disagreement } }
       : {}),

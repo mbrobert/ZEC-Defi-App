@@ -556,6 +556,18 @@ export const morphoVenueViewsAbi = [
     inputs: [{ name: "asset", type: "address" }],
     outputs: [{ name: "id", type: "bytes32" }],
   },
+  // Next up 122: each market's debt and health, in the order the venue's `repay` pays them (worst first).
+  {
+    type: "function",
+    name: "marketsOf",
+    stateMutability: "view",
+    inputs: [{ name: "account", type: "address" }],
+    outputs: [
+      { name: "assets", type: "address[]" },
+      { name: "owed", type: "uint256[]" },
+      { name: "hfWad", type: "uint256[]" },
+    ],
+  },
 ] as const;
 
 /**

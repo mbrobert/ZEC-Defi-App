@@ -119,6 +119,13 @@ export interface VenueAccountRead {
   marketsRead?: boolean;
   /** Why the per-market split was not used for this account this tick (for the log), when it was tried. */
   marketsNote?: string;
+  /**
+   * Next up 122: the venue's own `marketsOf(account)` — every market, in the order its `repay` pays them (worst health
+   * first), with its debt (interest accrued) and health. Set only with `marketsRead`, and only when it agrees with the
+   * Morpho reads (the markets that owe are exactly those with borrow shares) and with `debt()`. Absent: the venue's
+   * markets are judged and a repay is sized as one book (the rule before Next up 122).
+   */
+  markets?: { asset: Address; owedUsdc: bigint; hfWad: bigint }[];
 }
 
 export interface VenueSnapshot {
@@ -395,6 +402,7 @@ export class VenueReader {
           // Next up 118: only an account the venue says owes above dust pays for these reads; item 111 decides the rest.
           let marketsRead = false;
           let marketsNote: string | undefined;
+          let markets: VenueAccountRead["markets"];
           const morpho = v.morpho;
           if (opts.markets && v.kind === "other" && morpho && debtUsdc > 0n && !isLoanDust(debtUsdc)) {
             // Every market the venue holds, not only the rows: debt in a market the keeper does not value (a disabled
@@ -419,6 +427,23 @@ export class VenueReader {
             else {
               for (const row of collateral) row.marketOwes = owes.find((o) => o.asset === row.asset.toLowerCase())?.owes ?? true;
               marketsRead = true;
+              // Next up 122: the venue's own per-market debt and repay order, kept only when it agrees with the above.
+              try {
+                const [assets, owed, hfWad] = (await this.call(`venue.marketsOf(${v.venue},${account})`, signal, () =>
+                  this.client.readContract({ address: v.venue, abi: morphoVenueViewsAbi, functionName: "marketsOf", args: [account] })
+                )) as readonly [readonly Address[], readonly bigint[], readonly bigint[]];
+                const sum = owed.reduce((a, x) => a + x, 0n);
+                const sumDrift = sum > debtUsdc ? sum - debtUsdc : debtUsdc - sum;
+                const owingFromView = new Set(assets.filter((_, i) => owed[i]! > 0n).map((a) => a.toLowerCase()));
+                const owingFromMorpho = new Set(owing.map((o) => o.asset));
+                const sameOwing = owingFromView.size === owingFromMorpho.size && [...owingFromView].every((a) => owingFromMorpho.has(a));
+                if (assets.length !== morpho.markets.length || owed.length !== assets.length || hfWad.length !== assets.length) marketsNote = "marketsOf: a row per market was not returned";
+                else if (sumDrift * 10_000n > debtUsdc * MARKETS_DEBT_DRIFT_BPS) marketsNote = `marketsOf: its rows sum to ${sum}, debt() says ${debtUsdc}`;
+                else if (!sameOwing) marketsNote = "marketsOf: the markets it says owe are not the ones Morpho shows borrow shares in";
+                else markets = assets.map((asset, i) => ({ asset: asset.toLowerCase() as Address, owedUsdc: owed[i]!, hfWad: hfWad[i]! }));
+              } catch (e) {
+                marketsNote = `marketsOf unreadable (a venue from before Next up 122?): ${errMsg(e)}`;
+              }
             }
           }
           venues.push({
@@ -429,6 +454,7 @@ export class VenueReader {
             collateral,
             ...(marketsRead ? { marketsRead } : {}),
             ...(marketsNote ? { marketsNote } : {}),
+            ...(markets ? { markets } : {}),
           });
         } catch (e) {
           unreadable.push({ venue: v.venue, reason: errMsg(e) });

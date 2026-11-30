@@ -508,6 +508,7 @@ export function usdcNeededFor(v: OkValuation, targetHf: number, usdc: Address): 
   const row = v.debt.find((d) => d.asset.toLowerCase() === usdc.toLowerCase());
   if (!row || row.price8 <= 0n) return null;
   if (!(targetHf > 0) || !Number.isFinite(targetHf)) return null;
+  if (v.repayMarkets && v.repayMarkets.length > 1) return usdcNeededWorstFirst(v.repayMarkets, targetHf, row.amount);
   const weighted = (v.hfWad * v.debtBase) / WAD; // Σ(collateral × LT), base units
   const targetWad = BigInt(Math.round(targetHf * 1e18));
   if (targetWad <= 0n) return null;
@@ -517,6 +518,26 @@ export function usdcNeededFor(v: OkValuation, targetHf: number, usdc: Address): 
   const needed = (shortfallBase * unit) / row.price8;
   // Never more than the debt actually owed in that asset.
   return needed > row.amount ? row.amount : needed;
+}
+
+/**
+ * Next up 122: the repay that lifts EVERY owing market of a Morpho-shaped venue to `targetHf`, given that the venue's
+ * `repay` pays its markets worst-first, each IN FULL before the next (`MorphoBlueVenue.repay`). A market below the target
+ * needs `owed − capacity / T`; it is reached only after every market ahead of it in that order is paid off, so the
+ * repay is the full debt of every market before the LAST one below the target, plus that one's need. Capped at what is
+ * owed in all. `markets` is the verdict's `repayMarkets` (the venue's order; pessimistic capacities at HF 1).
+ */
+export function usdcNeededWorstFirst(markets: readonly { owedUsdc: bigint; capacityUsdc: bigint }[], targetHf: number, owedTotal: bigint): bigint | null {
+  const targetWad = BigInt(Math.round(targetHf * 1e18));
+  if (targetWad <= 0n) return null;
+  let paidAhead = 0n;
+  let needed = 0n;
+  for (const m of markets) {
+    const allowed = (m.capacityUsdc * WAD) / targetWad; // the most this market may owe at the target
+    if (m.owedUsdc > allowed) needed = paidAhead + (m.owedUsdc - allowed);
+    paidAhead += m.owedUsdc;
+  }
+  return needed > owedTotal ? owedTotal : needed;
 }
 
 export class KeeperDispatcher implements Dispatcher {

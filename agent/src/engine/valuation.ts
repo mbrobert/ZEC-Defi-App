@@ -183,6 +183,12 @@ export type Valuation =
        * a lower bound on the pool's, so a rung fires early, never late. Absent when there is none.
        */
       untrackedCollateralBase?: bigint;
+      /**
+       * Next up 122: a Morpho-shaped venue with more than one market owing — its markets in the order its `repay` pays
+       * them (worst first), each with its debt and its PESSIMISTIC capacity (`min(feed-implied, venue's own maxBorrow)`,
+       * USDC units at HF 1). `usdcNeededFor` sizes a repay by simulating that order. Absent: one book, as before.
+       */
+      repayMarkets?: { owedUsdc: bigint; capacityUsdc: bigint }[];
     }
   | { kind: "UNKNOWN"; reasons: string[] };
 
