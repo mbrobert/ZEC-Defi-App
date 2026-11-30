@@ -621,7 +621,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    UNKNOWN (`agent/src/engine/venueValuation.ts` ~178–188), which keeps it hot and escalating every tick. With no
    debt, collateral that cannot be valued should be counted as untracked, as `valuation.ts` does for Aave when nothing
    is owed. Money path (valuation), plan mode. touches: `agent/src/engine`, `agent/test`.
-118. [~ 2026-11-29 builder] **A donation into a debt-free Morpho market still blinds the keeper to an owing one** (fresh-eyes review of
+118. [x] 687a680 (facts 9941b1e, Addendum 36; per market from Morpho's own `position`, venue-wide fallback when an owing market is unread or the debt moves; the venue lists THREE markets on mainnet, latent because the registry routes only cbZEC there) **A donation into a debt-free Morpho market still blinds the keeper to an owing one** (fresh-eyes review of
    `b41a804`, High once a Morpho venue lists two collaterals; latent today — the cbZEC venue lists one, cbBTC and WETH
    are on Aave): `MorphoBlueVenue.debt()` adds every market (`contracts/src/venues/MorphoBlueVenue.sol:259-265`), so
    item 111's dust test is per venue. An account owing at HF 1.10 in the cbBTC market goes UNKNOWN once anyone
@@ -654,6 +654,41 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    SUPERSEDED result: the last resort's re-arm rests on the string "nonce N was taken by …" not starting with
    "superseded by " (`PerpsMonitor.supersededByWorld`; pinned today only by the rule-4-converse scene). touches:
    `agent/test`, `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`.
+122. [ ] **Two owing Morpho markets: V4's floor and the repay size use the venue's TOTAL debt** (planning of 118, A4/A5,
+   Medium): with two markets owing, `lower = min a / D_total` (`agent/src/engine/venueValuation.ts`) sits far below either
+   market's own HF, so a venue-optimistic verdict over-acts; and `usdcNeededFor` sizes against `D_total` while
+   `MorphoBlueVenue.repay` pays the market ITS oracle ranks worst first, in full (`MorphoBlueVenue.sol:203-227`). Read
+   each owing market's debt (Morpho `market()` totals, or a venue view), take the V4 point per owing market, and size a
+   repay by simulating the venue's worst-first order — never move to per-market debt without the sizing. Money path,
+   plan mode. touches: `agent/src/engine`, `agent/src/dispatch`, `agent/test`.
+123. [ ] **A liquidator can leave 1 wei so a dead market blocks the others** (planning of 118, A6, Medium; founder
+   decision): Morpho writes bad debt off only at zero collateral (VERIFIED-BASE-FACTS Addendum 31 §4), so a market left
+   with 1 wei and above-dust debt reads V3 "values to 0" and the whole venue is UNKNOWN while the account's other market
+   falls. Options: keep UNKNOWN (today); exclude it from the ladder but escalate it; or a keeper `liquidate` of the last
+   wei (a new signed action). blocked: founder decision. touches: `agent/src/engine`, `agent/test`.
+124. [ ] **A dust-owing Morpho market, and one definition of dust** (planning of 118, A7/A10, Low): `_healthFactor`
+   counts a market owing ≤ 100 units (`MorphoBlueVenue.sol:397-403`), so a dust residue with tiny collateral or an
+   unreadable oracle drags the venue HF (false pessimism, or "HF 0 with collateral held" → UNKNOWN); and dust is per
+   venue in the keeper, `confirm()`, the router and the web. Decide one rule and pin it. Money path, plan mode.
+   touches: `agent/src/engine`, `agent/src/dispatch`, `agent/test`.
+125. [ ] **Two venues over the same Morpho market id** (planning of 118, A11, Low): positions are keyed by (market,
+   account), so a previous and a current `MorphoBlueVenue` both report one book; a partial repay through one leaves the
+   other "owing" and `confirm()` reads FAILED "wrong book" each attempt. Dedupe venues by (Morpho, market id) in the
+   reader and in `confirm()`. touches: `agent/src/services`, `agent/src/dispatch`, `agent/test`.
+126. [ ] **`MorphoBlueVenue.borrow` can land debt in a market the registry does not offer at that venue** (planning of
+   118, A12, Low; contract change): the `collateralAmount == 0` path picks the market with the most headroom among ALL
+   the venue's markets (`MorphoBlueVenue.sol:172-176, 409-433`), and that headroom can be a stranger's donation. The
+   keeper then values the account venue-wide (118's fallback). Refuse a market whose asset the registry does not route
+   to this venue. Contracts change: plan mode. touches: `contracts/src/venues`, `contracts/test`.
+127. [ ] **The web's venue band has the same min/sum over debt-free markets** (planning of 118, Medium):
+   `priceDisagreementOf` (`web/lib/reads.ts:154-180`) puts every held collateral in both bounds, so a donation into a
+   debt-free market hides a venue-pessimistic disagreement (the Close is then not refused its collateral withdrawal) or
+   a venue-optimistic one; and a venue with dust debt reads "unreadable" (∞ HF against the ceiling, `:155`, `:670`).
+   Port 118's per-market rule (Morpho `position` per market) to the web read. touches: `web/lib`, `web/test`.
+128. [ ] **Cache the Morpho shape check across ticks** (review of 963ddb1, Low): `readContext` now reads `MORPHO()`,
+   `collaterals()` and two views per market every tick, the dispatcher's calls included, although `MORPHO` is
+   immutable and `_marketOf` is set only in the constructor. Cache a proven shape per venue address (and code hash).
+   touches: `agent/src/services`, `agent/test`.
 112. [ ] **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
