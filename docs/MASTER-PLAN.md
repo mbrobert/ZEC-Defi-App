@@ -1450,7 +1450,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    it; money path, plan first. touches: `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`, `agent/test`.
    Reopened 2026-11-29 (bypasses of 21c6135); replaced by the journal of signed sends: the fifth design `00ca504` and
    v5.1 `398e5fe`..`4a9da23` (founder-approved; the pooled-node rig `72865f7`; RT-20261129-12 fixed in the same
-   landing). Awaiting the second session's verification on main.
+   landing). Verified on main by the second session (4c60034); both rows closed.
 93. [x] 74acc32 **RT-20261128-2: a Solana send that threw after broadcasting is called harmless and signed again** (Medium, red
    team 2026-11-28; proof `redteam/RT-20261128-2` @ 6bc3883): record the signed transaction's signature before it is
    sent; never "Nothing moved" for a send error that is not a wallet refusal. The red team fixes it; money path, plan
