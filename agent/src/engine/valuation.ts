@@ -268,6 +268,27 @@ function checkChainlink(row: ReserveRow, p: ValuationParams, reasons: string[]):
   }
 }
 
+/**
+ * Σ value of the tracked reserves the pool counts as collateral (`aTokenBalance > 0 && usingAsCollateral`), at Aave's
+ * price — G3's `collateralSum`, and the reader's gate (Next up 120) from the same formula.
+ */
+export function trackedCollateralBase(reserves: readonly ReserveRow[]): bigint {
+  let sum = 0n;
+  for (const r of reserves) if (r.aTokenBalance > 0n && r.usingAsCollateral) sum += (r.aTokenBalance * r.aavePrice) / 10n ** BigInt(r.decimals);
+  return sum;
+}
+
+/**
+ * Next up 120 (RT-20261129-9): does G3 need the reserves outside the tracked list? Only when the pool counts MORE
+ * collateral than the tracked reserves, beyond the tolerance — the condition of every branch below that reads
+ * `untrackedCollateral` or `untrackedUnreadable`. Otherwise the verdict is the same whatever they say, so the reader
+ * does not read them (a stranger's dust sets collateral bits for gas only).
+ */
+export function untrackedReadNeeded(s: Pick<AccountSnapshot, "reserves" | "totalCollateralBase">, toleranceBps: number): boolean {
+  const tracked = trackedCollateralBase(s.reserves);
+  return s.totalCollateralBase > tracked && !withinBps(tracked, s.totalCollateralBase, toleranceBps);
+}
+
 export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuation {
   const reasons: string[] = [];
 
@@ -294,7 +315,8 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
 
   // ---- G2 prices + G3 accounting ----------------------------------------
   let debtSum = 0n;
-  let collateralSum = 0n;
+  // The same formula the reader gates the untracked reads on (Next up 120): one function, so they cannot drift apart.
+  const collateralSum = trackedCollateralBase(validRows);
   let weightedLt = 0n; // Σ value_i × LT_i
   const collateral: CollateralShare[] = [];
   const debtRows: DebtShare[] = [];
@@ -329,7 +351,6 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
         reasons.push(`G3 ${r.symbol}: used as collateral but reserve LT is 0`);
       }
       const v = (r.aTokenBalance * r.aavePrice) / unit;
-      collateralSum += v;
       weightedLt += v * r.liquidationThresholdBps;
       collateral.push({ asset: r.asset, symbol: r.symbol, valueBase: v, liquidationThresholdBps: r.liquidationThresholdBps });
     }

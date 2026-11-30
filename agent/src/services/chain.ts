@@ -3,8 +3,16 @@ import { BASE_TOKENS, BORROW_ASSET, CHAINS, COLLATERAL_ASSETS } from "@zyo/share
 import type { ChainTable, CollateralAsset, CollateralSymbol, TokenInfo, TokenSymbol } from "@zyo/shared";
 import { aaveOracleAbi, aavePoolAbi, aavePoolDataProviderAbi, chainlinkAggregatorAbi } from "../abi/aave.js";
 import type { AccountSnapshot, ChainlinkRead, ReserveRow } from "../engine/valuation.js";
+import { untrackedReadNeeded } from "../engine/valuation.js";
 import type { Address } from "../types/evm.js";
 import { AbortedError, withDeadline } from "./deadline.js";
+
+/**
+ * Next up 120: the collateral-gap tolerance the reader gates its untracked reads on when a caller gives none — the
+ * config default `hfToleranceBps` (pinned equal by `agent/test/untracked-read-gate.test.ts`). `valueAccount` always
+ * passes the valuation's own value.
+ */
+export const UNTRACKED_GAP_TOLERANCE_DEFAULT_BPS = 100;
 
 /**
  * Read side of the keeper, on viem.
@@ -330,7 +338,8 @@ export class AaveReader {
     account: Address,
     contexts: Map<TokenSymbol, ReserveContextResult>,
     blockNumber: bigint,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts: { gapToleranceBps?: number } = {}
   ): Promise<AccountSnapshot> {
     const data = await this.call(`getUserAccountData(${account})`, signal, () =>
       this.client.readContract({
@@ -398,7 +407,14 @@ export class AaveReader {
     );
 
     reserves.sort((a, b) => a.symbol.localeCompare(b.symbol));
-    const untracked = await this.readUntrackedCollateral(account, signal);
+    // Next up 120 (RT-20261129-9): the reserves outside the tracked list are read only when G3 can use them — the
+    // pool counting more collateral than the tracked reserves beyond the tolerance (`untrackedReadNeeded`, the
+    // valuation's own condition). A stranger's dust supply sets collateral bits for gas only; without a gap it buys
+    // no reads. `valueAccount` passes the valuation's own tolerance, so the two never disagree.
+    const gapTol = opts.gapToleranceBps ?? UNTRACKED_GAP_TOLERANCE_DEFAULT_BPS;
+    const untracked = untrackedReadNeeded({ reserves, totalCollateralBase }, gapTol)
+      ? await this.readUntrackedCollateral(account, signal)
+      : { untrackedCollateral: [] };
     return {
       account,
       totalCollateralBase,
@@ -415,6 +431,7 @@ export class AaveReader {
   /**
    * Next up 106 (VERIFIED-BASE-FACTS Addendum 34): the reserves OUTSIDE the tracked list that the pool marks as this
    * account's collateral, each with its LT — so a collateral gap is counted as untracked only when the pool names one.
+   * Read only across such a gap (Next up 120, `readAccount`).
    * Bits are mapped by `getReserveAddressById`, never by list position. Any failed read is returned as
    * `untrackedUnreadable` and the gap is then a fault (fail closed).
    */

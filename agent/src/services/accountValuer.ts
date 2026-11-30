@@ -59,7 +59,7 @@ export async function readTickContexts(v: Valuer, signal?: AbortSignal): Promise
  * all, as before); every other failure is a fail-closed UNKNOWN inside the result.
  */
 export async function valueAccount(v: Valuer, account: Address, ctx: TickContexts, head: bigint, params: ValuationParams, signal?: AbortSignal): Promise<AccountValuation> {
-  const snap = await v.reader.readAccount(account, ctx.reserves, head, signal);
+  const snap = await v.reader.readAccount(account, ctx.reserves, head, signal, { gapToleranceBps: params.hfToleranceBps });
   const aave = evaluateSnapshot(snap, params);
   if (!v.venues) return { valuation: aave, aave, venues: null, oracleDisagreements: [] };
   if (ctx.venueError !== null || !ctx.venues) {
