@@ -635,6 +635,22 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    feed) in the WETH market on the same venue stays OK at its real HF. Money path, plan mode; a contract read may
    change the venue interface (ABI regen). touches: `agent/src/engine`, `agent/src/services`, `agent/test`, maybe
    `contracts/src/venues`.
+119. [ ] **RT-20261129-10 and -11: an unstaked own LP position is starved behind dust in every capped close** (Medium ×2,
+   red team 2026-11-29; proofs `redteam/RT-20261129-10` @ bbe90f7 — the capped cross-chain close reverts
+   `MaxFeeTooLarge` on every retry, latent until `KeeperBaseBurner` is wired — and `redteam/RT-20261129-11` @ a937e41):
+   "own" is only the direct venue's staked record, so a real position the venue could not stake sorts behind dust minted
+   before it; the burn probe plans with `maxFeeBps 0` (`feeFor(0) = 1`), so every dust probe reverts and stays unvalued.
+   Item 42's fix (REFUSED on a simulation revert) closes -10's dead end; -11 needs the user's unstaked positions marked
+   own (the venue's open record, not only its staked one) and the probe's fee cap sized to what it probes. Re-check
+   item 107 (`96fe191`) against -11. touches: `agent/src/dispatch/keeperDispatcher.ts`, `agent/src/dispatch/policy.ts`,
+   `contracts/src/venues/SlipstreamLpVenue.sol` (if the open record is read), `agent/test`.
+120. [ ] **RT-20261129-9: a stranger's dust in untracked Aave reserves multiplies the keeper's per-tick reads** (Low, red
+   team 2026-11-29; proof `redteam/RT-20261129-9` @ 747d42e): `readUntrackedCollateral` reads three legs per collateral bit
+   outside the tracked reserves on every account, every tick, gap or not. Read them only when the pool's total exceeds
+   the tracked sum beyond the tolerance (or batch them). touches: `agent/src/services/chain.ts`, `agent/test`.
+121. [ ] **The pooled-node tests' remaining gaps** (second session's audit of RT-20261128-1, 2026-11-29; Low): assert each
+   scene's lie reached a decision (not only that a read diverged); R1/R2's served-lie checks; a block gas limit on the
+   node (128 fillers mine in one block today); the cap-frozen scene's bump from a bump. touches: `agent/test`.
 112. [ ] **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
@@ -1429,6 +1445,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    2026-11-28; proof `redteam/RT-20261128-1` @ e63876a): split the send-time pin check by direction (`nonce < pinTo`
    is not "taken") and keep `otherInFlight` from holding the last-resort rung behind such a record. The red team fixes
    it; money path, plan first. touches: `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`, `agent/test`.
+   Reopened 2026-11-29 (bypasses of 21c6135); replaced by the journal of signed sends: the fifth design `00ca504` and
+   v5.1 `398e5fe`..`4a9da23` (founder-approved; the pooled-node rig `72865f7`; RT-20261129-12 fixed in the same
+   landing). Awaiting the second session's verification on main.
 93. [x] 74acc32 **RT-20261128-2: a Solana send that threw after broadcasting is called harmless and signed again** (Medium, red
    team 2026-11-28; proof `redteam/RT-20261128-2` @ 6bc3883): record the signed transaction's signature before it is
    sent; never "Nothing moved" for a send error that is not a wallet refusal. The red team fixes it; money path, plan
