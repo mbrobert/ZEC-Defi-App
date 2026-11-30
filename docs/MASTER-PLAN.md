@@ -666,7 +666,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    with 1 wei and above-dust debt reads V3 "values to 0" and the whole venue is UNKNOWN while the account's other market
    falls. Options: keep UNKNOWN (today); exclude it from the ladder but escalate it; or a keeper `liquidate` of the last
    wei (a new signed action). blocked: founder decision. touches: `agent/src/engine`, `agent/test`.
-124. [ ] **A dust-owing Morpho market, and one definition of dust** (planning of 118, A7/A10, Low): `_healthFactor`
+124. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-9 (fails the §2 ZEC test once 126 is fixed; founder, 2026-11-29). **A dust-owing Morpho market, and one definition of dust** (planning of 118, A7/A10, Low): `_healthFactor`
    counts a market owing ≤ 100 units (`MorphoBlueVenue.sol:397-403`), so a dust residue with tiny collateral or an
    unreadable oracle drags the venue HF (false pessimism, or "HF 0 with collateral held" → UNKNOWN); and dust is per
    venue in the keeper, `confirm()`, the router and the web. Decide one rule and pin it. Money path, plan mode.
@@ -675,12 +675,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    account), so a previous and a current `MorphoBlueVenue` both report one book; a partial repay through one leaves the
    other "owing" and `confirm()` reads FAILED "wrong book" each attempt. Dedupe venues by (Morpho, market id) in the
    reader and in `confirm()`. touches: `agent/src/services`, `agent/src/dispatch`, `agent/test`.
-126. [ ] **`MorphoBlueVenue.borrow` can land debt in a market the registry does not offer at that venue** (planning of
+126. [~ 2026-11-29 builder] **`MorphoBlueVenue.borrow` can land debt in a market the registry does not offer at that venue** (planning of
    118, A12, Low; contract change): the `collateralAmount == 0` path picks the market with the most headroom among ALL
    the venue's markets (`MorphoBlueVenue.sol:172-176, 409-433`), and that headroom can be a stranger's donation. The
    keeper then values the account venue-wide (118's fallback). Refuse a market whose asset the registry does not route
    to this venue. Contracts change: plan mode. touches: `contracts/src/venues`, `contracts/test`.
-127. [ ] **The web's venue band has the same min/sum over debt-free markets** (planning of 118, Medium):
+127. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-10 (fails the §2 ZEC test once 126 is fixed; founder, 2026-11-29). **The web's venue band has the same min/sum over debt-free markets** (planning of 118, Medium):
    `priceDisagreementOf` (`web/lib/reads.ts:154-180`) puts every held collateral in both bounds, so a donation into a
    debt-free market hides a venue-pessimistic disagreement (the Close is then not refused its collateral withdrawal) or
    a venue-optimistic one; and a venue with dust debt reads "unreadable" (∞ HF against the ceiling, `:155`, `:670`).
