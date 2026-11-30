@@ -20,6 +20,9 @@ import type { TickHandle } from "../watchdog.js";
 import { changes, DEFAULT_COLD_PER_TICK, HotColdState, rotate, scheduleAccounts } from "./hotCold.js";
 
 export { DEFAULT_COLD_PER_TICK, rotate, scheduleAccounts } from "./hotCold.js";
+
+/** Seconds between last-resort re-arms past the refire cap (Next up 114). A keeper policy number, not a chain fact. */
+export const DEFAULT_LAST_RESORT_RETRY_S = 120;
 import { cappedRearm } from "./cappedClose.js";
 
 /**
@@ -87,6 +90,12 @@ export interface MonitorConfig {
    * throttle the provider). Default `DEFAULT_COLD_PER_TICK`.
    */
   coldPerTick?: number;
+  /**
+   * Past `maxRungRefires`, the last-resort rung re-arms at most once per this many seconds (Next up 114): never
+   * abandoned while the account is below it, but a stranger's 1-wei USDC donation, which makes each repay-only unwind
+   * "confirm", buys at most one keeper transaction and one critical alert per window, not one a tick. Default 120.
+   */
+  lastResortRetryS?: number;
 }
 
 export interface MonitorDeps {
@@ -823,7 +832,12 @@ export class HealthMonitor {
         rungRefires: refires,
         entryHf,
       };
-      if (step.episodeEnded) patch.episode = null;
+      if (step.episodeEnded) {
+        patch.episode = null;
+        // the refire bound is per episode (review of 114): carried over, a rung capped once stayed capped in every later
+        // episode — the perps monitor already clears it here (PK-9)
+        patch.rungRefires = {};
+      }
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — account healthy again", { episode: rec.episode });
       await this.bookkeep(rec.account, patch, l, handle.signal, rec);
@@ -1069,7 +1083,18 @@ export class HealthMonitor {
         continue;
       }
       const used = refires[id] ?? 0;
-      if (used >= this.d.config.maxRungRefires) continue;
+      if (used >= this.d.config.maxRungRefires) {
+        // Next up 114: never give up on the most severe rung while the account is still below it — the rule the Solana
+        // and perps monitors already keep. Still counted, so the record shows how far past the cap it went. Bounded
+        // by the guards above (a CONFIRMED last record, none live, not this tick's) and, past the cap, by time: anyone
+        // can send the account 1 wei of USDC, and a repay-only unwind of it "confirms", so a re-arm comes at most once
+        // per `lastResortRetryS` (review of 114). `maxRungRefires` 0 still switches re-arming off, as for `cappedRearm`.
+        if (id !== this.lastResortRung.id || this.d.config.maxRungRefires <= 0) continue;
+        const sinceS = (this.now().getTime() - Date.parse(last.updatedAt)) / 1000;
+        const waitS = this.d.config.lastResortRetryS ?? DEFAULT_LAST_RESORT_RETRY_S;
+        if (!(sinceS >= waitS)) continue;
+        l.warn("last-resort rung re-armed beyond the refire cap — the position is still below it", { rung: id, hf, refires: used + 1, sinceLastS: Math.floor(sinceS) });
+      }
       fired.delete(id);
       refires[id] = used + 1;
       rearmedIds.push(id);

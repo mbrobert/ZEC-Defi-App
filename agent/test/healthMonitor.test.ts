@@ -351,6 +351,96 @@ describe("health monitor — ladder, hysteresis, re-arm, episodes", () => {
   });
 });
 
+describe("health monitor — the last resort is never abandoned while the account is below it (Next up 114)", () => {
+  const emergencies = (r: Rig) => r.dispatcher.calls.filter((c) => c.intent.record.action === "emergency-unwind").length;
+
+  it("an emergency unwind that confirms and does not clear the rung re-arms past maxRungRefires, as on Solana and perps", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0)); // below every rung, and every action "confirms" without moving it
+    for (let i = 0; i < 7; i++) {
+      r.chain.blockNumber += 1n;
+      r.chain.nowS += 150n; // past the retry window between re-arms beyond the cap
+      await r.tick();
+    }
+    assert.ok(emergencies(r) > 1 + CONFIG.maxRungRefires, `the last resort fired ${emergencies(r)} times: it latched at the refire cap`);
+    assert.ok((r.store.getAccount(ACCOUNT_A)?.rungRefires?.emergency ?? 0) > CONFIG.maxRungRefires, "counted past the cap, so the record shows it");
+    await r.store.close();
+  });
+
+  it("past the cap it re-arms at most once per lastResortRetryS: a stranger's 1-wei donation cannot buy a send every tick", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0));
+    for (let i = 0; i < 12; i++) {
+      r.chain.blockNumber += 1n;
+      r.chain.nowS += 30n; // a 30 s poll: 360 s in all
+      await r.tick();
+    }
+    // the first send and its two counted refires come a tick apart; past the cap one more each 120 s (3 in 360 s at most)
+    const n = emergencies(r);
+    assert.ok(n >= 1 + CONFIG.maxRungRefires + 1 && n <= 1 + CONFIG.maxRungRefires + 3, `${n} emergency sends in 12 ticks`);
+    await r.store.close();
+  });
+
+  it("maxRungRefires 0 still switches re-arming off, the last resort included", async () => {
+    const r = await rig({ config: { maxRungRefires: 0 } });
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0));
+    for (let i = 0; i < 5; i++) {
+      r.chain.blockNumber += 1n;
+      r.chain.nowS += 600n;
+      await r.tick();
+    }
+    assert.equal(emergencies(r), 1);
+    await r.store.close();
+  });
+
+  it("refire counts are per episode: an episode that ends clears them", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0));
+    for (let i = 0; i < 4; i++) {
+      r.chain.blockNumber += 1n;
+      await r.tick();
+    }
+    assert.ok((r.store.getAccount(ACCOUNT_A)?.rungRefires?.emergency ?? 0) > 0);
+    r.chain.setPosition(ACCOUNT_A, { collateral: [{ asset: r.chain.reserves.values().next().value!.asset, amount: 1n }], debt: [] });
+    r.chain.blockNumber += 1n;
+    await r.tick(); // NO_DEBT: the episode ends
+    assert.deepEqual(r.store.getAccount(ACCOUNT_A)?.rungRefires ?? {}, {});
+    await r.store.close();
+  });
+
+  it("a refused last resort does not re-arm: only a CONFIRMED action that did not clear the rung does", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0));
+    r.dispatcher.default = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "REFUSED", reason: "nothing to close (test)", permanent: true });
+    for (let i = 0; i < 5; i++) {
+      r.chain.blockNumber += 1n;
+      await r.tick();
+    }
+    assert.equal(emergencies(r), 1, "refused once, never re-armed");
+    await r.store.close();
+  });
+
+  it("a milder rung keeps its cap", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    const repayRung = LADDER_125.find((x) => x.id === "repay")!; // the rig's ladder for a record-less account
+    const deriskRung = LADDER_125.find((x) => x.id === "derisk")!;
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf((repayRung.hf + deriskRung.hf) / 2)); // under repay, above derisk
+    for (let i = 0; i < 7; i++) {
+      r.chain.blockNumber += 1n;
+      await r.tick();
+    }
+    const repays = r.dispatcher.calls.filter((c) => c.intent.record.action === "repay").length;
+    assert.equal(repays, 1 + CONFIG.maxRungRefires, "the repay rung stops at its refire cap");
+    await r.store.close();
+  });
+});
+
 describe("health monitor — the ladder is the account's, derived from its recorded entry HF (A4, BUILD-PLAN D7)", () => {
   it("opened at HF 1.30 the rungs are 1.27 / 1.19 / 1.11 / 1.05: 1.28 fires nothing, 1.26 warns with the account's disarm on the record, 1.18 repays; a record-less account runs the floor's ladder", async () => {
     const r = await rig();

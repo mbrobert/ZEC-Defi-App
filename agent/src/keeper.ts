@@ -386,6 +386,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
       maxRecordStalls: config.maxRecordStalls,
       maxRungRefires: config.maxRungRefires,
       coldPerTick: config.coldPerTick,
+      lastResortRetryS: config.lastResortRetryS,
       clockDriftMaxS: config.clockDriftMaxS,
     },
     notifier,

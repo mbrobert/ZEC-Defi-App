@@ -110,6 +110,8 @@ export interface KeeperConfig {
   maxRungRefires: number;
   /** Cold (last NO_DEBT, not named by the router) accounts valued per tick (RT-20261124-18). */
   coldPerTick: number;
+  /** Seconds between last-resort re-arms past the refire cap (Next up 114). */
+  lastResortRetryS: number;
   /** Host-vs-chain clock difference (seconds) worth a warning. */
   clockDriftMaxS: number;
   /** Where rung notifications and escalations are POSTed. Absent ⇒ log only. */
@@ -232,6 +234,7 @@ export const CONFIG_DEFAULTS = {
   maxRecordStalls: 3,
   maxRungRefires: 2,
   coldPerTick: 16,
+  lastResortRetryS: 120,
   clockDriftMaxS: 120,
   feedHeartbeatSlack: 2,
   feedMinMaxAgeS: 300,
@@ -391,6 +394,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     maxRecordStalls: num(env, "MAX_RECORD_STALLS", CONFIG_DEFAULTS.maxRecordStalls, { min: 1, max: 100, integer: true }),
     maxRungRefires: num(env, "MAX_RUNG_REFIRES", CONFIG_DEFAULTS.maxRungRefires, { min: 0, max: 100, integer: true }),
     coldPerTick: num(env, "COLD_EVALUATIONS_PER_TICK", CONFIG_DEFAULTS.coldPerTick, { min: 1, max: 10_000, integer: true }),
+    lastResortRetryS: num(env, "LAST_RESORT_RETRY_S", CONFIG_DEFAULTS.lastResortRetryS, { min: 1, max: 86_400, integer: true }),
     clockDriftMaxS: num(env, "CLOCK_DRIFT_MAX_S", CONFIG_DEFAULTS.clockDriftMaxS, { min: 1, integer: true }),
     notifyWebhookUrl,
     notifyWebhookToken: readRaw(env, "NOTIFY_WEBHOOK_TOKEN"),
@@ -452,6 +456,7 @@ export function describeConfig(c: KeeperConfig): Record<string, unknown> {
     maxRecordStalls: c.maxRecordStalls,
     maxRungRefires: c.maxRungRefires,
     coldPerTick: c.coldPerTick,
+    lastResortRetryS: c.lastResortRetryS,
     clockDriftMaxS: c.clockDriftMaxS,
     // The URL is reduced to its origin by the logger's redaction; the token is
     // never serialised at all, only its presence.
