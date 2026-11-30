@@ -13,16 +13,20 @@ export const NAMED_SCAN_CHUNK = 2000n;
 /** Times a failed range is halved and read again before the scan fails. */
 export const MAX_SPLITS = 3;
 
-export async function scanNamed(
+/**
+ * Every log of `event` from `address` over [from, to], chunked `NAMED_SCAN_CHUNK` blocks at a time; a range the provider
+ * refuses is read again as two halves, at most `MAX_SPLITS` deep, before the failure is passed on.
+ */
+export async function scanLogs(
   client: PublicClient,
   address: Address,
   event: AbiEvent,
   from: bigint,
   to: bigint,
-  opts: { deadlineMs: number; label: string },
+  opts: { deadlineMs: number; label: string; chunkBlocks?: bigint },
   signal?: AbortSignal
-): Promise<Map<string, bigint>> {
-  const named = new Map<string, bigint>();
+): Promise<{ args?: Record<string, unknown>; blockNumber?: bigint | null }[]> {
+  const out: { args?: Record<string, unknown>; blockNumber?: bigint | null }[] = [];
   const readChunk = async (start: bigint, end: bigint, splits: number): Promise<void> => {
     let logs;
     try {
@@ -36,18 +40,33 @@ export async function scanNamed(
       await readChunk(mid + 1n, end, splits - 1);
       return;
     }
-    for (const log of logs) {
-      const account = (log as { args?: { account?: unknown } }).args?.account;
-      const block = (log as { blockNumber?: bigint | null }).blockNumber ?? end;
-      if (typeof account !== "string") continue;
-      const id = getAddress(account).toLowerCase();
-      const prev = named.get(id);
-      if (prev === undefined || block > prev) named.set(id, block);
-    }
+    for (const log of logs) out.push(log as never);
   };
-  for (let start = from; start <= to; start += NAMED_SCAN_CHUNK) {
-    const end = start + NAMED_SCAN_CHUNK - 1n < to ? start + NAMED_SCAN_CHUNK - 1n : to;
+  const chunk = opts.chunkBlocks ?? NAMED_SCAN_CHUNK;
+  for (let start = from; start <= to; start += chunk) {
+    const end = start + chunk - 1n < to ? start + chunk - 1n : to;
     await readChunk(start, end, MAX_SPLITS);
+  }
+  return out;
+}
+
+export async function scanNamed(
+  client: PublicClient,
+  address: Address,
+  event: AbiEvent,
+  from: bigint,
+  to: bigint,
+  opts: { deadlineMs: number; label: string },
+  signal?: AbortSignal
+): Promise<Map<string, bigint>> {
+  const named = new Map<string, bigint>();
+  for (const log of await scanLogs(client, address, event, from, to, opts, signal)) {
+    const account = log.args?.account;
+    const block = log.blockNumber ?? to;
+    if (typeof account !== "string") continue;
+    const id = getAddress(account).toLowerCase();
+    const prev = named.get(id);
+    if (prev === undefined || block > prev) named.set(id, block);
   }
   return named;
 }

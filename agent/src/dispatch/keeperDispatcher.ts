@@ -82,6 +82,12 @@ export interface KeeperDispatcherDeps {
    * venue that says the account owns them, so the plan needs no venue field (2026-09-11).
    */
   lpVenueDirect?: Address | null;
+  /**
+   * RT-20261129-11 (Next up 119): the direct venue's mint record (the store's, filled from the venue's `LpMinted` log by
+   * the health monitor): every id the venue minted for an account counts as the account's OWN, staked or not.
+   * `through()` is the last block read, null before the first window. Absent: own = the venue's staked record only.
+   */
+  ownMints?: { ids: (account: Address) => ReadonlySet<bigint>; through: () => bigint | null } | null;
   usdc: Address;
   reader: AaveReader;
   /** Same venue-aware reader the monitor uses; the world check must see every venue the monitor saw. */
@@ -1191,6 +1197,12 @@ export class KeeperDispatcher implements Dispatcher {
       // account's own positions and go first in any close. An unreadable answer ends the prefix there (the order then
       // falls back to probed value, as before), never a refusal.
       let ownPrefix = direct;
+      // RT-20261129-11: and every id the venue's mint log names for this account (only the venue emits it, for the
+      // account that called `open`), so a position the venue could not stake is still the account's own.
+      const minted = direct && this.d.ownMints ? this.d.ownMints.ids(account) : null;
+      if (direct && this.d.ownMints && this.d.ownMints.through() === null) {
+        this.d.log.warn("direct venue: the mint record has not been read yet — own positions are the staked ones only", { account });
+      }
       for (const id of ids) {
         let poolId: Hex;
         let own = false;
@@ -1205,6 +1217,7 @@ export class KeeperDispatcher implements Dispatcher {
           }
           if (!own) ownPrefix = false;
         }
+        if (!own && minted?.has(id)) own = true;
         if (direct) {
           // A staked id is the gauge's on the NFT's books and the account's on the gauge's: ask
           // the venue whether the ACCOUNT owns it, never the NFT owner.
@@ -1220,6 +1233,27 @@ export class KeeperDispatcher implements Dispatcher {
         }
         positions.push(own ? { id, poolId, valueUsdc: null, own: true } : { id, poolId, valueUsdc: null });
         venueOfPool.set(poolId, venue);
+      }
+      // RT-20261129-11, review F2: the venue lists unstaked tokens only up to its enumeration window, so a stranger's
+      // dust can push the account's own unstaked position out of `positionsOf` altogether. Every minted id it did not
+      // list is asked directly; one the account still holds is added as its own.
+      if (minted) {
+        const listed = new Set(ids);
+        for (const id of minted) {
+          if (listed.has(id)) continue;
+          let held: readonly [Hex, boolean];
+          try {
+            held = (await this.call(`ownedPool(${id})`, signal, () =>
+              this.d.client.readContract({ address: venue, abi: directLpVenueAbi, functionName: "ownedPool", args: [id, account] })
+            )) as readonly [Hex, boolean];
+          } catch (e) {
+            this.d.log.warn("direct venue: a minted position could not be read — left to the next dispatch", { account, id: id.toString(), error: errMsg(e) });
+            continue;
+          }
+          if (!held[1]) continue;
+          positions.push({ id, poolId: held[0], valueUsdc: null, own: true });
+          venueOfPool.set(held[0], venue);
+        }
       }
     }
     const pools = new Map<Hex, PoolInfo>();

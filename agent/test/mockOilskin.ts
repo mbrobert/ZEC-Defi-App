@@ -220,6 +220,8 @@ export class MockOilskin {
    * real `positionsOf` lists the unstaked window after its record, and `positionRange` says they are not staked.
    */
   directStrangers = new Set<bigint>();
+  /** Held by the account but left out of the direct venue's `positionsOf` — past its enumeration window (RT-20261129-11, F2). */
+  directUnlisted = new Set<bigint>();
 
   /** Positions on the DIRECT venue: closable by the mock router like any other, listed only there. */
   setDirectPositions(account: Address, list: { id: bigint; poolId: Hex }[]): void {
@@ -227,6 +229,19 @@ export class MockOilskin {
     const kept = (this.positions.get(key) ?? []).filter((p) => !this.directIds.has(p.id));
     for (const p of list) this.directIds.add(p.id);
     this.positions.set(key, [...kept, ...list]);
+  }
+
+  /**
+   * RT-20261129-11 (Next up 119): the direct venue's `LpMinted(account, positionId, …, staked)` log for a mint it made for
+   * `account` — what the keeper's mint record reads. Emitted from LP_VENUE_DIRECT_ADDR at the chain's current block.
+   */
+  emitLpMinted(account: Address, id: bigint, staked = false, from: Address = LP_VENUE_DIRECT_ADDR): void {
+    const topics = encodeEventTopics({ abi: directLpVenueAbi, eventName: "LpMinted", args: { account, positionId: id } }) as Hex[];
+    const data = encodeAbiParameters(
+      [{ type: "int24" }, { type: "int24" }, { type: "uint128" }, { type: "uint256" }, { type: "uint256" }, { type: "bool" }],
+      [-100, 100, 1_000n, 0n, 0n, staked]
+    );
+    this.chain.logs.push({ address: from, topics, data, blockNumber: this.chain.blockNumber, logIndex: this.chain.logs.length });
   }
 
   setPositions(account: Address, list: { id: bigint; poolId: Hex }[]): void {
@@ -412,7 +427,7 @@ export class MockOilskin {
           const [acct] = args as [Address];
           const fault = this.directFault.get(acct.toLowerCase());
           if (fault) throw revertWith(encodeErrorResult({ abi: directLpVenueAbi, errorName: "PositionsUnreadable", args: [fault] }));
-          const listed = (this.positions.get(acct.toLowerCase()) ?? []).filter((p) => this.directIds.has(p.id)).map((p) => p.id);
+          const listed = (this.positions.get(acct.toLowerCase()) ?? []).filter((p) => this.directIds.has(p.id) && !this.directUnlisted.has(p.id)).map((p) => p.id);
           const mine = [...listed.filter((id) => !this.directStrangers.has(id)), ...listed.filter((id) => this.directStrangers.has(id))];
           return encodeFunctionResult({ abi: lpVenueAbi, functionName, result: mine });
         }

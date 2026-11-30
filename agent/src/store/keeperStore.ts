@@ -347,6 +347,12 @@ export interface StoreState<Id extends string = Address, Tx extends string = Hex
    * and on a perps store from before it (the first allocation then seeds from the node's latest nonce).
    */
   perpSends?: PerpSendJournalState;
+  /**
+   * RT-20261129-11 (Next up 119): every position the direct LP venue minted for each account, from the venue's own
+   * `LpMinted` log (only the venue can emit it), and the last block read. The dispatcher counts these as the account's
+   * OWN positions whether or not the venue could stake them. Keys lower-cased; ids decimal. Additive, no version bump.
+   */
+  lpMints?: { venue: string; lastScannedBlock: string; byAccount: Record<string, string[]> };
 }
 
 /** See `StoreState.identity`. `anchors` are the addresses or ids the records depend on, by name. */
@@ -482,6 +488,15 @@ export function validateState<Id extends string = Address, Tx extends string = H
       (id.discoveryFromBlock !== undefined && !(typeof id.discoveryFromBlock === "string" && /^\d+$/.test(id.discoveryFromBlock)))
     ) {
       throw new StoreError("identity malformed");
+    }
+  }
+
+  if (doc.lpMints !== undefined) {
+    const m = doc.lpMints;
+    const dec = (v: unknown) => typeof v === "string" && /^\d+$/.test(v);
+    if (!isRecord(m) || typeof m.venue !== "string" || !/^0x[0-9a-f]{40}$/.test(m.venue) || !dec(m.lastScannedBlock) || !isRecord(m.byAccount)) throw new StoreError("lpMints malformed");
+    for (const [k, ids] of Object.entries(m.byAccount)) {
+      if (!/^0x[0-9a-f]{40}$/.test(k) || !Array.isArray(ids) || !ids.every(dec)) throw new StoreError("lpMints: an account's ids are malformed");
     }
   }
 
@@ -1016,6 +1031,19 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     return structuredClone(this.snapshot().deferredNotify?.[id] ?? []);
   }
 
+  /** RT-20261129-11: the ids `venue` minted for `account` (see `StoreState.lpMints`); empty for any other venue's record. */
+  lpMintsOf(account: string, venue: string): ReadonlySet<bigint> {
+    const m = this.snapshot().lpMints;
+    if (!m || m.venue !== venue.toLowerCase()) return new Set();
+    return new Set((m.byAccount[account.toLowerCase()] ?? []).map((x) => BigInt(x)));
+  }
+
+  /** The last block of `venue`'s log the record has read, or null before its first window (or for another venue). */
+  lpMintsCursorFor(venue: string): bigint | null {
+    const m = this.snapshot().lpMints;
+    return m && m.venue === venue.toLowerCase() ? BigInt(m.lastScannedBlock) : null;
+  }
+
   /** The perps send journal (see `StoreState.perpSends`), or null before the keeper has signed. */
   snapshotPerpSends(): PerpSendJournalState | null {
     const j = this.snapshot().perpSends;
@@ -1262,6 +1290,37 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
         i += 1;
       }
     }
+  }
+
+  /**
+   * RT-20261129-11: one window of the venue's `LpMinted` log and the cursor past it, in ONE write (anyone can make the
+   * venue mint, so one write per mint would be a whole-store rewrite each). A re-read window adds nothing twice.
+   */
+  recordLpMints(venue: string, found: readonly { account: string; id: bigint }[], lastScannedBlock: bigint): Promise<void> {
+    return this.mutate((s) => {
+      const v = venue.toLowerCase();
+      // Another venue (a new router): its record starts over (review F4).
+      if (s.lpMints && s.lpMints.venue !== v) delete s.lpMints;
+      const prev = s.lpMints ? BigInt(s.lpMints.lastScannedBlock) : -1n;
+      if (lastScannedBlock < prev) throw new StoreError(`lpMints cursor cannot move backwards (${prev} → ${lastScannedBlock})`);
+      const m = (s.lpMints ??= { venue: v, lastScannedBlock: "0", byAccount: {} });
+      // Only REGISTERED accounts' mints are kept (review F1): anyone can call the venue's `open` from a contract of their
+      // own, so an unfiltered record could be grown without bound; an Oilskin account is registered by discovery first.
+      const registered = new Set(s.accounts.map((a) => a.account.toLowerCase()));
+      const seen = new Map<string, Set<string>>();
+      for (const f of found) {
+        const k = f.account.toLowerCase();
+        if (!registered.has(k)) continue;
+        const list = (m.byAccount[k] ??= []);
+        let have = seen.get(k);
+        if (!have) seen.set(k, (have = new Set(list)));
+        const id = f.id.toString();
+        if (have.has(id)) continue;
+        have.add(id);
+        list.push(id);
+      }
+      m.lastScannedBlock = lastScannedBlock.toString();
+    });
   }
 
   setCursor(lastScannedBlock: bigint): Promise<void> {

@@ -706,6 +706,23 @@ export const swapAdapterAbi = [
  */
 export const directLpVenueAbi = [
   ...lpVenueAbi.filter((x) => x.type === "function" && ["closeMany", "positionsOf", "poolOf", "ownedPool", "poolTokens", "poolSqrtPriceX96", "MAX_BAND_BPS"].includes(x.name)),
+  // RT-20261129-11 (Next up 119): every position the venue mints, staked or not, for the account named — the keeper's
+  // record of an account's own positions (only the venue can emit it; `services/lpMints.ts`).
+  {
+    type: "event",
+    name: "LpMinted",
+    anonymous: false,
+    inputs: [
+      { name: "account", type: "address", indexed: true },
+      { name: "positionId", type: "uint256", indexed: true },
+      { name: "tickLower", type: "int24", indexed: false },
+      { name: "tickUpper", type: "int24", indexed: false },
+      { name: "liquidity", type: "uint128", indexed: false },
+      { name: "used0", type: "uint256", indexed: false },
+      { name: "used1", type: "uint256", indexed: false },
+      { name: "staked", type: "bool", indexed: false },
+    ],
+  },
   {
     type: "function",
     name: "positionRange",

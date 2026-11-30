@@ -694,6 +694,22 @@ Next up 66 is the fix.
   quarantine re-arms the rung — bounded, monotone-improving, and visible in the
   ledger.
 
+**A capped close and a stranger's dust (RT-20261129-10 and -11, Next up 119, 2026-11-29).** The keeper closes at
+most 18 LP ids per transaction and values at most 24 by simulation, and anyone can send an account cheap same-pool
+dust positions. Two defences keep the account's own position first:
+- **"Own" is the venue's own word.** An id the direct venue staked for the account, or minted for it (its
+  `LpMinted` log, read by the keeper each tick into its store), goes first in every close. Only the venue emits
+  that log, for the account that called `open`, so a position the venue could not stake (the gauge off, a
+  short-gas open) is still the account's own. Until the keeper has read the log (a fresh store), "own" is the
+  staked record only, and the dispatcher says so.
+- **Dust is known worthless.** In a cross-chain burn, an id whose probed value is too small to carry any fee
+  under the router's 1 % cap (under 100 units) ranks after the unprobed ids and after a 0. A burn never asks a
+  fee above the router's cap for what it expects to burn; that may mean 0, which is a Standard (slower) transfer
+  instead of a revert on every retry.
+
+Not covered: a position opened outside the product, straight at the position manager, is not the venue's, and
+ranks by value like any other id.
+
 ## 11 · Smart-contract risk
 
 **Risk.** `OilskinAccount`, the factory, the router, the venues, the adapters

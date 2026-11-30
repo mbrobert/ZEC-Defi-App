@@ -12,6 +12,9 @@ import { HealthMonitor, rotate, type MonitorConfig } from "../src/monitors/healt
 import { cappedRearm } from "../src/monitors/cappedClose.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
 import { AccountDiscovery } from "../src/services/discovery.js";
+import { LpMintScanner } from "../src/services/lpMints.js";
+import { directLpVenueAbi } from "../src/abi/oilskin.js";
+import { encodeAbiParameters, encodeEventTopics, type Hex } from "viem";
 import { RouterEntryHfReader } from "../src/services/entryHf.js";
 import { KeeperStore, StoreTamperedError, type DispatchRecord } from "../src/store/keeperStore.js";
 import type { Address } from "../src/types/evm.js";
@@ -99,7 +102,7 @@ function mockRouter(chain: MockChain, entryHfs: Map<string, number>, fault: { on
   });
 }
 
-async function rig(opts: { chain?: MockChain; storePath?: string; config?: Partial<MonitorConfig>; deadlineMs?: number; noRouter?: boolean } = {}): Promise<Rig> {
+async function rig(opts: { chain?: MockChain; storePath?: string; config?: Partial<MonitorConfig>; deadlineMs?: number; noRouter?: boolean; lpMintsVenue?: Address } = {}): Promise<Rig> {
   const chain = opts.chain ?? newMockChain();
   const entryHfs = new Map<string, number>();
   const routerFault = { on: false };
@@ -138,6 +141,7 @@ async function rig(opts: { chain?: MockChain; storePath?: string; config?: Parti
   const monitor = new HealthMonitor({
     reader,
     discovery,
+    lpMints: opts.lpMintsVenue ? new LpMintScanner(client, opts.lpMintsVenue, { chunkBlocks: 500, deadlineMs: 300 }) : null,
     store,
     ladder: LADDER_125,
     entryHf: opts.noRouter ? null : new RouterEntryHfReader(client, ROUTER, { deadlineMs: opts.deadlineMs ?? 300 }),
@@ -160,6 +164,49 @@ async function rig(opts: { chain?: MockChain; storePath?: string; config?: Parti
 }
 
 const keyOf = (r: Rig, i: number) => r.dispatcher.calls[i].intent.record.key;
+
+describe("health monitor — the direct venue's mint record (RT-20261129-11, Next up 119)", () => {
+  const VENUE = "0x0000000000000000000000000000000000000e17" as Address;
+  const mint = (chain: MockChain, account: Address, id: bigint, block: bigint) =>
+    chain.logs.push({
+      address: VENUE,
+      topics: encodeEventTopics({ abi: directLpVenueAbi, eventName: "LpMinted", args: { account, positionId: id } }) as Hex[],
+      data: encodeAbiParameters([{ type: "int24" }, { type: "int24" }, { type: "uint128" }, { type: "uint256" }, { type: "uint256" }, { type: "bool" }], [-100, 100, 1n, 0n, 0n, false]),
+      blockNumber: block,
+      logIndex: chain.logs.length,
+    });
+
+  it("records each tick's mints for registered accounts, with the cursor at the head, and reads the log only after every account was evaluated", async () => {
+    const r = await rig({ lpMintsVenue: VENUE });
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 10n);
+    mint(r.chain, ACCOUNT_A, 7n, 20n);
+    mint(r.chain, ACCOUNT_B, 8n, 30n);
+    const rep = await r.tick();
+    assert.equal(rep.aborted, false);
+    assert.deepEqual([...r.store.lpMintsOf(ACCOUNT_A, VENUE)], [7n]);
+    assert.equal(r.store.lpMintsOf(ACCOUNT_B, VENUE).size, 0, "B is not a registered account: its mint is not kept (review F1)");
+    assert.equal(r.store.lpMintsCursorFor(VENUE), r.chain.blockNumber);
+    const lastLogs = r.chain.calls.map((c) => c.method).lastIndexOf("eth_getLogs");
+    const lastCall = r.chain.calls.map((c) => c.method).lastIndexOf("eth_call");
+    assert.ok(lastLogs > lastCall, "the mint log is read last in the tick, after the account reads");
+  });
+
+  it("a mint-log failure never costs the tick: the accounts are still evaluated and the cursor stays for the next tick", async () => {
+    const r = await rig({ lpMintsVenue: VENUE });
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 10n);
+    // every getLogs from the venue fails (a provider refusing it); discovery's, from the factory, still answers
+    const original = (r.chain as unknown as { getLogs: (q: { address?: string }) => Promise<unknown[]> }).getLogs;
+    (r.chain as unknown as { getLogs: (q: { address?: string }) => Promise<unknown[]> }).getLogs = async function (this: MockChain, q: { address?: string }) {
+      if (q.address?.toLowerCase() === VENUE.toLowerCase()) throw new Error("mock: venue getLogs refused");
+      return original.call(this, q as never);
+    };
+    const rep = await r.tick();
+    assert.equal(rep.aborted, false);
+    assert.equal(rep.evaluated, 1);
+    assert.equal(r.store.lpMintsCursorFor(VENUE), null);
+    assert.ok(r.sink.lines.some((l) => /mint record could not be read this tick/.test(l)));
+  });
+});
 
 describe("health monitor — discovery and registry", () => {
   it("registers accounts from AccountCreated logs, persists the cursor, and never re-registers", async () => {

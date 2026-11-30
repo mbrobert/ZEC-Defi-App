@@ -8,6 +8,7 @@ import type { AccountValuation } from "../engine/venueValuation.js";
 import { readTickContexts, valueAccount, type TickContexts } from "../services/accountValuer.js";
 import type { AaveReader } from "../services/chain.js";
 import type { AccountDiscovery } from "../services/discovery.js";
+import type { LpMintScanner } from "../services/lpMints.js";
 import type { EntryHfReader } from "../services/entryHf.js";
 import { isKnownRefusal, type GuardCheck } from "../services/entryGuard.js";
 import { AbortedError, DeadlineError, mapBounded, withDeadline } from "../services/deadline.js";
@@ -98,6 +99,11 @@ export interface MonitorDeps {
    */
   venues?: VenueReader | null;
   discovery: AccountDiscovery;
+  /**
+   * RT-20261129-11 (Next up 119): the direct LP venue's `LpMinted` log, read each tick after discovery into the store's
+   * mint record (the dispatcher's "own" positions). Absent when no direct venue is configured.
+   */
+  lpMints?: LpMintScanner | null;
   store: KeeperStore;
   /**
    * The floor's ladder (`HF_LADDER`): what an account with no recorded entry HF runs on, and the
@@ -394,6 +400,7 @@ export class HealthMonitor {
           if (this.fatal(e)) throw e;
           log.error("discovery failed — evaluating the accounts already known", { error: errMsg(e) });
         }
+
       }
 
       const contexts = await readTickContexts({ reader: this.d.reader, venues: this.d.venues ?? null }, signal);
@@ -479,6 +486,20 @@ export class HealthMonitor {
         } catch (e) {
           if (this.fatal(e)) throw e;
           log.warn("prune failed", { error: errMsg(e) });
+        }
+      }
+
+      // RT-20261129-11 (Next up 119): the direct venue's mint record, LAST in the tick — after every account has been
+      // evaluated and dispatched — so a long first read (a store from before the record) can never delay protection.
+      // Each window is persisted as it is read; a window that fails, or one past the read's per-tick budget, is read next
+      // tick, and until it is read the dispatcher's "own" falls back to the venue's staked record.
+      if (this.d.lpMints && report.blockNumber !== null && !signal.aborted) {
+        try {
+          await this.readLpMints(report.blockNumber, handle, log);
+        } catch (e) {
+          if (this.fatal(e)) throw e;
+          if (signal.aborted || e instanceof AbortedError) log.info("mint record read stopped at the tick's end — it resumes next tick", { error: errMsg(e) });
+          else log.warn("the direct venue's mint record could not be read this tick — 'own' LP positions are the staked ones until it is", { error: errMsg(e) });
         }
       }
     } catch (e) {
@@ -689,6 +710,31 @@ export class HealthMonitor {
       handle.signal
     );
     return registered;
+  }
+
+  private async readLpMints(head: bigint, handle: TickHandle, log: Logger): Promise<void> {
+    const scanner = this.d.lpMints!;
+    const cursor = this.d.store.lpMintsCursorFor(scanner.venue);
+    const from = cursor === null ? this.d.config.discoveryFromBlock : cursor + 1n;
+    // Never past discovery's cursor (review F1): only registered accounts' mints are kept, so an account must be
+    // registered before its mints are read — discovery's windows come first.
+    const disc = this.d.store.cursor;
+    const to = disc === null ? -1n : disc < head ? disc : head;
+    if (from > to) return;
+    // A per-tick budget (review F3): one dispatch's wall clock. A long first read (a store from before the record)
+    // goes on next tick from the persisted cursor; it never holds the next tick back.
+    const stopAtMs = Date.now() + this.d.config.dispatchDeadlineMs;
+    const { found, through } = await scanner.scan(
+      from,
+      to,
+      async (mints, lastBlock) => {
+        await this.d.store.recordLpMints(scanner.venue, mints, lastBlock);
+        handle.bump();
+      },
+      handle.signal,
+      stopAtMs
+    );
+    if (found > 0 || through < to) log.info("direct venue mints recorded", { found, through: through.toString(), behind: through < to });
   }
 
   // ---- 4/5. evaluate one account ---------------------------------------------

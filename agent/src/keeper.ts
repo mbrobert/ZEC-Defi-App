@@ -17,6 +17,7 @@ import { readGuardCheck } from "./services/entryGuard.js";
 import { checkEngineRouteFactories } from "./services/swapFactory.js";
 import { sleep } from "./services/deadline.js";
 import { AccountDiscovery } from "./services/discovery.js";
+import { LpMintScanner } from "./services/lpMints.js";
 import { RouterEntryHfReader } from "./services/entryHf.js";
 import { UnsupportedVenueError, VenueReader } from "./services/venues.js";
 import { KeeperStore, StoreIdentityError } from "./store/keeperStore.js";
@@ -284,6 +285,8 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
   }
 
   let dispatcher: Dispatcher;
+  // RT-20261129-11 (Next up 119): the direct venue's mint log, read by the monitor into the store, read by the dispatcher.
+  let lpMints: LpMintScanner | null = null;
   if (opts.makeDispatcher) {
     dispatcher = opts.makeDispatcher(config, log);
   } else if (config.keeperPrivateKey && config.routerAddress) {
@@ -306,6 +309,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
     } catch {
       lpVenueDirect = null;
     }
+    if (lpVenueDirect) lpMints = new LpMintScanner(client, lpVenueDirect, { chunkBlocks: config.discoveryChunkBlocks, deadlineMs: config.rpcDeadlineMs });
     dispatcher = new KeeperDispatcher({
       client,
       wallet,
@@ -313,6 +317,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
       router: config.routerAddress,
       lpVenue,
       lpVenueDirect,
+      ownMints: lpVenueDirect ? { ids: (a) => store.lpMintsOf(a, lpVenueDirect!), through: () => store.lpMintsCursorFor(lpVenueDirect!) } : null,
       usdc,
       reader,
       venues,
@@ -349,6 +354,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
   const entryHf = config.routerAddress ? new RouterEntryHfReader(client, config.routerAddress, { deadlineMs: config.rpcDeadlineMs }) : null;
   const hasGuardTable = new Map<string, boolean>();
   const monitor = new HealthMonitor({
+    lpMints,
     reader,
     venues,
     discovery,
