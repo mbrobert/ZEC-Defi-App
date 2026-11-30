@@ -273,7 +273,10 @@ user signed. `unwind` closes the ids itself through the nested path, so no
 second grant is needed; the account takes `allowCallback` from the grant, not
 from the `callback: false` on the call. Only the last call repays, so one repay
 sweeps everything the earlier closes produced plus any idle USDC; the router
-spreads it over every venue the account owes, worst health factor first, and
+spreads it over every venue the account owes, worst health factor first —
+re-reading each venue's debt just before paying it, because two venues over one
+Morpho market (a redeployed venue, MASTER-PLAN Next up 125) read one book and
+the second must not be paid a debt the first already cleared — and
 `confirm()` reads the receipt's `VenueRepaid` events — a receipt that leaves a
 venue the account still owes untouched is FAILED, never CONFIRMED (`RISKS.md`
 §8).

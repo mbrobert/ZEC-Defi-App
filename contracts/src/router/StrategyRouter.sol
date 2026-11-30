@@ -1261,18 +1261,25 @@ contract StrategyRouter is Peripheral {
     ///      `MorphoBlueVenue.repay` already applies across its markets: with USDC to spare every
     ///      book is cleared; with USDC short, the book in most trouble gets it. A venue that says
     ///      it is off reverts `VenueDisabled` here as everywhere else, and a venue whose repay
-    ///      reverts reverts the whole call — never a silent skip, so the keeper's simulation names
-    ///      the reason instead of a receipt hiding it.
+    ///      reverts reverts the whole call — a repay that fails is never silently skipped, so the
+    ///      keeper's simulation names the reason instead of a receipt hiding it. The one skip is a
+    ///      venue whose debt reads 0 just before its turn (an earlier venue in the loop cleared the
+    ///      one book both read, MASTER-PLAN Next up 125): there is nothing left to pay there.
     function _repayAcross(address[] memory venues, address account, uint256 repayAmount)
         internal
         returns (uint256 repaid)
     {
-        (address[] memory owing, uint256[] memory owed, uint256 n) = _owingWorstFirst(venues, account);
+        (address[] memory owing,, uint256 n) = _owingWorstFirst(venues, account);
         uint256 remaining = repayAmount;
         for (uint256 i = 0; i < n && remaining != 0; i++) {
             uint256 held = IERC20(USDC).balanceOf(account);
             if (held == 0) break;
-            uint256 amount = owed[i] < held ? owed[i] : held;
+            // Next up 125: two venues can read ONE book (Morpho keys a position by market id and account, so a
+            // redeployed venue over the same market reports what the old one does). Re-read the debt now: a book an
+            // earlier venue in this loop already cleared reads 0 and is skipped, before the enabled check.
+            uint256 live = _debtOf(owing[i], account);
+            if (live == 0) continue;
+            uint256 amount = live < held ? live : held;
             if (amount > remaining) amount = remaining;
             _requireVenueEnabled(owing[i]);
             uint256 got = abi.decode(
