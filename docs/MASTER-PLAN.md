@@ -726,7 +726,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    one escalation per `maxDispatchAttempts` resumes). The perps twin is RT-20261126-10
    (`agent/src/perps/monitor.ts:263-265`), same write-up. Money path, plan mode. touches: `agent/src/monitors`,
    `agent/src/solana`, `agent/test`.
-35. [ ] **A failed LP position read deletes that pool's keeper budget line** (RT-20261124-1, Medium, red team 2026-11-24;
+35. [~ 2026-11-30 builder] **A failed LP position read deletes that pool's keeper budget line** (RT-20261124-1, Medium, red team 2026-11-24;
    proof: local `redteam/RT-20261124-1` @ `662a5f70`): a bypass of the FS-4 fix (AUDIT-2026-11-22), and no
    attacker is needed. `safeMulticall` turns one rate-limited LP (liquidity provision) row into `null`, and
    `readPositions` and `readDirectPositions` skip it without a word (`web/lib/reads.ts:744`, `:808`; the audit's
