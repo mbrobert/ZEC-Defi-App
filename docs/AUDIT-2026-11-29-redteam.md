@@ -24,6 +24,18 @@ peripheral (an `allowCallback` keeper grant whose function calls `execFromPeriph
 the owner signed, expecting `UnbudgetableSelector`) would keep the inner layer tested if a keeper-reachable pull is
 ever added.
 
+Verification of the landed fix (7a31e63 + 2f609e9, ABI 4d767b4), the second session, 2026-11-29. The proof
+`redteam/RT-20261129-1` @ 659e37e, run byte-identical at its own path (`forge test --match-path
+test/redteam/RedTeamKeeperBorrow.t.sol`), passes on 4d767b4 (1 pass) and fails on the parent 2040455 with the recorded
+message (0 pass, 1 fail: "a keeper borrowed on the owner's account through openBorrowOnly"); the imported copy in
+`audit-regressions/` differs only in its import path. Bypass hunt: every borrow in `contracts/src` goes through
+`AaveV3Venue._borrow` (`borrow`, `borrowAgainst`) or `MorphoBlueVenue._borrowIn` (`borrow`, `borrowAgainst`; the
+guarded venue overrides neither), both refused on the keeper path; the router borrows only in `_supplyAndBorrow`,
+refused at both opens and again before `entryHfWad` is written. `CollateralVenues.t.sol` 16/16 and 29/29 (the two
+`test_keeperDirectVenueBorrow_refused`), `RedTeamKeeper.t.sol` 14/14 and 19/19 (the Permit2 test asserts nonce 77
+unspent). Nothing found; the row is the cursor owner's to close. RT-20261129-60 is unchanged by the fix (the router's
+NatSpec now names it) and stays Suspected.
+
 ## Second session (97d403), later — c5e72ff (D39, the bridge-out fee line), read clean
 
 `c5e72ff` (Next up 87(d), written by the third red-team session, so read here by another): a Solana ZEC → ZEC
