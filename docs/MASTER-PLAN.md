@@ -635,7 +635,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    feed) in the WETH market on the same venue stays OK at its real HF. Money path, plan mode; a contract read may
    change the venue interface (ABI regen). touches: `agent/src/engine`, `agent/src/services`, `agent/test`, maybe
    `contracts/src/venues`.
-119. [ ] **RT-20261129-10 and -11: an unstaked own LP position is starved behind dust in every capped close** (Medium ×2,
+119. [~ 2026-11-29 builder] **RT-20261129-10 and -11: an unstaked own LP position is starved behind dust in every capped close** (Medium ×2,
    red team 2026-11-29; proofs `redteam/RT-20261129-10` @ bbe90f7 — the capped cross-chain close reverts
    `MaxFeeTooLarge` on every retry, latent until `KeeperBaseBurner` is wired — and `redteam/RT-20261129-11` @ a937e41):
    "own" is only the direct venue's staked record, so a real position the venue could not stake sorts behind dust minted
