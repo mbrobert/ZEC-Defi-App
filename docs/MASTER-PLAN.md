@@ -672,7 +672,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    unreadable oracle drags the venue HF (false pessimism, or "HF 0 with collateral held" → UNKNOWN); and dust is per
    venue in the keeper, `confirm()`, the router and the web. Decide one rule and pin it. Money path, plan mode.
    touches: `agent/src/engine`, `agent/src/dispatch`, `agent/test`.
-125. [~ 2026-11-30 builder] **Two venues over the same Morpho market id** (planning of 118, A11, Low): positions are keyed by (market,
+125. [x] 16e1444 (the router re-reads each venue's debt before paying it: the second venue over a book the first cleared is skipped — it reverted `NothingToRepay`, and the whole exit with it, whenever the account held more USDC than the debt; confirm() needed no change, e8a295b pins both shapes; the web's sums are 129) **Two venues over the same Morpho market id** (planning of 118, A11, Low): positions are keyed by (market,
    account), so a previous and a current `MorphoBlueVenue` both report one book; a partial repay through one leaves the
    other "owing" and `confirm()` reads FAILED "wrong book" each attempt. Dedupe venues by (Morpho, market id) in the
    reader and in `confirm()`. touches: `agent/src/services`, `agent/src/dispatch`, `agent/test`.
@@ -690,6 +690,14 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `collaterals()` and two views per market every tick, the dispatcher's calls included, although `MORPHO` is
    immutable and `_marketOf` is set only in the constructor. Cache a proven shape per venue address (and code hash).
    touches: `agent/src/services`, `agent/test`.
+129. [ ] **The web adds two venues' debt over one Morpho book** (found building 125, Low): a redeployed Morpho venue over
+   the same market id reads the same position as the one it replaced, which stays in `previousVenues`.
+   `readHoldCloseNeeds` (`web/lib/reads.ts`) sums every venue's `debt`, so a borrow-only Close asks the user for twice
+   the USDC the book owes; `otherDebtUsdc` (same file) double-counts on the dashboard and in `web/lib/keeper.ts`. The
+   router (16e1444) and the keeper (worst venue, equal-HF shortfall) are right. Dedupe venues the web proves
+   Morpho-shaped over the same market ids (`MORPHO()` the pinned Morpho Blue, `marketIdOf` confirmed by Morpho's
+   `idToMarketParams`, as `agent/src/services/venues.ts` does); otherwise keep the sum (it errs toward asking for
+   more). touches: `web/lib`, `web/test`.
 112. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-6 (founder-approved triage, 2026-11-29). **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
