@@ -676,7 +676,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    account), so a previous and a current `MorphoBlueVenue` both report one book; a partial repay through one leaves the
    other "owing" and `confirm()` reads FAILED "wrong book" each attempt. Dedupe venues by (Morpho, market id) in the
    reader and in `confirm()`. touches: `agent/src/services`, `agent/src/dispatch`, `agent/test`.
-126. [~ 2026-11-29 builder] **`MorphoBlueVenue.borrow` can land debt in a market the registry does not offer at that venue** (planning of
+126. [x] 32be27f (both borrow paths lend only where the registry offers the collateral here and has it enabled, as `supply`; a disabled asset or a previous venue takes no new debt — founder-approved) **`MorphoBlueVenue.borrow` can land debt in a market the registry does not offer at that venue** (planning of
    118, A12, Low; contract change): the `collateralAmount == 0` path picks the market with the most headroom among ALL
    the venue's markets (`MorphoBlueVenue.sol:172-176, 409-433`), and that headroom can be a stranger's donation. The
    keeper then values the account venue-wide (118's fallback). Refuse a market whose asset the registry does not route
