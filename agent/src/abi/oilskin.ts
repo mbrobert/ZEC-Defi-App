@@ -541,6 +541,60 @@ export const collateralVenueAbi = [
 ] as const;
 
 /**
+ * Next up 118: the MorphoBlueVenue views the reader uses to learn every market the venue holds (`collaterals`, whose
+ * markets `debt()` sums) and which Morpho market holds each collateral, so
+ * it can ask MORPHO ITSELF whether the account owes in that market (`morphoBlueAbi.position`). Neither is on
+ * ICollateralVenue (Aave has no markets). Pinned by verify-abi against MorphoBlueVenue and GuardedMorphoBlueVenue.
+ */
+export const morphoVenueViewsAbi = [
+  { type: "function", name: "MORPHO", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address" }] },
+  { type: "function", name: "collaterals", stateMutability: "view", inputs: [], outputs: [{ name: "", type: "address[]" }] },
+  {
+    type: "function",
+    name: "marketIdOf",
+    stateMutability: "view",
+    inputs: [{ name: "asset", type: "address" }],
+    outputs: [{ name: "id", type: "bytes32" }],
+  },
+] as const;
+
+/**
+ * Morpho Blue's own views (`contracts/src/interfaces/IMorphoBlue.sol`; VERIFIED-BASE-FACTS Addendum 36, `position`
+ * read live at block 64,040,535). `position(id, account).borrowShares` is zero exactly when the account owes nothing in
+ * that market (`MorphoBlueVenue._marketDebt`); `idToMarketParams` lets the reader check a venue's market id against
+ * Morpho rather than take the venue's word. Pinned by verify-abi against the IMorphoBlue artifact and by selector.
+ */
+export const morphoBlueAbi = [
+  {
+    type: "function",
+    name: "position",
+    stateMutability: "view",
+    inputs: [
+      { name: "id", type: "bytes32" },
+      { name: "user", type: "address" },
+    ],
+    outputs: [
+      { name: "supplyShares", type: "uint256" },
+      { name: "borrowShares", type: "uint128" },
+      { name: "collateral", type: "uint128" },
+    ],
+  },
+  {
+    type: "function",
+    name: "idToMarketParams",
+    stateMutability: "view",
+    inputs: [{ name: "id", type: "bytes32" }],
+    outputs: [
+      { name: "loanToken", type: "address" },
+      { name: "collateralToken", type: "address" },
+      { name: "oracle", type: "address" },
+      { name: "irm", type: "address" },
+      { name: "lltv", type: "uint256" },
+    ],
+  },
+] as const;
+
+/**
  * GuardedMorphoBlueVenue's entry check (MASTER-PLAN D18, D22) — read by the keeper once per tick, ONLY to
  * warn an owner holding cbZEC that the guard would refuse a new entry right now. It never feeds a valuation
  * or gates an action. `checkEntry` returns nothing: it passes, or reverts with the venue's own errors or

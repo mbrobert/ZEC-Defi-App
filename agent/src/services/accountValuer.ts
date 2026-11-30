@@ -67,7 +67,7 @@ export async function valueAccount(v: Valuer, account: Address, ctx: TickContext
   }
   let venueSnap;
   try {
-    venueSnap = await v.venues.readAccount(account, ctx.venues, signal);
+    venueSnap = await v.venues.readAccount(account, ctx.venues, signal, { markets: true });
   } catch (e) {
     if (e instanceof AbortedError || signal?.aborted) throw e;
     return { valuation: { kind: "UNKNOWN", reasons: [`V1 venue reads failed: ${errMsg(e)}`] }, aave, venues: [], oracleDisagreements: [] };

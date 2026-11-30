@@ -32,6 +32,8 @@ const {
   aaveVenueAbi,
   collateralVenueAbi,
   guardedMorphoVenueAbi,
+  morphoVenueViewsAbi,
+  morphoBlueAbi,
   factoryViewAbi,
   aerodromeSwapAdapterRouterAbi,
   KEEPER_SELECTORS,
@@ -141,6 +143,11 @@ compare("MorphoBlueVenue", collateralVenueAbi, loadArtifact("MorphoBlueVenue"));
 compare("GuardedMorphoBlueVenue", collateralVenueAbi, loadArtifact("GuardedMorphoBlueVenue"));
 // …and its entry check, which the keeper reads once per tick only to warn a cbZEC owner (D22).
 compare("GuardedMorphoBlueVenue", guardedMorphoVenueAbi, loadArtifact("GuardedMorphoBlueVenue"));
+// Next up 118: which Morpho market holds each collateral (both venues), and Morpho's own position / params, from
+// which the reader decides which markets owe. IMorphoBlue's artifact sits at its default path.
+compare("MorphoBlueVenue", morphoVenueViewsAbi, loadArtifact("MorphoBlueVenue"));
+compare("GuardedMorphoBlueVenue", morphoVenueViewsAbi, loadArtifact("GuardedMorphoBlueVenue"));
+compare("IMorphoBlue", morphoBlueAbi, loadArtifact("IMorphoBlue"));
 // Next up 11: the start check reads `factory()` on each served engine pool and on the SwapRouter.
 // ISlipstreamPool is declared in ISlipstream.sol, so its artifact is not at the default <name>.sol path.
 {
@@ -236,8 +243,11 @@ const PINNED = {
   "getRoundData(uint80)": "0x9a6fc8f5",
   "decimals()": "0x313ce567",
   "tickSpacing()": "0xd0c93a7c",
+  // Next up 118, VERIFIED-BASE-FACTS Addendum 36 (both answered live at block 64,040,535)
+  "position(bytes32,address)": "0x93c52062",
+  "idToMarketParams(bytes32)": "0x2c3c9157",
 };
-for (const abi of [aavePoolAbi, aavePoolDataProviderAbi, aaveOracleAbi, chainlinkAggregatorAbi, clPoolAbi]) {
+for (const abi of [aavePoolAbi, aavePoolDataProviderAbi, aaveOracleAbi, chainlinkAggregatorAbi, clPoolAbi, morphoBlueAbi]) {
   for (const item of abi) {
     if (item.type !== "function") continue;
     checks += 1;

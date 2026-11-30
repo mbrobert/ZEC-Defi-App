@@ -144,11 +144,20 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
     });
     try {
       const probe = await venues.probe();
-      const describe = (v: { venue: string; kind: string; provider: string | null; assets: { symbol: string; role: string; enabled: boolean; liquidationThresholdBps: bigint | null }[] }) => ({
+      const describe = (v: {
+        venue: string;
+        kind: string;
+        provider: string | null;
+        assets: { symbol: string; role: string; enabled: boolean; liquidationThresholdBps: bigint | null }[];
+        morpho?: { address: string } | null;
+        morphoNote?: string | null;
+      }) => ({
         venue: v.venue,
         kind: v.kind,
         provider: v.provider,
         assets: v.assets.map((a) => `${a.symbol}:${a.role}${a.enabled ? "" : ":disabled"}${a.liquidationThresholdBps !== null ? `:lt=${a.liquidationThresholdBps}` : ""}`),
+        // Next up 118: a Morpho-shaped venue is valued market by market; any other is valued venue-wide (say why).
+        ...(v.kind === "other" ? { morpho: v.morpho ? `per market at ${v.morpho.address}` : `venue-wide (${v.morphoNote ?? "not Morpho-shaped"})` } : {}),
       });
       if (probe.otherVenues.length) {
         log.warn(

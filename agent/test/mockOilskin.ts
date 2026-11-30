@@ -10,8 +10,8 @@ import {
   recoverTransactionAddress,
   type Hex,
 } from "viem";
-import { AAVE_V3, COLLATERAL_ASSETS, COLLATERAL_SYMBOLS } from "@zyo/shared";
-import { cctpMessengerAbi, cctpTransmitterAbi, aaveVenueAbi, clPoolAbi, collateralRegistryAbi, collateralVenueAbi, directLpVenueAbi, erc20BalanceAbi, lpVenueAbi, oilskinAccountAbi, strategyRouterAbi, swapAdapterAbi } from "../src/abi/oilskin.js";
+import { AAVE_V3, COLLATERAL_ASSETS, COLLATERAL_SYMBOLS, MORPHO_BLUE } from "@zyo/shared";
+import { cctpMessengerAbi, cctpTransmitterAbi, aaveVenueAbi, clPoolAbi, collateralRegistryAbi, collateralVenueAbi, directLpVenueAbi, erc20BalanceAbi, lpVenueAbi, morphoBlueAbi, morphoVenueViewsAbi, oilskinAccountAbi, strategyRouterAbi, swapAdapterAbi } from "../src/abi/oilskin.js";
 import { CCTP_DOMAINS, encodeCctpBurnMessageV2, evmAddressToBytes32 } from "@zyo/shared";
 import type { Address } from "../src/types/evm.js";
 import { MAX_UINT256 } from "../src/types/evm.js";
@@ -174,6 +174,21 @@ export class MockOilskin {
     price8: new Map<string, bigint>(),
     positions: new Map<string, Map<string, MockMorphoPosition>>(),
   };
+  /**
+   * Next up 118 — the Morpho Blue contract behind the Morpho-style venue. `venue.MORPHO()` answers the address set
+   * here per venue (default: the pinned `MORPHO_BLUE.address` on OTHER_VENUE_ADDR only; `null` reverts); a Morpho Blue
+   * mock at that pinned address answers `position(id, account)` and `idToMarketParams(id)` from the SAME per-asset
+   * store the venue views read, with each collateral in its pinned market (`MORPHO_BLUE.marketIds`). Borrow shares
+   * are the debt × 1e6 (Morpho's virtual-share scale), so they are zero exactly when the market owes nothing and a
+   * repay moves them.
+   */
+  morphoOfVenue = new Map<string, Address | null>([[OTHER_VENUE_ADDR.toLowerCase(), MORPHO_BLUE.address as Address]]);
+  /** `${venue}:${asset}` (lowercase) → what `venue.marketIdOf(asset)` answers instead of the pinned id. */
+  morphoMarketIdOverrides = new Map<string, Hex>();
+  /** `${account}:${asset}` (lowercase) → fields of `Morpho.position` that answer instead of the store's. */
+  morphoPositionOverrides = new Map<string, { borrowShares?: bigint; collateral?: bigint }>();
+  /** `${venue}:${functionName}` (lowercase) → answers given one per call, before any override (a value moving between reads). */
+  venueAnswerQueues = new Map<string, bigint[]>();
 
   constructor(
     private readonly chain: MockChain,
@@ -291,6 +306,35 @@ export class MockOilskin {
   }
   setMorphoLltv(asset: Address, bps: bigint): void {
     this.morpho.lltvBps.set(asset.toLowerCase(), bps);
+  }
+  /** What `venue.MORPHO()` answers; `null` makes it revert (a venue that is not Morpho-shaped). */
+  setMorphoOfVenue(venue: Address, morpho: Address | null): void {
+    this.morphoOfVenue.set(venue.toLowerCase(), morpho);
+  }
+  /** Make `venue.marketIdOf(asset)` answer `id` (a venue that names the wrong market). */
+  setVenueMarketId(venue: Address, asset: Address, id: Hex): void {
+    this.morphoMarketIdOverrides.set(`${venue}:${asset}`.toLowerCase(), id);
+  }
+  /** Answer `functionName` on `venue` with these values, one per call, then fall back to the usual answer. */
+  queueVenueAnswers(venue: Address, functionName: string, values: bigint[]): void {
+    this.venueAnswerQueues.set(`${venue}:${functionName}`.toLowerCase(), [...values]);
+  }
+  /** Make Morpho's own `position(·, account)` answer these fields for `asset`'s market (Morpho disagreeing with the venue). */
+  overrideMorphoPosition(account: Address, asset: Address, fields: { borrowShares?: bigint; collateral?: bigint }): void {
+    this.morphoPositionOverrides.set(`${account}:${asset}`.toLowerCase(), fields);
+  }
+  /** The pinned Morpho market id of a collateral asset, or the zero id. */
+  pinnedMarketId(asset: string): Hex {
+    const sym = COLLATERAL_SYMBOLS.find((s) => COLLATERAL_ASSETS[s].address.toLowerCase() === asset.toLowerCase());
+    const id = sym ? (MORPHO_BLUE.marketIds as Record<string, string>)[`${sym}_USDC`] : undefined;
+    return (id ?? "0x" + "00".repeat(32)) as Hex;
+  }
+  private assetOfMarket(id: string): string | null {
+    for (const s of COLLATERAL_SYMBOLS) {
+      const a = COLLATERAL_ASSETS[s].address.toLowerCase();
+      if (this.pinnedMarketId(a).toLowerCase() === id.toLowerCase()) return a;
+    }
+    return null;
   }
   morphoPosition(account: Address, asset: Address): MockMorphoPosition {
     return this.morpho.positions.get(account.toLowerCase())?.get(asset.toLowerCase()) ?? { collateral: 0n, debt: 0n };
@@ -428,6 +472,7 @@ export class MockOilskin {
     this.venueProviders.set(OTHER_VENUE_ADDR.toLowerCase(), null);
     this.installVenue(OTHER_VENUE_ADDR);
     this.installDeadVenue(DEAD_VENUE_ADDR);
+    this.installMorphoBlue();
     c.set(this.opts.lpVenue.toLowerCase(), (data) => {
       const { functionName, args } = decodeFunctionData({ abi: lpVenueAbi, data });
       if (functionName === "positionsOf") {
@@ -514,12 +559,29 @@ export class MockOilskin {
    */
   installVenue(venue: Address): void {
     const key = venue.toLowerCase();
-    const abi = [...aaveVenueAbi, ...collateralVenueAbi] as const;
+    const abi = [...aaveVenueAbi, ...collateralVenueAbi, ...morphoVenueViewsAbi] as const;
     this.chain.contracts.set(key, (data: Hex) => {
       const { functionName, args } = decodeFunctionData({ abi, data });
       const fnKey = `${key}:${functionName}`.toLowerCase();
       if (this.venueFaults.has(fnKey)) throw revert(`mock venue: ${functionName} fault`);
-      const override = this.venueOverrides.get(fnKey);
+      const queued = this.venueAnswerQueues.get(fnKey)?.shift();
+      const override = queued ?? this.venueOverrides.get(fnKey);
+      if (functionName === "MORPHO") {
+        const m = this.morphoOfVenue.get(key);
+        if (!m) throw revert("mock venue: no MORPHO() here");
+        return encodeFunctionResult({ abi, functionName, result: m });
+      }
+      if (functionName === "collaterals") {
+        if (!this.morphoOfVenue.get(key)) throw revert("mock venue: no collaterals() here");
+        // Like the mainnet deploy: one venue over every collateral's market (Deploy.s.sol defaultMorphoMarketIds).
+        return encodeFunctionResult({ abi, functionName, result: COLLATERAL_SYMBOLS.map((s) => getAddress(COLLATERAL_ASSETS[s].address) as Address) });
+      }
+      if (functionName === "marketIdOf") {
+        if (!this.morphoOfVenue.get(key)) throw revert("mock venue: no marketIdOf() here");
+        const [asset] = args as [Address];
+        const id = this.morphoMarketIdOverrides.get(`${key}:${asset}`.toLowerCase()) ?? this.pinnedMarketId(asset);
+        return encodeFunctionResult({ abi, functionName, result: id });
+      }
       if (functionName === "PROVIDER") {
         const provider = this.venueProviders.has(key) ? this.venueProviders.get(key) : (AAVE_V3.poolAddressesProvider as Address);
         if (provider === null || provider === undefined) throw revert("mock venue: no PROVIDER() here");
@@ -554,6 +616,27 @@ export class MockOilskin {
         return encodeFunctionResult({ abi, functionName, result: override ?? lt });
       }
       throw revert("mock venue: unsupported");
+    });
+  }
+
+  /** Next up 118: Morpho Blue at its pinned address, answering from the per-asset store (see `morphoOfVenue`). */
+  installMorphoBlue(): void {
+    this.chain.contracts.set(MORPHO_BLUE.address.toLowerCase(), (data: Hex) => {
+      const { functionName, args } = decodeFunctionData({ abi: morphoBlueAbi, data });
+      if (this.venueFaults.has(`${MORPHO_BLUE.address}:${functionName}`.toLowerCase())) throw revert(`mock morpho: ${functionName} fault`);
+      const [id] = args as [Hex];
+      const asset = this.assetOfMarket(id);
+      if (functionName === "idToMarketParams") {
+        const zero = ("0x" + "00".repeat(20)) as Address;
+        if (!asset) return encodeFunctionResult({ abi: morphoBlueAbi, functionName, result: [zero, zero, zero, zero, 0n] });
+        const lltv = (this.morpho.lltvBps.get(asset) ?? 0n) * 10n ** 14n;
+        return encodeFunctionResult({ abi: morphoBlueAbi, functionName, result: [this.usdc, getAddress(asset) as Address, zero, zero, lltv] });
+      }
+      const [, acct] = args as [Hex, Address];
+      const pos = asset ? this.morphoPosition(acct, asset as Address) : { collateral: 0n, debt: 0n };
+      const o = asset ? this.morphoPositionOverrides.get(`${acct}:${asset}`.toLowerCase()) : undefined;
+      const borrowShares = o?.borrowShares ?? pos.debt * 1_000_000n;
+      return encodeFunctionResult({ abi: morphoBlueAbi, functionName: "position", result: [0n, borrowShares, o?.collateral ?? pos.collateral] });
     });
   }
 

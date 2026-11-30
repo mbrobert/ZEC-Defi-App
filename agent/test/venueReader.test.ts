@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createWalletClient, getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { ladderFor } from "@zyo/shared";
+import { COLLATERAL_ASSETS, ladderFor } from "@zyo/shared";
 import { GRANT_SELECTORS, accountCreatedEvent } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, usdcNeededFor } from "../src/dispatch/keeperDispatcher.js";
 import { valuationForWithdraw } from "../src/engine/venueValuation.js";
@@ -616,5 +616,155 @@ describe("Next up 111 — donated Morpho collateral never keeps a debt-free acco
     assert.equal(venueFault.valuation.kind, "UNKNOWN");
     const finite = await donated(ONE_BTC, 0n, (oil) => oil.overrideVenueAnswer(MORPHO_VENUE_ADDR, "healthFactor", 10n ** 18n)).value();
     assert.equal(finite.valuation.kind, "UNKNOWN");
+  });
+});
+
+describe("Next up 118 — a donation into a debt-free Morpho market never blinds the keeper to a market that owes", () => {
+  // MorphoBlueVenue.debt() sums every market, so the keeper's dust test and its V4 band were per VENUE. Morpho's
+  // supplyCollateral takes any onBehalf (VERIFIED-BASE-FACTS Addendum 36): a stranger's 1 wei in a market where the
+  // account owes nothing made an account that DOES owe elsewhere UNKNOWN (every rung refused), or dragged the V4 floor
+  // to ≈ 0. Now Morpho's own `position(id, account).borrowShares` says which markets owe; a market with none is
+  // left out of every number the ladder and the dispatcher use.
+  const price = (chain: MockChain, asset: Address) => chain.reserves.get(asset.toLowerCase())!.chainlink!.answer;
+  const both = (setup: (oil: MockOilskin, chain: MockChain) => void) =>
+    world((oil, chain) => {
+      oil.setVenue(CBBTC, MORPHO_VENUE_ADDR);
+      oil.setVenue(WETH, MORPHO_VENUE_ADDR);
+      setup(oil, chain);
+    });
+  const owesCbBtc = (hf: number, weth: bigint, more?: (oil: MockOilskin, chain: MockChain) => void) =>
+    both((oil, chain) => {
+      oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(hf) });
+      oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: weth, debt: 0n });
+      more?.(oil, chain);
+    });
+  const why = (v: { kind: string }) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x));
+
+  it("1 wei of WETH donated into the debt-free WETH market: still OK at the cbBTC market's HF 1.10, valued from cbBTC alone", async () => {
+    const av = await owesCbBtc(1.1, 1n).value();
+    assert.equal(av.valuation.kind, "OK", why(av.valuation));
+    if (av.valuation.kind !== "OK") return;
+    assert.ok(Math.abs(av.valuation.hf - 1.1) < 1e-4, `hf ${av.valuation.hf}`);
+    assert.deepEqual(av.valuation.collateral.map((c) => c.symbol), ["cbBTC"]);
+    assert.equal(av.valuation.dominantCollateral.symbol, "cbBTC");
+  });
+
+  it("real WETH sitting debt-free while the WETH feed is stale: still OK at 1.10 (the stale feed prices nothing that is owed)", async () => {
+    const av = await owesCbBtc(1.1, 10n ** 18n, (_, chain) => {
+      chain.reserves.get(WETH.toLowerCase())!.chainlink!.updatedAt = chain.nowS - 100_000n;
+    }).value();
+    assert.equal(av.valuation.kind, "OK", why(av.valuation));
+    if (av.valuation.kind === "OK") assert.ok(Math.abs(av.valuation.hf - 1.1) < 1e-4, `hf ${av.valuation.hf}`);
+  });
+
+  it("through the monitor: HF 1.15 in the cbBTC market with 1 wei of WETH donated fires `repay`, never UNKNOWN, never escalated", async () => {
+    const w = owesCbBtc(1.15, 1n);
+    w.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    const r = await monitorRig(w);
+    const rep = await r.tick();
+    assert.equal(rep.outcomes[0]?.valuation, "OK");
+    assert.equal(rep.outcomes[0]?.fired, "repay");
+    assert.equal(r.dispatcher.calls[0]?.valuation?.dominantCollateral.symbol, "cbBTC");
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.unknownStreak ?? 0, 0);
+    assert.deepEqual(r.escalations, []);
+    await r.store.close();
+  });
+
+  it("the V4 floor: WETH owes at 1.30, 1 satoshi of cbBTC donated debt-free, and the venue's WETH oracle is the optimist → protected at the WETH market's feed-implied HF, not ≈ 0", async () => {
+    let expected = 0;
+    const av = await both((oil, chain) => {
+      const p0 = price(chain, WETH);
+      const value = (10n * p0) / 10n ** 8n; // 10 WETH, whole USD
+      const debt = BigInt(Math.round((Number(value) * 0.86 / 1.3) * 1e6));
+      oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: 10n * 10n ** 18n, debt });
+      oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: 1n, debt: 0n });
+      oil.setMorphoPrice(WETH, p0); // the venue keeps today's price…
+      chain.reserves.get(WETH.toLowerCase())!.chainlink!.answer = (p0 * 70n) / 100n; // …the keeper's feed reads 30 % lower
+      expected = 1.3 * 0.7;
+    }).value();
+    assert.equal(av.valuation.kind, "OK", why(av.valuation));
+    if (av.valuation.kind !== "OK") return;
+    assert.equal(av.valuation.oracleDisagreement?.direction, "venue-optimistic");
+    assert.ok(Math.abs(av.valuation.hf - expected) < 0.01, `protected at ${av.valuation.hf}, expected ≈ ${expected}`);
+  });
+
+  it("the V4 ceiling: cbBTC owes at the venue's 1.10 while the keeper's feed implies 1.00, with 5 WETH left debt-free → caught as venue-optimistic, protected at ≈ 1.00", async () => {
+    const av = await owesCbBtc(1.1, 5n * 10n ** 18n, (_, chain) => {
+      chain.reserves.get(CBBTC.toLowerCase())!.chainlink!.answer = (price(chain, CBBTC) * 1000n) / 1100n;
+    }).value();
+    assert.equal(av.valuation.kind, "OK", why(av.valuation));
+    if (av.valuation.kind !== "OK") return;
+    assert.equal(av.valuation.oracleDisagreement?.direction, "venue-optimistic");
+    assert.ok(Math.abs(av.valuation.hf - 1.0) < 0.005, `protected at ${av.valuation.hf}`);
+  });
+
+  it("a donation worth ten times the owed market's collateral never becomes the dominant collateral the unwind names", async () => {
+    const av = await both((oil, chain) => {
+      oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(1.5) });
+      const wethFor10x = (10n * 79_600n * 10n ** 8n * 10n ** 18n) / price(chain, WETH);
+      oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: wethFor10x, debt: 0n });
+    }).value();
+    assert.equal(av.valuation.kind, "OK", why(av.valuation));
+    if (av.valuation.kind !== "OK") return;
+    assert.equal(av.valuation.dominantCollateral.symbol, "cbBTC");
+    assert.ok(Math.abs(av.valuation.hf - 1.5) < 1e-4, `hf ${av.valuation.hf}`);
+  });
+
+  it("the venue says it owes but Morpho shows no borrow shares in any of its markets → valued venue-wide, exactly as a venue not proven Morpho-shaped (never a new UNKNOWN)", async () => {
+    const real = (more?: (oil: MockOilskin) => void) => owesCbBtc(1.1, 10n ** 18n, more);
+    const shapeless = await real((oil) => oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, null)).value();
+    const noShares = await real((oil) => oil.overrideMorphoPosition(ACCOUNT_A, CBBTC, { borrowShares: 0n })).value();
+    assert.equal(shapeless.valuation.kind, "OK", why(shapeless.valuation));
+    assert.deepEqual(why(noShares.valuation), why(shapeless.valuation));
+  });
+
+  it("review of 963ddb1: debt in a market the keeper does not value — a registry-disabled asset's — keeps the venue-wide rule: OK at the venue's own 1.05, and the repay rung can fire", async () => {
+    const av = await both((oil) => {
+      oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(1.05) });
+      oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: 40n * 10n ** 18n, debt: 0n });
+      oil.setEnabled(CBBTC, false);
+    }).value();
+    assert.equal(av.valuation.kind, "OK", why(av.valuation));
+    if (av.valuation.kind === "OK") assert.ok(Math.abs(av.valuation.hf - 1.05) < 1e-3, `hf ${av.valuation.hf}`);
+  });
+
+  it("review of 963ddb1: debt in one of the venue's markets the registry does not route here (cbZEC) keeps the venue-wide rule too", async () => {
+    const w = owesCbBtc(1.1, 1n, (oil) => oil.setMorphoPosition(ACCOUNT_A, COLLATERAL_ASSETS.cbZEC.address as Address, { collateral: 10n ** 8n, debt: 1_000_000n }));
+    const ctx = await readTickContexts({ reader: w.reader, venues: w.venues });
+    const snap = await w.venues.readAccount(ACCOUNT_A, ctx.venues!, undefined, { markets: true });
+    const read = snap.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE_ADDR.toLowerCase())!;
+    assert.equal(read.marketsRead, undefined);
+    assert.match(read.marketsNote ?? "", /debt in a market the keeper does not value/);
+  });
+
+  it("review of 963ddb1: the venue's debt moving between its read and Morpho's (a market repaid in between) → the split is not used this tick; held still → it is", async () => {
+    const w = both((oil) => {
+      oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(1.1) });
+      oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: 10n * 10n ** 18n, debt: 0n });
+    });
+    const ctx = await readTickContexts({ reader: w.reader, venues: w.venues });
+    const readOnce = async () =>
+      (await w.venues.readAccount(ACCOUNT_A, ctx.venues!, undefined, { markets: true })).venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE_ADDR.toLowerCase())!;
+    const owed = w.oil.morphoDebt(ACCOUNT_A);
+    w.oil.queueVenueAnswers(MORPHO_VENUE_ADDR, "debt", [owed + 5_000_000_000n, owed]); // the WETH market's 5,000 USDC was repaid in between
+    const moved = await readOnce();
+    assert.equal(moved.marketsRead, undefined);
+    assert.match(moved.marketsNote ?? "", /debt moved/);
+    const still = await readOnce();
+    assert.equal(still.marketsRead, true);
+    assert.deepEqual(still.collateral.map((c) => [c.symbol, c.marketOwes]), [["WETH", false], ["cbBTC", true]].sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+  });
+
+  it("today's rule wherever the venue is not proven Morpho-shaped: MORPHO() reverts, names another address, or a market id whose params are not that collateral's — the donation with debt is UNKNOWN", async () => {
+    const cases: [string, (oil: MockOilskin) => void][] = [
+      ["MORPHO() reverts", (oil) => oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, null)],
+      ["another Morpho", (oil) => oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, getAddress("0x00000000000000000000000000000000000b0b0b") as Address)],
+      ["the WETH id points at the cbBTC market", (oil) => oil.setVenueMarketId(MORPHO_VENUE_ADDR, WETH, oil.pinnedMarketId(CBBTC))],
+    ];
+    for (const [name, setup] of cases) {
+      const av = await owesCbBtc(1.1, 1n, setup).value();
+      assert.equal(av.valuation.kind, "UNKNOWN", `${name}: ${why(av.valuation)}`);
+      if (av.valuation.kind === "UNKNOWN") assert.match(av.valuation.reasons.join("\n"), /values to 0 base units/, name);
+    }
   });
 });

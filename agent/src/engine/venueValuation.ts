@@ -1,7 +1,7 @@
 import type { TokenSymbol } from "@zyo/shared";
 import { isLoanDust } from "@zyo/shared";
 import type { ReserveContextResult, VenueFeedResult } from "../services/chain.js";
-import type { VenueAccountRead, VenueContext, VenueKind, VenueSnapshot } from "../services/venues.js";
+import type { VenueAccountRead, VenueCollateralRead, VenueContext, VenueKind, VenueSnapshot } from "../services/venues.js";
 import type { Address } from "../types/evm.js";
 import { MAX_UINT256 } from "../types/evm.js";
 import {
@@ -32,9 +32,12 @@ import {
  * view is the whole G1–G4 recomputation (and the venue's answers must match the pool snapshot). For
  * any other venue it is the bound below. Four guards, each sufficient on its own to force UNKNOWN,
  * mirroring G1–G4 — except that a collateral's OWN faults (its threshold unreadable, 0 or > 100 %, its
- * feed unusable, its amount valuing to 0) count only while the venue's debt is above dust; with dust
- * debt that collateral is set aside, out of the total, with no warning (Next up 111: anyone can donate
- * to a Morpho account). A venue's own problems, negative fields and the V4 no-debt checks always count:
+ * feed unusable, its amount valuing to 0) count only while that collateral backs debt: with dust debt on
+ * the venue (Next up 111), or — on a Morpho-shaped venue that owes — in a market where Morpho itself shows
+ * no borrow shares (Next up 118), that collateral is set aside, out of every total, with no warning. Anyone
+ * can donate to a Morpho account (VERIFIED-BASE-FACTS Addendum 36). The split is used only when every market
+ * that owes is one the keeper values and the venue's debt held still across the reads; otherwise the venue
+ * is valued venue-wide, as before. A venue's own problems, negative fields and the V4 no-debt checks always count:
  *
  *   V1 completeness  — a registry pointer, a venue, a threshold or a per-account read that failed,
  *                      for any venue where the account has (or may have) exposure;
@@ -46,8 +49,10 @@ import {
  *   V4 health factor — the venue's HF must lie inside the FEED-IMPLIED band. With a_i = collateral_i
  *                      × feedPrice_i × LT_i and D = debt × feedPrice_USDC: a cross-collateral venue
  *                      (Aave) has HF = Σa_i / D exactly; an isolated-market venue (Morpho, worst
- *                      market) has min_i a_i / D ≤ HF ≤ Σa_i / D (mediant inequality, markets
- *                      without debt do not lower the minimum). With ONE collateral asset the band is
+ *                      market) has min_i a_i / D ≤ HF ≤ Σa_i / D over the markets that OWE (mediant
+ *                      inequality; a Morpho-shaped venue's debt-free markets are left out of
+ *                      both bounds, Next up 118 — on a venue not proven Morpho-shaped every held
+ *                      collateral is in them, which only widens the band). With ONE collateral asset the band is
  *                      a point. The tolerance around the band is ORACLE_DEVIATION_BPS — the venue's
  *                      threshold and debt are its own words, so the only thing the band can disagree
  *                      about is the PRICE its oracle used versus the keeper's feed, which is exactly
@@ -160,12 +165,20 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   // donated 1 wei, or a feed gone stale, must not keep a debt-free account UNKNOWN (hot and escalating every tick).
   // So with dust debt the PER-COLLATERAL reasons are set aside (nothing records or warns about that collateral) and it
   // is left out of the total; the venue's own problems, negative fields and the V4 no-debt checks still fail closed.
-  // With debt, nothing changes.
-  const perCollateral: string[] = debtIsDust ? [] : reasons;
+  // Next up 118: the same, market by market, on a Morpho-shaped venue that owes — a collateral whose own market has no
+  // borrow shares AT MORPHO (`marketOwes === false`, read by `VenueReader` from `Morpho.position`) backs nothing the
+  // venue owes, so its faults are set aside and it is left out of every number below (Σa, min a, the shares, the
+  // dominant collateral). Everything else still fails closed. The reader sets `marketsRead` only when every market
+  // that owes (of ALL the venue's markets) is a row and `debt` held still across its reads; otherwise this venue is
+  // valued venue-wide for the tick, exactly as before Next up 118 (review of 963ddb1).
+  const perMarket = read.marketsRead === true && read.collateral.some((c) => c.marketOwes === true);
+  const debtFree = (c: VenueCollateralRead) => debtIsDust || (perMarket && c.marketOwes === false);
+  const setAside: string[] = [];
+  const sinkFor = (c: VenueCollateralRead) => (debtFree(c) ? setAside : reasons);
   // V1: a venue with problems this tick is inert only for an account with nothing on it.
   if (exposed && spec.problems.length) reasons.push(...spec.problems.map((x) => `V1 ${tag}: ${x}`));
   for (const c of held) {
-    if (c.liquidationThresholdBps === null) perCollateral.push(`V1 ${tag} ${c.symbol}: liquidation threshold unreadable for an asset with collateral`);
+    if (c.liquidationThresholdBps === null) sinkFor(c).push(`V1 ${tag} ${c.symbol}: liquidation threshold unreadable for an asset with collateral`);
   }
   if (read.debtUsdc < 0n || read.healthFactorWad < 0n) reasons.push(`V1 ${tag}: negative field`);
   for (const c of read.collateral) if (c.amount < 0n) reasons.push(`V1 ${tag} ${c.symbol}: negative collateral`);
@@ -178,16 +191,19 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   const shares: CollateralShare[] = [];
   for (const c of held) {
     const lt = c.liquidationThresholdBps ?? 0n;
-    const before = perCollateral.length;
-    if (lt === 0n) perCollateral.push(`V3 ${tag} ${c.symbol}: liquidation threshold is 0 for an asset with collateral`);
-    if (lt > BPS) perCollateral.push(`V3 ${tag} ${c.symbol}: liquidation threshold ${lt} > 100%`);
-    const price8 = usableFeedPrice8(c.symbol, feedOf(input.reserves, input.venueFeeds, c.symbol), p, perCollateral, `V2 ${tag}`);
+    const sink = sinkFor(c);
+    const before = sink.length;
+    if (lt === 0n) sink.push(`V3 ${tag} ${c.symbol}: liquidation threshold is 0 for an asset with collateral`);
+    if (lt > BPS) sink.push(`V3 ${tag} ${c.symbol}: liquidation threshold ${lt} > 100%`);
+    const price8 = usableFeedPrice8(c.symbol, feedOf(input.reserves, input.venueFeeds, c.symbol), p, sink, `V2 ${tag}`);
     if (price8 === null) continue;
     const unit = 10n ** BigInt(c.decimals);
     const value = (c.amount * price8) / unit;
-    if (value === 0n) perCollateral.push(`V3 ${tag} ${c.symbol}: collateral ${c.amount} values to 0 base units — dust cannot be valued`);
+    if (value === 0n) sink.push(`V3 ${tag} ${c.symbol}: collateral ${c.amount} values to 0 base units — dust cannot be valued`);
     // A debt-free account's collateral that could not be valued is left out of the total (Next up 111).
-    if (debtIsDust && perCollateral.length > before) continue;
+    if (debtIsDust && sink.length > before) continue;
+    // A debt-free MARKET's collateral, valued or not, backs none of the venue's debt (Next up 118).
+    if (!debtIsDust && debtFree(c)) continue;
     collateralBase += value;
     const a = value * lt;
     sumA += a;

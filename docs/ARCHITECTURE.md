@@ -470,7 +470,9 @@ own proofs of concept, re-run with the expectations flipped.
    unreadable (V1) or any feed fails the G2 rules (V2) — except that, while a
    venue's debt is dust, a held collateral's own faults (threshold, feed, an
    amount that values to 0) set that collateral aside instead (Next up 111:
-   Morpho takes donations from anyone). Startup is fatal only
+   Morpho takes donations from anyone); on a Morpho-shaped venue that owes, the
+   same holds per market, with Morpho's own `position().borrowShares` saying
+   which markets owe (Next up 118). Startup is fatal only
    for a venue that does not answer the interface.
 3. **Staleness is per feed and measured, not declared** (`engine/feeds.ts`).
    The keeper walks each aggregator's own recent rounds (`getRoundData`) at
