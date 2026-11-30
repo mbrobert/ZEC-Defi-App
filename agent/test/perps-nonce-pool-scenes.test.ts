@@ -401,3 +401,26 @@ describe("RT-20261128-1 on a pooled node: lagging receipts and lost replies (v5.
     assert.deepEqual(r.minedRungs(PERP_ACCOUNT_A), [REPAY]);
   });
 });
+
+describe("RT-20261128-1 v5.1: rule 4's converse (second session, 2026-11-29)", () => {
+  it("the node mines the ORIGINAL repay over the last resort's accepted replacement — once the repay has landed, an emergency still goes out and mines", async () => {
+    const r = rig({ blockSeconds: 30n });
+    await r.tick(); // discover; healthy
+    r.evm.scene(PERP_ACCOUNT_A, 10);
+    await r.tick(); // the repay is pooled at 0
+    r.node.originalWins = true;
+    r.evm.scene(PERP_ACCOUNT_A, 40);
+    await r.tick(); // the emergency replaces at 0 — accepted, but the original is kept
+    assert.ok(r.node.submissions.some((x) => /original .* kept/.test(x.outcome)), "the replacement was accepted and the original kept (the scene is live)");
+    r.node.originalWins = false;
+    for (let i = 0; i < 12; i++) {
+      await r.node.mine();
+      r.evm.scene(PERP_ACCOUNT_A, 40); // the market stays deep after the repay lands
+      await r.tick();
+    }
+    await r.node.mine(2);
+    const rungs = r.minedRungs(PERP_ACCOUNT_A);
+    assert.equal(rungs[0], REPAY, "the original repay mined first");
+    assert.ok(rungs.includes(EMERGENCY), `no emergency mined after the repay won its nonce: rungs ${JSON.stringify(rungs)}, ${JSON.stringify(r.records())}`);
+  });
+});

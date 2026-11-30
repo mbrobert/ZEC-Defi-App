@@ -78,6 +78,11 @@ export class MempoolNode {
   } = {};
   /** Take the next N accepted sends into the pool but lose the reply (the caller sees a transport error). */
   loseReplies = 0;
+  /**
+   * A proposer that already holds the original: a valid replacement is accepted (its hash returned) but the ORIGINAL
+   * stays in the pool and is what mines (rule 4's converse).
+   */
+  originalWins = false;
   script: { latest: number[]; pending: number[] } = { latest: [], pending: [] };
   /** A node-side refusal before the pool rules (e.g. "insufficient funds"): return the message, or null to admit. */
   refuse: ((tx: PooledTx) => string | null) | null = null;
@@ -208,6 +213,10 @@ export class MempoolNode {
     if (old) {
       if (old.hash === hash) refuse("already known");
       if (maxFee * BUMP_DEN < old.maxFee * BUMP_NUM || tip * BUMP_DEN < old.tip * BUMP_NUM) refuse("replacement transaction underpriced");
+      if (this.originalWins) {
+        this.submissions.push({ tx, outcome: `accepted, original ${old.hash} kept` });
+        return hash;
+      }
       p.set(nonce, tx);
       this.submissions.push({ tx, outcome: `replaced ${old.hash}` });
       return hash;
