@@ -672,7 +672,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    unreadable oracle drags the venue HF (false pessimism, or "HF 0 with collateral held" → UNKNOWN); and dust is per
    venue in the keeper, `confirm()`, the router and the web. Decide one rule and pin it. Money path, plan mode.
    touches: `agent/src/engine`, `agent/src/dispatch`, `agent/test`.
-125. [ ] **Two venues over the same Morpho market id** (planning of 118, A11, Low): positions are keyed by (market,
+125. [~ 2026-11-30 builder] **Two venues over the same Morpho market id** (planning of 118, A11, Low): positions are keyed by (market,
    account), so a previous and a current `MorphoBlueVenue` both report one book; a partial repay through one leaves the
    other "owing" and `confirm()` reads FAILED "wrong book" each attempt. Dedupe venues by (Morpho, market id) in the
    reader and in `confirm()`. touches: `agent/src/services`, `agent/src/dispatch`, `agent/test`.
