@@ -654,7 +654,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    SUPERSEDED result: the last resort's re-arm rests on the string "nonce N was taken by …" not starting with
    "superseded by " (`PerpsMonitor.supersededByWorld`; pinned today only by the rule-4-converse scene). touches:
    `agent/test`, `agent/src/perps/dispatcher.ts`, `agent/src/perps/monitor.ts`.
-122. [ ] **Two owing Morpho markets: V4's floor and the repay size use the venue's TOTAL debt** (planning of 118, A4/A5,
+122. [~ 2026-11-29 builder] **Two owing Morpho markets: V4's floor and the repay size use the venue's TOTAL debt** (planning of 118, A4/A5,
    Medium): with two markets owing, `lower = min a / D_total` (`agent/src/engine/venueValuation.ts`) sits far below either
    market's own HF, so a venue-optimistic verdict over-acts; and `usdcNeededFor` sizes against `D_total` while
    `MorphoBlueVenue.repay` pays the market ITS oracle ranks worst first, in full (`MorphoBlueVenue.sol:203-227`). Read
