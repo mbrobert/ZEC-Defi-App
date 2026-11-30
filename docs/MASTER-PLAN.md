@@ -644,7 +644,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    own (the venue's open record, not only its staked one) and the probe's fee cap sized to what it probes. Re-check
    item 107 (`96fe191`) against -11. touches: `agent/src/dispatch/keeperDispatcher.ts`, `agent/src/dispatch/policy.ts`,
    `contracts/src/venues/SlipstreamLpVenue.sol` (if the open record is read), `agent/test`.
-120. [ ] **RT-20261129-9: a stranger's dust in untracked Aave reserves multiplies the keeper's per-tick reads** (Low, red
+120. [~ 2026-11-29 builder] **RT-20261129-9: a stranger's dust in untracked Aave reserves multiplies the keeper's per-tick reads** (Low, red
    team 2026-11-29; proof `redteam/RT-20261129-9` @ 747d42e): `readUntrackedCollateral` reads three legs per collateral bit
    outside the tracked reserves on every account, every tick, gap or not. Read them only when the pool's total exceeds
    the tracked sum beyond the tolerance (or batch them). touches: `agent/src/services/chain.ts`, `agent/test`.
