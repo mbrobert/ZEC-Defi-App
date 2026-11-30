@@ -4,7 +4,7 @@ import fc from "fast-check";
 import { createWalletClient, decodeFunctionData, encodeEventTopics, getAddress, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
-import { ladderFor, rungById } from "@zyo/shared";
+import { MORPHO_BLUE, ladderFor, rungById } from "@zyo/shared";
 import { GRANT_SELECTORS, strategyRouterAbi } from "../src/abi/oilskin.js";
 import { KeeperDispatcher, summarizeUnwinds, judgeUntouched, dustKeptNote, legsKeptNote, repaidNothingError } from "../src/dispatch/keeperDispatcher.js";
 import { CLOSE_FRACTION, MAX_CLOSE_IDS_PER_TX, bandFor, closeCount, isqrt, planAction, selectIds, type PoolInfo } from "../src/dispatch/policy.js";
@@ -1015,5 +1015,56 @@ describe("keeper dispatcher — two LP venues (the direct Slipstream venue), and
     assert.equal(res.status, "REFUSED", JSON.stringify(res));
     assert.match((res as { reason: string }).reason, /direct venue.*PositionsUnreadable/);
     assert.equal(r.oil.txFrom.length, 0, "nothing sent");
+  });
+});
+
+describe("Next up 125 — two venues over ONE Morpho book (a redeployed venue over the same market ids)", () => {
+  const ONE_BTC = 100_000_000n;
+  const DEBT = 59_500_000_000n; // 59,500 USDC on the shared book: 1 cbBTC × 79,600 × 86 % / 59,500 ≈ HF 1.15, under the repay rung
+  const VENUE_2 = getAddress("0x0000000000000000000000000000000000000e15") as Address;
+  const sent = (res: { status: string }) => (res as unknown as { txHash: Hex }).txHash;
+
+  /** cbBTC on VENUE_2 now, MORPHO_VENUE_ADDR (and Aave) in previousVenues; both Morpho venues read the one book. */
+  async function sharedBook(idleUsdc: bigint) {
+    const r = await rig(1.15, { venues: true });
+    const aave = r.chain.users.get(ACCOUNT_A.toLowerCase())!.get(USDC.toLowerCase())!;
+    aave.variableDebt = 0n; // only the Morpho book owes
+    aave.stableDebt = 0n;
+    r.oil.installVenue(VENUE_2);
+    r.oil.setVenueProvider(VENUE_2, null);
+    r.oil.setMorphoOfVenue(VENUE_2, MORPHO_BLUE.address as Address);
+    r.oil.setVenue(CBBTC, MORPHO_VENUE_ADDR);
+    r.oil.setVenue(CBBTC, VENUE_2);
+    r.oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: DEBT });
+    r.oil.setUsdc(ACCOUNT_A, idleUsdc);
+    r.grantAll();
+    let books: VenueBook[] | undefined;
+    const persistBeforeSend = async (info: { venueBooks?: VenueBook[] }) => {
+      books = info.venueBooks;
+    };
+    return { ...r, persistBeforeSend, books: () => books };
+  }
+
+  it("USDC short: the shared book is paid through the current venue; the old venue's equal-HF view of it is an honest shortfall → CONFIRMED", async () => {
+    const r = await sharedBook(20_000_000_000n);
+    const res = await r.dispatcher.dispatch({ record: record("repay", "repay", 1.15), valuation: null, persistBeforeSend: r.persistBeforeSend });
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    assert.equal(r.books()!.filter((b) => BigInt(b.debtUsdc) === DEBT).length, 2, "both venues snapshotted the one book");
+    assert.equal(r.oil.morphoPosition(ACCOUNT_A, CBBTC).debt, DEBT - 20_000_000_000n);
+    const c = await r.dispatcher.confirm(record("repay", "repay", 1.15, { status: "SENT", txHash: sent(res), venueBooks: r.books() }));
+    assert.equal(c.status, "CONFIRMED", JSON.stringify(c));
+  });
+
+  it("USDC to spare: the current venue clears the book, the old one reads nothing and is skipped → CONFIRMED, one VenueRepaid", async () => {
+    const r = await sharedBook(70_000_000_000n);
+    const res = await r.dispatcher.dispatch({ record: record("repay", "repay", 1.15), valuation: null, persistBeforeSend: r.persistBeforeSend });
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    assert.equal(r.oil.morphoPosition(ACCOUNT_A, CBBTC).debt, 0n, "the book is clear");
+    const receipt = r.chain.receipts.get(sent(res).toLowerCase())!;
+    const moved = summarizeUnwinds(receipt.logs as never, ACCOUNT_A, ROUTER);
+    assert.deepEqual([...moved.byVenue.keys()], [VENUE_2.toLowerCase()], "repaid once, through the current venue");
+    assert.equal(moved.repaid, DEBT);
+    const c = await r.dispatcher.confirm(record("repay", "repay", 1.15, { status: "SENT", txHash: sent(res), venueBooks: r.books() }));
+    assert.equal(c.status, "CONFIRMED", JSON.stringify(c));
   });
 });

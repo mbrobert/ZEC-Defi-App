@@ -778,7 +778,11 @@ export class MockOilskin {
       for (const b of order) {
         const held = this.usdcBalances.get(acct) ?? 0n;
         if (held === 0n || remaining === 0n) break;
-        let amount = b.owed < held ? b.owed : held;
+        // Next up 125: the router re-reads each venue's debt before paying it — two venues can read one book, and
+        // the one an earlier venue cleared is skipped. Every non-Aave venue here reads the one Morpho store.
+        const live = this.bookOf(b.venue, account as Address, p.collateralAsset).owed;
+        if (live === 0n) continue;
+        let amount = live < held ? live : held;
         if (amount > remaining) amount = remaining;
         if (b.kind === "aave") {
           const user = this.chain.users.get(acct)?.get(this.usdc.toLowerCase());
