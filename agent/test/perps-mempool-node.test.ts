@@ -169,4 +169,14 @@ describe("the pooled HyperEVM node", () => {
     await assert.rejects(r.self(11), /connection closed/);
     assert.equal(r.node.pooled(KEEPER).length, 1, "the node took it though the caller saw an error");
   });
+
+  it("originalWins: a valid replacement is accepted but the original is what mines", async () => {
+    const r = rig();
+    const h1 = await r.self(10, { maxFeePerGas: 2_000_000n, maxPriorityFeePerGas: 1_000n });
+    r.node.originalWins = true;
+    const h2 = await r.self(10, { maxFeePerGas: 2_200_000n, maxPriorityFeePerGas: 1_100n });
+    assert.notEqual(h1, h2);
+    await r.node.mine();
+    assert.equal(r.node.mined[0]!.hash, h1);
+  });
 });
