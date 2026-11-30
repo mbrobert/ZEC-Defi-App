@@ -495,7 +495,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    swap close, and the dashboard offers a "Quote again" that cannot work. Refuse non-Aerodrome engine pools at open
    (router or registry), and hide the retry for this refusal. Money path, plan first. touches: `contracts/src/router`,
    `web/app/dashboard`.
-116. [~ 2026-11-29 builder] **The engine venue's gate: the exact pool, not only its factory** (review of `a3f94ad`, Low): `open` trusts the
+116. [x] ebc0736 **The engine venue's gate: the exact pool, not only its factory** (review of `a3f94ad`, Low): `open` trusts the
    pool's own `factory()`; an engine entry whose contract claims the Slipstream CLFactory without being the pool that
    factory maps to (tokens, spacing) passes, and its legs would have no swap close. Require
    `ICLFactory(SWAP_FACTORY).getPool(t0, t1, pool.tickSpacing()) == pool` (`getPool` is verified, VERIFIED-BASE-FACTS),
