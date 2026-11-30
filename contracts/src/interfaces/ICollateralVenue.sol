@@ -27,7 +27,8 @@ interface ICollateralVenue {
 
     /// @notice Borrow `amount` of `asset` on behalf of the calling account; funds land in it. On
     ///         an isolated-market venue the market is the venue's choice (most headroom that can
-    ///         fill the amount); use `borrowAgainst` when the collateral is known.
+    ///         fill the amount, among the markets the registry offers there); use `borrowAgainst`
+    ///         when the collateral is known.
     function borrow(address asset, uint256 amount) external;
 
     /// @notice Borrow `amount` of `loanToken` against `collateralAsset` specifically. On a

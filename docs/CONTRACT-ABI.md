@@ -283,8 +283,10 @@ from Aave, per function: `supply` → `Morpho.supplyCollateral(params, amount, a
 registry gate (`AssetNotOffered`) and `NoMarket(asset)` if no market here takes it; `withdraw` →
 `withdrawCollateral(params, amount, account, account)`, max = the position's collateral,
 `NothingToWithdraw` if 0; `borrowAgainst(collateral, LOAN_TOKEN, amount)` → that collateral's market
-(`NoCollateralPosition` if the account holds nothing there); `borrow` → only `LOAN_TOKEN`
-(`NotLoanToken`), from the market with the most headroom among those whose oracle answers and that hold
+(`NoCollateralPosition` if the account holds nothing there, `AssetNotOffered` if the registry does not
+offer that collateral here — Next up 126); `borrow` → only `LOAN_TOKEN`
+(`NotLoanToken`), from the market with the most headroom among those the registry offers at this venue
+(`venueOf(collateral) == venue` and enabled, as `supply`; Next up 126), whose oracle answers and that hold
 `amount` of idle loan token (`NoCollateralPosition` if none holds collateral, **`NoMarketCanFill(amount)`**
 if none can lend it — wave-2 M-LOW-1), then **`EntryHfTooLow`** against the WORST market's HF; `repay` →
 worst market first, whole-market repays by shares, max = every market (`NothingToRepay` if 0), and never

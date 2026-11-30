@@ -835,7 +835,9 @@ contract StrategyRouter is Peripheral {
             // screen's liquidation price then named the wrong asset (audit wave 2, M-MED-1).
             _nested(address(venue), abi.encodeCall(ICollateralVenue.borrowAgainst, (collateralAsset, USDC, borrowAmount)));
         } else {
-            // Borrow against whatever is already here: the venue picks the market.
+            // Borrow against whatever is already here: the venue picks the market, among those the registry
+            // offers at that venue (Next up 126: never a market the registry does not offer there, however a
+            // stranger filled it).
             _nested(address(venue), abi.encodeCall(ICollateralVenue.borrow, (USDC, borrowAmount)));
         }
         // The venue itself refuses a borrow that breaks the floor; this re-reads it so the router's

@@ -299,4 +299,24 @@ contract GuardedMorphoBlueVenueTest is Fixture {
         vm.warp(block.timestamp + MAX_AGE + 1); // the ZEC feed is stale
         venue.checkEntry(address(cbbtc)); // cbBTC's market has no guard: nothing is read
     }
+
+    /// Next up 126, on the mainnet shape: this venue also serves a cbBTC market the registry routes to Aave. A
+    /// stranger's cbBTC donated into the account's cbBTC market here must not pull the cbZEC holder's next
+    /// no-collateral borrow into it (unguarded by the cbZEC entry guard, and a book the keeper cannot unwind).
+    function test_126_donatedCbbtcMarketOnTheGuardedVenueIsNeverBorrowedIn() public {
+        cbbtc.mint(bob, 10e8);
+        vm.startPrank(bob);
+        cbbtc.approve(address(morpho), type(uint256).max);
+        morpho.supplyCollateral(venue.marketParamsOf(address(cbbtc)), 10e8, address(acct), "");
+        vm.stopPrank();
+        _supply(10e8);
+        _ownerExec(address(venue), _borrowData());
+        (, uint128 inCbzec,) = morpho.position(idCbzec, address(acct));
+        (, uint128 inCbbtc,) = morpho.position(morphoIdCbbtc, address(acct));
+        assertGt(inCbzec, 0, "the borrow went to the cbZEC market the registry offers here");
+        assertEq(inCbbtc, 0, "never into the donated cbBTC market");
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(MorphoBlueVenue.AssetNotOffered.selector, address(cbbtc), address(venue)));
+        acct.execWithCallback(address(venue), 0, abi.encodeCall(ICollateralVenue.borrowAgainst, (address(cbbtc), address(usdc), 100e6)));
+    }
 }

@@ -228,7 +228,7 @@ cbBTC = BTC assumption.
 id too — three markets, one venue (`MORPHO_MARKET_IDS`, defaulting to `defaultMorphoMarketIds()`; corrected
 2026-11-29, Next up 118) — and leaves the registry pointing cbBTC and WETH at `AaveV3Venue`. Moving an asset to Morpho is
 `proposeVenue` → 2-day `TIMELOCK_DELAY` → `acceptVenue` by the registry owner; the venue refuses a supply for
-an asset the registry has not moved to it. On Base Sepolia no cbBTC/WETH–USDC market is known (the Morpho
+an asset the registry has not moved to it, and since Next up 126 a borrow in that asset's market too. On Base Sepolia no cbBTC/WETH–USDC market is known (the Morpho
 API does not index chain 84532), so the venue deploys with no markets and reports `enabled() == false`.
 
 ## Addendum — Base Sepolia (chain id 84532), read 2026-09-07 (block 46,488,145)

@@ -25,7 +25,8 @@ import {MorphoMath} from "../libraries/MorphoMath.sol";
 ///           what the router uses when it has just supplied the collateral, so the debt is against
 ///           the asset the user chose; `borrow(loanToken, amount)` (borrow against what is already
 ///           here) draws from the market with the most headroom (collateral × price × LLTV − debt)
-///           among those with enough idle liquidity; `repay(loanToken, amount)` pays the worst
+///           among those with enough idle liquidity — both only in a market whose collateral the
+///           registry offers HERE and has enabled, as `supply` (Next up 126); `repay(loanToken, amount)` pays the worst
 ///           market first and spills into the next; `repay(loanToken, max)` clears every market by
 ///           SHARES so no dust of debt is left behind.
 ///         - `debt` reads no oracle; a market with no debt never reads its oracle; a market with
@@ -124,9 +125,7 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     ///      exists here; the account is `onBehalf`; the allowance is exact and reset to zero.
     function supply(address asset, uint256 amount) external override {
         if (amount == 0) revert ZeroAmount();
-        if (REGISTRY.venueOf(asset) != address(this) || !REGISTRY.isEnabled(asset)) {
-            revert AssetNotOffered(asset, address(this));
-        }
+        if (!_offered(asset)) revert AssetNotOffered(asset, address(this));
         MarketParams memory p = _params(_marketIdOf(asset));
         _beforeEntry(asset);
         _approveCallReset(
@@ -164,9 +163,11 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
 
     /// @inheritdoc ICollateralVenue
     /// @dev Invariant: `onBehalf` = `receiver` = the calling account; the market is the one where the
-    ///      account has the most headroom AMONG those that can fill `amount` from idle liquidity
-    ///      (audit wave 2, M-LOW-1); and the account's WORST market health factor after the borrow
-    ///      is at or above the registry's entry floor. This is the fallback for "borrow against
+    ///      account has the most headroom AMONG those the registry offers here and that can fill
+    ///      `amount` from idle liquidity (audit wave 2, M-LOW-1; Next up 126 — anyone can post
+    ///      collateral into any market for the account, so an unoffered market is never a candidate);
+    ///      and the account's WORST market health factor after the borrow is at or above the
+    ///      registry's entry floor. This is the fallback for "borrow against
     ///      whatever is already here" (`collateralAmount == 0`); the router's opens that supply a
     ///      collateral use `borrowAgainst` so the debt lands in THAT market (M-MED-1).
     function borrow(address asset, uint256 amount) external override {
@@ -177,7 +178,8 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
 
     /// @inheritdoc ICollateralVenue
     /// @dev Invariant: the debt lands in `collateralAsset`'s market, where the account must already
-    ///      hold collateral; the floor check is the same worst-market check as `borrow`.
+    ///      hold collateral, and only if the registry offers that asset here (Next up 126); the floor
+    ///      check is the same worst-market check as `borrow`.
     function borrowAgainst(address collateralAsset, address loanToken, uint256 amount) external override {
         if (amount == 0) revert ZeroAmount();
         if (loanToken != LOAN_TOKEN) revert NotLoanToken(loanToken);
@@ -192,6 +194,9 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
         // RT-20261129-1: a keeper never borrows (`borrow` and `borrowAgainst` both come through here).
         if (KeeperPath.onKeeperPath(msg.sender)) revert KeeperCannotBorrow(msg.sender);
         MarketParams memory p = _params(id);
+        // Next up 126: lend only against what `supply` would take — an asset the registry routes to THIS venue and
+        // has enabled. A disabled asset takes no new debt; a previous venue takes none for the asset it handed on.
+        if (!_offered(p.collateralToken)) revert AssetNotOffered(p.collateralToken, address(this));
         _beforeEntry(p.collateralToken);
         _exec(address(MORPHO), abi.encodeCall(IMorphoBlue.borrow, (p, amount, 0, msg.sender, msg.sender)));
         uint256 floor = REGISTRY.entryHfFloorWad();
@@ -333,6 +338,12 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     ///      never gated.
     function _beforeEntry(address collateralToken) internal view virtual {}
 
+    /// @dev The registry offers `asset` at THIS venue and has it enabled — what `supply` takes and what the two borrow
+    ///      paths lend against (Next up 126).
+    function _offered(address asset) internal view returns (bool) {
+        return REGISTRY.venueOf(asset) == address(this) && REGISTRY.isEnabled(asset);
+    }
+
     function _marketIdOf(address asset) internal view returns (bytes32 id) {
         id = _marketOf[asset];
         if (id == bytes32(0)) revert NoMarket(asset);
@@ -403,7 +414,8 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
     }
 
     /// @dev The market with the most room to borrow — collateral × price × LLTV − debt, in loan
-    ///      units — among markets where the account holds collateral, whose oracle answers, and
+    ///      units — among markets the registry offers here (Next up 126) where the account holds
+    ///      collateral, whose oracle answers, and
     ///      which hold at least `amount` of idle loan token (Morpho would otherwise revert with its
     ///      own string while another market could have filled it — audit wave 2, M-LOW-1).
     function _marketForBorrow(address account, uint256 amount) internal view returns (bytes32 best) {
@@ -411,6 +423,7 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
         bool found;
         bool anyCollateral;
         for (uint256 i = 0; i < _collaterals.length; i++) {
+            if (!_offered(_collaterals[i])) continue; // Next up 126: a stranger's donation there is not headroom
             bytes32 id = _marketOf[_collaterals[i]];
             (bool ok, uint256 maxBorrow) = _tryMaxBorrow(id, account);
             if (!ok || maxBorrow == 0) continue;
