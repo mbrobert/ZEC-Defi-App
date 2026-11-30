@@ -180,10 +180,11 @@ export function bandFor(sqrtPriceX96: bigint, tolBps: number): { minSqrtPriceX96
  * positions to any account, and every id is a full close (gauge withdraw, decrease, collect, burn); the whole plan is
  * ONE `execAsKeeper`, so with no bound 512 stranger ids put the last resort past Base's per-transaction gas limit
  * and it could never be sent. The bound and how it was derived: VERIFIED-BASE-FACTS Addendum 33 (Base enforces
- * 2^24 gas per transaction since Azul; the measured close of one staked Aero position). Ids beyond it are closed on
+ * 2^24 gas per transaction since Azul; the measured close of one staked Aero position, the higher of the two
+ * toolchains' readings, 542,478 gas per id — 18 until CI's first run measured it, 2026-11-30). Ids beyond it are closed on
  * a later tick, if the rung is still armed; the most valuable go first.
  */
-export const MAX_CLOSE_IDS_PER_TX = 18;
+export const MAX_CLOSE_IDS_PER_TX = 15;
 
 /** ceil(n × num/den) in integer arithmetic — the COUNT fallback when no id could be valued. */
 export function closeCount(n: number, action: string): number {
@@ -259,6 +260,27 @@ export function routerFeeCap(burned: bigint): bigint {
 function unfeeable(v: bigint): boolean {
   return v > 0n && routerFeeCap(v) === 0n;
 }
+/**
+ * The cap for a rung that is SHORT (what could be valued does not cover the need, so KB-2 adds a share of the unvalued
+ * ids): the account's own ids first; then, when the rest does not fit, the valued ids (largest first) and the unvalued
+ * share each keep at least half of the room left, and either fills what the other leaves. Cut purely in order, a
+ * dozen ids of a stranger's 1-unit dust could push out an unvalued id that is the real position behind a failed probe
+ * (KB-2, found when the cap went from 18 to 15, 2026-11-30); cut the other way, a flood of unprobed dust could push
+ * out a valued real position. When everything fits, the order is the value loop's, then the share, as before.
+ */
+function cappedShort(valuedChosen: PlannedPosition[], share: PlannedPosition[]): { ids: PlannedPosition[]; leftOver: number } {
+  const all = [...valuedChosen, ...share];
+  if (all.length <= MAX_CLOSE_IDS_PER_TX) return { ids: ownFirst(all), leftOver: 0 };
+  const own = all.filter((p) => p.own === true);
+  const a = valuedChosen.filter((p) => p.own !== true);
+  const b = share.filter((p) => p.own !== true);
+  const room = Math.max(0, MAX_CLOSE_IDS_PER_TX - own.length);
+  const takeB = Math.min(b.length, Math.max(Math.floor(room / 2), room - a.length));
+  const takeA = Math.min(a.length, room - takeB);
+  const ids = [...own.slice(0, MAX_CLOSE_IDS_PER_TX), ...a.slice(0, takeA), ...b.slice(0, takeB)];
+  return { ids, leftOver: all.length - ids.length };
+}
+
 /** The account's own ids first, everything else in the order it came (stable). */
 function ownFirst(ids: PlannedPosition[]): PlannedPosition[] {
   return [...ids.filter((p) => p.own === true), ...ids.filter((p) => p.own !== true)];
@@ -345,9 +367,11 @@ export function selectIds(
     // in a burn plan, within them: unprobed, then 0, then unfeeable dust (RT-20261129-10; founder 2026-11-29), the order
     // kept within each; an unwind keeps them as they came (review F3)
     const share = ownFirst(burn ? [...unvalued].sort(byValue) : unvalued);
-    for (const p of share.slice(0, closeCount(share.length, action))) if (!chosen.includes(p)) chosen.push(p);
-    // and own ids first in the transaction, so the cap can only cut a stranger's
-    const { ids, leftOver } = capped(ownFirst(chosen));
+    const taken = share.slice(0, closeCount(share.length, action)).filter((p) => !chosen.includes(p));
+    // own ids first in the transaction, so the cap can only cut a stranger's; the rest split fairly (`cappedShort`)
+    // when the need is known — with no need (`usdcNeeded` null) the rung is "short" by definition and the value order
+    // stands, so a stranger's unprobed ids cannot take half the room from valued ones (review of the cap's 15, Low)
+    const { ids, leftOver } = usdcNeeded === null ? capped(ownFirst([...chosen, ...taken])) : cappedShort(chosen, taken);
     return { ids, sizing: "mixed", expectedProceedsUsdc: ids.reduce((a, p) => a + (p.valueUsdc ?? 0n), 0n), leftOver };
   }
   const { ids, leftOver } = capped(ownFirst(chosen));

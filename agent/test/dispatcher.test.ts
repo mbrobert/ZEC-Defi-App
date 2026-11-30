@@ -987,7 +987,8 @@ describe("keeper dispatcher — two LP venues (the direct Slipstream venue), and
     assert.equal(again.status, "SENT", JSON.stringify(again));
     const third = await r.dispatcher.dispatch({ record: record("emergency-unwind", "emergency", 1.0), valuation: await r.valuation(), persistBeforeSend });
     assert.equal(third.status, "SENT", JSON.stringify(third));
-    assert.deepEqual(seen, [23, 5, 0]);
+    const K = MAX_CLOSE_IDS_PER_TX;
+    assert.deepEqual(seen, [41 - K, Math.max(0, 41 - 2 * K), Math.max(0, 41 - 3 * K)], "the cap's leftover falls by K a send");
   });
 
   it("without a direct venue on the router (null) the direct id is invisible and only the engine pool is planned — the pre-slice shape", async () => {

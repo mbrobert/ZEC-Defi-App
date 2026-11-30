@@ -30,14 +30,14 @@ function idsPerCall(plan: ReturnType<typeof planAction>): bigint[][] {
 }
 
 describe("Next up 32: one keeper transaction closes a bounded number of LP ids", () => {
-  it("the bound is the one Addendum 33 derives: ⌊(2^24 / 2) / 442,988⌋ = 18, and no more than the red team's 32", () => {
-    assert.equal(MAX_CLOSE_IDS_PER_TX, Math.floor(16_777_216 / 2 / 442_988));
+  it("the bound is the one Addendum 33 derives from the higher measured close: ⌊(2^24 / 2) / 542,478⌋ = 15, and no more than the red team's 32", () => {
+    assert.equal(MAX_CLOSE_IDS_PER_TX, Math.floor(16_777_216 / 2 / 542_478));
     assert.ok(MAX_CLOSE_IDS_PER_TX <= 32);
     const facts = readFileSync(new URL("../../../docs/VERIFIED-BASE-FACTS.md", import.meta.url), "utf8");
     const add = facts.slice(facts.indexOf("## Addendum 33"));
     assert.match(add, /16,777,216/);
-    assert.match(add, /442,988/);
-    assert.match(add, /MAX_CLOSE_IDS_PER_TX = 18/);
+    assert.match(add, /542,478/);
+    assert.match(add, /MAX_CLOSE_IDS_PER_TX = 15/);
   });
 
   it("two padded pools: the SUM across calls is bounded (the plan is one transaction), and the most valuable pool's best id rides first", () => {
@@ -128,5 +128,18 @@ describe("Next up 32, review: the account's own positions go first, and a real i
     const s = selectIds([{ id: 1n, poolId: POOL_A, valueUsdc: null, own: true }, { id: 2n, poolId: POOL_A, valueUsdc: 9_000_000_000n }], "repay", 1_000_000_000n, 0n);
     assert.deepEqual(s.ids.map((p) => p.id), [2n], "the need is met by value; nothing unvalued is added");
     assert.equal(s.sizing, "value");
+  });
+
+  it("a short rung under the cap: the unvalued share and the valued ids each keep half the room (KB-2 behind dust, and a real valued id behind unprobed dust)", () => {
+    // 24 ids of 1-USDC dust valued (the value loop takes 16 of them for derisk's ⅔), one unvalued id that may be the
+    // real position behind a failed probe
+    const dust = Array.from({ length: 24 }, (_, i) => ({ id: BigInt(i + 1), poolId: POOL_A, valueUsdc: 1_000_000n }));
+    const s1 = selectIds([...dust, { id: 99n, poolId: POOL_A, valueUsdc: null }], "derisk", 10_000_000_000n, 0n);
+    assert.ok(s1.ids.some((p) => p.id === 99n), "the unvalued id survives the cap");
+    assert.ok(s1.ids.length <= MAX_CLOSE_IDS_PER_TX);
+    // the other way: a valued real position (not marked own) and a flood of unprobed dust
+    const s2 = selectIds([{ id: 7n, poolId: POOL_A, valueUsdc: 2_000_000_000n }, ...dust.map((d) => ({ ...d, valueUsdc: null }))], "derisk", 10_000_000_000n, 0n);
+    assert.equal(s2.ids[0]!.id, 7n, "the valued real position first");
+    assert.ok(s2.ids.length <= MAX_CLOSE_IDS_PER_TX);
   });
 });

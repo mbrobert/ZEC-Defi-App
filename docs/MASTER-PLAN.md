@@ -576,24 +576,25 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    positions or the short branch. Which gas cap binds on Base (EIP-7825, the RPC (remote procedure call) node's
    `eth_call` cap, the block) is not pinned in this repo: read it into `VERIFIED-BASE-FACTS.md` before choosing
    K (rule 3). Money path, plan mode. touches: `agent/src/dispatch`, `agent/test`, `docs/VERIFIED-BASE-FACTS.md`.
-   Built as K = 18 (Addendum 33: Base's 2^24 per transaction since Azul, 442,988 gas per staked Aero close measured
+   Built as K = 18, tightened to 15 on 2026-11-30 when CI measured the close at 542,478 gas (Addendum 33: Base's 2^24
+   per transaction since Azul, 442,988 gas per staked Aero close measured locally
    on a fork), the account's own staked ids first, ids probed at 0 ranked last and never dropped. Not built: reading
    the account's `LpMinted` events to probe its UNSTAKED ids first (an unbounded log scan; an unstaked own position
    is item 73's gap) — items 107 and 108 carry what the review left.
 107. [x] 96fe191 **A capped close must not spend a refire** (review of `8124add`, F2's second half, Medium while padding is
    possible): a rung whose plan left ids for a later tick (`plan.leftOver > 0`) reports CONFIRMED, and
    `reArmIneffective` (`agent/src/monitors/healthMonitor.ts`) gives an episode only `maxRungRefires` (2) more sends, so
-   an account padded past 3 × 18 ids by a stranger can still run out of sends with a non-own real position open (one
+   an account padded past 3 × 15 ids (18 before CI re-measured the close, 2026-11-30) by a stranger can still run out of sends with a non-own real position open (one
    that was never staked, or whose stake was lost). Carry `leftOver` into the record and let a capped CONFIRMED re-fire
    without counting against the budget while the HF is still under the rung. Money path, plan mode. touches:
    `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
    Built: the leftover goes on the record before the broadcast; a capped CONFIRMED re-arms uncounted while it falls
-   below every earlier one, for at most ⌈first leftover / 18⌉ sends, never when `maxRungRefires` is 0 (Base, and the
+   below every earlier one, for at most ⌈first leftover / K⌉ sends (K = `MAX_CLOSE_IDS_PER_TX`, 15 since 2026-11-30), never when `maxRungRefires` is 0 (Base, and the
    Solana monitor's Base burns). Items 113–115 carry what the review left.
 108. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-1 (fails the §2 ZEC test: the engine's pools are off the menu and nothing is deployed, builder 2026-11-29). **Measure the engine venue's close gas** (review of `8124add`, Low): `SnuggleLpVenue` ids count against the
-   same `MAX_CLOSE_IDS_PER_TX` = 18, which was derived from the direct Aero venue's close only (Addendum 33 §5). Its
+   same `MAX_CLOSE_IDS_PER_TX` (15 since 2026-11-30), which was derived from the direct Aero venue's close only (Addendum 33 §5). Its
    eight pools are off the menu (D37), so only positions opened before that can hold engine ids. A fork measurement
-   like `contracts/test/fork/AeroCloseGas.t.sol`, then either confirm 18 or count engine ids by their own bound.
+   like `contracts/test/fork/AeroCloseGas.t.sol`, then either confirm 15 or count engine ids by their own bound.
    touches: `contracts/test/fork`, `docs/VERIFIED-BASE-FACTS.md`, maybe `agent/src/dispatch/policy.ts`.
 33. [x] d7b1588 **Factory-made accounts flood the Base keeper's store** (RT-20261124-18, Medium, red team 2026-11-24; proof:
    local `redteam/RT-20261124-18` @ `91b38d76`): anyone may create an account for any owner

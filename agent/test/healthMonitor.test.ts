@@ -1,4 +1,5 @@
 import { describe, it, before, after } from "node:test";
+import { MAX_CLOSE_IDS_PER_TX } from "../src/dispatch/policy.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1027,8 +1028,8 @@ describe("health monitor — a capped close does not spend a refire (Next up 107
     assert.equal(cappedRearm(c(3, 29), [c(1, 40), c(2, 30)], false).free, false, "switched off");
     assert.equal(cappedRearm(c(2, 5, "REFUSED"), [c(1, 40)], true).free, false, "the last record must itself be CONFIRMED");
     assert.equal(cappedRearm(c(1, 0), [], true).free, false, "nothing left over");
-    const r = cappedRearm(c(3, 1), [c(1, 18), c(2, 2)], true);
-    assert.deepEqual([r.cappedSends, r.allowed, r.free], [3, 1, false], "⌈18 / 18⌉ = 1 send is all the first leftover needed");
+    const r = cappedRearm(c(3, 1), [c(1, MAX_CLOSE_IDS_PER_TX), c(2, 2)], true);
+    assert.deepEqual([r.cappedSends, r.allowed, r.free], [3, 1, false], "⌈K / K⌉ = 1 send is all the first leftover needed");
   });
 
   it("a rung the HF has cleared is not re-armed, leftover or not", async () => {

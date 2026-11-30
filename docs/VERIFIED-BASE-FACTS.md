@@ -2093,13 +2093,21 @@ past any gas limit). Read-only throughout; nothing was signed.
    spacing 100 that `AeroFork.t.sol` uses, since cbZEC cannot trade in a fork EVM, Addendum 18): **1 id 892,882 gas;
    4 ids 2,221,847 gas** — **442,988 per additional id**, 449,894 of fixed cost in the venue call. Each id is a gauge
    withdraw, decrease, collect and burn, measured cold. Not measured: the router's own swap and repay around it.
-5. **The keeper's bound, derived (Next up 32): `MAX_CLOSE_IDS_PER_TX = 18`** = ⌊(16,777,216 / 2) / 442,988⌋: the ids
-   take at most half the per-transaction limit at the measured per-id cost (≈ 7.97M gas), leaving the other half for
+   **Re-measured by CI, 2026-11-30** (run 46314221525, the same test and block, Foundry "stable" as
+   `foundry-rs/foundry-toolchain` installed it, against 1.8.1 on the founder's Mac): **542,478 gas per additional id,
+   571,016 fixed** — 22 % more per id. Which toolchain's gas schedule matches Base's post-Azul rules was not
+   established; the bound below takes the higher reading. CI's Foundry is pinned to 1.8.1 from the same day (for the
+   other suites' sake), so CI's fork test now reads the lower 442,988 again and no pinned toolchain reproduces the
+   542,478 the bound rests on: the bound is the conservative one, and the fork test's assert (15 × per-id ≤ 2^23) has
+   about 26 % headroom at the lower reading and 3 % at the higher.
+5. **The keeper's bound, derived (Next up 32; tightened 2026-11-30): `MAX_CLOSE_IDS_PER_TX = 15`** = ⌊(16,777,216 / 2) /
+   542,478⌋ (it was 18 = ⌊8,388,608 / 442,988⌋ until CI's reading): the ids
+   take at most half the per-transaction limit at the higher measured per-id cost (≈ 8.14M gas), leaving the other half for
    the venue's fixed cost, the router's swap and repay, and the account's own overhead, none of which grows with the
    id count (the fixed cost and the swap are per pool call: one pool on the direct venue). Pinned by
    `agent/test/policy-dust-cap.test.ts`; `AeroCloseGas.t.sol` `test_fork_closeGas_keeperBoundHolds` fails if a
-   re-measure puts 18 × per-id above half the limit. Not measured: the engine venue's (`SnuggleLpVenue`) close, whose
-   ids count against the same 18 — its eight pools left the menu (D37), so no new position can be opened there.
+   re-measure puts 15 × per-id above half the limit. Not measured: the engine venue's (`SnuggleLpVenue`) close, whose
+   ids count against the same 15 — its eight pools left the menu (D37), so no new position can be opened there.
 
 ## Addendum 34 — 2026-11-29: which reserves an Aave account uses as collateral, from the pool's own bitmap (Next up 106)
 

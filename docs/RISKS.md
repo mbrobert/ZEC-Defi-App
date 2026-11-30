@@ -695,7 +695,7 @@ Next up 66 is the fix.
   ledger.
 
 **A capped close and a stranger's dust (RT-20261129-10 and -11, Next up 119, 2026-11-29).** The keeper closes at
-most 18 LP ids per transaction and values at most 24 by simulation, and anyone can send an account cheap same-pool
+most 15 LP ids per transaction (18 until 2026-11-30, `MAX_CLOSE_IDS_PER_TX`) and values at most 24 by simulation, and anyone can send an account cheap same-pool
 dust positions. Two defences keep the account's own position first:
 - **"Own" is the venue's own word.** An id the direct venue staked for the account, or minted for it (its
   `LpMinted` log, read by the keeper each tick into its store), goes first in every close. Only the venue emits

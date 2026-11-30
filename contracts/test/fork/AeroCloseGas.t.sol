@@ -104,7 +104,7 @@ contract AeroCloseGasTest is Test {
         console2.log("closeMany of 4 staked ids, gas:", g);
     }
 
-    /// The keeper's bound (`MAX_CLOSE_IDS_PER_TX` = 18 in agent/src/dispatch/policy.ts) holds on today's venue: 18 ids
+    /// The keeper's bound (`MAX_CLOSE_IDS_PER_TX` = 15 in agent/src/dispatch/policy.ts) holds on today's venue: 15 ids
     /// at the measured per-id cost take at most half of Base's 2^24 per-transaction limit (Addendum 33). Fails if a
     /// change to the close makes it cost more, so the bound is re-derived rather than silently exceeded.
     function test_fork_closeGas_keeperBoundHolds() public onlyForked {
@@ -112,6 +112,6 @@ contract AeroCloseGasTest is Test {
         uint256 four = _closeGas(4);
         uint256 perId = (four - one) / 3;
         console2.log("per additional id / fixed:", perId, one - perId);
-        assertLe(18 * perId, (1 << 24) / 2, "MAX_CLOSE_IDS_PER_TX no longer fits half the per-transaction limit");
+        assertLe(15 * perId, (1 << 24) / 2, "MAX_CLOSE_IDS_PER_TX no longer fits half the per-transaction limit");
     }
 }
