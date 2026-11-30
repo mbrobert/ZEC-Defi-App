@@ -741,10 +741,11 @@ contract StrategyRouter is Peripheral {
     ///      keeper grant for `burnToPerp` alone cannot move the destination.
     function setPerpRecipient(address perpAccount) external {
         if (perpAccount != address(0) && PERP_FACTORY != address(0)) {
+            // Aderyn `reentrancy-state-change` (reported at this statement's first line): `owner()` is a `view` on the
+            // caller's own account, so it runs as a STATICCALL — nothing can change state, let alone re-enter, during it
+            // (CI, 2026-11-30).
+            // aderyn-ignore-next-line(reentrancy-state-change)
             address expected = Clones.predictDeterministicAddress(
-                // Aderyn `reentrancy-state-change`: `owner()` is a `view` on the caller's own account, so it runs as a
-                // STATICCALL — nothing can change state, let alone re-enter, during it (CI, 2026-11-30).
-                // aderyn-ignore-next-line(reentrancy-state-change)
                 PERP_ACCOUNT_IMPLEMENTATION, keccak256(abi.encode(IOilskinAccount(msg.sender).owner())), PERP_FACTORY
             );
             if (perpAccount != expected) revert PerpRecipientMismatch(perpAccount, expected);

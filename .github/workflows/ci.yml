@@ -432,9 +432,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      # The seam test imports only @zyo/shared and node builtins: no Rust, no Solana CLI, no validator.
-      - name: Install shared
-        run: npm install -w @zyo/shared
+      # The seam tests import @zyo/shared, node builtins and, since the lookup-table script (2026-09-25), @solana/web3.js
+      # — so the solana workspace's own dependencies are installed too (2026-11-30). No Rust, no Solana CLI, no validator.
+      - name: Install shared and the solana workspace
+        run: npm install -w @zyo/shared -w @zyo/solana
       - name: Build shared
         run: npm run build -w @zyo/shared
       - name: Ladder seam (generated/ladder.rs == packages/shared)
