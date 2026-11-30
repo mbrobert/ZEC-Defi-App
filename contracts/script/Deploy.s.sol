@@ -159,7 +159,7 @@ library BaseAddresses {
 ///   REGISTRY_TIMELOCK_DELAY  default 172800 (2 days) — the IMMUTABLE delay on replacing an
 ///                            asset's venue. Bounded [1 hours, 30 days] by the registry.
 ///   MORPHO_MARKET_IDS        comma-separated bytes32 market ids for MorphoBlueVenue (default: the
-///                            two verified Base markets). Empty on a chain with no market → the
+///                            three verified Base markets, cbBTC, WETH and cbZEC). Empty on a chain with no market → the
 ///                            venue deploys DISABLED. The registry keeps pointing at Aave either
 ///                            way; moving an asset to Morpho is proposeVenue → timelock → acceptVenue.
 ///   DEPLOY_DIRECT_LP_VENUE   default true: deploy the direct venue for Aero's USDC/cbZEC pool

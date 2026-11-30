@@ -224,8 +224,9 @@ min(8600 / 1.13 = 7610 to the whole basis point, 8600) = **76.10 %**). The oracl
 markets; the venue does not choose an oracle and uses no Pyth feed. `docs/RISKS.md` §8 carries the
 cbBTC = BTC assumption.
 
-**Deploy shape.** `Deploy.s.sol` builds the venue over these two ids (`MORPHO_MARKET_IDS`, defaulting to the
-constants) and leaves the registry pointing cbBTC and WETH at `AaveV3Venue`. Moving an asset to Morpho is
+**Deploy shape.** `Deploy.s.sol` builds the venue over these two ids and, since the cbZEC lane (D18), the cbZEC/USDC
+id too — three markets, one venue (`MORPHO_MARKET_IDS`, defaulting to `defaultMorphoMarketIds()`; corrected
+2026-11-29, Next up 118) — and leaves the registry pointing cbBTC and WETH at `AaveV3Venue`. Moving an asset to Morpho is
 `proposeVenue` → 2-day `TIMELOCK_DELAY` → `acceptVenue` by the registry owner; the venue refuses a supply for
 an asset the registry has not moved to it. On Base Sepolia no cbBTC/WETH–USDC market is known (the Morpho
 API does not index chain 84532), so the venue deploys with no markets and reports `enabled() == false`.
@@ -2135,3 +2136,25 @@ second factory `0xf8f2…61Ef` (the Aero section above).
 
 So, for each pool the product opens in through the engine, `getPool(pool.token0(), pool.token1(), pool.tickSpacing())`
 returns the pool itself. That is the identity `SnuggleLpVenue.open` now requires (`PoolNotTheFactorysPool`).
+
+## Addendum 36 — 2026-11-29: who may act on a Morpho position, and the `position` read the keeper classifies markets by (Next up 118)
+
+Why: the keeper's Morpho venue valuation decides per MARKET whether the account owes there, from Morpho's own
+`position(id, account).borrowShares`, so a collateral donated into a debt-free market cannot blind it to a market that
+owes. Read 2026-11-29: source at morpho-org/morpho-blue `f8631a27a2ee76ccd63abb945014d31d9efb0aca` (the commit
+Addendum 31 §4 cites), chain reads read-only at Base block 64,040,535 (timestamp 1,795,998,482) via
+`https://mainnet.base.org`.
+
+| Fact | Value | Source |
+|---|---|---|
+| Who may add to someone's position | `supply` (:169-198), `repay` (:269-300) and `supplyCollateral` (:303-321) check only `onBehalf != address(0)` (:179, :279, :309) — **anyone** may supply, repay or post collateral for any address | `src/Morpho.sol` |
+| Who may take from it | `withdraw` (:212), `borrow` (:247) and `withdrawCollateral` (:331) require `_isSenderAuthorized(onBehalf)` = `msg.sender == onBehalf \|\| isAuthorized[onBehalf][msg.sender]` (:467-469) | `src/Morpho.sol` |
+| `position` getter | `mapping(Id => mapping(address => Position)) public position` (:58); `Position {uint256 supplyShares; uint128 borrowShares; uint128 collateral}` (`src/interfaces/IMorpho.sol:16-20`); selector `position(bytes32,address)` = `0x93c52062` (`cast sig`) | source + `cast sig` |
+| A live cbZEC/USDC borrower | `0xe8594e78…aad65d` (onBehalf of a `Borrow` log at block 64,032,204): `position(0xe458a501…ce1327, ·)` = `(0, 225,644,381,701,432, 66,487,217)` — raw words `0`, `0xcd38ed378538`, `0x03f683b1`; owes `toAssetsUp` = 228,719,446 USDC units (228.72 USDC) against `market()` totals 3,005,953,071,358 / 2,965,538,940,614,911,337 (lastUpdate 1,795,997,517, 965 s before the block) | `cast call --block 64040535` |
+| A position someone else made | `position(cbZEC id, 0x…dEaD)` = `(3,000,000,000, 0, 0)` — supply shares nobody at that address could have placed themselves, which is the `onBehalf` rule above on chain | same |
+| The three venue markets | `idToMarketParams`: cbBTC id → `(USDC, cbBTC 0xcbB7…33Bf, 0x663B…39B9, IRM 0x4641…2687, 0.86e18)`; WETH id → `(USDC, WETH 0x4200…0006, 0xFEa2…aFE4, IRM, 0.86e18)`; cbZEC id → `(USDC, cbZEC 0xB200…cb2EC, 0xa3CB…A272, IRM, 0.625e18)` — unchanged from the September reads and Addendum 30 | `cast call --block 64040535` |
+
+**What the code relies on:** a market where the account has zero `borrowShares` owes nothing — `MorphoBlueVenue._marketDebt`
+returns 0 exactly then (`contracts/src/venues/MorphoBlueVenue.sol:359-366`), with no rate or accrual needed — and a
+donation (`supplyCollateral` for someone else) can add collateral but never borrow shares.
+
