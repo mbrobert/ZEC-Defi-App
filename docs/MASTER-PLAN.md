@@ -703,7 +703,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    delivered can be re-armed (counted) and answered with a second burn in the same tick. Applying the guard to the
    counted path changes `solana-monitor.test.ts`'s S-1 test, which leans on that same-tick re-arm: decide what that
    test means first. Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
-114. [~ 2026-11-30 builder] **The Base keeper's last resort is abandoned after its refires** (noticed building 107): the Solana and perps
+114. [x] e4c783c (past the cap at most once per LAST_RESORT_RETRY_S, 120 s; refires per episode) **The Base keeper's last resort is abandoned after its refires** (noticed building 107): the Solana and perps
    monitors re-arm their last-resort rung past `maxRungRefires` while the account is still under it; the Base
    `reArmIneffective` does not, so an emergency unwind that confirmed and did not clear the rung latches after two
    more sends. Make the Base last resort never abandoned, the same rule as its twins. Money path, plan mode. touches:
