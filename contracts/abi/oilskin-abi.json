@@ -13117,6 +13117,9 @@
         "OrderBelowMinimum(uint256,uint256)": {
           "selector": "0x30efe987"
         },
+        "OrderPriceUnrepresentable(uint256)": {
+          "selector": "0xb2e22a20"
+        },
         "OtherPositionsOpen(uint64,uint256)": {
           "selector": "0x42b7f12f"
         },
@@ -14623,6 +14626,17 @@
             },
             {
               "name": "minimumE6",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "OrderPriceUnrepresentable",
+          "inputs": [
+            {
+              "name": "pxE8",
               "type": "uint256",
               "internalType": "uint256"
             }

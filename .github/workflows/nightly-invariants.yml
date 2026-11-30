@@ -32,6 +32,10 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
+        # Pinned (2026-11-30): "stable" moved past the 1.8.1 every suite and gas reading here was verified on, and
+        # changed both a test's revert matching and the measured close gas (VERIFIED-BASE-FACTS Addendum 33).
+        with:
+          version: v1.8.1
       - name: Fetch libraries (not vendored in repo)
         run: |
           git clone --depth 1 --branch "$OZ_TAG" https://github.com/OpenZeppelin/openzeppelin-contracts lib/openzeppelin-contracts

@@ -452,7 +452,12 @@ function decodeString(words: string[], offsetWord: string, precompile: string, n
   const len = Number(uintWord(words[i] ?? "", 32, precompile, `${name} length`));
   const hex = words.slice(i + 1).join("").slice(0, len * 2);
   if (hex.length !== len * 2) throw new PrecompileDecodeError(precompile, `${name} truncated`);
-  return Buffer.from(hex, "hex").toString("utf8");
+  // TextDecoder, not Node's Buffer: this package is also loaded by the browser, and CI builds it with only its own
+  // dependencies (no @types/node) — Buffer failed the shared build there (2026-11-30). Same UTF-8 decoding, the same
+  // replacement character for a malformed sequence.
+  const bytes = new Uint8Array(len);
+  for (let k = 0; k < len; k++) bytes[k] = parseInt(hex.slice(2 * k, 2 * k + 2), 16);
+  return new TextDecoder("utf-8").decode(bytes);
 }
 
 export function decodePerpAssetInfo(hex: string): PerpAssetInfo {

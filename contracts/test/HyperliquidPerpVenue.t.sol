@@ -384,6 +384,17 @@ contract HyperliquidPerpVenueTest is Test {
         assertEq(venue.minEntryDistanceBps(), 4285);
     }
 
+    /// CI's Aderyn, 2026-11-30: the position precompile takes the asset as a uint16, so an index above it would read
+    /// another market through a silent truncation; the constructor refuses it.
+    function test_constructor_refusesAPerpAssetPastUint16() public {
+        HyperliquidPerpVenue.Config memory c = _config(address(messenger), 5_000);
+        c.perpAsset = uint32(type(uint16).max) + 1;
+        vm.expectRevert(HyperliquidPerpVenue.InvalidConfig.selector);
+        new HyperliquidPerpVenue(c);
+        c.perpAsset = type(uint16).max; // the largest the precompile can name still deploys
+        new HyperliquidPerpVenue(c);
+    }
+
     // ------------------------------------------------------------ owner path
 
     function test_fundCore_approvesExactlyDepositsToBothDexesAndResets() public {
@@ -510,6 +521,30 @@ contract HyperliquidPerpVenueTest is Test {
         _owner(abi.encodeCall(HyperliquidPerpVenue.addMargin, (1_000e6)));
         vm.expectRevert();
         _owner(abi.encodeCall(HyperliquidPerpVenue.addMargin, (120e6)));
+    }
+
+    /// CI's Aderyn, 2026-11-30: an owner's reserve multiple is unbounded (Advanced), and the record a `reduce` writes checks
+    /// no spot against it — a reserve past uint64 is saturated at type(uint64).max, never truncated to a small number.
+    /// The reduce itself still goes through: it only improves health.
+    function test_record_saturatesAReservePastUint64_neverTruncates() public {
+        _open();
+        _owner(abi.encodeCall(HyperliquidPerpVenue.setReserveMultipleBps, (1e20)));
+        _scene(MARK, A0, NTL);
+        _owner(abi.encodeCall(HyperliquidPerpVenue.reduce, (100, 50, uint40(block.timestamp + 600))));
+        (,, uint64 sz, uint64 reserve,) = _entry();
+        assertEq(sz, 400, "the reduce went through");
+        assertEq(reserve, type(uint64).max, "saturated, not truncated");
+    }
+
+    /// CI's Aderyn review, 2026-11-30: an order price past HyperCore's uint64 in 10^8 is refused by name, never
+    /// truncated into a near-zero limit (a buy-back's ceiling here).
+    function test_orderPrice_pastUint64_isRefusedNotTruncated() public {
+        // a backstop: with a mark this large the venue's other checks refuse first, so the price is reached directly
+        PxHarness hx = new PxHarness(_config(address(messenger), 5_000));
+        uint64 huge = type(uint64).max / 1_000; // a mark the precompile can carry; × 10^(2+szDecimals) is past uint64
+        vm.expectPartialRevert(HyperliquidPerpVenue.OrderPriceUnrepresentable.selector);
+        hx.toE8Px(huge, true, 50);
+        assertGt(hx.toE8Px(uint64(MARK), true, 50), 0, "an ordinary mark still prices");
     }
 
     function test_reduce_sendsReduceOnlyBuyAndRerecords_D9_andAFullReduceKeepsTheRecord_PV1() public {
@@ -875,5 +910,14 @@ contract HyperliquidPerpVenueTest is Test {
         assertEq(b.maxFee, 0);
         assertEq(b.messageSender, CctpMessageV2.toBytes32(address(acct)));
         assertEq(b.burnToken, CctpMessageV2.toBytes32(address(usdc)));
+    }
+}
+
+/// Test-only: exposes the venue's order-price conversion (CI's Aderyn review, 2026-11-30).
+contract PxHarness is HyperliquidPerpVenue {
+    constructor(Config memory c) HyperliquidPerpVenue(c) {}
+
+    function toE8Px(uint64 markRaw, bool up, uint256 bandBps) external view returns (uint64) {
+        return _toE8Px(markRaw, up, bandBps);
     }
 }

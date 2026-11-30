@@ -201,6 +201,9 @@ contract HyperliquidPerpVenue is Peripheral {
     /// @notice A second owner action in the block of the first: the live reads cannot see the first yet (SC-1).
     error OwnerActionPendingThisBlock(uint256 blockNumber);
     error OrderBelowMinimum(uint256 valueE6, uint256 minimumE6);
+    /// @notice An order price past HyperCore's uint64 in 10^8 (over about 1.8e11 USD a unit): refused, never truncated —
+    ///         a truncated limit would be a near-zero sell floor or buy ceiling (CI's Aderyn review, 2026-11-30).
+    error OrderPriceUnrepresentable(uint256 pxE8);
 
     // ------------------------------------------------------------- construction
 
@@ -225,6 +228,8 @@ contract HyperliquidPerpVenue is Peripheral {
     constructor(Config memory c) {
         if (c.coreWriter == address(0) || c.usdc == address(0) || c.usdcAdapter == address(0)) revert ZeroAddress();
         if (c.usdcWeiDecimals < c.usdcEvmDecimals || c.szDecimals > 6) revert InvalidConfig();
+        // the position precompile takes the asset as a uint16: a larger index would silently read another market
+        if (c.perpAsset > type(uint16).max) revert InvalidConfig();
         // the maintenance margin rate must be a whole number of bps, and the floor must leave a ladder
         uint256 mmr = PerpHealthLib.maintenanceMarginRateBps(c.maxLeverage);
         if (c.minEntryMarginBps <= mmr || c.maxNotionalE6 == 0 || c.defaultReserveMultipleBps == 0) revert InvalidConfig();
@@ -349,7 +354,11 @@ contract HyperliquidPerpVenue is Peripheral {
         uint64 limitPx = _toE8Px(l.mark, false, p.maxSlippageBps);
         _sendAction(HyperCoreLib.encodeLimitOrder(PERP_ASSET, false, limitPx, _toE8Sz(p.sz), false, HyperCoreLib.TIF_IOC));
         _record(account, d, hf, p.sz, reserve);
+        // d ≤ MAX_DISTANCE_BPS (9,900), so hf ≤ 1,000,000; reserve ≤ spot, a uint64 read
+        // aderyn-ignore-next-line(unsafe-casting)
         emit ShortOpened(account, p.sz, l.mark, uint32(d), uint32(hf), uint64(reserve));
+        // d ≤ MAX_DISTANCE_BPS (9,900), so hf ≤ 1,000,000 (PerpHealthLib)
+        // aderyn-ignore-next-line(unsafe-casting)
         return (uint32(d), uint32(hf));
     }
 
@@ -508,6 +517,9 @@ contract HyperliquidPerpVenue is Peripheral {
         g.topUpUsdcPerPeriod = topUpUsdcPerPeriod;
         g.reduceSzPerPeriod = reduceSzPerPeriod;
         g.maxSlippageBps = maxSlippageBps;
+        // Aderyn `reentrancy-state-change`: `grantEpoch()` / `keeperActor()` are `view`s on the caller's own account, run as a
+        // STATICCALL — nothing can change state, let alone re-enter, during them (CI, 2026-11-30).
+        // aderyn-ignore-next-line(reentrancy-state-change)
         g.epoch = IOilskinAccount(account).grantEpoch();
         if (!carry) {
             g.periodStart = uint40(block.timestamp);
@@ -533,11 +545,17 @@ contract HyperliquidPerpVenue is Peripheral {
     ///         position. Never touches the entry record (D9).
     function protect(uint8 rung, uint64 topUpE6, uint64 reduceSz) external {
         address account = msg.sender;
+        // Aderyn `reentrancy-state-change`: `grantEpoch()` / `keeperActor()` are `view`s on the caller's own account, run as a
+        // STATICCALL — nothing can change state, let alone re-enter, during them (CI, 2026-11-30).
+        // aderyn-ignore-next-line(reentrancy-state-change)
         address keeper = IOilskinAccount(account).keeperActor();
         if (keeper == address(0)) revert NotKeeperPath();
         PerpGrant storage g = _grants[account];
         if (g.keeper != keeper) revert NotGrantedKeeper(keeper);
         if (block.timestamp >= g.expiry) revert GrantExpired(g.expiry);
+        // Aderyn `reentrancy-state-change`: `grantEpoch()` / `keeperActor()` are `view`s on the caller's own account, run as a
+        // STATICCALL — nothing can change state, let alone re-enter, during them (CI, 2026-11-30).
+        // aderyn-ignore-next-line(reentrancy-state-change)
         uint256 epoch = IOilskinAccount(account).grantEpoch();
         if (g.epoch != epoch) revert GrantEpochStale(g.epoch, epoch);
         if (rung < PerpHealthLib.RUNG_REPAY || rung > PerpHealthLib.RUNG_EMERGENCY || (g.allowedRungs >> rung) & 1 == 0) revert RungNotAllowed(rung);
@@ -594,6 +612,8 @@ contract HyperliquidPerpVenue is Peripheral {
         if (lo == 0) revert MarkOracleDeviation(l.mark, l.oracle, BPS);
         uint256 dev = ((hi - lo) * BPS) / lo;
         if (dev > MAX_MARK_ORACLE_DEVIATION_BPS) revert MarkOracleDeviation(l.mark, l.oracle, dev);
+        // the constructor refuses a PERP_ASSET above type(uint16).max
+        // aderyn-ignore-next-line(unsafe-casting)
         l.pos = HyperCoreLib.position(account, uint16(PERP_ASSET));
         l.ms = HyperCoreLib.accountMarginSummary(HyperCoreLib.PERP_DEX, account);
         l.mmrBps = PerpHealthLib.maintenanceMarginRateBps(MAX_LEVERAGE);
@@ -636,8 +656,20 @@ contract HyperliquidPerpVenue is Peripheral {
     }
 
     function _record(address account, uint256 d, uint256 hf, uint64 sz, uint256 reserve) internal {
-        entryOf[account] = Entry({distanceBps: uint32(d), hfBps: uint32(hf), sz: sz, reserveE6: uint64(reserve), at: uint40(block.timestamp)});
-        emit EntryRecorded(account, uint32(d), uint32(hf), sz, uint64(reserve));
+        // An owner's reserve multiple is unbounded (`setReserveMultipleBps`, Advanced), and the record `reduce` writes checks
+        // no spot against the reserve (`addMargin` and `withdrawToEvm` do): a reserve past uint64 is saturated, never
+        // truncated into a plausible small number (CI's Aderyn, 2026-11-30). Saturating, not reverting, keeps a reduce —
+        // which only improves health — from being refused here; a multiple so large that `_reserveE6` itself overflows
+        // still reverts, the owner's own setting.
+        // saturated at type(uint64).max on this line
+        // aderyn-ignore-next-line(unsafe-casting)
+        uint64 r = reserve > type(uint64).max ? type(uint64).max : uint64(reserve);
+        // d ≤ MAX_DISTANCE_BPS (9,900) here or a uint32 entry, so hf ≤ 1,000,000
+        // aderyn-ignore-next-line(unsafe-casting)
+        entryOf[account] = Entry({distanceBps: uint32(d), hfBps: uint32(hf), sz: sz, reserveE6: r, at: uint40(block.timestamp)});
+        // as above
+        // aderyn-ignore-next-line(unsafe-casting)
+        emit EntryRecorded(account, uint32(d), uint32(hf), sz, r);
     }
 
     /// @dev The account's HyperCore spot USDC in 10^6 (the precompile answers in weiDecimals).
@@ -657,6 +689,9 @@ contract HyperliquidPerpVenue is Peripheral {
     function _toE8Px(uint64 markRaw, bool up, uint256 bandBps) internal view returns (uint64) {
         uint256 scaled = uint256(markRaw) * (10 ** uint256(8 - (6 - SZ_DECIMALS)));
         uint256 px = up ? (scaled * (BPS + bandBps)) / BPS : (scaled * (BPS - bandBps)) / BPS;
+        if (px > type(uint64).max) revert OrderPriceUnrepresentable(px);
+        // checked on the line above
+        // aderyn-ignore-next-line(unsafe-casting)
         return HyperCoreLib.roundOrderPxE8(uint64(px), SZ_DECIMALS, !up);
     }
 
