@@ -690,7 +690,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `collaterals()` and two views per market every tick, the dispatcher's calls included, although `MORPHO` is
    immutable and `_marketOf` is set only in the constructor. Cache a proven shape per venue address (and code hash).
    touches: `agent/src/services`, `agent/test`.
-129. [~ 2026-11-30 builder] **The web adds two venues' debt over one Morpho book** (found building 125, Low): a redeployed Morpho venue over
+129. [x] 903e30c (readSharedBooks proves a shared book the keeper's way; a covered venue is left out of the Close's debt, otherDebtUsdc and — per asset its cover shows — the collateral rows; review's mid-migration case kept) **The web adds two venues' debt over one Morpho book** (found building 125, Low): a redeployed Morpho venue over
    the same market id reads the same position as the one it replaced, which stays in `previousVenues`.
    `readHoldCloseNeeds` (`web/lib/reads.ts`) sums every venue's `debt`, so a borrow-only Close asks the user for twice
    the USDC the book owes; `otherDebtUsdc` (same file) double-counts on the dashboard and in `web/lib/keeper.ts`. The
