@@ -818,6 +818,15 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    "unknown" venue's debt stays in `otherDebtUsdc` (never an under-count), so the Borrowed / Value / LTV tiles show
    about twice the debt while the health factor reads unreadable; nothing is signed from them (`grantDebtUsd`
    refuses). Show those tiles as unreadable too. touches: `web/app/dashboard`, `web/lib`, `web/test`.
+145. [ ] **A record that waits never leaves the resume pass's middle tier** (review of `adf5262`, M2 and L1, Medium;
+   shared `agent/src/monitors/resumeOrder.ts`, all three monitors): a wait is never counted as an attempt, so an owner
+   who acts on their own account every block keeps that account's records in tier 1 (under the cap) for ever, while a
+   victim's last resort past three real failures sits in tier 2. With five or more such records the victim gets only
+   the fairness half: reached within ⌈L / 5⌉ ticks, bounded but growing with the attacker's spend. Options: rank the
+   last resort in tier 1 whatever its attempts, or rank an owner-caused wait below everything. Also (L1, pre-existing):
+   a resume that runs to its deadline does not `bump()` the watchdog, and a PENDING record whose dispatch always times
+   out never counts an attempt. Money path, plan mode. touches: `agent/src/monitors`, `agent/src/perps`,
+   `agent/src/solana`, `agent/test`.
 38. [~ 2026-11-30 builder] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
@@ -857,7 +866,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proof: local `redteam/RT-20261124-11` @ `86d0e103` (3 fail), `redteam/RT-20261124-12` @ `4fca0f18`
    (1 fail). Money path, plan mode. touches: `agent/src/dispatch`, `agent/src/monitors`,
    `agent/src/config.ts`, `agent/test`.
-41. [~ 2026-11-30 builder] **The perps resume pass: least-recently-tried, confirms first** (RT-20261126-10, Medium): the pass
+41. [x] adf5262 (item 34's `resumeSlice`, wired as on Solana; a record whose send may be out ranks with the confirms; the alert cadence was already PK-1's; review M2/L1 are 145) **The perps resume pass: least-recently-tried, confirms first** (RT-20261126-10, Medium): the pass
    takes the first `maxResumePerTick` resumable records (10, `perps/keeper.ts:46`) in store order and never
    rotates (`agent/src/perps/monitor.ts:263-265`), so ten last-resort records that an outsider's Sybil perps
    accounts keep retrying forever hold every slot, and a victim's confirm and retry never run. Fix: order
