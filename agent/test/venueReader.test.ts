@@ -611,9 +611,9 @@ describe("Next up 111 — donated Morpho collateral never keeps a debt-free acco
     assert.equal(stale.valuation.kind, "UNKNOWN");
   });
 
-  it("fail closed without debt: a venue that cannot read its own threshold, or answers a finite HF with nothing owed, is still UNKNOWN", async () => {
+  it("Next up 48 (RT-20261124-10): a venue that cannot read its own threshold no longer exposes a debt-free holder (a donation must not switch the ladder off); a finite HF with nothing owed is still UNKNOWN", async () => {
     const venueFault = await donated(ONE_BTC, 0n, (oil) => oil.failVenueCall(MORPHO_VENUE_ADDR, "liquidationThresholdBps")).value();
-    assert.equal(venueFault.valuation.kind, "UNKNOWN");
+    assert.equal(venueFault.valuation.kind, "NO_DEBT", "only debt exposes an account to a venue's own problems: collateral can be donated");
     const finite = await donated(ONE_BTC, 0n, (oil) => oil.overrideVenueAnswer(MORPHO_VENUE_ADDR, "healthFactor", 10n ** 18n)).value();
     assert.equal(finite.valuation.kind, "UNKNOWN");
   });
@@ -718,7 +718,7 @@ describe("Next up 118 — a donation into a debt-free Morpho market never blinds
     assert.deepEqual(why(noShares.valuation), why(shapeless.valuation));
   });
 
-  it("review of 963ddb1: debt in a market the keeper does not value — a registry-disabled asset's — keeps the venue-wide rule: OK at the venue's own 1.05, and the repay rung can fire", async () => {
+  it("review of 963ddb1, Next up 48: a registry-disabled asset's owing market is read and valued (RT-20261124-17): OK at 1.05, and the repay rung can fire", async () => {
     const av = await both((oil) => {
       oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(1.05) });
       oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: 40n * 10n ** 18n, debt: 0n });
@@ -765,6 +765,65 @@ describe("Next up 118 — a donation into a debt-free Morpho market never blinds
       const av = await owesCbBtc(1.1, 1n, setup).value();
       assert.equal(av.valuation.kind, "UNKNOWN", `${name}: ${why(av.valuation)}`);
       if (av.valuation.kind === "UNKNOWN") assert.match(av.valuation.reasons.join("\n"), /values to 0 base units/, name);
+    }
+  });
+});
+
+
+describe("Next up 48 (RT-20261124-17) — a disabled asset is still read; its failed threshold read is not the venue's problem", () => {
+  // setEnabled(asset, false) closes entries, not the positions already there: the venue still answers for them and the
+  // router's exits follow the position (StrategyRouter._exitVenues has no flag check). A DISABLED asset's threshold read
+  // failing (a venue that never listed it) is no longer a venue-wide problem: it fails closed only for an account that
+  // holds that asset there and owes.
+  const disabledWeth = (setup: (oil: MockOilskin) => void) =>
+    world((oil) => {
+      oil.setVenue(CBBTC, MORPHO_VENUE_ADDR);
+      oil.setVenue(WETH, MORPHO_VENUE_ADDR);
+      oil.setEnabled(WETH, false);
+      setup(oil);
+    });
+  const why = (v: { kind: string }) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x));
+
+  it("a disabled asset whose threshold read reverts: an account owing in cbBTC alone stays OK", async () => {
+    const av = await disabledWeth((oil) => {
+      oil.failVenueCall(MORPHO_VENUE_ADDR, "liquidationThresholdBps", WETH);
+      oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(1.3) });
+    }).value();
+    assert.equal(av.valuation.kind, "OK", why(av.valuation));
+    if (av.valuation.kind === "OK") assert.ok(Math.abs(av.valuation.hf - 1.3) < 1e-3);
+  });
+
+  it("the same, for an account that holds the disabled asset there and owes: UNKNOWN (fails closed, never valued at a guess)", async () => {
+    const av = await disabledWeth((oil) => {
+      oil.failVenueCall(MORPHO_VENUE_ADDR, "liquidationThresholdBps", WETH);
+      oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: 10n * 10n ** 18n, debt: 1_000_000_000n });
+    }).value();
+    assert.equal(av.valuation.kind, "UNKNOWN", why(av.valuation));
+  });
+
+  it("a disabled asset the venue answers a 0 threshold for: a holder who owes is UNKNOWN (threshold 0); an account that does not hold it is OK", async () => {
+    const holder = await disabledWeth((oil) => {
+      oil.setMorphoLltv(WETH, 0n);
+      oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: 10n * 10n ** 18n, debt: 1_000_000_000n });
+    }).value();
+    assert.equal(holder.valuation.kind, "UNKNOWN", why(holder.valuation));
+    const other = await disabledWeth((oil) => {
+      oil.setMorphoLltv(WETH, 0n);
+      oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(1.3) });
+    }).value();
+    assert.equal(other.valuation.kind, "OK", why(other.valuation));
+  });
+
+  it("the counter-case: an account that OWES on a venue with a threshold problem stays UNKNOWN, with or without a donation", async () => {
+    for (const weth of [0n, 10n ** 12n]) {
+      const av = await world((oil) => {
+        oil.setVenue(CBBTC, MORPHO_VENUE_ADDR);
+        oil.setVenue(WETH, MORPHO_VENUE_ADDR);
+        oil.failVenueCall(MORPHO_VENUE_ADDR, "liquidationThresholdBps", CBBTC);
+        oil.setMorphoPosition(ACCOUNT_A, CBBTC, { collateral: ONE_BTC, debt: morphoDebtForHf(1.3) });
+        if (weth > 0n) oil.setMorphoPosition(ACCOUNT_A, WETH, { collateral: weth, debt: 0n });
+      }).value();
+      assert.equal(av.valuation.kind, "UNKNOWN", `donation ${weth}: ${why(av.valuation)}`);
     }
   });
 });

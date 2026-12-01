@@ -298,9 +298,9 @@ export class MockOilskin {
   setVenueProvider(venue: Address, provider: Address | null): void {
     this.venueProviders.set(venue.toLowerCase(), provider);
   }
-  /** Make one ICollateralVenue view on one venue revert. */
-  failVenueCall(venue: Address, functionName: string): void {
-    this.venueFaults.add(`${venue}:${functionName}`.toLowerCase());
+  /** Make one ICollateralVenue view on one venue revert — for every asset, or only when called about `asset`. */
+  failVenueCall(venue: Address, functionName: string, asset?: Address): void {
+    this.venueFaults.add((asset ? `${venue}:${functionName}:${asset}` : `${venue}:${functionName}`).toLowerCase());
   }
   /** Make one ICollateralVenue view on one venue answer a fixed word (a venue that lies). */
   overrideVenueAnswer(venue: Address, functionName: string, value: bigint): void {
@@ -579,6 +579,7 @@ export class MockOilskin {
       const { functionName, args } = decodeFunctionData({ abi, data });
       const fnKey = `${key}:${functionName}`.toLowerCase();
       if (this.venueFaults.has(fnKey)) throw revert(`mock venue: ${functionName} fault`);
+      if ((args ?? []).some((a) => typeof a === "string" && this.venueFaults.has(`${fnKey}:${a}`.toLowerCase()))) throw revert(`mock venue: ${functionName} fault`);
       const queued = this.venueAnswerQueues.get(fnKey)?.shift();
       const override = queued ?? this.venueOverrides.get(fnKey);
       if (functionName === "MORPHO") {

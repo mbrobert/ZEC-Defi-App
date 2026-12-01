@@ -149,7 +149,7 @@ describe("venue probe — every venue the registry names must be readable throug
     oil.setEnabled(CBBTC, false);
     const p = await reader(chain).probe();
     const morpho = p.otherVenues[0];
-    assert.deepEqual(morpho.assets.map((a) => `${a.symbol}:${a.enabled}:${a.liquidationThresholdBps}`), ["cbBTC:false:null"], "disabled: no threshold read, but the venue's healthFactor/debt are still read per account");
+    assert.deepEqual(morpho.assets.map((a) => `${a.symbol}:${a.enabled}:${a.liquidationThresholdBps}`), ["cbBTC:false:0"], "disabled: its threshold is read (Next up 48: a position already there is still valued) but a 0 is not fatal for a disabled asset");
   });
 
   it("a registry whose pointers cannot be read is fatal", async () => {

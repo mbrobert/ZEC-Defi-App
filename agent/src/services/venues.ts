@@ -20,7 +20,7 @@ import { withDeadline } from "./deadline.js";
  * in `@zyo/shared` is the pool the G1–G4 valuation already reads and is CROSS-CHECKED against it;
  * anything else is read through `ICollateralVenue` alone. Per account (`readAccount`) it calls
  * `healthFactor(account)`, `debt(account, USDC)` and, for a non-Aave venue, `collateral(account,
- * asset)` per enabled asset. `engine/venueValuation.ts` turns those words into a verdict, pricing
+ * asset)` per routed asset, disabled ones too (Next up 48). `engine/venueValuation.ts` turns those words into a verdict, pricing
  * every non-Aave venue from the keeper's own Chainlink feeds so a venue can never vouch for itself.
  *
  * Morpho-shaped venues (Next up 118): a venue whose `MORPHO()` is the pinned Morpho Blue and whose `marketIdOf` names,
@@ -45,7 +45,12 @@ export interface VenueAssetSpec {
   decimals: number;
   /** "current": `venueOf(asset)` is this venue; "previous": it appears in `previousVenues(asset)`. */
   role: "current" | "previous";
-  /** `registry.isEnabled(asset)`. Disabled assets are still WATCHED (positions may exist) but not priced. */
+  /**
+   * `registry.isEnabled(asset)`. A disabled asset takes no new entries, but a position already there is still read,
+   * valued and protected on a non-Aave venue (Next up 48, RT-20261124-17); its failed threshold read is not a venue
+   * problem (it fails closed only for a holder who owes). A disabled asset routed to a venue whose `collateral()`
+   * reverts for it (an AaveV3Venue over a non-reserve) makes that venue unreadable for every account: fails closed.
+   */
   enabled: boolean;
   /** `ICollateralVenue.liquidationThresholdBps(asset)`, read this tick; null when the read failed. */
   liquidationThresholdBps: bigint | null;
@@ -109,7 +114,7 @@ export interface VenueAccountRead {
   healthFactorWad: bigint;
   /** `ICollateralVenue.debt(account, USDC)` — raw USDC units. */
   debtUsdc: bigint;
-  /** One row per ENABLED asset this venue serves (empty for the Aave venue: the pool snapshot carries it). */
+  /** One row per asset this venue serves, disabled ones too (Next up 48; empty for the Aave venue: the pool snapshot carries it). */
   collateral: VenueCollateralRead[];
   /**
    * Next up 118: every row's `marketOwes` was read from Morpho this tick — set only when the venue is Morpho-shaped,
@@ -289,20 +294,21 @@ export class VenueReader {
         } catch (e) {
           v.problems.push(`venue.enabled(): ${errMsg(e)}`);
         }
-        // Thresholds only for ENABLED assets; an unlisted asset makes some venues revert here, and a
-        // disabled asset's position is still caught by healthFactor / debt below.
+        // Every routed asset, disabled ones too (RT-20261124-17): `setEnabled(asset, false)` closes entries, not the
+        // positions already there, which the venue still answers for. A DISABLED asset's failed read is not a venue
+        // problem (a venue that never listed it may revert): its threshold stays null, and the valuation fails closed
+        // on that only for an account that holds the asset there and owes.
         await Promise.all(
-          v.assets
-            .filter((a) => a.enabled)
-            .map(async (a) => {
-              try {
-                a.liquidationThresholdBps = (await this.call(`venue.liquidationThresholdBps(${a.symbol})`, signal, () =>
-                  this.client.readContract({ address: v.venue, abi: collateralVenueAbi, functionName: "liquidationThresholdBps", args: [a.asset] })
-                )) as bigint;
-              } catch (e) {
-                v.problems.push(`liquidationThresholdBps(${a.symbol}): ${errMsg(e)}`);
-              }
-            })
+          // The Aave venue's thresholds come from the pool snapshot; its disabled assets need no read here.
+          v.assets.filter((a) => a.enabled || v.kind === "other").map(async (a) => {
+            try {
+              a.liquidationThresholdBps = (await this.call(`venue.liquidationThresholdBps(${a.symbol})`, signal, () =>
+                this.client.readContract({ address: v.venue, abi: collateralVenueAbi, functionName: "liquidationThresholdBps", args: [a.asset] })
+              )) as bigint;
+            } catch (e) {
+              if (a.enabled) v.problems.push(`liquidationThresholdBps(${a.symbol}): ${errMsg(e)}`);
+            }
+          })
         );
         if (v.kind === "other") {
           const shape = await this.morphoShape(v, signal);
@@ -380,15 +386,14 @@ export class VenueReader {
           ]);
           const collateral: VenueCollateralRead[] = [];
           if (v.kind === "other") {
+            // Disabled assets too (RT-20261124-17): a live loan against one is still read, valued and protected.
             await Promise.all(
-              v.assets
-                .filter((a) => a.enabled)
-                .map(async (a) => {
-                  const amount = (await this.call(`venue.collateral(${v.venue},${a.symbol},${account})`, signal, () =>
-                    this.client.readContract({ address: v.venue, abi: collateralVenueAbi, functionName: "collateral", args: [account, a.asset] })
-                  )) as bigint;
-                  collateral.push({ symbol: a.symbol, asset: a.asset, decimals: a.decimals, amount, liquidationThresholdBps: a.liquidationThresholdBps });
-                })
+              v.assets.map(async (a) => {
+                const amount = (await this.call(`venue.collateral(${v.venue},${a.symbol},${account})`, signal, () =>
+                  this.client.readContract({ address: v.venue, abi: collateralVenueAbi, functionName: "collateral", args: [account, a.asset] })
+                )) as bigint;
+                collateral.push({ symbol: a.symbol, asset: a.asset, decimals: a.decimals, amount, liquidationThresholdBps: a.liquidationThresholdBps });
+              })
             );
             collateral.sort((a, b) => a.symbol.localeCompare(b.symbol));
           }
@@ -397,8 +402,9 @@ export class VenueReader {
           let marketsNote: string | undefined;
           const morpho = v.morpho;
           if (opts.markets && v.kind === "other" && morpho && debtUsdc > 0n && !isLoanDust(debtUsdc)) {
-            // Every market the venue holds, not only the rows: debt in a market the keeper does not value (a disabled
-            // asset, or one the registry routes elsewhere) must keep the venue on the venue-wide rule (review of 963ddb1).
+            // Every market the venue holds, not only the rows: debt in a market the keeper does not value (one the
+            // registry routes elsewhere) must keep the venue on the venue-wide rule (review of 963ddb1). A disabled
+            // asset's market is a row since Next up 48.
             const owes = await Promise.all(
               morpho.markets.map(async (mk) => {
                 const [, borrowShares] = (await this.call(`morpho.position(${mk.asset},${account})`, signal, () =>

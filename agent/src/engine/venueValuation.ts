@@ -37,7 +37,8 @@ import {
  * no borrow shares (Next up 118), that collateral is set aside, out of every total, with no warning. Anyone
  * can donate to a Morpho account (VERIFIED-BASE-FACTS Addendum 36). The split is used only when every market
  * that owes is one the keeper values and the venue's debt held still across the reads; otherwise the venue
- * is valued venue-wide, as before. A venue's own problems, negative fields and the V4 no-debt checks always count:
+ * is valued venue-wide, as before. Negative fields and the V4 no-debt checks always count; a venue's own problems
+ * count while the account owes above dust there (Next up 48: collateral alone can be donated, so it exposes nothing):
  *
  *   V1 completeness  — a registry pointer, a venue, a threshold or a per-account read that failed,
  *                      for any venue where the account has (or may have) exposure;
@@ -159,12 +160,14 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   const held = read.collateral.filter((c) => c.amount > 0n);
   // Loan-token debt at or below LOAN_DUST_UNITS is rounding, not a book (slice C, RISKS §8).
   const debtIsDust = isLoanDust(read.debtUsdc);
-  const exposed = !debtIsDust || held.length > 0;
+  // RT-20261124-10: only debt exposes an account to the venue's own problems — collateral alone can be donated.
+  const exposed = !debtIsDust;
 
   // Next up 111: with nothing owed there is nothing to protect, and Morpho's supplyCollateral takes any onBehalf — a
   // donated 1 wei, or a feed gone stale, must not keep a debt-free account UNKNOWN (hot and escalating every tick).
   // So with dust debt the PER-COLLATERAL reasons are set aside (nothing records or warns about that collateral) and it
-  // is left out of the total; the venue's own problems, negative fields and the V4 no-debt checks still fail closed.
+  // is left out of the total; negative fields and the V4 no-debt checks still fail closed, and the venue's own problems
+  // count only while the account owes above dust there (Next up 48, RT-20261124-10).
   // Next up 118: the same, market by market, on a Morpho-shaped venue that owes — a collateral whose own market has no
   // borrow shares AT MORPHO (`marketOwes === false`, read by `VenueReader` from `Morpho.position`) backs nothing the
   // venue owes, so its faults are set aside and it is left out of every number below (Σa, min a, the shares, the
@@ -175,7 +178,7 @@ function evaluateOtherVenue(read: VenueAccountRead, spec: VenueContext["venues"]
   const debtFree = (c: VenueCollateralRead) => debtIsDust || (perMarket && c.marketOwes === false);
   const setAside: string[] = [];
   const sinkFor = (c: VenueCollateralRead) => (debtFree(c) ? setAside : reasons);
-  // V1: a venue with problems this tick is inert only for an account with nothing on it.
+  // V1: a venue with problems this tick is inert for an account that owes nothing above dust on it.
   if (exposed && spec.problems.length) reasons.push(...spec.problems.map((x) => `V1 ${tag}: ${x}`));
   for (const c of held) {
     if (c.liquidationThresholdBps === null) sinkFor(c).push(`V1 ${tag} ${c.symbol}: liquidation threshold unreadable for an asset with collateral`);
