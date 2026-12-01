@@ -798,7 +798,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (`LIQUIDATION_CHECKS`, VERIFIED-SOLANA-FACTS "klend price-status flags"). Requiring the obligation's status to carry
    the rung's bits (klend's refresh folds both reserves into it) would cover both. Tightens a protection path: plan
    mode, and a localnet run by the founder. touches: `solana/programs/oilskin`, `agent/src/solana`, `agent/test`.
-38. [ ] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
+38. [~ 2026-11-30 builder] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
    `keeper_protect` refused `RungNotCrossed` becomes SUPERSEDED (`dispatcher.ts:123`, `:338`) while a rung re-arms
