@@ -179,4 +179,25 @@ describe("Next up 49 — the observe-only window on Base", () => {
     const after = store.listDispatches({ account: ACCOUNT_A }).find((d) => d.key === derisk.key)!;
     assert.notEqual(after.status, "SUPERSEDED", "a send that may be out is left for the keeper's replay guard, not superseded");
   });
+
+  it("review: a record left for a keeper is told ONCE, naming the missing key — never an LP-guard page on every tick", async () => {
+    const chain = newMockChain();
+    chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.06));
+    const store = memoryStore();
+    const k = new KeeperDispatcher();
+    k.onDispatch = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "FAILED", error: "the node dropped the answer" });
+    await proc(chain, store, k).tick();
+    const derisk = store.listDispatches({ account: ACCOUNT_A }).find((d) => d.rung === "derisk")!;
+    await store.updateDispatch(derisk.key, { sentNonce: 5 }, new Date(Number(chain.nowS) * 1000));
+    const p = proc(chain, store, observeOnly());
+    for (let i = 0; i < 4; i++) {
+      chain.nowS += 300n;
+      await p.tick();
+    }
+    const told = p.escalations.filter((e) => e.includes(derisk.key));
+    assert.equal(told.length, 1, told.join("\n"));
+    assert.match(told[0]!, /KEEPER_PRIVATE_KEY/);
+    assert.doesNotMatch(told[0]!, /LP close/);
+  });
 });

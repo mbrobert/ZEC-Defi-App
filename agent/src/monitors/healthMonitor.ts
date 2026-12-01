@@ -189,6 +189,8 @@ export class HealthMonitor {
   private handledThisTick = new Set<string>();
   /** Dispatch keys whose hold by the router's health gate (a venue-optimistic oracle, Next up 10) a person was told of. */
   private heldByGateTold = new Set<string>();
+  /** Records an observe-only process left for a keeper, already told (review of Next up 49: once, not every tick). */
+  private leftForKeeperTold = new Set<string>();
   /** Accounts already told about a live venue/feed price disagreement; cleared on a tick that reads none. */
   private readonly disagreementTold = new Set<string>();
   /** RT-20261124-9: the untracked collateral last told per account (told again only when it has doubled). */
@@ -1261,7 +1263,14 @@ export class HealthMonitor {
       const untrackedNote = this.untrackedTold.has(record.account.toLowerCase())
         ? " (this account also holds collateral Oilskin does not value: the keeper counts it as zero, the pool counts it — likely why the gate reads the account as healthy)"
         : "";
-      if (result.status === "REFUSED" && result.escalateNow) {
+      if (result.status === "REFUSED" && result.reason === OBSERVE_ONLY_LEFT_FOR_KEEPER) {
+        // Not the LP guard: this process holds no key, and a keeper-mode send of this record may already be out. Told
+        // once per record (review of Next up 49), in words that name the fix.
+        if (!this.leftForKeeperTold.has(record.key)) {
+          this.leftForKeeperTold.add(record.key);
+          await this.escalate(record.account, [`dispatch ${record.key}: a keeper-mode send of this record may already be out, and this process holds no KEEPER_PRIVATE_KEY — it is left for a keeper-mode process to confirm or replay; set KEEPER_PRIVATE_KEY`], record.attempts);
+        }
+      } else if (result.status === "REFUSED" && result.escalateNow) {
         // once per dispatch record: the hold is told at once, not on every tick it lasts
         if (!this.heldByGateTold.has(record.key)) {
           this.heldByGateTold.add(record.key);
