@@ -953,6 +953,18 @@ export class KeeperDispatcher implements Dispatcher {
    * on the amount and the recipient; anything else is FAILED by name. The bridge info returned carries what
    * Stream C needs to fetch the attestation and deliver on Solana.
    */
+  /** Review of Next up 50: the receipt's block is at or below the safe head and still canonical. Unreadable = not final. */
+  private async receiptIsFinal(receipt: { blockNumber: bigint; blockHash: Hex }, signal?: AbortSignal): Promise<boolean> {
+    try {
+      const safe = await this.call("getBlock(safe)", signal, () => this.d.client.getBlock({ blockTag: "safe" }));
+      if (receipt.blockNumber > safe.number) return false;
+      const at = await this.call("getBlock", signal, () => this.d.client.getBlock({ blockNumber: receipt.blockNumber }));
+      return !!at.hash && at.hash.toLowerCase() === receipt.blockHash.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+
   /** Next up 50: is `account` one the Oilskin factory made? `true`, or the refusal to return. */
   private async madeByFactory(account: Address, signal?: AbortSignal): Promise<true | BurnResult> {
     if (this.factoryMade.has(account.toLowerCase())) return true;
@@ -993,10 +1005,25 @@ export class KeeperDispatcher implements Dispatcher {
       return { status: "FAILED", error: `receipt read failed: ${errMsg(e)}` };
     }
     if (!receipt) return { status: "SENT", txHash: hash };
-    // Next up 50: a burn that burned nothing is final — nothing left the account, so nothing is in flight to deliver.
-    if (receipt.status !== "success") return { status: "FAILED", permanent: true, error: "burn transaction reverted on chain — nothing left the account" };
+    // Next up 50: a burn that burned nothing is final — nothing left the account, so nothing is in flight to deliver —
+    // but only once its block is at or below the chain's safe head and still canonical (review: a receipt read at the
+    // unsafe head can be reorged into a burn that succeeded). Until then it is an ordinary, retried failure.
+    if (receipt.status !== "success") {
+      return (await this.receiptIsFinal(receipt, signal))
+        ? { status: "FAILED", permanent: true, error: "burn transaction reverted on chain — nothing left the account" }
+        : { status: "FAILED", error: "burn transaction reverted in a block not yet safe — read again until it is" };
+    }
     const s = summarizeBurns(receipt.logs, record.account, this.d.router);
-    if (s.events === 0 || s.burned === 0n) return { status: "FAILED", permanent: true, error: "receipt succeeded but carries no BurnedToSolana for this account with a positive amount — not a burn" };
+    if (s.events === 0 || s.burned === 0n) {
+      // Circle's own events for this account mean USDC did leave (a router address that changed since the send, say):
+      // never judged dead, so the crossing stays open and a person is told at the cap (review of Next up 50).
+      if (s.cctp !== null || s.message !== null) {
+        return { status: "FAILED", error: "the receipt carries Circle's burn events for this account but no BurnedToSolana from this keeper's router — check the router address; the crossing stays open" };
+      }
+      return (await this.receiptIsFinal(receipt, signal))
+        ? { status: "FAILED", permanent: true, error: "receipt succeeded but carries no BurnedToSolana for this account with a positive amount — not a burn" }
+        : { status: "FAILED", error: "receipt carries no BurnedToSolana, in a block not yet safe — read again until it is" };
+    }
     if (!s.cctp || s.cctp.amount !== s.burned) return { status: "FAILED", error: `Circle's DepositForBurn (${s.cctp?.amount ?? "none"}) does not match the router's burn (${s.burned})` };
     if (!s.recipient || s.cctp.mintRecipient.toLowerCase() !== s.recipient.toLowerCase()) return { status: "FAILED", error: "the messenger's mint recipient is not the router's recorded recipient" };
     if (!s.message || s.message.amount !== s.burned) return { status: "FAILED", error: "no MessageSent carrying this burn's amount to the recorded recipient" };

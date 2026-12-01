@@ -7,7 +7,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createWalletClient, decodeFunctionData, getAddress, toEventSelector, toFunctionSelector, type Hex } from "viem";
+import { createWalletClient, decodeFunctionData, encodeAbiParameters, encodeEventTopics, getAddress, toEventSelector, toFunctionSelector, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { CCTP_DOMAINS, CCTP_V2_BASE, ladderFor, decodeCctpBurnMessageV2, keccak256Hex } from "@zyo/shared";
@@ -312,5 +312,43 @@ describe("Next up 50 (RT-20261124-15): a burn is signed only for an account the 
     const res = await r.dispatcher.dispatchBurn(r.intent("burn-emergency", null));
     assert.equal(res.status, "REFUSED");
     assert.notEqual((res as { permanent?: boolean }).permanent, true, JSON.stringify(res));
+  });
+});
+
+
+describe("review of Next up 50: 'burned nothing' is final only when it cannot change", () => {
+  const HASH = ("0x" + "ee".repeat(32)) as Hex;
+  const sent = () => record("burn-derisk", { status: "SENT", txHash: HASH });
+
+  it("a reverted receipt above the safe head is an ordinary failure — a reorg could still make it a burn", async () => {
+    const r = await rig();
+    r.chain.receipts.set(HASH, { status: "0x0", blockNumber: r.chain.blockNumber, logs: [] });
+    r.chain.safeBlockNumber = r.chain.blockNumber - 10n;
+    const res = await r.dispatcher.confirmBurn(sent());
+    assert.equal(res.status, "FAILED");
+    assert.notEqual((res as { permanent?: boolean }).permanent, true, JSON.stringify(res));
+    r.chain.safeBlockNumber = undefined;
+    assert.equal(((await r.dispatcher.confirmBurn(sent())) as { permanent?: boolean }).permanent, true, "control: once safe, it is final");
+  });
+
+  it("a receipt whose block is no longer canonical is not final", async () => {
+    const r = await rig();
+    r.chain.receipts.set(HASH, { status: "0x0", blockNumber: r.chain.blockNumber, logs: [] });
+    r.chain.canonicalHash = ("0x" + "99".repeat(32)) as Hex;
+    assert.notEqual(((await r.dispatcher.confirmBurn(sent())) as { permanent?: boolean }).permanent, true);
+  });
+
+  it("an event-less receipt that still carries Circle's DepositForBurn for the account is never judged dead (a changed router)", async () => {
+    const r = await rig();
+    const deposit = {
+      address: CCTP_V2_BASE.tokenMessengerV2 as Address,
+      topics: encodeEventTopics({ abi: cctpMessengerAbi, eventName: "DepositForBurn", args: { burnToken: USDC, depositor: ACCOUNT_A, minFinalityThreshold: 1000 } }) as Hex[],
+      data: encodeAbiParameters([{ type: "uint256" }, { type: "bytes32" }, { type: "uint32" }, { type: "bytes32" }, { type: "bytes32" }, { type: "uint256" }, { type: "bytes" }], [5n, RECIPIENT, CCTP_DOMAINS.solana, ("0x" + "a6".repeat(32)) as Hex, ("0x" + "00".repeat(32)) as Hex, 1n, "0x"]),
+    };
+    r.chain.receipts.set(HASH, { status: "0x1", blockNumber: r.chain.blockNumber, logs: [{ ...deposit, blockNumber: r.chain.blockNumber }] } as never);
+    const res = await r.dispatcher.confirmBurn(sent());
+    assert.equal(res.status, "FAILED");
+    assert.notEqual((res as { permanent?: boolean }).permanent, true, JSON.stringify(res));
+    assert.match((res as { error: string }).error, /router/);
   });
 });

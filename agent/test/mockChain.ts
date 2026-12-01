@@ -86,6 +86,10 @@ export class MockChain {
   logs: MockLog[] = [];
   faults = new Map<string, Fault>(); // label → fault
   calls: { method: string; label: string }[] = [];
+  /** Next up 50 review: the block the "safe" tag answers (default: the latest); a lagging safe head models an unsafe tail. */
+  safeBlockNumber: bigint | undefined = undefined;
+  /** Next up 50 review: the hash a block read by NUMBER answers (default 0x…01): a different one models a reorg. */
+  canonicalHash: Hex | undefined = undefined;
   /** Extra eth_call handlers keyed by `${to}` (lowercase) for contract mocks (e.g. OilskinAccount). */
   contracts = new Map<string, (data: Hex, from?: Address) => Promise<Hex> | Hex>();
   /** Raw transaction hook: receives the raw tx hex, returns the hash. */
@@ -232,11 +236,12 @@ export class MockChain {
         this.calls.push({ method, label: "eth_getBlockByNumber" });
         const bf = await this.applyFault("eth_getBlockByNumber");
         if (bf) return bf;
+        const tag = (p as unknown[])[0];
         return {
-          number: numberToHex(this.blockNumber),
+          number: numberToHex(tag === "safe" && this.safeBlockNumber !== undefined ? this.safeBlockNumber : typeof tag === "string" && tag.startsWith("0x") ? BigInt(tag) : this.blockNumber),
           baseFeePerGas: numberToHex(this.gasPrice),
           timestamp: numberToHex(this.nowS),
-          hash: padHex("0x1", { size: 32 }),
+          hash: typeof tag === "string" && tag.startsWith("0x") && this.canonicalHash ? this.canonicalHash : padHex("0x1", { size: 32 }),
           parentHash: padHex("0x0", { size: 32 }),
           gasLimit: numberToHex(30_000_000n),
           gasUsed: "0x0",

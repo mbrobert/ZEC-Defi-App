@@ -44,7 +44,13 @@ it in the keeper's.
 
 The rule behind the table: **anything that is not a disagreement is a wait.** A pending attestation, an
 unindexed burn, an RPC outage and a full mempool all leave the record open and are retried on the next tick.
-Only a message that is not the burn we made, or a transaction that reverted, ends a rung.
+Only a message that is not the burn we made, or a burn that burned nothing, ends a rung. "Burned nothing"
+(2026-11-30, Next up 50) is a receipt that reverted, or one with no `BurnedToSolana` for the account from the
+keeper's router and no Circle `DepositForBurn` or `MessageSent` for it either — and only once its block is at or
+below Base's safe head and still canonical. It closes the crossing (the alert keeps the burn hash: nothing to
+deliver), so the account's next rung may route again. A receipt with Circle's burn events but no router event (the
+router address changed since the send) stays open. The keeper reads CCTP events only from Circle's Base messenger
+and transmitter.
 
 | Step | Failure | What the keeper does | What a person must do |
 |---|---|---|---|
@@ -106,7 +112,9 @@ running: `bridge.stage`, `burnTxHash`, `nonce`, `messageHex`, `attestationHex`, 
    `dispatchBurn` / `confirmBurn`: it hands the Base dispatcher a record that names the *Base* account (a Solana
    record's `account` is the PDA, which would have made every burn a permanent "not a linked pair" refusal),
    chooses Fast or Standard from Circle's live schedule, and forwards the pre-send write. What is still not in
-   the repository is the process: something that constructs a `KeeperDispatcher` with a Base wallet, wraps it in
+   the repository is the process: something that constructs a `KeeperDispatcher` with a Base wallet **and
+   `factory: ACCOUNT_FACTORY_ADDRESS`** (without it every burn is refused: a burn is signed only for an account the
+   factory made, RT-20261124-15, Next up 50), wraps it in
    `KeeperBaseBurner` with a `CircleFeeClient`, and hands it to `runSolanaKeeper` as `baseBurner`. How those two
    keys live together — one process, two, a signer service — is the founder's decision; until it is made, a
    linked pair's rungs 3–4 take the single-chain path.
