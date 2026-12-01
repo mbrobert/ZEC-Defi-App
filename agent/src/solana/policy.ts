@@ -11,7 +11,8 @@
  *                   default), sized so that afterwards HF ≥ disarm AND Kamino's LTV cap lets the withdraw
  *                   happen at all (`SOLANA-ARCHITECTURE.md` §3);
  *   • refused     — a bound the keeper cannot move binds (no live grant, the rung not allowed, keeper capital
- *                   short of what a sale needs). A grant budget that binds is NOT a refusal: the program
+ *                   short of what a sale needs), or a sale is needed while a klend price check is clear on the ZEC
+ *                   reserve (`saleAllowed` false: a TWAP lagging spot — RT-20261126-21, a wait, not permanent). A grant budget that binds is NOT a refusal: the program
  *                   accepts an action that exhausts a budget, so the plan clamps to it and says so.
  */
 import type { SolanaValuation } from "./valuation.js";
@@ -119,6 +120,18 @@ export function planProtect(i: PlanInput): ProtectPlan {
     const repayUsdc = minBig(BigInt(Math.ceil(repay * USDC_UNIT)), v.idleUsdc, i.grant.repayLeft);
     const note = repay < needUsd ? `repay budget binds: ${repay.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed (the program accepts an exhausted budget)` : undefined;
     return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repay), note };
+  }
+
+  // ---- no sale while a klend price check is clear (RT-20261126-21, Next up 37): the program refuses a sale unless all
+  //      six bits are set. Idle USDC short of the need is repaid only when it exhausts the repay budget — the program
+  //      refuses a repay that neither reaches the disarm level nor exhausts the budget (ProtectionIneffective; review of
+  //      Next up 37, M-1) — otherwise the rung waits for every check, not counted as a failure.
+  if (!v.saleAllowed) {
+    if (i.grant.repayLeft > 0n && v.idleUsdc >= i.grant.repayLeft) {
+      const repaid = Number(i.grant.repayLeft) / USDC_UNIT;
+      return { kind: "repay-only", rungId: i.rung.id, repayUsdc: i.grant.repayLeft, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `no sale while the ZEC reserve's TWAP lags spot: the repay budget binds, ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC repaid from idle` };
+    }
+    return { kind: "refused", reason: `a sale needs every klend price check and the ZEC reserve's TWAP lags spot (its price status lacks a TWAP or heuristic bit); idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`, permanent: false };
   }
 
   // ---- sale: idle first, then the keeper pays X for Y ZEC at P × (1 − d)

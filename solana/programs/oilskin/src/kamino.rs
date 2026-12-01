@@ -38,6 +38,10 @@ pub const DISC_ACCOUNT_RESERVE: [u8; 8] = [43, 242, 204, 202, 26, 247, 59, 127];
 
 /// klend `PriceStatusFlags::ALL_CHECKS` (six bits: loaded, age, TWAP, TWAP age, heuristic, usage allowed).
 pub const PRICE_STATUS_ALL_CHECKS: u8 = 0b0011_1111;
+/// klend `PriceStatusFlags::LIQUIDATION_CHECKS` = loaded | age checked | usage allowed — what klend's own liquidation
+/// asks of a reserve (`assert_obligation_liquidatable`; VERIFIED-SOLANA-FACTS "klend price-status flags", Next up 37).
+/// The two TWAP bits are not in it.
+pub const PRICE_STATUS_LIQUIDATION_CHECKS: u8 = 0b0010_0011;
 
 // ---------------------------------------------------------------- Obligation layout (klend-sdk 12.0.0)
 

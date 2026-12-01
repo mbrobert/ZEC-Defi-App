@@ -102,8 +102,42 @@ Decoded with `LendingMarket.decode` (klend-sdk 12.0.0):
 | cToken total supply | 119,203,654,662 (= liquidity supply, 1:1) | 800,285,603,703 |
 
 `priceStatus` 63 on the ZEC reserve reads as all six status bits set in klend's `PriceStatusFlags` (loaded,
-age-checked, TWAP-checked, TWAP-age-checked, heuristic-checked, usage-allowed); the bit meanings were not
-re-derived from the klend source in this read and must be before code depends on them.
+age-checked, TWAP-checked, TWAP-age-checked, heuristic-checked, usage-allowed). The bit meanings and which klend
+operation needs which bits were read from the klend source on 2026-11-30 (Next up 37): see "klend price-status flags"
+below.
+
+### klend price-status flags (read 2026-11-30, Next up 37)
+
+Source: `Kamino-Finance/klend`, branch `master` at commit `686913ee421e0c5f3dc44c4c8344461ee0e4fb89`, files fetched raw
+from `raw.githubusercontent.com/Kamino-Finance/klend/<commit>/programs/klend/src/…`. This is klend's published source;
+that the program deployed at `KLend2g3…` is built from this commit is not proven by this read.
+
+| Flag (`state/last_update.rs`) | Bit |
+|---|---|
+| `PRICE_LOADED` | `0b0000_0001` (1) |
+| `PRICE_AGE_CHECKED` | `0b0000_0010` (2) |
+| `TWAP_CHECKED` | `0b0000_0100` (4) |
+| `TWAP_AGE_CHECKED` | `0b0000_1000` (8) |
+| `HEURISTIC_CHECKED` | `0b0001_0000` (16) |
+| `PRICE_USAGE_ALLOWED` | `0b0010_0000` (32) |
+
+Composites (same file): `ALL_CHECKS = all()` (63); `NONE = empty()` (0);
+`LIQUIDATION_CHECKS = PRICE_LOADED | PRICE_AGE_CHECKED | PRICE_USAGE_ALLOWED` (35). `LastUpdate::is_stale(slot,
+min)` is true when the record is marked stale, is `STALE_AFTER_SLOTS_ELAPSED` or more slots old, or its status does
+not contain `min`.
+
+Which operation asks for which (`lending_market/lending_operations.rs` at that commit):
+- **Repay** (`check_repay_possible`, line 4114): reserve and obligation `is_stale(slot, NONE)`. No price check.
+- **Liquidation** (`assert_obligation_liquidatable`, lines 4587–4609): repay reserve, withdraw reserve and obligation
+  `is_stale(slot, LIQUIDATION_CHECKS)`. The TWAP bits are not required.
+- **Borrow** (`check_borrow_possible`, line 4067): `ALL_CHECKS`.
+- **Withdraw**: `ALL_CHECKS` while the obligation has borrows, else `NONE` (line 456–458).
+- **Deposit**: `NONE`.
+
+`utils/prices/checks.rs` sets `TWAP_CHECKED` and `TWAP_AGE_CHECKED`, both true when the token has no TWAP configured.
+
+So when spot leaves the TWAP by more than the reserve's divergence (a fast fall), klend still repays and liquidates
+while the TWAP bits are clear. Oilskin's `keeper_protect` used to refuse every rung then (RT-20261126-21).
 
 ## What a new Oilskin borrow does to the USDC pool (the pool-size gate's inputs, computed from the curve above)
 
@@ -255,7 +289,8 @@ above. None of the words in `web/lib/copy.ts` `BANNED_WORDS` may be used to desc
 2. The market owner `A11Ezn…zMeR`: key or PDA, and whether Allez Labs holds it.
 3. Scope's `MostRecentOf` selection rule and single-source fallback; the Pyth Lazer feed-id → ZEC/USD mapping;
    how the `Chainlink` type obtains its report when its price-info slot names an account that does not exist.
-4. klend `interestRateBasis` = 1 on the USDC reserve, and the exact `PriceStatusFlags` bit meanings.
+4. klend `interestRateBasis` = 1 on the USDC reserve. (The `PriceStatusFlags` bit meanings were read from source on
+   2026-11-30, above.)
 5. The NEAR side of the bridge (OmniBridge signer set, MPC/TSS custody of the locked ZEC, withdrawal delay) and
    the role of `EtZMZM22…cdEX`.
 6. Kamino's compute budget and account list for the CPI path an Oilskin PDA would take (`initObligation` with a

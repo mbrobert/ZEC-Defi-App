@@ -174,6 +174,23 @@ fn ctokens_for(sell_zec: u64, liquidity_available: u64, liquidity_borrowed_sf: u
     u64::try_from(n / liquidity_total).map_err(|_| OilskinError::HealthOverflow.into())
 }
 
+/// RT-20261126-21 (Next up 37): the klend price checks a rung needs on the ZEC reserve. A sale prices ZEC (its floor)
+/// and needs all six; a plain repay (`sell_zec == 0`) only judges that the rung is crossed and spends the account's own
+/// USDC against its own debt, so it needs what klend's own liquidation needs — loaded, fresh, usable — and is not held
+/// up by a TWAP that lags spot in a fast fall, while a liquidator is not (VERIFIED-SOLANA-FACTS "klend price-status flags").
+pub fn required_price_status(sell_zec: u64) -> u8 {
+    if sell_zec > 0 {
+        kamino::PRICE_STATUS_ALL_CHECKS
+    } else {
+        kamino::PRICE_STATUS_LIQUIDATION_CHECKS
+    }
+}
+
+pub fn price_status_ok(status: u8, sell_zec: u64) -> bool {
+    let req = required_price_status(sell_zec);
+    status & req == req
+}
+
 pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
@@ -212,10 +229,7 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
     let usdc_farm = kamino::farm_metas(&k.usdc_reserve, kamino::FarmKind::Debt, &ctx.accounts.obligation.key(), &ctx.accounts.usdc_farm)?;
     kamino::refresh_all(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     let zec_reserve = kamino::read_reserve(&k.zec_reserve)?;
-    require!(
-        zec_reserve.price_status & kamino::PRICE_STATUS_ALL_CHECKS == kamino::PRICE_STATUS_ALL_CHECKS,
-        OilskinError::PriceNotChecked
-    );
+    require!(price_status_ok(zec_reserve.price_status, sell_zec), OilskinError::PriceNotChecked);
     // A sale is floored at Scope's ZEC price: before any money moves, that price must be the one Kamino itself
     // uses for this reserve (the feed the reserve names, at its own single-index chain) and fresh by the
     // reserve's own max age. A plain repay (`sell_zec = 0`) prices nothing and is not held up by it.
@@ -337,6 +351,27 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rt_20261126_21_a_plain_repay_needs_klends_liquidation_checks_a_sale_all_six() {
+        use super::{price_status_ok, required_price_status};
+        use crate::kamino::{PRICE_STATUS_ALL_CHECKS, PRICE_STATUS_LIQUIDATION_CHECKS};
+        assert_eq!(PRICE_STATUS_LIQUIDATION_CHECKS, 35, "klend LIQUIDATION_CHECKS: loaded 1 | age 2 | usage allowed 32");
+        assert_eq!(PRICE_STATUS_ALL_CHECKS, 63);
+        assert_eq!(required_price_status(0), 35);
+        assert_eq!(required_price_status(1), 63);
+        // The TWAP bits (4, 8) clear: a plain repay goes through, a sale does not.
+        assert!(price_status_ok(35, 0));
+        assert!(!price_status_ok(35, 1));
+        assert!(price_status_ok(63, 0) && price_status_ok(63, 1));
+        // Heuristic (16) clear only: still a liquidation state for klend.
+        assert!(price_status_ok(63 - 16, 0) && !price_status_ok(63 - 16, 1));
+        // Not loaded, not age-checked, or not usage-allowed: neither.
+        for missing in [1u8, 2, 32] {
+            assert!(!price_status_ok(63 - missing, 0), "missing {missing}");
+            assert!(!price_status_ok(63 - missing, 1), "missing {missing}");
+        }
+    }
+
     use super::*;
     // The floor's generated ladder is a TEST fixture here — `expected_rung` takes the ladder as an
     // argument and the instruction passes the position's own (`ladder_for_recorded`). Imported in

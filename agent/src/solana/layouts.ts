@@ -33,6 +33,12 @@ export const KLEND_ACCOUNT = {
 } as const;
 /** klend `PriceStatusFlags::ALL_CHECKS`. */
 export const PRICE_STATUS_ALL_CHECKS = 0b0011_1111;
+/**
+ * klend `PriceStatusFlags::LIQUIDATION_CHECKS` = loaded | age checked | usage allowed (no TWAP bits) — what klend's own
+ * liquidation asks, and what the program's `keeper_protect` asks of a plain repay (RT-20261126-21, Next up 37;
+ * VERIFIED-SOLANA-FACTS "klend price-status flags"). A sale still needs all six.
+ */
+export const PRICE_STATUS_LIQUIDATION_CHECKS = 0b0010_0011;
 
 /** The program's error table (code → name), pinned to solana/idl/oilskin.json by scripts/verify-solana-idl.mjs. */
 export const OILSKIN_ERRORS: readonly { code: number; name: string }[] = [

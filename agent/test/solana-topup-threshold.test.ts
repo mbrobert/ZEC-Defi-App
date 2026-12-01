@@ -35,6 +35,7 @@ function ok(price: number, debt: number, idleUsdcUnits: bigint): Ok {
     idleUsdc: idleUsdcUnits,
     idleZec: 0n,
     independent: true,
+    saleAllowed: true,
   };
 }
 const derisk = { id: 2, disarmHf: rungById("derisk").disarmHf };

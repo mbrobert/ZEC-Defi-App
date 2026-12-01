@@ -10,14 +10,15 @@
  *   UNKNOWN  — any rule failed, with every failed rule named. The ladder never runs on UNKNOWN.
  * Rules, each sufficient alone to force UNKNOWN:
  *   S1 the obligation is refreshed at the simulation slot and not stale;
- *   S2 the ZEC reserve is refreshed at that slot and its price status carries all six klend checks;
+ *   S2 the ZEC reserve is refreshed at that slot and its price status carries the checks klend's own liquidation needs
+ *      (loaded, age, usage allowed — Next up 37); `saleAllowed` reports whether all six are set (a sale needs them);
  *   S3 the Scope ZEC price is positive and no older than the reserve's max age (klend's own bound);
  *   S4 an independent price, when required, exists, is fresh, and agrees with Scope within the deviation;
  *   S5 the HF recomputed from collateral × price × LT / debt agrees with Kamino's within the tolerance;
  *   S6 the numbers are sane (finite, positive collateral value when there is debt).
  */
 import { LOAN_DUST_UNITS } from "@zyo/shared";
-import { PRICE_STATUS_ALL_CHECKS, SF_ONE, ctokensToLiquidity, type ObligationView, type ReserveView, type ScopeEntry } from "./layouts.js";
+import { PRICE_STATUS_ALL_CHECKS, PRICE_STATUS_LIQUIDATION_CHECKS, SF_ONE, ctokensToLiquidity, type ObligationView, type ReserveView, type ScopeEntry } from "./layouts.js";
 
 export interface IndependentPrice {
   priceUsd: number;
@@ -72,6 +73,11 @@ export type SolanaValuation =
       idleUsdc: bigint;
       idleZec: bigint;
       independent: boolean;
+      /**
+       * Every klend price check is set on the ZEC reserve (all six bits), so a sale may be planned — the program refuses
+       * a sale otherwise. False when only the TWAP bits (or the heuristic) are clear: a plain repay only (Next up 37).
+       */
+      saleAllowed: boolean;
     }
   | { kind: "UNKNOWN"; reasons: string[] };
 
@@ -86,7 +92,9 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
 
   // S2 ZEC reserve freshness + price status
   if (s.zecReserve.slot !== s.slot) reasons.push(`S2 ZEC reserve refreshed at slot ${s.zecReserve.slot}, simulation slot ${s.slot}`);
-  if ((s.zecReserve.priceStatus & PRICE_STATUS_ALL_CHECKS) !== PRICE_STATUS_ALL_CHECKS) reasons.push(`S2 ZEC reserve price status ${s.zecReserve.priceStatus} lacks a klend check (need ${PRICE_STATUS_ALL_CHECKS})`);
+  // RT-20261126-21 (Next up 37): the price klend itself would liquidate on (loaded, fresh, usable) values the account; a
+  // TWAP that lags spot in a fast fall clears only the TWAP bits, and then the keeper may still repay, not sell.
+  if ((s.zecReserve.priceStatus & PRICE_STATUS_LIQUIDATION_CHECKS) !== PRICE_STATUS_LIQUIDATION_CHECKS) reasons.push(`S2 ZEC reserve price status ${s.zecReserve.priceStatus} lacks a check klend's own liquidation needs (need ${PRICE_STATUS_LIQUIDATION_CHECKS})`);
   if (s.zecReserve.status !== 0) reasons.push(`S2 ZEC reserve status ${s.zecReserve.status} (not active)`);
   if (s.usdcReserve.status !== 0) reasons.push(`S2 USDC reserve status ${s.usdcReserve.status} (not active)`);
 
@@ -144,5 +152,6 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
     idleUsdc: s.accountUsdc,
     idleZec: s.accountZec,
     independent: s.independent !== null,
+    saleAllowed: (s.zecReserve.priceStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS,
   };
 }

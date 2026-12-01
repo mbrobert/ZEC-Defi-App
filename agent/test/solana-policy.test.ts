@@ -39,6 +39,7 @@ function ok(price: number, debt: number, idleUsdc = 0): Ok {
     idleUsdc: BigInt(Math.round(idleUsdc * 1e6)),
     idleZec: 0n,
     independent: true,
+    saleAllowed: true,
   };
 }
 const rung = (id: "repay" | "derisk" | "emergency") => ({ id: LADDER_125.findIndex((r) => r.id === id), disarmHf: rungById(id, LADDER_125).disarmHf });
