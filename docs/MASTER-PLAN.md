@@ -827,6 +827,20 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    a resume that runs to its deadline does not `bump()` the watchdog, and a PENDING record whose dispatch always times
    out never counts an attempt. Money path, plan mode. touches: `agent/src/monitors`, `agent/src/perps`,
    `agent/src/solana`, `agent/test`.
+146. [ ] **Perps: an observe-only process should leave a record the keeper already tried** (founder's choice on Next up
+   54, 2026-11-30): Solana leaves a record with `attempts > 0` (a wait, or a failure before any send) for a keeper;
+   perps leaves only one with a nonce or a hash, so a keeper's waiting rung is still refused permanently and abandoned
+   when the key returns. Port the same rule. Money path, plan mode. touches: `agent/src/perps`, `agent/test`.
+147. [ ] **Solana: a rung an observe-only process refused is not re-armed, and an interrupted PENDING record is
+   abandoned** (review of `3467117`, Medium, older than it): Base re-arms, uncounted, a rung an observe-only process
+   refused (Next up 49, `refusedByObserveOnly`); Solana does not, so a rung first crossed in a keyless window stays
+   latched once the key returns. And a keeper's PENDING record with no attempts and no signature (the process died
+   before its first send) is refused permanently and abandoned by an observe-only process. Port the re-arm; leave
+   such a record for a keeper. Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
+148. [ ] **An observe-only refusal pages the owner "grant-misconfigured / needs the owner"** (review of `f617a81`, Low,
+   older than it): on Base and Solana, a rung first crossed in a keyless window is refused with "observe-only mode" and
+   escalated as the owner's grant problem, though the fix is the operator's key. Escalate it as the keeper's own
+   configuration, in plain words. touches: `agent/src/monitors`, `agent/src/solana`, `agent/test`.
 38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
@@ -975,7 +989,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proof: local `redteam/RT-20261124-10` @ `9927df72` (`agent/test/redteam-donation-morpho-dust.test.ts`),
    local `redteam/RT-20261124-17` @ `c33a1295` (`agent/test/redteam-disabled-asset-protection.test.ts`).
    Money path (keeper rungs), plan mode. touches: `agent/src/engine`, `agent/src/services`, `agent/test`.
-49. [~ 2026-11-30 builder] **An observe-only restart abandons in-flight Base sends** (RT-20261124-13, Low): with no `KEEPER_PRIVATE_KEY`
+49. [x] f617a81, c39505f (K-8 ported to Base: an observe-only process leaves a keeper's SENT or maybe-sent record for a keeper and tells it once; a keeper re-arms, uncounted, a rung an observe-only process refused — founder-approved) **An observe-only restart abandons in-flight Base sends** (RT-20261124-13, Low): with no `KEEPER_PRIVATE_KEY`
    for one tick, `ObserveOnlyDispatcher` answers every action and every confirm REFUSED permanent
    (`agent/src/dispatch/observeOnly.ts:49`, `:53`); the monitor marks the record ABANDONED and escalates
    "grant-misconfigured" (`agent/src/monitors/healthMonitor.ts:482-486`), and `reArmIneffective` re-arms only
@@ -986,7 +1000,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    healthMonitor lines moved (row: `:365-369`, `:821`). proof: local `redteam/RT-20261124-13` @ `db2133a1`
    (`agent/test/redteam-base-observe-restart.test.ts`). Money path (keeper rungs), plan mode.
    touches: `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
-50. [~ 2026-11-30 builder] **A contract posing as a paired Base account steers the cross-chain keeper** (RT-20261124-15, Low; latent until
+50. [x] 388100f, c9365a6 (a burn only for a factory-made account; a burn that burned nothing — reverted or no router event and no Circle event, at Base's safe head — ends its crossing and closes the bridge, founder; CCTP events only from Circle; scene (c) already fixed by 34) **A contract posing as a paired Base account steers the cross-chain keeper** (RT-20261124-15, Low; latent until
    a process constructs `KeeperBaseBurner`, `agent/src/solana/keeper.ts:161`): `setSolanaRecipient` takes any
    caller (`contracts/src/router/StrategyRouter.sol:584-587`), and `dispatchBurn`
    (`agent/src/dispatch/keeperDispatcher.ts:777`) checks only that record and the target's own `grantOf`, then
@@ -1031,7 +1045,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (`contracts/test/redteam/RedTeamPerpContractOwner.t.sol`). Money path (the CCTP burn to HyperEVM), plan
    mode. touches: `contracts/src/router`, `contracts/test`, and the generated ABI files if a new error is added
    (shared with 7b-1: whichever lands second regenerates them).
-54. [~ 2026-11-30 builder] **RT-20261126-3 and -5: two perps keeper fixes the Solana keeper never got** (both Low, red team
+54. [x] 3467117, 3d7e10f (K-8 on Solana with attempts > 0 left for a keeper — founder; refires reset per episode; no burn without CCTP_LOOKUP_TABLE; held work told once; a keeper's maybe-sent record never superseded in observe-only) **RT-20261126-3 and -5: two perps keeper fixes the Solana keeper never got** (both Low, red team
    2026-11-26). RT-3 (K-8): one tick without `KEEPER_SOLANA_KEYPAIR` and the observe-only `confirm` answers
    every in-flight `keeper_protect` and every open crossing "permanent: nothing was ever sent"
    (`agent/src/solana/dispatcher.ts:696`; the row cites `:649`, code moved), the result handler marks it
