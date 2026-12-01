@@ -827,7 +827,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    a resume that runs to its deadline does not `bump()` the watchdog, and a PENDING record whose dispatch always times
    out never counts an attempt. Money path, plan mode. touches: `agent/src/monitors`, `agent/src/perps`,
    `agent/src/solana`, `agent/test`.
-38. [~ 2026-11-30 builder] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
+38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
    `keeper_protect` refused `RungNotCrossed` becomes SUPERSEDED (`dispatcher.ts:123`, `:338`) while a rung re-arms
