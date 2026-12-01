@@ -152,6 +152,8 @@ export class SolanaMonitor {
    * a capped close is never re-armed FREE on one. The counted re-arm still is, as before 107 (Next up 113).
    */
   private readonly confirmedThisTick = new Set<string>();
+  /** Records an observe-only process left for a keeper, already told (review of Next up 54: once, not every tick). */
+  private readonly leftForKeeperTold = new Set<string>();
   /** The reserves' farm pair last announced (RT-20261124-27): a change to a non-default pair is said once, by name. */
   private farmsAnnounced = `${PublicKey.default.toBase58()}|${PublicKey.default.toBase58()}`;
   /** RT-20261127-2: the reserves' oracle configuration last announced; starts at shared's dated snapshot. */
@@ -499,7 +501,9 @@ export class SolanaMonitor {
         if (s.dispatches.some((d) => d.key === key)) throw new DuplicateIdError("dispatch", key);
         for (const d of s.dispatches) {
           // A crossing in flight is not superseded by a more severe rung: its burn is out and still to deliver (H-1).
-          if (d.account === rec.account && RESUMABLE.has(d.status) && d.status !== "SENT" && !openBridge(d)) {
+          // Nor, in an observe-only process, a keeper's record whose send may be out (review of Next up 54, as Base).
+          const keepersSend = this.d.dispatcher.mode === "observe-only" && (d.sentNonce !== undefined || d.txHash !== undefined);
+          if (d.account === rec.account && RESUMABLE.has(d.status) && d.status !== "SENT" && !openBridge(d) && !keepersSend) {
             d.status = "SUPERSEDED";
             d.error = `superseded by ${key}`;
             d.updatedAt = nowIso;
@@ -768,6 +772,14 @@ export class SolanaMonitor {
     if ((result.status === "SENT" && result.note === OBSERVE_ONLY_SENT_NOTE) || (result.status === "FAILED" && result.waiting === true && !result.permanent)) {
       await this.d.store.updateDispatch(rec.key, {}, this.now());
       l.info("left for a keeper-mode process", { key: rec.key, status: rec.status });
+      // Told once per record per process (review of Next up 54): a person must hear that work is held — an open
+      // crossing's burned USDC with its hash, amount and runbook — without the record being marked undelivered.
+      if (!this.leftForKeeperTold.has(rec.key)) {
+        this.leftForKeeperTold.add(rec.key);
+        const held = `this process holds no KEEPER_SOLANA_KEYPAIR, so dispatch ${rec.key} (${rec.rung}), started by a keeper-mode process, is held for one — restart with the key`;
+        const b = openBridge(rec) ? rec.bridge! : undefined;
+        await this.escalate(rec.account, [b ? `${held}; its ${usdcText(b.amountUsdc)} USDC burned on Base (burn ${b.burnTxHash}, stage ${b.stage}) waits to be delivered — or deliver it by hand from the burn hash (CROSSCHAIN-RUNBOOK §3)` : held], rec.attempts);
+      }
       return;
     }
     if (result.status === "CONFIRMED") this.confirmedThisTick.add(rec.key);

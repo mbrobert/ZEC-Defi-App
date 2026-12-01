@@ -112,6 +112,8 @@ export interface BaseBurner {
 export interface SolanaDispatcher {
   dispatch(intent: SolanaDispatchIntent, signal?: AbortSignal): Promise<SolanaDispatchResult>;
   confirm(record: SolanaDispatchRecord, signal?: AbortSignal): Promise<SolanaDispatchResult>;
+  /** "observe-only" when this process holds no KEEPER_SOLANA_KEYPAIR (K-8, Next up 54). */
+  readonly mode?: "keeper" | "observe-only";
 }
 
 /**

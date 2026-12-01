@@ -5,6 +5,7 @@
  * solana/tests/keeper.spec.ts.
  */
 import { describe, it, before, after } from "node:test";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE } from "../src/dispatch/observeOnly.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -153,6 +154,7 @@ class FakeWorld {
 
 /** Recording dispatcher whose behaviour is scripted per call; it also snapshots the store ON DISK at dispatch time. */
 class FakeDispatcher implements SolanaDispatcher {
+  mode: "keeper" | "observe-only" | undefined = undefined;
   calls: { intent: SolanaDispatchIntent; storeOnDisk: { dispatches: { key: string; status: string }[] } }[] = [];
   confirms: SolanaDispatchRecord[] = [];
   script: ((intent: SolanaDispatchIntent) => Promise<SolanaDispatchResult> | SolanaDispatchResult)[] = [];
@@ -882,6 +884,50 @@ describe("Solana monitor: a crossing the keeper cannot finish is routed as undel
     const confirms = r.fake.confirms.length;
     await r.tick();
     assert.equal(r.fake.confirms.length, confirms, "never confirmed again");
+    await r.close();
+  });
+
+  it("review of Next up 54: an observe-only process holding a keeper's crossing tells a person ONCE (burn hash, amount, runbook) and leaves the record as it was", async () => {
+    const r = await rig();
+    const a = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 3_990n * ONE_USDC);
+    await r.tick();
+    r.world.zecUsd = P_REPAY;
+    r.fake.script.push(() => ({ status: "SENT", signature: BURN, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN, amountUsdc: "1500000000", recipient: "0x" + "22".repeat(32) } }));
+    await r.tick();
+    const before = r.store.listDispatches({ account: a })[0];
+    const held = () => ({ status: "SENT" as const, signature: BURN, note: OBSERVE_ONLY_SENT_NOTE });
+    r.fake.confirmScript.push(held, held, held);
+    for (let i = 0; i < 3; i++) await r.tick();
+    const after = r.store.listDispatches({ account: a })[0];
+    assert.equal(after.status, before.status);
+    assert.equal(after.error, before.error);
+    assert.equal(after.attempts, before.attempts);
+    const said = r.notifier.events.filter((e) => e.account === a && (e.reasons ?? []).some((x) => x.includes("KEEPER_SOLANA_KEYPAIR")));
+    assert.equal(said.length, 1, "told once, not every tick");
+    const text = said[0]!.reasons!.join("\n");
+    assert.match(text, new RegExp(BURN));
+    assert.match(text, /1500\.000000 USDC/);
+    assert.match(text, /CROSSCHAIN-RUNBOOK §3/);
+    assert.doesNotMatch(after.error ?? "", /is NOT delivered/);
+    await r.close();
+  });
+
+  it("review of Next up 54: in an observe-only process a keeper's record whose send may be out is not superseded by a more severe rung", async () => {
+    const r = await rig();
+    const a = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 3_990n * ONE_USDC);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    r.fake.script.push((i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "FAILED", error: "the node dropped the answer" }));
+    await r.tick();
+    const derisk = r.store.listDispatches({ account: a }).find((d) => d.rung === "derisk")!;
+    assert.ok(derisk, "setup: derisk fired");
+    await r.store.updateDispatch(derisk.key, { sentNonce: 7 }, new Date());
+    r.fake.mode = "observe-only";
+    r.fake.default = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : i.record.sentNonce !== undefined ? { status: "FAILED", waiting: true, error: OBSERVE_ONLY_LEFT_FOR_KEEPER } : { status: "REFUSED", permanent: true, reason: "observe-only mode: no KEEPER_SOLANA_KEYPAIR configured" });
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.03);
+    await r.tick();
+    assert.ok(r.store.listDispatches({ account: a }).some((d) => d.rung === "emergency"), "setup: the last resort fired");
+    assert.notEqual(r.store.listDispatches({ account: a }).find((d) => d.key === derisk.key)!.status, "SUPERSEDED");
     await r.close();
   });
 
