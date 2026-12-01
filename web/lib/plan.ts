@@ -33,6 +33,7 @@ import { ABI_STATUS, ACCOUNT_ABI, FACTORY_ABI, LP_VENUE_ABI, ROUTER_ABI, SELECTO
 import { toAtomic } from "./math";
 import type { PriceBand } from "./tickmath";
 import type { EarlyPenalty } from "./reads";
+import type { SizingBasis } from "./keeper";
 
 export const DEADLINE_MINUTES = 20;
 /** Product policy: price may move this much between quote and execution before the venue refuses (Simple mode). */
@@ -257,6 +258,12 @@ export interface OpenPlanInput {
    * re-grant drop a live line it does not list; otherwise that line is carried forward (`mergeGrantLines`).
    */
   grantSizingComplete?: boolean;
+  /**
+   * Next up 130: the account read the grant was sized from (`sizingBasisOf`). At sign time `runOpen` re-reads the
+   * account and refuses a re-grant when a position or a borrow appeared since (another tab): the stale sizing would
+   * drop or shrink the line that position's unwind needs.
+   */
+  grantSizedFrom?: SizingBasis | null;
   deployment: Deployment | null;
   /** Unix seconds. */
   deadline: number;

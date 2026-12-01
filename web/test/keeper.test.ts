@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BASE_TOKENS, CURATED_POOLS, HF_LADDER } from "@zyo/shared";
 import { DEMO_KEEPER_GRANT } from "../lib/demo";
-import { GRANT_EXPIRY_WARN_DAYS, MAX_GRANT_TOKEN_LINES, RUNGS_SERVED_BY_UNWIND, describeGrant, grantCoversOpen, grantDebtUsd, grantMatchesPlan, grantSizingComplete, mergeGrantLines, rungPlain, type KeeperGrantRead } from "../lib/keeper";
+import { GRANT_EXPIRY_WARN_DAYS, MAX_GRANT_TOKEN_LINES, RUNGS_SERVED_BY_UNWIND, describeGrant, grantCoversOpen, grantDebtUsd, grantMatchesPlan, grantSizingComplete, mergeGrantLines, rungPlain, sizingBasisOf, sizingChanged, type KeeperGrantRead } from "../lib/keeper";
 import { DEMO_DEPLOYMENT, KEEPER_GRANT_EXPIRY_DAYS, UNWIND_SELECTOR } from "../lib/plan";
 import { grantLineCaps } from "../lib/execute";
 
@@ -387,4 +387,46 @@ test("Next up 35: an incomplete sizing carries the live cbZEC line at its cap �
   const merged = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], live, !grantSizingComplete(lpAcct({ lpDirectOverflow: { held: 600, scanned: 512 } })), OPEN_CAPS);
   assert.ok(!(merged instanceof Error));
   assert.ok((merged as { token: string }[]).some((l) => l.token === Z));
+});
+
+// ---- Next up 130: a grant is never re-signed from a read the account has outgrown ----
+
+const basisAcct = (over: Record<string, unknown> = {}) =>
+  ({ deployed: true, aave: { totalDebtUsd: 10_000 }, venues: { venues: [{ debtUsdc: 0 }], otherDebtUsdc: 0, unreadableReason: null }, lpPositionIds: [7n], lpPositionIdsDirect: [3n], lpUnreadable: null, lpPositions: [], lpDirectConfigured: false, ...over }) as never;
+
+test("130: sizingBasisOf tags engine and direct ids apart and prices the debt at USDC 1; an unreadable debt is no basis", () => {
+  assert.deepEqual(sizingBasisOf(basisAcct()), { deployed: true, lpIds: ["d:3", "e:7"], debtUsdc: 10_000, complete: true });
+  assert.equal(sizingBasisOf(basisAcct({ lpUnreadable: "LP positions unreadable" })), null, "a list that did not read compares nothing");
+  assert.equal(sizingBasisOf(basisAcct({ lpDirectConfigured: true, lpDirectOverflow: { held: 600, scanned: 512 } }))!.complete, false);
+  assert.deepEqual(sizingBasisOf(basisAcct({ lpPositionIds: [3n], lpPositionIdsDirect: [] }))!.lpIds, ["e:3"], "engine 3 is not direct 3");
+  assert.equal(sizingBasisOf(basisAcct({ aave: null })), null);
+  assert.equal(sizingBasisOf(null), null);
+});
+
+test("130: sizingChanged — a new position or a new borrow is a change; a closed one, repaid debt or interest is not", () => {
+  const B = { deployed: true, complete: true };
+  const then = { ...B, lpIds: ["e:7"], debtUsdc: 10_000 };
+  assert.match(sizingChanged(then, { ...B, lpIds: ["e:7", "d:9"], debtUsdc: 10_000 }) ?? "", /a liquidity position was opened/);
+  assert.match(sizingChanged(then, { ...B, lpIds: ["e:7"], debtUsdc: 15_000 }) ?? "", /debt rose from 10000.00 to 15000.00/);
+  assert.equal(sizingChanged(then, { ...B, lpIds: [], debtUsdc: 2_000 }), null, "a smaller need");
+  assert.equal(sizingChanged(then, { ...B, lpIds: ["e:7"], debtUsdc: 10_001 }), null, "interest over minutes");
+  assert.equal(sizingChanged(then, { ...B, lpIds: ["e:7"], debtUsdc: 10_101 }), null, "1 % + 1 USDC is the edge");
+  assert.notEqual(sizingChanged(then, { ...B, lpIds: ["e:7"], debtUsdc: 10_101.01 }), null);
+  assert.match(sizingChanged({ ...then, deployed: false }, then) ?? "", /was created/);
+  assert.match(sizingChanged(then, { ...then, complete: false }) ?? "", /could not all be listed/);
+  assert.equal(sizingChanged({ ...then, complete: false }, { ...then, complete: false }), null, "an incomplete sizing carries every line already");
+  assert.equal(sizingChanged(then, { ...B, lpIds: ["e:7", "e:8"], debtUsdc: 12_000 }, { newIds: 1, extraDebtUsdc: 2_000 }), null, "this open's own effect");
+  assert.notEqual(sizingChanged(then, { ...B, lpIds: ["e:7", "e:8", "e:9"], debtUsdc: 12_000 }, { newIds: 1, extraDebtUsdc: 2_000 }), null);
+});
+
+test("130: both pages wire it — the dashboard re-grant compares a fresh read before merging; /new passes its basis and a refetch", () => {
+  const dash = readFileSync(join(__dirname, "../app/dashboard/page.tsx"), "utf8");
+  const check = dash.indexOf("const changed = sizingChanged(then, nowBasis)");
+  const merge = dash.indexOf("const merged = mergeGrantLines(limits");
+  assert.ok(check > 0 && merge > check, "the re-grant compares before it merges");
+  assert.match(dash, /fresh = \(await refetch\(\)\)\.data/);
+  assert.match(dash, /checks above that key on `deployed` were then skipped — the `deployed` change refuses here\.\n\s+if \(account\) \{\n\s+const then = sizingBasisOf\(account\);/, "re-read for a page that read no account too");
+  const open = readFileSync(join(__dirname, "../app/new/page.tsx"), "utf8");
+  assert.match(open, /grantSizedFrom: s\.mode === "live" \? sizingBasisOf\(account\) : null/);
+  assert.match(open, /async \(\) => \(await refetchAccount\(\)\)\.data \?\? null/);
 });

@@ -27,7 +27,7 @@ import Disclosures from "@/components/Disclosures";
 import Chip from "@/components/Chip";
 import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
-import { grantDebtUsd, grantSizingComplete, mergeGrantLines } from "@/lib/keeper";
+import { grantDebtUsd, grantSizingComplete, mergeGrantLines, sizingBasisOf, sizingChanged } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { collateralPriceUsd, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
 import { readCbZecExit } from "@/lib/cbzec";
@@ -419,6 +419,29 @@ export default function DashboardPage() {
       if (account?.deployed && (!live || live.complete === false)) {
         emit({ type: "blocked", step: 1, reason: "The keeper permission was not built, and nothing was signed: your current permission could not be read in full, so a new one could delete budgets it holds. Try again in a minute." });
         return null;
+      }
+      // Next up 130: `account.grant` replaces every line and this sizing came from the page's read (up to 30 s old). A
+      // position or a borrow that appeared since (another tab) would lose or shrink its line: re-read and compare.
+      // Also for a page that read "no account yet": another tab may have created it since (review of 130), and the
+      // checks above that key on `deployed` were then skipped — the `deployed` change refuses here.
+      if (account) {
+        const then = sizingBasisOf(account);
+        let fresh: Awaited<ReturnType<typeof refetch>>["data"] = null;
+        try {
+          fresh = (await refetch()).data ?? null;
+        } catch {
+          fresh = null;
+        }
+        const nowBasis = sizingBasisOf(fresh);
+        if (!then || !nowBasis) {
+          emit({ type: "blocked", step: 1, reason: "The keeper permission was not built, and nothing was signed: your account could not be re-read just now, so a new permission could drop a budget another position needs. Try again in a minute." });
+          return null;
+        }
+        const changed = sizingChanged(then, nowBasis);
+        if (changed) {
+          emit({ type: "blocked", step: 1, reason: `The keeper permission was not built, and nothing was signed: ${changed} (another tab?). The page has re-read your account; review and try again.` });
+          return null;
+        }
       }
       const nowS = Math.floor(Date.now() / 1000);
       // A live line no listed position needs is dropped only when the chain read is whole and every chain row's pool

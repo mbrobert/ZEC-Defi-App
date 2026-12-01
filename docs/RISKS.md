@@ -667,6 +667,23 @@ skipped so a Close cannot stall, passes); pairs with cbZEC or AERO are not
 bounded; a curated leg outside `BASE_TOKENS` (USDT) keeps its RPC-read decimals.
 Next up 66 is the fix.
 
+Since Next up 130 (2026-11-30) a re-grant is never signed from an account read
+the account has outgrown. `account.grant` replaces every line, and both pages
+size from a read up to 30 s old, so a position opened or a loan taken in another
+tab could lose or shrink its line. The open re-reads the account before the first
+prompt and again just before it sends the grant. The second read allows only the
+open's own position and borrow. The dashboard re-reads before it merges. A new LP
+id, debt up more than 1 % + 1 USDC, the account appearing, or a position list that
+no longer reads whole each refuses by name, with nothing signed (after an open:
+the grant is not sent and the open is reported).
+
+Residuals, stated:
+- A borrow elsewhere of at most 1 % + 1 USDC of the debt passes. The 2× lines
+  cover it.
+- Two grant prompts open at once in two tabs: whichever mines last replaces the
+  other's lines, and neither page can see it from the client. Closing that needs
+  an on-chain precondition on `account.grant`, such as an expected version.
+
 **Does not.**
 - **A grant without `allowCallback: true` looks live and can do nothing** — the
   dispatch would revert `NotActivePeripheral` inside the router. The keeper

@@ -700,6 +700,23 @@ test("reduction 1: with the approve skipped, a wallet on the wrong chain is stil
 });
 
 
+// Next up 130: the account read a sizing came from, and a fresh read that says nothing has changed since.
+const BASIS = { deployed: true, lpIds: [] as string[], debtUsdc: 15_926.178, complete: true };
+const accountWith = (over: Partial<typeof BASIS> = {}) => {
+  const b = { ...BASIS, ...over };
+  return {
+    deployed: b.deployed,
+    aave: { totalDebtUsd: b.debtUsdc },
+    venues: null,
+    lpUnreadable: null,
+    lpPositions: [],
+    lpDirectConfigured: false,
+    lpPositionIds: b.lpIds.filter((x) => x.startsWith("e:")).map((x) => BigInt(x.slice(2))),
+    lpPositionIdsDirect: b.lpIds.filter((x) => x.startsWith("d:")).map((x) => BigInt(x.slice(2))),
+  } as never;
+};
+const rereadSame = async () => accountWith();
+
 // ---- Reduction 2 (FLOWS.md §9, 2026-11-23): a live grant that covers this open is not asked for again ----
 
 const LIMITS = grantTokenLimits(15926.178, { address: BASE_TOKENS.cbBTC.address, symbol: "cbBTC", decimals: 8, priceUsd: 79630.89 }, []);
@@ -708,8 +725,8 @@ const linesFrom = (scale: bigint) => Object.fromEntries(LIMITS.map((l) => [l.tok
 test("reduction 2: the account's live grant covers every line this open sizes → no grant prompt, the step is reported skipped", async () => {
   const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: linesFrom(2n) } });
   const { events, emit } = collect();
-  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true };
-  const res = await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS);
+  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true, grantSizedFrom: BASIS };
+  const res = await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, undefined, rereadSame);
   assert.ok(res);
   assert.ok(!writes.some((w) => w.functionName === "grant"), writes.map((w) => w.functionName).join(","));
   const g = buildOpenPlan(input).find((c) => c.kind === "grant")!;
@@ -718,16 +735,16 @@ test("reduction 2: the account's live grant covers every line this open sizes �
 
 test("reduction 2: the page said 'covered' but at sign time a line is short → the grant IS asked, re-sized", async () => {
   const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { ...linesFrom(1n), [BASE_TOKENS.USDC.address]: 1n } } });
-  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true };
-  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS);
+  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true, grantSizedFrom: BASIS };
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS, undefined, rereadSame);
   assert.ok(writes.some((w) => w.functionName === "grant"));
 });
 
 test("reduction 2: a deployed account's grant cannot be read at sign time → refused before ANY prompt (a re-grant could delete lines it cannot see)", async () => {
   const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n });
   const { events, emit } = collect();
-  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true };
-  assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS), null);
+  const input = { ...openInput, accountDeployed: true, existingGrantCovers: true, grantSizedFrom: BASIS };
+  assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, undefined, rereadSame), null);
   assert.equal(writes.length + signed.length, 0);
   assert.ok(events.some((e) => e.type === "blocked" && /could not be read in full/.test(e.reason)));
 });
@@ -744,9 +761,9 @@ test("reduction 2: a first-time account holds no grant, so nothing is read and t
 test("a re-grant at open carries forward a live line this open does not size (another position's WETH) — the keeper keeps its budget", async () => {
   const WETH = BASE_TOKENS.WETH.address;
   const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { [BASE_TOKENS.USDC.address]: 1n, [WETH]: 12_345n } } });
-  const input = { ...openInput, accountDeployed: true };
+  const input = { ...openInput, accountDeployed: true, grantSizedFrom: BASIS };
   // Next up 13: a carried line is checked against what this app would set for it; a WETH cap well above 12,345.
-  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS, { [WETH.toLowerCase()]: 10n ** 24n });
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS, { [WETH.toLowerCase()]: 10n ** 24n }, rereadSame);
   const g = writes.find((w) => w.functionName === "grant")!;
   assert.ok(g, "the grant is asked (the USDC line was short)");
   const perm = (g.args as unknown[])[1] as { tokenLimits: { token: string; amountPerPeriod: bigint }[] };
@@ -757,8 +774,8 @@ test("a re-grant at open carries forward a live line this open does not size (an
 test("Next up 13: a carried line the read RPC inflated is signed only at what this app would set for it", async () => {
   const WETH = BASE_TOKENS.WETH.address;
   const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { [BASE_TOKENS.USDC.address]: 1n, [WETH]: 10n ** 30n } } });
-  const input = { ...openInput, accountDeployed: true };
-  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS, { [WETH.toLowerCase()]: 10n ** 24n });
+  const input = { ...openInput, accountDeployed: true, grantSizedFrom: BASIS };
+  await runOpen(ctx, input, buildOpenPlan(input), collect().emit, LIMITS, { [WETH.toLowerCase()]: 10n ** 24n }, rereadSame);
   const g = writes.find((w) => w.functionName === "grant")!;
   assert.ok(g, "the grant is asked");
   const perm = (g.args as unknown[])[1] as { tokenLimits: { token: string; amountPerPeriod: bigint }[] };
@@ -769,8 +786,8 @@ test("Next up 13: a carried line this app cannot price refuses the open's grant 
   const WETH = BASE_TOKENS.WETH.address;
   const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { [BASE_TOKENS.USDC.address]: 1n, [WETH]: 5n } } });
   const { events, emit } = collect();
-  const input = { ...openInput, accountDeployed: true };
-  assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, {}), null);
+  const input = { ...openInput, accountDeployed: true, grantSizedFrom: BASIS };
+  assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, {}, rereadSame), null);
   assert.equal(writes.length, 0, "nothing was sent");
   assert.equal(signed.length, 0, "nothing was signed");
   assert.ok(events.some((e) => e.type === "blocked" && /WETH budget this app cannot check/.test(e.reason)));
@@ -890,4 +907,98 @@ describe("quoteBand: the centre is checked against the oracle (Next up 14)", () 
     const band = await quoteBand(bandRead(sqrtWethInBtc(0.03125 * 1.01), oracle).read, DEMO_DEPLOYMENT.lpVenue, WETH_CBBTC_ID, 500);
     assert.ok(band.minSqrtPriceX96 > 0n);
   });
+});
+
+// ---- Next up 130: the account is re-read beside the live grant; a re-grant from an outgrown read is refused ----
+
+const shortGrant = () => ({ active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: { ...linesFrom(1n), [BASE_TOKENS.USDC.address]: 1n } });
+
+test("130: a position opened in another tab since the page read the account → the re-grant is refused before ANY prompt", async () => {
+  const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: shortGrant() });
+  const { events, emit } = collect();
+  const input = { ...openInput, accountDeployed: true, grantSizedFrom: BASIS };
+  const res = await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, undefined, async () => accountWith({ lpIds: ["e:42"] }));
+  assert.equal(res, null);
+  assert.equal(writes.length + signed.length, 0, "nothing signed, nothing sent");
+  assert.ok(events.some((e) => e.type === "blocked" && /a liquidity position was opened/.test(e.reason) && /re-read your account/.test(e.reason)));
+});
+
+test("130: a borrow since the read (debt up 50 %) → refused; interest alone (+0.01 %) → the grant is asked", async () => {
+  const input = { ...openInput, accountDeployed: true, grantSizedFrom: BASIS };
+  const a = fakeCtx({ allowance: 2n ** 256n - 1n, grant: shortGrant() });
+  const ev = collect();
+  assert.equal(await runOpen(a.ctx, input, buildOpenPlan(input), ev.emit, LIMITS, undefined, async () => accountWith({ debtUsdc: BASIS.debtUsdc * 1.5 })), null);
+  assert.equal(a.writes.length + a.signed.length, 0);
+  assert.ok(ev.events.some((e) => e.type === "blocked" && /debt rose/.test(e.reason)));
+  const b = fakeCtx({ allowance: 2n ** 256n - 1n, grant: shortGrant() });
+  await runOpen(b.ctx, input, buildOpenPlan(input), collect().emit, LIMITS, undefined, async () => accountWith({ debtUsdc: BASIS.debtUsdc * 1.0001 }));
+  assert.ok(b.writes.some((w) => w.functionName === "grant"));
+});
+
+test("130: an account that cannot be re-read, or a sizing with no basis, refuses the re-grant before ANY prompt", async () => {
+  for (const [input, reread] of [
+    [{ ...openInput, accountDeployed: true, grantSizedFrom: BASIS }, async () => null],
+    [{ ...openInput, accountDeployed: true, grantSizedFrom: BASIS }, async () => { throw new Error("rpc down"); }],
+    [{ ...openInput, accountDeployed: true, grantSizedFrom: BASIS }, undefined],
+    [{ ...openInput, accountDeployed: true, grantSizedFrom: null }, rereadSame],
+  ] as const) {
+    const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: shortGrant() });
+    const { events, emit } = collect();
+    assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, undefined, reread as never), null);
+    assert.equal(writes.length + signed.length, 0);
+    assert.ok(events.some((e) => e.type === "blocked" && /could not be re-read/.test(e.reason)));
+  }
+});
+
+test("130: a covering grant is re-read and skipped when nothing changed; a first-time account another tab created is refused", async () => {
+  let reads = 0;
+  const covered = fakeCtx({ allowance: 2n ** 256n - 1n, grant: { active: true, expiry: 1_700_000_000 + 20 * 86_400, lines: linesFrom(2n) } });
+  const inputC = { ...openInput, accountDeployed: true, existingGrantCovers: true, grantSizedFrom: BASIS };
+  assert.ok(await runOpen(covered.ctx, inputC, buildOpenPlan(inputC), collect().emit, LIMITS, undefined, async () => (reads++, accountWith())));
+  assert.ok(!covered.writes.some((w) => w.functionName === "grant"));
+  assert.equal(reads, 1, "read once before the first prompt; nothing is granted, so no second read");
+  // The page read "no account yet"; another tab has since created it (and opened there).
+  const first = { ...openInput, grantSizedFrom: { ...BASIS, deployed: false, debtUsdc: 0 } };
+  const b = fakeCtx({ allowance: 2n ** 256n - 1n });
+  const ev = collect();
+  assert.equal(await runOpen(b.ctx, first, buildOpenPlan(first), ev.emit, LIMITS, undefined, async () => accountWith({ lpIds: ["e:5"] })), null);
+  assert.equal(b.writes.length + b.signed.length, 0, "nothing signed: the live grant was never read");
+  assert.ok(ev.events.some((e) => e.type === "blocked" && /was created \(another tab\?\)/.test(e.reason)));
+});
+
+test("130 review: a first-time open is granted when, after it lands, only its own position and borrow appeared", async () => {
+  let n = 0;
+  const reread = async () => (n++ === 0 ? accountWith({ deployed: false, debtUsdc: 0 }) : accountWith({ lpIds: ["e:1"], debtUsdc: openInput.borrowUsdc }));
+  const first = { ...openInput, grantSizedFrom: { ...BASIS, deployed: false, debtUsdc: 0 } };
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n });
+  assert.ok(await runOpen(ctx, first, buildOpenPlan(first), collect().emit, LIMITS, undefined, reread));
+  assert.ok(writes.some((w) => w.functionName === "grant"), "its own position and borrow are not a change");
+  assert.equal(n, 2, "read before the first prompt and again just before the grant");
+});
+
+test("130 review: another tab's position that lands while this open waits on the wallet → the grant is not sent, the open is reported", async () => {
+  let n = 0;
+  const reread = async () => (n++ === 0 ? accountWith() : accountWith({ lpIds: ["e:1", "e:2"], debtUsdc: BASIS.debtUsdc + openInput.borrowUsdc + 5_000 }));
+  const input = { ...openInput, accountDeployed: true, grantSizedFrom: BASIS };
+  const { ctx, writes } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: shortGrant() });
+  const { events, emit } = collect();
+  const res = await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, undefined, reread);
+  assert.ok(res, "the open is reported, never null (a retry would open a second position)");
+  assert.ok(writes.some((w) => w.functionName === "createAccountAndExec" || w.functionName === "execWithCallback"), writes.map((w) => w.functionName).join(","));
+  assert.ok(!writes.some((w) => w.functionName === "grant"), "the grant is not sent");
+  assert.ok(events.some((e) => e.type === "blocked" && /was not sent: a liquidity position was opened/.test(e.reason) && /grant the keeper permission from the dashboard/.test(e.reason)));
+});
+
+test("130 review: a position list that could not all be read on the re-read is a change when the sizing's list was whole", async () => {
+  const input = { ...openInput, accountDeployed: true, grantSizedFrom: BASIS };
+  const { ctx, writes, signed } = fakeCtx({ allowance: 2n ** 256n - 1n, grant: shortGrant() });
+  const { events, emit } = collect();
+  const cutOff = async () => ({ ...(accountWith() as object), lpDirectConfigured: true, lpDirectOverflow: { held: 600, scanned: 512 } }) as never;
+  assert.equal(await runOpen(ctx, input, buildOpenPlan(input), emit, LIMITS, undefined, cutOff), null);
+  assert.equal(writes.length + signed.length, 0);
+  assert.ok(events.some((e) => e.type === "blocked" && /could not all be listed/.test(e.reason)));
+  const unread = fakeCtx({ allowance: 2n ** 256n - 1n, grant: shortGrant() });
+  const ev = collect();
+  assert.equal(await runOpen(unread.ctx, input, buildOpenPlan(input), ev.emit, LIMITS, undefined, async () => ({ ...(accountWith() as object), lpUnreadable: "LP positions unreadable" }) as never), null);
+  assert.ok(ev.events.some((e) => e.type === "blocked" && /could not be re-read/.test(e.reason)));
 });

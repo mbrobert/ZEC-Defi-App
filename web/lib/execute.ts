@@ -43,8 +43,8 @@ import {
   UNWIND_SELECTOR,
 } from "./plan";
 import { MAX_QUOTE_DIVERGENCE, poolPriceToken0InToken1, QuoteRefused, quoteUnwindSwap } from "./quote";
-import { readKeeperGrant, readLpEntries, safeMulticall, type MarketRead, type ReadClient } from "./reads";
-import { grantCoversOpen, mergeGrantLines, type KeeperGrantRead } from "./keeper";
+import { readKeeperGrant, readLpEntries, safeMulticall, type AccountRead, type MarketRead, type ReadClient } from "./reads";
+import { grantCoversOpen, mergeGrantLines, sizingBasisOf, sizingChanged, type KeeperGrantRead, type SizingBasis } from "./keeper";
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
 import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tickmath";
 import { toAtomic } from "./math";
@@ -264,6 +264,8 @@ export async function runOpen(
   grantLimits?: { token: Address; amountPerPeriod: bigint }[] | Error,
   /** Next up 13: `grantLineCaps` for the same debt — a carried live line is checked against it (absent = none carried). */
   grantCaps?: Readonly<Record<string, bigint>>,
+  /** Next up 130: a fresh account read (the page's own query, refetched), compared with `input.grantSizedFrom` before a re-grant. */
+  rereadAccount?: () => Promise<AccountRead | null>,
 ): Promise<{ account: Address } | null> {
   const d = input.deployment;
   if (!d || d.demo || !input.predictedAccount) {
@@ -312,6 +314,8 @@ export async function runOpen(
   // re-grant carries every live line forward (account.grant deletes the lines it is not given).
   const grantStep = calls.find((c) => c.kind === "grant");
   let grantDecision: { skip: true } | { lines: { token: Address; amountPerPeriod: bigint }[] } | null = null;
+  /** Next up 130: the account as re-read before the first prompt; the grant is checked against it once the open landed. */
+  let checkedBasis: SizingBasis | null = null;
   // A pool token this app cannot know is permanent, not a failed read: the open goes ahead and its grant is
   // refused by name after it (the plan said so before the button). Every other sizing failure stops here.
   if (grantStep && d.keeper && grantLimits !== undefined && !(grantLimits instanceof GrantTokenUnknown)) {
@@ -319,6 +323,23 @@ export async function runOpen(
     if (grantLimits instanceof Error) {
       emit({ type: "blocked", step: firstStep, reason: `The keeper permission cannot be sized, so nothing was signed and nothing is open: ${grantLimits.message}. If a read failed, try again in a minute; in Advanced mode you can also open without keeper protection.` });
       return null;
+    }
+    // Next up 130: `account.grant` replaces every line, and this sizing came from the page's read (up to 30 s old).
+    // A position, a borrow or the account itself appearing since (another tab) would lose or shrink its line — or
+    // skip the live-grant read altogether — so the account is re-read now, before any prompt, and again just before
+    // the grant is sent (after the open has landed, below).
+    if (input.accountDeployed || rereadAccount) {
+      const now_ = await freshBasis(rereadAccount);
+      if (!input.grantSizedFrom || !now_) {
+        emit({ type: "blocked", step: firstStep, reason: "Your account could not be re-read just now, so a new keeper permission could drop a budget another position needs. Nothing was signed and nothing is open. Try again in a minute." });
+        return null;
+      }
+      const changed = sizingChanged(input.grantSizedFrom, now_);
+      if (changed) {
+        emit({ type: "blocked", step: firstStep, reason: `Your account changed: ${changed}. The keeper permission would have been sized without it, so nothing was signed and nothing is open. The page has re-read your account; review and try again.` });
+        return null;
+      }
+      checkedBasis = now_;
     }
     // An account not yet deployed can hold no grant. A deployed one's grant must be read IN FULL: a re-grant
     // built on a partial read would delete the lines it could not see.
@@ -410,6 +431,17 @@ export async function runOpen(
         emit({ type: "blocked", step: c.step, reason: `The keeper permission was not built: ${grantLimits.message}. Your position is open; you can grant it later from the dashboard.` });
         return opened;
       }
+      // Next up 130 (review): the wallet prompts and the open took time — another tab may have opened a position or
+      // borrowed meanwhile. Only this open's own position and borrow may have appeared since the check above.
+      if (checkedBasis) {
+        const now_ = await freshBasis(rereadAccount);
+        // This open created the account if it did not exist: compare as deployed.
+        const changed = now_ ? sizingChanged({ ...checkedBasis, deployed: true }, now_, { newIds: input.strategy === "lp" ? 1 : 0, extraDebtUsdc: input.borrowUsdc }) : "your account could not be re-read";
+        if (changed) {
+          emit({ type: "blocked", step: c.step, reason: `The keeper permission was not sent: ${changed}, so it would have been sized without that. Your position is open; grant the keeper permission from the dashboard, which sizes it from everything the account holds.` });
+          return opened;
+        }
+      }
       let spec: WriteSpec;
       try {
         spec = encodeGrantWrite({ account: input.predictedAccount, deployment: d, tokenLimits: grantDecision ? grantDecision.lines : (grantLimits ?? []), nowSeconds: ctx.nowSeconds() });
@@ -426,6 +458,16 @@ export async function runOpen(
     }
   }
   return { account: input.predictedAccount };
+}
+
+/** Next up 130: the account re-read through the page's own query, as a sizing basis; null when it cannot be read. */
+async function freshBasis(reread: (() => Promise<AccountRead | null>) | undefined): Promise<SizingBasis | null> {
+  if (!reread) return null;
+  try {
+    return sizingBasisOf(await reread());
+  } catch {
+    return null;
+  }
 }
 
 /** The wallet's ERC-20 allowance to Permit2 for `token`; undefined when it cannot be read (never guessed). */

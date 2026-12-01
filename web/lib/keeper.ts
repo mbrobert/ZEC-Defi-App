@@ -291,6 +291,50 @@ export function grantSizingComplete(account: AccountRead | null): boolean {
 }
 
 /**
+ * Next up 130: what a grant's sizing was built from — whether the account exists, its LP ids (engine `e:`, direct
+ * `d:`), its debt in USDC (`grantDebtUsd` at a USDC price of 1) and whether that list was whole (`grantSizingComplete`).
+ * Null when the debt cannot be known or the position list did not read (`lpUnreadable`): nothing can be compared then.
+ */
+export interface SizingBasis {
+  deployed: boolean;
+  lpIds: string[];
+  debtUsdc: number;
+  complete: boolean;
+}
+export function sizingBasisOf(account: AccountRead | null): SizingBasis | null {
+  if (!account) return null;
+  if (account.deployed && account.lpUnreadable !== null && account.lpUnreadable !== undefined) return null;
+  const debt = grantDebtUsd(account, 1);
+  if ("refused" in debt) return null;
+  const lpIds = [...(account.lpPositionIds ?? []).map((id) => `e:${id}`), ...(account.lpPositionIdsDirect ?? []).map((id) => `d:${id}`)].sort();
+  return { deployed: account.deployed, lpIds, debtUsdc: debt.usd, complete: grantSizingComplete(account) };
+}
+
+/** Interest moves the debt far less than this over the minutes a page is open; a new borrow moves it more. */
+export const SIZING_DEBT_DRIFT = { pct: 1, usdc: 1 } as const;
+
+/**
+ * Next up 130: did the account change since the read a grant was sized from, in a way that needs a BIGGER grant? A
+ * position opened in another tab adds LP ids and debt the stale sizing never saw, and `account.grant` replaces every
+ * line — so a re-grant from that sizing would drop or shrink the budget the new position's unwind needs. Names why,
+ * or null. A closed position or a repaid loan only needs less and is not a change. `allow` admits this open's own
+ * effect when checking again after it landed: up to `newIds` new LP ids and `extraDebtUsdc` more debt.
+ */
+export function sizingChanged(then: SizingBasis, now: SizingBasis, allow: { newIds: number; extraDebtUsdc: number } = { newIds: 0, extraDebtUsdc: 0 }): string | null {
+  if (then.deployed !== now.deployed) return now.deployed ? "your Oilskin account was created (another tab?) since this page read it" : "your Oilskin account could not be found";
+  if (then.complete && !now.complete) return "your positions could not all be listed just now";
+  const before = new Set(then.lpIds);
+  const added = now.lpIds.filter((id) => !before.has(id));
+  if (added.length > allow.newIds) {
+    const n = added.length - allow.newIds;
+    return `${n === 1 ? "a liquidity position was" : `${n} liquidity positions were`} opened on your account since this page read it`;
+  }
+  const limit = (then.debtUsdc + allow.extraDebtUsdc) * (1 + SIZING_DEBT_DRIFT.pct / 100) + SIZING_DEBT_DRIFT.usdc;
+  if (now.debtUsdc > limit) return `your debt rose from ${then.debtUsdc.toFixed(2)} to ${now.debtUsdc.toFixed(2)} USDC since this page read it`;
+  return null;
+}
+
+/**
  * A re-grant's lines: this sizing wins for every token it lists (sized from the whole debt after the change, so
  * an outdated larger line is not re-signed with a fresh expiry). A live line it does NOT list is carried forward
  * as it is only while the sizing is incomplete (`carryUnlisted`: a position whose pool or token this app cannot

@@ -11,7 +11,7 @@ import { useAccountRead, useCbZecLane, useDeployment, useEntryCheck, useForecast
 import { marketForCollateral } from "@/lib/cbzec";
 import { cbzecPins } from "@/lib/env";
 import { entryRefusal } from "@/lib/entryGuard";
-import { grantCoversOpen, grantDebtUsd, grantSizingComplete } from "@/lib/keeper";
+import { grantCoversOpen, grantDebtUsd, grantSizingComplete, sizingBasisOf } from "@/lib/keeper";
 import { gateForDeployment } from "@/lib/gate";
 import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
@@ -51,7 +51,7 @@ function Wizard() {
   const offReason = useSigningOff();
   // W3-LOW-3: a direct-venue pool is only offered where the deployment has the direct venue.
   const gate = useMemo(() => gateForDeployment(servedGate, deployment), [servedGate, deployment]);
-  const { account } = useAccountRead(market);
+  const { account, refetch: refetchAccount } = useAccountRead(market);
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
   const { signTypedDataAsync } = useSignTypedData();
@@ -340,6 +340,8 @@ function Wizard() {
       permit2Allowance: permit2Allowance,
       existingGrantCovers: grantCovered,
       grantSizingComplete: sizingComplete,
+      // Next up 130: the read this grant is sized from; runOpen re-reads the account at sign time and compares.
+      grantSizedFrom: s.mode === "live" ? sizingBasisOf(account) : null,
     };
   }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, sizingComplete]);
 
@@ -425,6 +427,8 @@ function Wizard() {
       emit,
       sized instanceof Error ? sized : sized.limits,
       sized instanceof Error ? undefined : sized.caps,
+      // Next up 130: the page's own account query, refetched — a refusal leaves the page showing the fresh read.
+      async () => (await refetchAccount()).data ?? null,
     );
   };
 
