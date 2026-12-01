@@ -714,7 +714,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    position is) applied account-wide. Options: keep it (today); books the call did not touch keep the existing record as
    their bound (the record then only falls while another book owes); or per-venue records with a per-venue keeper
    ladder. blocked: founder decision. touches: `contracts/src/router`, `contracts/test`.
-132. [ ] **The review screen's ladder for an account with a lower book elsewhere** (planning of 36, Low): `planLoan`
+132. [~ 2026-11-30 builder] **The review screen's ladder for an account with a lower book elsewhere** (planning of 36, Low): `planLoan`
    (`web/lib/math.ts`) derives the ladder from the HF the user picks, but since `3c02784` the chain records the
    account's worst book, so a second open above an existing lower book is protected by the lower book's ladder. Say so
    before the button, and show the ladder the chain will record. Matters once a second asset can be opened (stage 1
