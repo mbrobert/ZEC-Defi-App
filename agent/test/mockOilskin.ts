@@ -12,7 +12,9 @@ import {
 } from "viem";
 import { AAVE_V3, COLLATERAL_ASSETS, COLLATERAL_SYMBOLS, MORPHO_BLUE } from "@zyo/shared";
 import { cctpMessengerAbi, cctpTransmitterAbi, aaveVenueAbi, clPoolAbi, collateralRegistryAbi, collateralVenueAbi, directLpVenueAbi, erc20BalanceAbi, lpVenueAbi, morphoBlueAbi, morphoVenueViewsAbi, oilskinAccountAbi, strategyRouterAbi, swapAdapterAbi } from "../src/abi/oilskin.js";
-import { CCTP_DOMAINS, encodeCctpBurnMessageV2, evmAddressToBytes32 } from "@zyo/shared";
+import { CCTP_DOMAINS, CCTP_V2_BASE, encodeCctpBurnMessageV2, evmAddressToBytes32 } from "@zyo/shared";
+import { oilskinAccountFactoryAbi } from "../src/abi/oilskin.js";
+import { FACTORY } from "./fixtures.js";
 import type { Address } from "../src/types/evm.js";
 import { MAX_UINT256 } from "../src/types/evm.js";
 import type { MockChain, MockLog } from "./mockChain.js";
@@ -116,8 +118,15 @@ export class MockOilskin {
    * messenger and transmitter addresses the burn's three events come from, and a counter for the nonce.
    */
   solanaRecipients = new Map<string, `0x${string}`>();
-  cctpMessenger = getAddress("0x0000000000000000000000000000000000000cc1") as Address;
-  cctpTransmitter = getAddress("0x0000000000000000000000000000000000000cc2") as Address;
+  // Circle's real Base addresses (Next up 50: the keeper reads CCTP events only from these emitters).
+  cctpMessenger = getAddress(CCTP_V2_BASE.tokenMessengerV2) as Address;
+  cctpTransmitter = getAddress(CCTP_V2_BASE.messageTransmitterV2) as Address;
+  /** Every installed account, so the mock factory can answer `accountOf(owner)` (Next up 50). */
+  private readonly installedAccounts: Address[] = [];
+  /** A deterministic owner per mock account (the account's address hex, reversed). */
+  ownerOf(account: Address): Address {
+    return getAddress("0x" + account.slice(2).toLowerCase().split("").reverse().join("")) as Address;
+  }
   cctpNonce = 0n;
   /** Per-id payout when it closes. */
   closeYield = new Map<bigint, CloseYield>();
@@ -404,6 +413,15 @@ export class MockOilskin {
 
   install(accounts: Address[]): void {
     const c = this.chain.contracts;
+    this.installedAccounts.push(...accounts);
+    // The factory made every installed account (Next up 50): accountOf(owner) is the account whose owner() it is.
+    c.set(FACTORY.toLowerCase(), (data) => {
+      const { functionName, args } = decodeFunctionData({ abi: oilskinAccountFactoryAbi, data });
+      if (functionName !== "accountOf") throw revert("mock factory: not callable");
+      const [owner] = args as unknown as [Address];
+      const made = this.installedAccounts.find((a) => this.ownerOf(a).toLowerCase() === owner.toLowerCase());
+      return encodeFunctionResult({ abi: oilskinAccountFactoryAbi, functionName, result: made ?? ("0x" + "00".repeat(20)) as Address });
+    });
     c.set(this.opts.router.toLowerCase(), (data) => {
       const { functionName } = decodeFunctionData({ abi: strategyRouterAbi, data });
       if (functionName === "USDC") return encodeFunctionResult({ abi: strategyRouterAbi, functionName, result: this.usdc });
@@ -679,6 +697,7 @@ export class MockOilskin {
 
   private accountCall(account: Address, data: Hex, from: Address | undefined, mutate: boolean): Hex {
     const { functionName, args } = decodeFunctionData({ abi: oilskinAccountAbi, data });
+    if (functionName === "owner") return encodeFunctionResult({ abi: oilskinAccountAbi, functionName, result: this.ownerOf(account) });
     if (functionName === "grantOf") {
       const [keeper, target, selector] = args as [Address, Address, Hex];
       const g = this.grants.get(`${keeper}:${target}:${selector}`.toLowerCase());

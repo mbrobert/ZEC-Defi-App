@@ -21,7 +21,7 @@ import { ladderFor, decodeCctpBurnMessageV2 } from "@zyo/shared";
 import { GRANT_SELECTORS } from "../src/abi/oilskin.js";
 import { KeeperDispatcher } from "../src/dispatch/keeperDispatcher.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
-import { ACCOUNT_A, CBBTC as CBBTC_FIXTURE, USDC, newMockChain } from "./fixtures.js";
+import { ACCOUNT_A, CBBTC as CBBTC_FIXTURE, FACTORY, USDC, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
 import { CircleFeeClient } from "../src/solana/circleFees.js";
 import type { SolanaDispatchRecord } from "../src/solana/dispatcher.js";
@@ -125,7 +125,7 @@ async function baseRig() {
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 });
   const sink = memorySink();
   const notifier = { failures: 0, channels: ["test"], hasPersonChannel: true, deliver: async () => ({ personReached: true }) };
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER_BASE, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER_BASE, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, factory: FACTORY, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
   oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }, { id: 2n, poolId: POOL_A }]);
   oil.defaultCloseYield = { usdc: 2_000_000_000n, other: 0n };
   oil.usdcBalances.set(ACCOUNT_A.toLowerCase(), 150_000_000n);

@@ -19,7 +19,7 @@ import { Logger, memorySink } from "../src/log.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
 import type { DispatchRecord } from "../src/store/keeperStore.js";
 import type { Address } from "../src/types/evm.js";
-import { ACCOUNT_A, CBBTC, USDC, newMockChain } from "./fixtures.js";
+import { ACCOUNT_A, CBBTC, FACTORY, USDC, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
 /** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
 const LADDER_125 = ladderFor(1.25);
@@ -56,7 +56,7 @@ async function rig() {
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 });
   const sink = memorySink();
   const notifier = { failures: 0, channels: ["test"], hasPersonChannel: true, deliver: async () => ({ personReached: true }) };
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, factory: FACTORY, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
   const grantBurn = (over: Partial<{ active: boolean; allowCallback: boolean; expiry: number }> = {}) => oil.grant(KEEPER, ROUTER, GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"], over);
   const intent = (action: string, usdcNeeded: bigint | null, over: Record<string, unknown> = {}) => ({
     record: record(action),
@@ -271,5 +271,46 @@ describe("dispatchBurn → confirmBurn against the mock account", () => {
     assert.equal(s.cctp?.destinationDomain, CCTP_DOMAINS.solana);
     assert.equal(s.message?.amount, 1_000_000_000n);
     assert.equal(s.recipient, RECIPIENT);
+  });
+});
+
+
+describe("Next up 50 (RT-20261124-15): a burn is signed only for an account the factory made", () => {
+  it("a factory-made account burns; the factory is asked before any estimate or send", async () => {
+    const r = await rig();
+    r.grantBurn();
+    r.oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }]);
+    r.oil.defaultCloseYield = { usdc: 1_000_000_000n, other: 0n };
+    r.oil.solanaRecipients.set(ACCOUNT_A.toLowerCase(), RECIPIENT);
+    const res = await r.dispatcher.dispatchBurn(r.intent("burn-emergency", null));
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    const methods = r.chain.calls.map((c) => c.method);
+    const firstEstimate = methods.indexOf("eth_estimateGas");
+    const factoryRead = r.chain.calls.findIndex((c) => c.method === "eth_call" && c.label.toLowerCase() === `custom(${FACTORY.toLowerCase()})`);
+    assert.ok(factoryRead >= 0 && (firstEstimate === -1 || factoryRead < firstEstimate), "the factory is read before any estimate");
+  });
+
+  it("no factory configured: refused (not permanent), nothing estimated or sent", async () => {
+    const r = await rig();
+    r.grantBurn();
+    r.oil.solanaRecipients.set(ACCOUNT_A.toLowerCase(), RECIPIENT);
+    (r.dispatcher as unknown as { d: { factory?: unknown } }).d.factory = undefined;
+    const res = await r.dispatcher.dispatchBurn(r.intent("burn-emergency", null));
+    assert.equal(res.status, "REFUSED");
+    assert.notEqual((res as { permanent?: boolean }).permanent, true);
+    assert.match((res as { reason: string }).reason, /no account factory configured/);
+    assert.equal(r.chain.calls.filter((c) => c.method === "eth_sendRawTransaction" || c.method === "eth_estimateGas").length, 0);
+  });
+
+  it("a factory read that fails in transport is a transient refusal, not a verdict on the account", async () => {
+    const r = await rig();
+    r.grantBurn();
+    r.oil.solanaRecipients.set(ACCOUNT_A.toLowerCase(), RECIPIENT);
+    r.chain.contracts.set(FACTORY.toLowerCase(), () => {
+      throw new Error("HTTP 429 Too Many Requests");
+    });
+    const res = await r.dispatcher.dispatchBurn(r.intent("burn-emergency", null));
+    assert.equal(res.status, "REFUSED");
+    assert.notEqual((res as { permanent?: boolean }).permanent, true, JSON.stringify(res));
   });
 });

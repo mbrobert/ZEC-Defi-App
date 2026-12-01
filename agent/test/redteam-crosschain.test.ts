@@ -36,7 +36,7 @@ import { KeeperSolanaDispatcher, type SolanaDispatchRecord } from "../src/solana
 import { OILSKIN_ERRORS, PK, ata } from "../src/solana/layouts.js";
 import type { DispatchRecord } from "../src/store/keeperStore.js";
 import type { Address } from "../src/types/evm.js";
-import { ACCOUNT_A, CBBTC, USDC, newMockChain } from "./fixtures.js";
+import { ACCOUNT_A, CBBTC, FACTORY, USDC, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
 /** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
 const LADDER_125 = ladderFor(1.25);
@@ -361,7 +361,7 @@ describe("red team: events from an emitter that is not the router", () => {
     const wallet = createWalletClient({ account: privateKeyToAccount(KEY), chain: base, transport: chain.transport() });
     const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 });
     const notifier = { failures: 0, channels: ["test"], hasPersonChannel: true, deliver: async () => ({ personReached: true }) };
-    const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: LADDER_125, log: quietLog(), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
+    const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, factory: FACTORY, reader, ladder: LADDER_125, log: quietLog(), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
     oil.grant(KEEPER, ROUTER, GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"], {});
     oil.setPositions(ACCOUNT_A, [{ id: 1n, poolId: POOL_A }]);
     oil.defaultCloseYield = { usdc: 1_000_000_000n, other: 0n };

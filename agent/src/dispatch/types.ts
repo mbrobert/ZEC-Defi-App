@@ -78,7 +78,8 @@ export type DispatchResult =
    */
   | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean; escalateNow?: boolean; waitCapS?: number }
   | { status: "SUPERSEDED"; reason: string }
-  | { status: "FAILED"; error: string };
+  /** `permanent` (Next up 50): a burn receipt that burned nothing — reverted, or no router BurnedToSolana — ends the crossing. */
+  | { status: "FAILED"; error: string; permanent?: boolean };
 
 /**
  * What a confirmed Base burn leaves for the Solana side to finish (BUILD-PLAN D6 / A5.2; Stream C fills the

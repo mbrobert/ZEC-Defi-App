@@ -315,6 +315,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
       wallet,
       keeper: account.address,
       router: config.routerAddress,
+      factory: config.factoryAddress, // Next up 50: a burn is signed only for an account this factory made
       lpVenue,
       lpVenueDirect,
       ownMints: lpVenueDirect ? { ids: (a) => store.lpMintsOf(a, lpVenueDirect!), through: () => store.lpMintsCursorFor(lpVenueDirect!) } : null,

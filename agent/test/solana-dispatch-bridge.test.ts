@@ -94,7 +94,7 @@ function record(account: PublicKey, over: Partial<SolanaDispatchRecord> = {}): S
   return { key: `${account.toBase58()}:1:1:derisk`, account: account.toBase58(), episode: 1, seq: 1, action: "derisk", rung: "derisk", hf: 1.1, status: "PENDING", attempts: 0, createdAt: now, updatedAt: now, ...over };
 }
 
-function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number; noTable?: boolean } = {}) {
+function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number; noTable?: boolean; burnConfirm?: () => BurnResult } = {}) {
   const sink = memorySink();
   const events: KeeperEvent[] = [];
   const burnerCalls: Parameters<BaseBurner["dispatch"]>[0][] = [];
@@ -103,7 +103,7 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
       burnerCalls.push(input);
       return burnerScript(input);
     },
-    confirm: async () => ({ status: "FAILED", error: "not used here" }),
+    confirm: async () => (opts.burnConfirm ? opts.burnConfirm() : { status: "FAILED", error: "not used here" }),
   };
   const d = new KeeperSolanaDispatcher({
     connection: w.connection,
@@ -131,6 +131,16 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
 }
 
 describe("the Solana dispatcher's bridge route", () => {
+  it("Next up 50: a Base burn that burned nothing comes back FAILED and PERMANENT through the Solana dispatcher (mapBurn carries it)", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { burnConfirm: () => ({ status: "FAILED", permanent: true, error: "burn transaction reverted on chain — nothing left the account" }) });
+    const rec = { ...record(w.account), status: "SENT", bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } } as never;
+    const out = await r.d.confirm(rec);
+    assert.equal(out.status, "FAILED", JSON.stringify(out));
+    assert.equal((out as { permanent?: boolean }).permanent, true);
+    assert.match((out as { error: string }).error, /^Base burn: /);
+  });
+
   it("Next up 54: with no CCTP_LOOKUP_TABLE set, a linked pair below the de-risk rung is answered on Solana — no burn that could never be delivered", async () => {
     const w = world();
     const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });

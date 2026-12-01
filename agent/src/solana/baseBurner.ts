@@ -34,6 +34,10 @@ export interface BurnDispatcherLike {
 }
 
 export interface KeeperBaseBurnerDeps {
+  /**
+   * The Base dispatcher. Build it with `factory` (ACCOUNT_FACTORY_ADDRESS): without one it refuses every burn, never
+   * sending to a contract posing as a paired account (RT-20261124-15, Next up 50).
+   */
   base: BurnDispatcherLike;
   /** null = Circle is never asked; the chooser then sends Fast at the policy's ceiling and says so. */
   fees: CircleFeeClient | null;

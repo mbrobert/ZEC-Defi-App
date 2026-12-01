@@ -11,7 +11,7 @@ import { evaluateSnapshot } from "../src/engine/valuation.js";
 import { Logger, memorySink } from "../src/log.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
 import type { Address } from "../src/types/evm.js";
-import { ACCOUNT_A, CBBTC, USDC, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
+import { ACCOUNT_A, CBBTC, FACTORY, USDC, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
 /** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
 const LADDER_125 = ladderFor(1.25);
@@ -105,7 +105,7 @@ async function rig(opts: { hf?: number; burn?: boolean } = {}) {
   const wallet = createWalletClient({ account: privateKeyToAccount(KEY), chain: base, transport: chain.transport() });
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 1_000 });
   const sink = memorySink();
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000) });
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, factory: FACTORY, reader, ladder: LADDER_125, log: new Logger(sink.sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000) });
   const valuation = async () => {
     const ctx = await reader.readReserveContexts();
     const snap = await reader.readAccount(ACCOUNT_A, ctx, chain.blockNumber);

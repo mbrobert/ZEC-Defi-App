@@ -473,7 +473,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       case "REFUSED":
         return { status: "REFUSED", reason: `Base burn: ${r.reason}`, permanent: r.permanent };
       case "FAILED":
-        return { status: "FAILED", error: `Base burn: ${r.error}` };
+        return { status: "FAILED", error: `Base burn: ${r.error}`, permanent: r.permanent }; // Next up 50: a burn that burned nothing is final
       case "SUPERSEDED":
         return { status: "SUPERSEDED", reason: `Base burn: ${r.reason}` };
       case "NOTIFIED":

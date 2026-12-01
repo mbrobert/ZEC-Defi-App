@@ -826,6 +826,15 @@ export class SolanaMonitor {
           patch.status = "REFUSED";
           patch.error = `permanent: ${msg}`;
           escalation = `keeper refused permanently: ${msg}`;
+        } else if (result.status === "FAILED" && result.permanent && crossing && rec.bridge!.stage === "burn-sent" && msg.startsWith("Base burn:")) {
+          // Next up 50 (founder, 2026-11-30): the Base receipt says the burn burned nothing (reverted, or no router
+          // BurnedToSolana) — nothing left the account, so there is nothing to deliver. The record ends AND its bridge
+          // closes, so the account's next rung may route again at once rather than wait out the stall window and then
+          // lose the Base leg for good. The burn hash stays in the error, where a person reads it.
+          patch.status = "ABANDONED";
+          patch.bridge = undefined;
+          patch.error = `permanent: the Base transaction ${rec.bridge!.burnTxHash} burned nothing (${msg}); there is nothing to deliver`;
+          escalation = `dispatch abandoned — ${patch.error}`;
         } else if (result.status === "FAILED" && result.permanent) {
           // A failure re-trying cannot fix — today only Circle returning a message that is not our burn
           // (AUDIT-2026-09-13.md O-5). Abandoned on the spot rather than re-run until the attempt cap:

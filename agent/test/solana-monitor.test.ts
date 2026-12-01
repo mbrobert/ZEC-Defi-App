@@ -863,6 +863,28 @@ describe("Solana monitor: a crossing the keeper cannot finish is routed as undel
     await r.close();
   });
 
+  it("Next up 50: a Base burn that burned nothing (reverted, or no BurnedToSolana) ends the crossing and closes its bridge — nothing to deliver", async () => {
+    const r = await rig();
+    const a = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 3_990n * ONE_USDC);
+    await r.tick();
+    r.world.zecUsd = P_REPAY;
+    r.fake.script.push(() => ({ status: "SENT", signature: BURN, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN, amountUsdc: "0", recipient: "0x" + "22".repeat(32) } }));
+    await r.tick();
+    r.fake.confirmScript.push(() => ({ status: "FAILED", permanent: true, error: "Base burn: burn transaction reverted on chain — nothing left the account" }));
+    await r.tick();
+    const rec = r.store.listDispatches({ account: a })[0];
+    assert.equal(rec.status, "ABANDONED");
+    assert.equal(rec.bridge, undefined, "the crossing is closed: nothing was burned, so nothing is in flight and the next rung may route again");
+    assert.match(rec.error ?? "", new RegExp(BURN), "the burn hash is kept where a person reads it");
+    const said = r.notifier.events.filter((e) => e.account === a && e.kind === "escalation").map((e) => e.reasons!.join("\n")).join("\n");
+    assert.match(said, /burned nothing/);
+    assert.doesNotMatch(said, /deliver by hand|is NOT delivered/);
+    const confirms = r.fake.confirms.length;
+    await r.tick();
+    assert.equal(r.fake.confirms.length, confirms, "never confirmed again");
+    await r.close();
+  });
+
   it("a permanent refusal on a plain record is unchanged: it is the owner's grant problem", async () => {
     const { r, a } = await crossingThenPermanent(false);
     const kinds = r.notifier.events.filter((e) => e.severity === "critical" && e.account === a).map((e) => e.kind);

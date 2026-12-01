@@ -1,6 +1,7 @@
 import {
   BaseError,
   ContractFunctionRevertedError,
+  ContractFunctionZeroDataError,
   decodeFunctionResult,
   formatUnits,
   parseEventLogs,
@@ -19,12 +20,13 @@ import {
   directLpVenueAbi,
   lpVenueAbi,
   oilskinAccountAbi,
+  oilskinAccountFactoryAbi,
   poolSwapAdapterAbi,
   strategyRouterAbi,
   swapAdapterAbi,
   GRANT_SELECTORS,
 } from "../abi/oilskin.js";
-import { decodeCctpBurnMessageV2, describeLpEnumerationFault, isLoanDust } from "@zyo/shared";
+import { CCTP_V2_BASE, decodeCctpBurnMessageV2, describeLpEnumerationFault, isLoanDust } from "@zyo/shared";
 import type { LadderRung } from "../engine/ladder.js";
 import { WAD, type Valuation } from "../engine/valuation.js";
 import type { Logger } from "../log.js";
@@ -113,6 +115,11 @@ export interface KeeperDispatcherDeps {
   };
   now?: () => Date;
   notifier?: Notifier;
+  /**
+   * The Oilskin account factory (RT-20261124-15, Next up 50). A burn is only signed for an account this factory made
+   * (`accountOf(account.owner()) == account`); without it, every burn is refused — never sent to a contract posing as one.
+   */
+  factory?: Address | null;
 }
 
 const GRANT_ERRORS = new Set(["NotGranted", "TokenNotBudgeted", "TokenBudgetExceeded", "ValueBudgetExceeded"]);
@@ -436,8 +443,11 @@ export interface BurnSummary {
 export function summarizeBurns(
   logs: readonly { address: `0x${string}`; data: `0x${string}`; topics: readonly `0x${string}`[] }[],
   account: Address,
-  router?: Address
+  router?: Address,
+  /** Circle's contracts on Base (Next up 50): CCTP events from any other emitter are ignored, as the router's are. */
+  cctp: { messenger: Address; transmitter: Address } = { messenger: CCTP_V2_BASE.tokenMessengerV2 as Address, transmitter: CCTP_V2_BASE.messageTransmitterV2 as Address }
 ): BurnSummary {
+  const from = (addr: Address) => logs.filter((l) => l.address.toLowerCase() === addr.toLowerCase());
   // The router's own word is only the router's (red team 2026-11-21): a `BurnedToSolana` from any other emitter is ignored.
   const routerLogs = router ? logs.filter((l) => l.address.toLowerCase() === router.toLowerCase()) : logs;
   const out: BurnSummary = { events: 0, burned: 0n, closed: 0n, failed: 0n, usdcFromLp: 0n, recipient: null, cctp: null, message: null };
@@ -461,7 +471,7 @@ export function summarizeBurns(
   type Deposit = { depositor?: string; amount?: bigint; mintRecipient?: `0x${string}`; destinationDomain?: number };
   let deposits: { args: Deposit }[] = [];
   try {
-    deposits = parseEventLogs({ abi: cctpMessengerAbi, logs: logs as never, eventName: "DepositForBurn" }) as unknown as { args: Deposit }[];
+    deposits = parseEventLogs({ abi: cctpMessengerAbi, logs: from(cctp.messenger) as never, eventName: "DepositForBurn" }) as unknown as { args: Deposit }[];
   } catch {
     deposits = [];
   }
@@ -474,7 +484,7 @@ export function summarizeBurns(
   type Sent = { message?: `0x${string}` };
   let sent: { args: Sent }[] = [];
   try {
-    sent = parseEventLogs({ abi: cctpTransmitterAbi, logs: logs as never, eventName: "MessageSent" }) as unknown as { args: Sent }[];
+    sent = parseEventLogs({ abi: cctpTransmitterAbi, logs: from(cctp.transmitter) as never, eventName: "MessageSent" }) as unknown as { args: Sent }[];
   } catch {
     sent = [];
   }
@@ -522,6 +532,8 @@ export function usdcNeededFor(v: OkValuation, targetHf: number, usdc: Address): 
 export class KeeperDispatcher implements Dispatcher {
   private readonly now: () => Date;
   private readonly decimalsCache = new Map<string, number>();
+  /** Accounts proven factory-made (Next up 50). Positive only: an owner never changes and the factory is immutable. */
+  private readonly factoryMade = new Set<string>();
   private readonly tickSpacingCache = new Map<string, number>();
 
   constructor(private readonly d: KeeperDispatcherDeps) {
@@ -818,6 +830,12 @@ export class KeeperDispatcher implements Dispatcher {
     const account = record.account;
     const selector = GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"];
 
+    // 0. RT-20261124-15 (Next up 50): only an account the factory made — anyone can set a recipient on the router and
+    // answer grantOf, and an estimateGas over a stranger's code is the stranger's to choose. Nothing is simulated,
+    // estimated or sent before this holds.
+    const made = await this.madeByFactory(account, signal);
+    if (made !== true) return made;
+
     // 1. The destination is the router's record, and it must be the Solana Account's token account.
     let recipient: `0x${string}`;
     try {
@@ -935,6 +953,30 @@ export class KeeperDispatcher implements Dispatcher {
    * on the amount and the recipient; anything else is FAILED by name. The bridge info returned carries what
    * Stream C needs to fetch the attestation and deliver on Solana.
    */
+  /** Next up 50: is `account` one the Oilskin factory made? `true`, or the refusal to return. */
+  private async madeByFactory(account: Address, signal?: AbortSignal): Promise<true | BurnResult> {
+    if (this.factoryMade.has(account.toLowerCase())) return true;
+    if (!this.d.factory) return { status: "REFUSED", reason: "no account factory configured — cannot tell an Oilskin account from a contract posing as one (RT-20261124-15)" };
+    const notOurs = (why: string): BurnResult => ({ status: "REFUSED", permanent: true, reason: `not an account the Oilskin factory made: ${why}` });
+    const answeredNo = (e: unknown) => e instanceof BaseError && !!e.walk((x) => x instanceof ContractFunctionRevertedError || x instanceof ContractFunctionZeroDataError);
+    let owner: Address;
+    try {
+      owner = (await this.call("owner", signal, () => this.d.client.readContract({ address: account, abi: oilskinAccountAbi, functionName: "owner" }))) as Address;
+    } catch (e) {
+      if (answeredNo(e)) return notOurs(`owner() did not answer (${errMsg(e)})`);
+      return { status: "REFUSED", reason: `cannot read the account's owner: ${errMsg(e)}` };
+    }
+    let predicted: Address;
+    try {
+      predicted = (await this.call("accountOf", signal, () => this.d.client.readContract({ address: this.d.factory!, abi: oilskinAccountFactoryAbi, functionName: "accountOf", args: [owner] }))) as Address;
+    } catch (e) {
+      return { status: "REFUSED", reason: `cannot read the factory's account for ${owner}: ${errMsg(e)}` };
+    }
+    if (predicted.toLowerCase() !== account.toLowerCase()) return notOurs(`the factory's account for its owner ${owner} is ${predicted}`);
+    this.factoryMade.add(account.toLowerCase());
+    return true;
+  }
+
   async confirmBurn(record: DispatchRecord, signal?: AbortSignal): Promise<BurnResult> {
     // A Solana record carries the Base hash in `bridge.burnTxHash` (its `txHash` is Solana-shaped); a Base record in `txHash`.
     const hash = (record.bridge?.burnTxHash ?? record.txHash) as Hex | undefined;
@@ -951,9 +993,10 @@ export class KeeperDispatcher implements Dispatcher {
       return { status: "FAILED", error: `receipt read failed: ${errMsg(e)}` };
     }
     if (!receipt) return { status: "SENT", txHash: hash };
-    if (receipt.status !== "success") return { status: "FAILED", error: "burn transaction reverted on chain" };
+    // Next up 50: a burn that burned nothing is final — nothing left the account, so nothing is in flight to deliver.
+    if (receipt.status !== "success") return { status: "FAILED", permanent: true, error: "burn transaction reverted on chain — nothing left the account" };
     const s = summarizeBurns(receipt.logs, record.account, this.d.router);
-    if (s.events === 0 || s.burned === 0n) return { status: "FAILED", error: "receipt succeeded but carries no BurnedToSolana for this account with a positive amount — not a burn" };
+    if (s.events === 0 || s.burned === 0n) return { status: "FAILED", permanent: true, error: "receipt succeeded but carries no BurnedToSolana for this account with a positive amount — not a burn" };
     if (!s.cctp || s.cctp.amount !== s.burned) return { status: "FAILED", error: `Circle's DepositForBurn (${s.cctp?.amount ?? "none"}) does not match the router's burn (${s.burned})` };
     if (!s.recipient || s.cctp.mintRecipient.toLowerCase() !== s.recipient.toLowerCase()) return { status: "FAILED", error: "the messenger's mint recipient is not the router's recorded recipient" };
     if (!s.message || s.message.amount !== s.burned) return { status: "FAILED", error: "no MessageSent carrying this burn's amount to the recorded recipient" };
