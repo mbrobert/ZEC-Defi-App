@@ -10,7 +10,7 @@ import { accountCreatedEvent, strategyRouterAbi } from "../src/abi/oilskin.js";
 import type { DispatchIntent, DispatchResult, Dispatcher } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import { HealthMonitor, rotate, type MonitorConfig } from "../src/monitors/healthMonitor.js";
-import { cappedRearm } from "../src/monitors/cappedClose.js";
+import { cappedRearm, foldCapped } from "../src/monitors/cappedClose.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
 import { AccountDiscovery } from "../src/services/discovery.js";
 import { LpMintScanner } from "../src/services/lpMints.js";
@@ -1063,6 +1063,26 @@ describe("health monitor — a capped close does not spend a refire (Next up 107
     await r.store.close();
   });
 
+  it("Next up 115: once the free sends the FIRST leftover allows are spent, pruning the earliest capped records does not buy another free one", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15)); // under repay, above derisk, held there
+    r.dispatcher.script.push(capped(60), capped(50), capped(40), capped(30), capped(20), capped(10));
+    for (let i = 0; i < 5; i++) await r.tick(); // 60, 50, 40, 30 re-arm free (4 ≤ ⌈60 / 15⌉); 20 goes out
+    assert.equal(repays(r), 5);
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.rungRefires?.repay ?? 0, 0, "all free so far");
+    // What `prune()` does in a long episode: the oldest terminal records go — here the first three capped sends.
+    await r.store.mutate((st) => {
+      st.dispatches = st.dispatches.filter((d) => ![60, 50, 40].includes(d.closeLeftOver ?? -1));
+    });
+    await r.tick(); // judged on the 20: the fifth capped send against a bound of four — counted, pruned records or not
+    assert.equal(repays(r), 6, "the rung is still answered");
+    assert.equal(r.store.getAccount(ACCOUNT_A)?.rungRefires?.repay, 1, "counted — without the summary the bound read ⌈30 / 15⌉ from what was left and freed it");
+    const h = r.store.getAccount(ACCOUNT_A)?.cappedHistory?.repay;
+    assert.deepEqual([h?.first, h?.sends, h?.lowest], [60, 5, 20], "the summary on the account record kept the whole history (the sixth send folds in at the next evaluation)");
+    await r.store.close();
+  });
+
   it("a leftover that does not fall (a stranger minting as fast as the keeper closes) is counted: the keeper cannot be made to spin", async () => {
     const r = await rig();
     r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
@@ -1120,6 +1140,32 @@ describe("health monitor — a capped close does not spend a refire (Next up 107
     assert.equal(cappedRearm(c(1, 0), [], true).free, false, "nothing left over");
     const r = cappedRearm(c(3, 1), [c(1, MAX_CLOSE_IDS_PER_TX), c(2, 2)], true);
     assert.deepEqual([r.cappedSends, r.allowed, r.free], [3, 1, false], "⌈K / K⌉ = 1 send is all the first leftover needed");
+  });
+
+  it("Next up 115: the free re-arm's bound survives a prune — the per-rung summary keeps the first leftover, the count and the lowest; without it the bound resets", () => {
+    const c = (seq: number, closeLeftOver: number, status = "CONFIRMED") => ({ seq, status, closeLeftOver });
+    const whole = [c(1, 60), c(2, 45), c(3, 30), c(4, 29)];
+    const last = whole[3]!;
+    const truth = cappedRearm(last, whole, true);
+    assert.deepEqual([truth.allowed, truth.cappedSends, truth.lowestBefore, truth.free], [Math.ceil(60 / MAX_CLOSE_IDS_PER_TX), 4, 30, true]);
+    // The summary folded while the records were all there, then the two oldest pruned.
+    const h = foldCapped(undefined, whole, 7)!;
+    const pruned = whole.slice(2);
+    const drifted = cappedRearm(last, pruned, true);
+    assert.notDeepEqual([drifted.allowed, drifted.cappedSends], [truth.allowed, truth.cappedSends], "without the summary the bound is read from what is left");
+    const kept = cappedRearm(last, pruned, true, foldCapped(h, pruned, 7));
+    assert.deepEqual([kept.allowed, kept.cappedSends, kept.lowestBefore, kept.free], [truth.allowed, truth.cappedSends, truth.lowestBefore, truth.free], "with it the result is the whole history's");
+    // Folding is incremental and idempotent: the same records twice change nothing; a newer one is added.
+    assert.deepEqual(foldCapped(h, whole, 7), h);
+    const h5 = foldCapped(h, [...pruned, c(5, 20)], 7)!;
+    assert.deepEqual([h5.first, h5.sends, h5.lastSeq, h5.lowest, h5.lowestBeforeLast], [60, 5, 5, 20, 29]);
+    // Only CONFIRMED capped records fold in; a new episode starts fresh.
+    assert.deepEqual(foldCapped(undefined, [c(1, 40, "FAILED"), c(2, 0)], 7), undefined);
+    const other = foldCapped(h, [c(9, 12)], 8)!;
+    assert.deepEqual([other.episode, other.first, other.sends], [8, 12, 1], "an old episode's summary is ignored");
+    // A summary that does not end at `last` (or a malformed one) leaves today's reading untouched.
+    assert.deepEqual(cappedRearm(c(3, 30), whole.slice(0, 2), true, h), cappedRearm(c(3, 30), whole.slice(0, 2), true));
+    assert.deepEqual(cappedRearm(last, pruned, true, { episode: 7, first: -1, sends: 0, lastSeq: 4, lowest: 0, lowestBeforeLast: null }), drifted, "malformed: ignored");
   });
 
   it("a rung the HF has cleared is not re-armed, leftover or not", async () => {

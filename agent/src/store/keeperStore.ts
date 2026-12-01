@@ -119,6 +119,11 @@ export interface AccountRecord<Id extends string = Address> {
   /** Times a rung was re-armed because the action it fired did not clear it. */
   rungRefires?: Record<string, number>;
   /**
+   * Next up 115: per rung, the summary of this episode's capped CONFIRMED records (`monitors/cappedClose.ts`
+   * `CappedHistory`) — kept here because pruning drops the oldest records, and with them the free re-arm's bound.
+   */
+  cappedHistory?: Record<string, { episode: number; first: number; sends: number; lastSeq: number; lowest: number; lowestBeforeLast: number | null }>;
+  /**
    * The grant expiry (seconds) a person was last told is near (perps K-7). Kept apart from `grant`, which every
    * grant read overwrites — inferring "already told" from it let a dispatch's read cancel the warning (RK-grant-1).
    */

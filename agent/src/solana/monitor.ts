@@ -27,7 +27,7 @@ import type { PairView } from "./pair.js";
 import { NULL_ORACLE, reserveOracleFields, type ReserveView } from "./layouts.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
-import { cappedRearm } from "../monitors/cappedClose.js";
+import { cappedRearm, foldEpisode, type CappedHistory } from "../monitors/cappedClose.js";
 import { resumeSlice } from "../monitors/resumeOrder.js";
 
 type Rec = AccountRecord<string>;
@@ -461,11 +461,11 @@ export class SolanaMonitor {
 
     const hf = valuation.kind === "OK" ? valuation.hf : Number.POSITIVE_INFINITY;
     const { ladder, entryHf } = this.resolveLadder(view);
-    const { ladder: startState, refires, rearmedIds } = this.reArmIneffective(rec, hf, l, ladder);
+    const { ladder: startState, refires, rearmedIds, cappedHistory } = this.reArmIneffective(rec, hf, l, ladder);
     const step = stepLadder(ladder, startState, hf);
 
     if (!step.fire) {
-      const patch: Partial<Rec> = { ladder: step.next, lastHf: Number.isFinite(hf) ? hf : null, lastValuation: valuation.kind, lastEvaluatedAt: nowIso, unknownStreak: 0, rungRefires: refires, entryHf };
+      const patch: Partial<Rec> = { ladder: step.next, lastHf: Number.isFinite(hf) ? hf : null, lastValuation: valuation.kind, lastEvaluatedAt: nowIso, unknownStreak: 0, rungRefires: refires, cappedHistory, entryHf };
       if (step.episodeEnded) patch.episode = null;
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — account healthy again", { episode: rec.episode });
@@ -506,6 +506,7 @@ export class SolanaMonitor {
         a.lastEvaluatedAt = nowIso;
         a.unknownStreak = 0;
         a.rungRefires = refires;
+        a.cappedHistory = cappedHistory;
         return structuredClone(d);
       });
     } catch (e) {
@@ -547,11 +548,18 @@ export class SolanaMonitor {
   }
 
   /** A rung whose action CONFIRMED but did not clear it re-arms, bounded per rung (Base audit C-MED-2). */
-  private reArmIneffective(rec: Rec, hf: number, l: Logger, ladder: readonly LadderRung[]): { ladder: LadderState; refires: Record<string, number>; rearmedIds: string[] } {
+  private reArmIneffective(rec: Rec, hf: number, l: Logger, ladder: readonly LadderRung[]): { ladder: LadderState; refires: Record<string, number>; rearmedIds: string[]; cappedHistory: Record<string, CappedHistory> } {
     const refires: Record<string, number> = { ...(rec.rungRefires ?? {}) };
     const rearmedIds: string[] = [];
+    // Next up 115: every rung's capped records folded into its summary on every evaluation, before any early return.
+    // Only a record that went out as a Base burn carries a leftover here (fresh-eyes review of 107, M2).
+    const cappedHistory = foldEpisode(
+      rec.cappedHistory,
+      rec.episode,
+      this.d.store.listDispatches({ account: rec.account }).map((d) => ({ rung: d.rung, episode: d.episode, seq: d.seq, status: d.status, closeLeftOver: d.bridge ? d.closeLeftOver : 0 }))
+    );
     const inFlight = this.d.store.listDispatches({ account: rec.account }).some((d) => d.status === "PENDING" || d.status === "SENT");
-    if (inFlight) return { ladder: rec.ladder, refires, rearmedIds };
+    if (inFlight) return { ladder: rec.ladder, refires, rearmedIds, cappedHistory };
     const fired = [...rec.ladder.fired];
     for (const rung of ladder) {
       if (!fired.includes(rung.id) || !(hf < rung.hf)) continue;
@@ -567,7 +575,7 @@ export class SolanaMonitor {
       // this record's (fresh-eyes review of 107, M2). Never free on a confirmation this very tick recorded (L4); the
       // counted path still re-arms on one, as it always has — that half is Next up 113.
       const view = (d: Disp) => ({ seq: d.seq, status: d.status, closeLeftOver: d.bridge ? d.closeLeftOver : 0 });
-      const cap = cappedRearm(view(last), sameRung.map(view), this.d.config.maxRungRefires > 0);
+      const cap = cappedRearm(view(last), sameRung.map(view), this.d.config.maxRungRefires > 0, cappedHistory[rung.id]);
       if (cap.free && !this.confirmedThisTick.has(last.key)) {
         fired.splice(fired.indexOf(rung.id), 1);
         rearmedIds.push(rung.id);
@@ -586,7 +594,7 @@ export class SolanaMonitor {
       rearmedIds.push(rung.id);
       l.warn("rung re-armed: its confirmed action did not clear it", { rung: rung.id, hf, refires: refires[rung.id] });
     }
-    return { ladder: { fired }, refires, rearmedIds };
+    return { ladder: { fired }, refires, rearmedIds, cappedHistory };
   }
 
   /** The account record's view of the pair (A5.2). */

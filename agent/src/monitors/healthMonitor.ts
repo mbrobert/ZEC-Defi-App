@@ -24,7 +24,7 @@ export { DEFAULT_COLD_PER_TICK, rotate, scheduleAccounts } from "./hotCold.js";
 
 /** Seconds between last-resort re-arms past the refire cap (Next up 114). A keeper policy number, not a chain fact. */
 export const DEFAULT_LAST_RESORT_RETRY_S = 120;
-import { cappedRearm } from "./cappedClose.js";
+import { cappedRearm, foldEpisode, type CappedHistory } from "./cappedClose.js";
 
 /**
  * The keeper's per-tick work, in order:
@@ -847,7 +847,7 @@ export class HealthMonitor {
 
     // ---- NO_DEBT: everything re-arms (HF = +∞) -------------------------
     const hf = valuation.kind === "OK" ? valuation.hf : Number.POSITIVE_INFINITY;
-    const { ladder: startState, refires, rearmedIds } = this.reArmIneffective(rec, hf, ladder, l);
+    const { ladder: startState, refires, rearmedIds, cappedHistory } = this.reArmIneffective(rec, hf, ladder, l);
     const step = stepLadder(ladder, startState, hf);
 
     if (!step.fire) {
@@ -859,6 +859,7 @@ export class HealthMonitor {
         lastEvaluatedAt: nowIso,
         unknownStreak: 0,
         rungRefires: refires,
+        cappedHistory,
         entryHf,
       };
       if (step.episodeEnded) {
@@ -923,6 +924,7 @@ export class HealthMonitor {
         a.lastEvaluatedAt = nowIso;
         a.unknownStreak = 0;
         a.rungRefires = refires;
+        a.cappedHistory = cappedHistory;
         a.entryHf = entryHf;
         return structuredClone(d);
       });
@@ -1078,13 +1080,16 @@ export class HealthMonitor {
     hf: number,
     ladder: readonly LadderRung[],
     l: Logger
-  ): { ladder: LadderState; refires: Record<string, number>; rearmedIds: string[] } {
+  ): { ladder: LadderState; refires: Record<string, number>; rearmedIds: string[]; cappedHistory: Record<string, CappedHistory> } {
     const refires: Record<string, number> = { ...(rec.rungRefires ?? {}) };
-    if (!Number.isFinite(hf) || rec.ladder.fired.length === 0) return { ladder: rec.ladder, refires, rearmedIds: [] };
+    // Next up 115: fold every rung's capped records into its summary on every evaluation, before any early return, so
+    // a prune can never take one that was not folded yet.
+    const cappedHistory = foldEpisode(rec.cappedHistory, rec.episode, this.d.store.listDispatches({ account: rec.account }));
+    if (!Number.isFinite(hf) || rec.ladder.fired.length === 0) return { ladder: rec.ladder, refires, rearmedIds: [], cappedHistory };
     const live = this.d.store
       .listDispatches({ account: rec.account })
       .filter((d) => d.status === "PENDING" || d.status === "SENT");
-    if (live.length) return { ladder: rec.ladder, refires, rearmedIds: [] };
+    if (live.length) return { ladder: rec.ladder, refires, rearmedIds: [], cappedHistory };
 
     const byRung = new Map<string, DispatchRecord>();
     const thisEpisode = this.d.store.listDispatches({ account: rec.account }).filter((d) => rec.episode === null || d.episode === rec.episode);
@@ -1104,7 +1109,7 @@ export class HealthMonitor {
       if (this.handledThisTick.has(last.key)) continue;
       // Next up 107: a send the per-transaction cap cut short is not an ineffective action — it left ids for the next
       // one. While the leftover keeps falling it re-arms uncounted; otherwise it is counted like any other.
-      const cap = cappedRearm(last, thisEpisode.filter((d) => d.rung === id), this.d.config.maxRungRefires > 0);
+      const cap = cappedRearm(last, thisEpisode.filter((d) => d.rung === id), this.d.config.maxRungRefires > 0, cappedHistory[id]);
       if (cap.free) {
         fired.delete(id);
         rearmedIds.push(id);
@@ -1131,7 +1136,7 @@ export class HealthMonitor {
     if (rearmedIds.length) {
       l.warn("re-arming rungs whose action did not clear them", { rungs: rearmedIds, hf, refires });
     }
-    return { ladder: { fired: [...fired].sort() }, refires, rearmedIds };
+    return { ladder: { fired: [...fired].sort() }, refires, rearmedIds, cappedHistory };
   }
 
   /** Post-action bookkeeping. Never throws: a failed write is logged, not fatal. */
