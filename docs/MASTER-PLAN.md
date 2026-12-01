@@ -724,7 +724,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `reArmIneffective` does not, so an emergency unwind that confirmed and did not clear the rung latches after two
    more sends. Make the Base last resort never abandoned, the same rule as its twins. Money path, plan mode. touches:
    `agent/src/monitors`, `agent/test`.
-115. [~ 2026-11-30 builder] **Pruning erases the history 107's free re-arm reads** (review of `96fe191`, L3, Low): `cappedRearm` rescans
+115. [x] 54ad450 (a per-rung summary on the account record, `AccountRecord.cappedHistory`, folded by both monitors every evaluation; pruning unchanged — keeping the records instead let a stale capped record pose as the newest, review of the first version) **Pruning erases the history 107's free re-arm reads** (review of `96fe191`, L3, Low): `cappedRearm` rescans
    the rung's records this episode, and the store keeps 50 terminal records per account, so a long episode can lose
    the earliest capped records and grant one more free re-arm per prune. Bounded, but the docstring's "cannot spin"
    argument assumes the history is whole: keep the lowest leftover and the free-send count on the account record,
