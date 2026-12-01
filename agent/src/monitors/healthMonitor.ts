@@ -1,4 +1,5 @@
 import { ladderFor, MIN_LADDER_ENTRY_HF } from "@zyo/shared";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE, refusedByObserveOnly } from "../dispatch/observeOnly.js";
 import { KEEPER_TWAP_WINDOW_S, type Dispatcher, type DispatchResult } from "../dispatch/types.js";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import { type Valuation } from "../engine/valuation.js";
@@ -895,7 +896,8 @@ export class HealthMonitor {
         // A more severe rung subsumes any unfinished milder action for this
         // account: mark it so resume does not replay it after this one.
         for (const d of s.dispatches) {
-          if (d.account === rec.account && (d.status === "PENDING" || d.status === "FAILED" || d.status === "REFUSED" || d.status === "LOGGED_ONLY")) {
+          // A record an observe-only process left for a keeper (its send may be out) is not superseded (Next up 49).
+          if (d.account === rec.account && (d.status === "PENDING" || d.status === "FAILED" || d.status === "REFUSED" || d.status === "LOGGED_ONLY") && d.error !== OBSERVE_ONLY_LEFT_FOR_KEEPER) {
             d.status = "SUPERSEDED";
             d.error = `superseded by ${key}`;
             d.updatedAt = nowIso;
@@ -1103,6 +1105,13 @@ export class HealthMonitor {
       const rung = ladder.find((r) => r.id === id);
       if (!rung || hf >= rung.hf) continue; // already cleared, or the normal disarm applies
       const last = byRung.get(id);
+      // K-8 (Next up 49): a rung an observe-only process refused sent nothing — a keeper re-arms it, uncounted.
+      if (last && refusedByObserveOnly(last, this.d.dispatcher.mode)) {
+        fired.delete(id);
+        rearmedIds.push(id);
+        l.warn("rung re-armed: an observe-only process refused it, and this process holds a key", { rung: id, hf });
+        continue;
+      }
       if (!last || last.status !== "CONFIRMED") continue;
       // Never re-arm on a confirmation this very tick produced: the chain state
       // the valuation was read from may predate that transaction.
@@ -1158,7 +1167,10 @@ export class HealthMonitor {
     const waitedThisRunS = waitingSince ? Math.floor((Date.parse(nowIso) - Date.parse(waitingSince)) / 1000) : 0;
     const overCap = waitCapS !== undefined && waitedThisRunS >= waitCapS;
     const waiting = waitRefusal && !overCap;
-    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting ? record.attempts : record.attempts + 1, waitingSince };
+    // K-8 (Next up 49): an observe-only process re-confirming a keeper's SENT record is not an attempt — keyless hours
+    // must not use up the cap a real failure would then hit.
+    const reconfirm = result.status === "SENT" && result.note === OBSERVE_ONLY_SENT_NOTE;
+    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting || reconfirm ? record.attempts : record.attempts + 1, waitingSince };
     switch (result.status) {
       case "NOTIFIED":
         patch.status = "NOTIFIED";

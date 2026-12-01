@@ -50,7 +50,8 @@ export type DispatchResult =
    * until a person-facing channel accepts it (audit wave 2, N-MED-1).
    */
   | { status: "LOGGED_ONLY"; reason: string }
-  | { status: "SENT"; txHash: `0x${string}` }
+  /** `note` (K-8, Next up 49): `OBSERVE_ONLY_SENT_NOTE` when an observe-only process left the record SENT for a keeper. */
+  | { status: "SENT"; txHash: `0x${string}`; note?: string }
   /**
    * `note` is set when the receipt is an honest SHORTFALL (slice 5): the worse book was paid, the
    * account's USDC ran out, a book it owed at dispatch was left for the retry. Confirmed, but said.
@@ -154,4 +155,6 @@ export interface Dispatcher {
   dispatch(intent: DispatchIntent, signal?: AbortSignal): Promise<DispatchResult>;
   /** Check on a previously SENT transaction. */
   confirm(record: DispatchRecord, signal?: AbortSignal): Promise<DispatchResult>;
+  /** "observe-only" when this process holds no keeper key (K-8, Next up 49); absent or "keeper" otherwise. */
+  readonly mode?: "keeper" | "observe-only";
 }
