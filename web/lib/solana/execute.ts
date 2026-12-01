@@ -8,7 +8,7 @@ import { grantPda, obligationPda, PK } from "./addresses";
 import { FARM_MODE, initFarmIxs, NO_FARMS, readObligationFarms, type ObligationFarms } from "./farms";
 import { readReserveOracles, type ReserveOracles } from "./oracles";
 import { anchorErrorName, ixBorrow, ixClosePosition, ixCreateAtaIdempotent, ixDeposit, ixGrant, ixInitAccount, ixRevokeAll, ixSplTransfer, ixTransferOut, type AccountKeys } from "./instructions";
-import { borrowDebtBound, DEFAULT_GRANT_CHOICE, grantParamsFor, NOTHING_ADDED, openSteps, remainingPlan, SolanaGrantUnsizedError, type OpenStepId, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
+import { borrowDebtBound, DEFAULT_GRANT_CHOICE, grantParamsFor, NOTHING_ADDED, openSteps, remainingPlan, SOLANA_GRANT, SolanaGrantUnsizedError, type OpenStepId, type SolanaExistingPosition, type SolanaGrantChoice, type SolanaOpenPlan } from "./plan";
 import type { SolanaPosition } from "./reads";
 import { SOLANA_FARM_SETUP, SOLANA_SEND_DECLINED, SOLANA_SEND_UNCERTAIN, solanaErrorPlain } from "./copy";
 
@@ -216,7 +216,10 @@ export interface OpenRun {
   keeper: PublicKey | null;
   plan: SolanaOpenPlan;
   accountExists: boolean;
-  /** Chain time for the grant's expiry (the chain clock, not the host's). */
+  /**
+   * The chain time the Solana connection reports, used to read whether the live grant still carries (sizing). The
+   * grant's own expiry is counted on this computer's clock (`grantClockS`, RT-20261124-24), never on this value.
+   */
   nowS: number;
   /** The owner's one choice inside the grant (Advanced mode); Oilskin's default lets the keeper sell. */
   grantChoice?: SolanaGrantChoice;
@@ -274,6 +277,32 @@ async function createFarmStatesFirst(conn: Connection, wallet: SolanaWalletLike,
   }
 }
 
+/**
+ * The Solana connection's clock and this computer's differ by the grant's own length or more (RT-20261124-24): a grant
+ * counted on either would not last the 30 days the page shows.
+ */
+export class SolanaGrantClockError extends Error {
+  constructor() {
+    super(
+      "This computer's clock and the time the Solana connection reports differ by more than 30 days, so the keeper's permission would not last the 30 days shown. Nothing was signed. Check your computer's date and time, then try again; if it is right, the Solana connection this site uses may be faulty.",
+    );
+    this.name = "SolanaGrantClockError";
+  }
+}
+
+/**
+ * The clock a keeper grant's 30 days are counted on: this computer's (RT-20261124-24). The connection's reported time
+ * alone could make the owner sign "for 30 days" a grant that ends in minutes, or never (`grant.rs` checks only
+ * `expiry_ts > now`). When the two clocks differ by the grant's own length or more, either way, nothing is signed
+ * (founder, 2026-11-30): a lying connection can only cause a refusal, and a wrong computer clock cannot give a grant
+ * longer than twice its length on chain.
+ */
+function grantClockS(chainNowS: number): number {
+  const hostS = Math.floor(Date.now() / 1000);
+  if (Math.abs(hostS - chainNowS) >= SOLANA_GRANT.expiryDays * 86_400) throw new SolanaGrantClockError();
+  return hostS;
+}
+
 /** The open: init (if needed) → deposit → borrow → grant, one prompt each (plus one for a missing debt-farm user state); stops at the first refusal. */
 export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   const k: AccountKeys = { program: r.programId, owner: r.wallet.publicKey, account: r.account };
@@ -284,6 +313,9 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   // A returning account's grant cannot be sized without the position it already holds: refuse before the first prompt,
   // never after a deposit and a borrow have been signed (RT-20261124-21).
   if (r.accountExists && !r.existing && steps.some((s) => s.id === "grant")) throw new SolanaGrantUnsizedError();
+  // RT-20261124-24: the clocks are checked before the first prompt, never after a deposit and a borrow were signed;
+  // the grant's expiry is read from this computer's clock again when the grant is built (30 days from that prompt).
+  if (steps.some((s) => s.id === "grant")) grantClockS(r.nowS);
   const sigs: string[] = [];
   const obligation = obligationPda(r.account);
   const farmInit = { payer: r.wallet.publicKey, account: r.account, obligation };
@@ -298,7 +330,7 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
     // RT-20261128-2: the borrow carries the most debt the owner expects after it — the debt read at signing (the landed
     // steps' plan added: a deposit adds none), this borrow, and the founder's slack — so a duplicate fails on chain.
     if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, borrowDebtBound(r.existing?.debtUsdcUnits ?? 0n, r.plan.borrowUnits), f.usdc, await readReserveOracles(r.conn).catch(() => r.oracles))];
-    return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(left, r.nowS, choice, r.existing))];
+    return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(left, grantClockS(r.nowS), choice, r.existing))];
   };
   // A step the page does not show has nowhere honest to go: refuse before any prompt.
   const unshown = r.shownOrder ? steps.find((x) => !r.shownOrder!.includes(x.id)) : undefined;
@@ -334,7 +366,7 @@ export async function runSolanaGrantOnly(r: {
 }): Promise<string> {
   if (!r.existing) throw new SolanaGrantUnsizedError();
   const k: AccountKeys = { program: r.programId, owner: r.wallet.publicKey, account: r.account };
-  const params = grantParamsFor(NOTHING_ADDED, r.nowS, r.grantChoice ?? DEFAULT_GRANT_CHOICE, r.existing);
+  const params = grantParamsFor(NOTHING_ADDED, grantClockS(r.nowS), r.grantChoice ?? DEFAULT_GRANT_CHOICE, r.existing);
   return sendStep(r.conn, r.wallet, [ixGrant(k, r.keeper, grantPda(r.programId, r.account, r.keeper), params)], 0, r.emit);
 }
 

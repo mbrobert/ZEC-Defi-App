@@ -28,7 +28,7 @@ import { runSolanaOpen, settleOpenProgress, type OpenProgress, type SolanaStepEv
 import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const PROGRAM = new PublicKey("11111111111111111111111111111112");
-const NOW_S = 1_700_000_000;
+const NOW_S = Math.floor(Date.now() / 1000); // this computer's clock: a chain time 30 days or more from it refuses the grant (Next up 51)
 const SEND_503 = "failed to send transaction: 503 Service Unavailable";
 
 const isBorrow = (ix: TransactionInstruction): boolean => {

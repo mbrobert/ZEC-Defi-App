@@ -20,7 +20,7 @@ import type { SolanaPosition } from "../lib/solana/reads";
 import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const PROGRAM = new PublicKey("11111111111111111111111111111112");
-const NOW_S = 1_700_000_000;
+const NOW_S = Math.floor(Date.now() / 1000); // this computer's clock: a chain time 30 days or more from it refuses the grant (Next up 51)
 
 /** The byte offset of each GrantParams field in the grant instruction's data: disc(8) + keeper(32) + borsh fields in IDL order. */
 function grantFieldOffsets(): Record<string, number> {

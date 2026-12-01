@@ -17,7 +17,7 @@ import { maybeSentStep, runSolanaOpen, settleOpenProgress, type OpenProgress, ty
 import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const PROGRAM = new PublicKey("11111111111111111111111111111112");
-const NOW_S = 1_700_000_000;
+const NOW_S = Math.floor(Date.now() / 1000); // this computer's clock: a chain time 30 days or more from it refuses the grant (Next up 51)
 const TRUE_LAST_VALID = 250; // the real blockhash's last valid height (height at fetch ≈ 100, + 150)
 const HEIGHT_AT_RESUME = 102;
 

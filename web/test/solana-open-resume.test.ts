@@ -21,7 +21,7 @@ import { runSolanaGrantOnly, runSolanaOpen, settleOpenProgress, SolanaStepPendin
 import { TODAY_ORACLES } from "./solanaOraclesFixture";
 
 const PROGRAM = new PublicKey("11111111111111111111111111111112");
-const NOW_S = 1_700_000_000;
+const NOW_S = Math.floor(Date.now() / 1000); // this computer's clock: a chain time 30 days or more from it refuses the grant (Next up 51)
 
 function ixIs(name: keyof typeof OILSKIN_SOLANA_IDL.instructions) {
   return (ix: TransactionInstruction): boolean => {

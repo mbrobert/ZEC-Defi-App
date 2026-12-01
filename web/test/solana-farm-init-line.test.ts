@@ -78,7 +78,7 @@ const plan = () => planSolanaOpen({ collateralZec: 1, entryHf: 1.55, view: demoS
 
 async function open(s: ReturnType<typeof scene>, events: SolanaStepEvent[]) {
   const farms = await readObligationFarms(s.conn, s.obligation); // as /solana/new reads them at signing
-  return runSolanaOpen({ conn: s.conn, wallet: s.wallet, programId: PROGRAM, account: s.account, keeper: null, plan: plan(), accountExists: true, nowS: 1_700_000_000, emit: (e) => events.push(e), farms, oracles: TODAY_ORACLES });
+  return runSolanaOpen({ conn: s.conn, wallet: s.wallet, programId: PROGRAM, account: s.account, keeper: null, plan: plan(), accountExists: true, nowS: Math.floor(Date.now() / 1000), emit: (e) => events.push(e), farms, oracles: TODAY_ORACLES });
 }
 
 test("the borrow's debt-farm init reports on its own line: every event of it is tagged, its signature included, and the borrow's own events start with the borrow's prompt", async () => {
