@@ -698,7 +698,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Morpho-shaped over the same market ids (`MORPHO()` the pinned Morpho Blue, `marketIdOf` confirmed by Morpho's
    `idToMarketParams`, as `agent/src/services/venues.ts` does); otherwise keep the sum (it errs toward asking for
    more). touches: `web/lib`, `web/test`.
-130. [ ] **The position list is read when the page loads, the live grant when the user signs** (review of `94873cf`,
+130. [~ 2026-11-30 builder] **The position list is read when the page loads, the live grant when the user signs** (review of `94873cf`,
    Low; older than it): `/new` sizes the open's grant and `grantSizingComplete` from the account read the page holds
    (refreshed every 30 s, not on focus), while `runOpen` re-reads only the live grant at sign time
    (`web/lib/execute.ts:328`); the dashboard re-grant is the same (`readKeeperGrant` fresh, positions from the last
