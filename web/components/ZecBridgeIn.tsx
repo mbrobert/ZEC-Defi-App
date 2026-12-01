@@ -37,7 +37,7 @@ import {
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
-import { entryPromptRefusal, entryStopReason, fetchEntryReadiness, fetchEntryStatus, parseZecAmount, requestEntryQuote, zecEntryOffered } from "@/lib/entry";
+import { entryDisownedLatch, entryPromptRefusal, fetchEntryReadiness, fetchEntryStatus, parseZecAmount, requestEntryQuote, zecEntryOffered } from "@/lib/entry";
 
 /** First status check comes quickly; after that, every 30 s, slowing to 5 min while the bridge cannot be read. */
 const POLL_FIRST_MS = 5_000;
@@ -90,7 +90,7 @@ function ZecBridgeInOpen() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<EntryStatusRead | null>(null);
   const [lastGood, setLastGood] = useState<EntryStatusRead | null>(null);
-  const [stopped, setStopped] = useState<string | null>(null);
+  const [disowned, setDisowned] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -122,7 +122,7 @@ function ZecBridgeInOpen() {
     setAcknowledgedReal(false);
     setStatus(null);
     setLastGood(null);
-    setStopped(null);
+    setDisowned(null);
     setCopied(false);
     setConfirmDiscard(false);
   };
@@ -151,8 +151,7 @@ function ZecBridgeInOpen() {
       if (!live) return;
       setStatus(s);
       // RT-20261128-62 (b): a 404, a mismatch or a seen deposit is latched until the quote is discarded.
-      const stop = entryStopReason(s);
-      if (stop) setStopped(stop);
+      setDisowned((prev) => entryDisownedLatch(prev, s));
       if (s.kind === "status") {
         setLastGood(s);
         delay = POLL_MS;
@@ -206,7 +205,7 @@ function ZecBridgeInOpen() {
   const worse = issued && shown ? entryQuoteWorseThan(issued, shown) : false;
   const revealed = issued !== null && (!worse || acknowledgedReal);
   // RT-20261128-62: one rule, in lib — a readable PENDING_DEPOSIT, nothing latched, and more than the least deposit window left.
-  const promptRefusal = issued ? entryPromptRefusal({ quote: issued, status, stopped, nowMs: now }) : "no quote";
+  const promptRefusal = issued ? entryPromptRefusal({ quote: issued, status, stopped: disowned, nowMs: now }) : "no quote";
   const sendPrompt = revealed && promptRefusal === null;
 
   return (

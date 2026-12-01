@@ -149,6 +149,15 @@ export function entryStopReason(s: EntryStatusRead): string | null {
 }
 
 /**
+ * The bridge-in's "do not send" latch, applied to each status read (Next up 47, RT-20261124-2): the latest stop reason
+ * wins, and once set no later read lifts it — an unreadable read, or a PENDING_DEPOSIT again after a 404, a mismatch or
+ * a seen deposit. Only discarding the quote clears it (the component's `discard()`).
+ */
+export function entryDisownedLatch(prev: string | null, s: EntryStatusRead): string | null {
+  return entryStopReason(s) ?? prev;
+}
+
+/**
  * Why the bridge-in's "send exactly…" prompt is hidden, or null when it may show (RT-20261128-62, the exit's
  * `exitSendRefusal` for a send the holder makes from their own wallet): a stop latched since the quote was issued
  * (b); no readable PENDING_DEPOSIT yet, or an unreadable latest read (a); or less than the least deposit window left

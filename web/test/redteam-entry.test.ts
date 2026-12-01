@@ -238,12 +238,12 @@ test("the component holds a worse real quote's address back, and withdraws the s
   assert.match(src, /const revealed = issued !== null && \(!worse \|\| acknowledgedReal\);/);
   // RT-20261128-62 (2026-11-29): the prompt's conditions live in `entryPromptRefusal` (lib/entry.ts), proved by
   // redteam-entry-prompt.test.ts; the component asks it, with the latched stop, and nothing else.
-  assert.match(src, /entryPromptRefusal\(\{ quote: issued, status, stopped, nowMs: now \}\)/);
+  assert.match(src, /entryPromptRefusal\(\{ quote: issued, status, stopped: disowned, nowMs: now \}\)/);
   assert.match(src, /const sendPrompt = revealed && promptRefusal === null;/);
   // the latch is wired: set from every status read, cleared only when the quote is discarded (fresh-eyes review of item 101)
-  assert.match(src, /const stop = entryStopReason\(s\);\s*if \(stop\) setStopped\(stop\);/);
+  assert.match(src, /setDisowned\(\(prev\) => entryDisownedLatch\(prev, s\)\);/);
   const discardBody = src.slice(src.indexOf("const discard = () => {"), src.indexOf("};", src.indexOf("const discard = () => {")));
-  assert.match(discardBody, /setStopped\(null\);/);
+  assert.match(discardBody, /setDisowned\(null\);/);
   // and the bridge-out's Send latch asks the one shared test, which knows the Base transfer's marker (RT-20261128-61)
   const exitSrc = readFileSync(join(__dirname, "..", "components", "ZecExitStep.tsx"), "utf8");
   assert.match(exitSrc, /if \(exitSendMayHaveGone\(e\)\) \{/);
