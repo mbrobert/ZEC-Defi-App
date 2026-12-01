@@ -28,7 +28,7 @@ import { NULL_ORACLE, reserveOracleFields, type ReserveView } from "./layouts.js
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
 import { cappedRearm, foldEpisode, type CappedHistory } from "../monitors/cappedClose.js";
-import { resumeSlice } from "../monitors/resumeOrder.js";
+import { lastResortEscalationDue, resumeSlice } from "../monitors/resumeOrder.js";
 
 type Rec = AccountRecord<string>;
 type Disp = DispatchRecord<string, string>;
@@ -140,6 +140,8 @@ export class SolanaMonitor {
    * when picked, so a record whose resume never returns still moves to the back (review, F3).
    */
   private readonly resumedAtTick = new Map<string, number>();
+  /** Next up 38: the attempts count at which each last-resort record past the cap was last escalated (in memory). */
+  private readonly lastResortEscalatedAt = new Map<string, number>();
   private resumeTick = 0;
   /** Records whose unrecordable result a person has already been told about (RT-20261126-32). */
   private readonly unrecordedTold = new Set<string>();
@@ -343,6 +345,7 @@ export class SolanaMonitor {
     const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget: this.d.config.maxResumePerTick, isOpen: (r) => !!openBridge(r), turn: this.resumeTick, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
     const live = new Set(candidates.map((c) => c.key));
     for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
+    for (const k of this.lastResortEscalatedAt.keys()) if (!live.has(k)) this.lastResortEscalatedAt.delete(k);
     if (slice.length < candidates.length) log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     let n = 0;
     for (const rec of slice) {
@@ -568,6 +571,15 @@ export class SolanaMonitor {
         .filter((d) => d.rung === rung.id && d.episode === rec.episode)
         .sort((a, b) => b.seq - a.seq);
       const last = sameRung[0];
+      if (last && last.status === "SUPERSEDED" && SolanaMonitor.supersededByWorld(last) && hf < last.hf * (1 - this.d.valuationParams.hfToleranceBps / 10_000)) {
+        // Next up 38 (PK-3, RT-20261126-2): the program found the rung not crossed at chain time (RungNotCrossed) — HF
+        // was back inside the hysteresis band — and the ladder kept it fired; only a CONFIRMED record re-armed, so when
+        // HF fell under it again nothing was sent. No action was taken: not an ineffective one, not a refire.
+        fired.splice(fired.indexOf(rung.id), 1);
+        rearmedIds.push(rung.id);
+        l.warn("rung re-armed: its last dispatch found it not crossed at chain time, and it is crossed now", { rung: rung.id, hf, lastNote: last.error });
+        continue;
+      }
       if (!last || last.status !== "CONFIRMED") continue;
       // Next up 107: a Base burn the per-transaction cap cut short left ids for the next one — uncounted while the
       // leftover keeps falling (`cappedRearm`), counted otherwise. Only a record that went out as a Base burn carries
@@ -595,6 +607,18 @@ export class SolanaMonitor {
       l.warn("rung re-armed: its confirmed action did not clear it", { rung: rung.id, hf, refires: refires[rung.id] });
     }
     return { ladder: { fired }, refires, rearmedIds, cappedHistory };
+  }
+
+  /**
+   * SUPERSEDED because the WORLD moved, by the chain's own word: the program refused the rung as not crossed
+   * (`RungNotCrossed`), or the account's HF was read at or above the disarm level. Not a newer record, not an ended
+   * episode, and not the keeper's own arithmetic ("nothing is needed", `RungUnderstated`): re-arming on those looped
+   * fire → simulate → superseded every tick (review of Next up 38, F2). The caller also requires HF to have fallen by
+   * more than the keeper/Kamino tolerance below the HF the record fired at.
+   */
+  static supersededByWorld(d: Disp): boolean {
+    const e = d.error ?? "";
+    return e.includes("RungNotCrossed") || e.includes("already at or above the disarm level");
   }
 
   /** The account record's view of the pair (A5.2). */
@@ -738,7 +762,17 @@ export class SolanaMonitor {
     const crossing = openBridge(rec);
     // A crossing that is still waiting (on the receipt, on Circle, on a delivery's confirmation) is not an attempt:
     // charging every poll ran a long Circle wait plus one transient failure into ABANDONED (H-1).
-    const attempts = crossing && result.status === "SENT" ? rec.attempts : rec.attempts + 1;
+    // Next up 38 (PK-1, RT-20261126-1): a refusal only time clears is not an attempt either — the dispatcher's wait on a
+    // Base burn still crossing (`waiting`), or any non-permanent refusal while ANOTHER record of this account holds an
+    // open crossing (that burn is what the rung waits on; recognised by the store, never by the reason's words).
+    const waitRefusal =
+      result.status === "REFUSED" &&
+      !result.permanent &&
+      (result.waiting === true ||
+        // Only a crossing still being driven — resumable, this episode. An abandoned or permanently refused crossing
+        // is never resumed, and would otherwise make every later refusal on the account free and silent (review, F1).
+        this.d.store.listDispatches({ account: rec.account }).some((d) => d.key !== rec.key && d.episode === rec.episode && RESUMABLE.has(d.status) && !!openBridge(d)));
+    const attempts = (crossing && result.status === "SENT") || waitRefusal ? rec.attempts : rec.attempts + 1;
     const sig = "signature" in result ? result.signature : undefined;
     // A Base burn's hash is not a Solana signature: it lives in `bridge.burnTxHash` (the store checks `txHash`
     // against the Solana codec), and the dispatcher confirms a bridge record from there.
@@ -793,6 +827,16 @@ export class SolanaMonitor {
           patch.status = result.status;
           patch.error = msg;
           if (attempts === this.d.config.maxDispatchAttempts) escalation = `crossing ${rec.key} (burn ${rec.bridge!.burnTxHash}, stage ${rec.bridge!.stage}) has failed ${attempts} times and stays open — the burned USDC is not delivered yet: ${msg}`;
+        } else if (attempts >= this.d.config.maxDispatchAttempts && rec.rung === this.lastResortRung.id) {
+          // Next up 38 (PK-1, RT-20261126-1): the last resort is never abandoned for its attempt count while the account
+          // is below it — the resume path keeps retrying it — and a person hears it once per maxDispatchAttempts
+          // counted attempts, never on a wait.
+          patch.status = result.status;
+          patch.error = msg;
+          if (lastResortEscalationDue(this.lastResortEscalatedAt.get(rec.key), attempts, this.d.config.maxDispatchAttempts)) {
+            this.lastResortEscalatedAt.set(rec.key, attempts);
+            escalation = `emergency dispatch ${rec.key} has failed ${attempts} times: ${msg} — still retrying`;
+          }
         } else if (attempts >= this.d.config.maxDispatchAttempts) {
           patch.status = "ABANDONED";
           patch.error = `after ${attempts} attempts: ${msg}`;

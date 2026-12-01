@@ -959,3 +959,93 @@ describe("Solana monitor: resume order (RT-20261126-11)", () => {
     await r.close();
   });
 });
+
+// ---- Next up 38 (PK-1, RT-20261126-1): the last resort is never abandoned, escalates on a cadence, and a wait is free ----
+
+describe("Solana monitor: the last resort at the attempts cap (PK-1)", () => {
+  it("stays open through refusals past the cap and tells a person once per maxDispatchAttempts counted attempts", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.02);
+    for (let i = 0; i < 10; i++) r.fake.script.push(() => ({ status: "REFUSED", reason: "repay budget for this period is exhausted", permanent: false }));
+    for (let i = 0; i < 8; i++) await r.tick();
+    const em = r.store.listDispatches({ account: id }).filter((d) => d.rung === "emergency");
+    assert.ok(em.length >= 1 && em.every((d) => d.status !== "ABANDONED"), JSON.stringify(em.map((d) => [d.status, d.attempts])));
+    const attempts = Math.max(...em.map((d) => d.attempts));
+    const still = r.escalations.filter((e) => e.account === id && e.reasons.some((x) => x.includes("still retrying"))).length;
+    assert.ok(attempts > CONFIG.maxDispatchAttempts, `attempts ${attempts}`);
+    assert.ok(still >= 1 && still <= Math.ceil((attempts - CONFIG.maxDispatchAttempts + 1) / CONFIG.maxDispatchAttempts), `escalations ${still} for ${attempts} attempts`);
+    await r.close();
+  });
+
+  it("a refusal flagged waiting is not counted as an attempt", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    for (let i = 0; i < 6; i++) r.fake.script.push(() => ({ status: "REFUSED", waiting: true, reason: "a Base burn is in flight — waiting for delivery" }));
+    for (let i = 0; i < 5; i++) await r.tick();
+    const derisk = r.store.listDispatches({ account: id }).filter((d) => d.rung === "derisk");
+    assert.equal(derisk.length, 1);
+    assert.equal(derisk[0].attempts, 0, "waits never count");
+    assert.notEqual(derisk[0].status, "ABANDONED");
+    await r.close();
+  });
+});
+
+describe("Solana monitor: review of Next up 38", () => {
+  const BASE_HASH = "0x" + "ab".repeat(32);
+  const linked = { baseAccount: "0x1646587E543bC2f63137bAa86F8598E1274aED78" as const, recipientOnBase: ("0x" + "22".repeat(32)) as `0x${string}`, expectedRecipient: ("0x" + "22".repeat(32)) as `0x${string}`, status: "linked" as const };
+  const sent = { chain: "base" as const, stage: "burn-sent" as const, burnTxHash: BASE_HASH, amountUsdc: "0", recipient: linked.expectedRecipient, baseAccount: linked.baseAccount };
+  it("F1: an abandoned crossing on the account does not make later refusals free", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    r.fake.script.push((intent) => {
+      intent.onPairRead?.(linked);
+      return { status: "SENT", signature: BASE_HASH, bridge: sent };
+    });
+    await r.tick();
+    const crossing = r.store.listDispatches({ account: id }).find((d) => d.bridge)!;
+    await r.store.updateDispatch(crossing.key, { status: "ABANDONED", error: "permanent: Circle returned a message that is not our burn" }, new Date());
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.02);
+    for (let i = 0; i < 4; i++) r.fake.script.push(() => ({ status: "REFUSED", reason: "keeper capital is short of what a sale needs", permanent: false }));
+    for (let i = 0; i < 3; i++) await r.tick();
+    const em = r.store.listDispatches({ account: id }).filter((d) => d.rung === "emergency");
+    assert.ok(em.length >= 1 && Math.max(...em.map((d) => d.attempts)) >= 2, `refusals are counted: ${JSON.stringify(em.map((d) => [d.status, d.attempts]))}`);
+    await r.close();
+  });
+
+  it("F2: a SUPERSEDED from the keeper's own arithmetic never re-arms; RungNotCrossed re-arms only once HF falls past the tolerance", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 3_990n * ONE_USDC);
+    await r.tick();
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.005);
+    r.fake.script.push(() => ({ status: "SUPERSEDED", reason: "nothing is needed to reach the disarm level" }));
+    await r.tick();
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.06);
+    await r.tick();
+    await r.tick();
+    const sends = () => r.fake.calls.filter((c) => c.intent.record.account === id && c.intent.record.rung === "emergency").length;
+    assert.equal(sends(), 1, "keeper arithmetic is not the world moving: latched as before");
+    await r.close();
+
+    const q = await rig();
+    const id2 = q.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 3_990n * ONE_USDC);
+    await q.tick();
+    q.world.zecUsd = priceAt(R.emergency.hf - 0.005);
+    const notCrossed = (): SolanaDispatchResult => ({ status: "SUPERSEDED", reason: "RungNotCrossed: Error Code: RungNotCrossed. Error Number: 6016." });
+    q.fake.script.push(notCrossed, notCrossed);
+    await q.tick();
+    q.world.zecUsd = priceAt(R.emergency.hf - 0.007); // a hair lower: inside the keeper/Kamino tolerance
+    await q.tick();
+    const sends2 = () => q.fake.calls.filter((c) => c.intent.record.account === id2 && c.intent.record.rung === "emergency").length;
+    assert.equal(sends2(), 1, "no re-send for a move inside the tolerance (no fire → simulate → superseded loop)");
+    q.world.zecUsd = priceAt(R.emergency.hf - 0.05);
+    await q.tick();
+    assert.equal(sends2(), 2, "a real further fall re-arms and sends again");
+    await q.close();
+  });
+});

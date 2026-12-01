@@ -42,7 +42,11 @@ export type SolanaDispatchResult =
   /** `bridge` is set when the rung was answered on Base (a burn home, A5.2); `signature` is then the Base hash. */
   | { status: "SENT"; signature: string; bridge?: BridgeInfo }
   | { status: "CONFIRMED"; signature: string; note?: string; bridge?: BridgeInfo }
-  | { status: "REFUSED"; reason: string; permanent?: boolean }
+  /**
+   * `waiting` (Next up 38, PK-1 ported from perps): a refusal only time clears — a Base burn still crossing. Retried every
+   * tick, never counted as an attempt.
+   */
+  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean }
   | { status: "SUPERSEDED"; reason: string }
   /**
    * `permanent` marks a failure that re-trying cannot fix, so the monitor abandons the record at once
@@ -235,7 +239,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       smallGap,
     });
     log.info("route", { route: decision.route, reason: decision.reason, pair: pair.status, baseAccount: pair.baseAccount });
-    if (decision.route === "wait") return { status: "REFUSED", reason: decision.reason };
+    if (decision.route === "wait") return { status: "REFUSED", waiting: true, reason: decision.reason };
     // What the Base leg said when it would not act, carried onto whatever the Solana path then does.
     let baseRefusal: string | undefined;
     // Next up 37 (review, L-1): closing the Base LP and burning home is irreversible; it is not done on a price klend's
