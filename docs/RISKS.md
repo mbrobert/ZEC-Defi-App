@@ -1546,6 +1546,18 @@ Scope feed also makes the keeper value accounts UNKNOWN (it alerts, takes no act
 every owner exit keep working. A new feed outside the cross-chain lookup table makes `deposit_for_burn` 32 bytes
 larger until the table is extended (SOLANA-DEPLOY §2b).
 
+**Residual — a second burn on a read that lags its own delivery (Next up 113, recorded 2026-11-30, no code).** A
+delivered crossing moves no health factor: the USDC lands idle in the Account and the repay is the rung firing again
+(`agent/src/solana/pair.ts` `idleCoversNeed`). In the tick whose resume confirms the delivery, the rung re-arms and the
+dispatcher re-reads the account before acting. If that read lags the delivery — an RPC that answers from a node behind
+its own confirmation, as a load-balanced provider can — the idle USDC is not seen, the delivered record no longer counts
+as in flight, and the route is a second Base burn. That is over-protection, not a loss: more of the Base LP is closed
+than needed and one more CCTP fee is paid, and the USDC still arrives on Solana and repays. Two guards were built and
+refused by review (BACKLOG §9 Z-12): never re-arming on a same-tick confirmation delayed the repay itself by a poll,
+the last resort included; counting the delivery as a burn in flight for that tick turned a short delivery's last-resort
+re-fire into a waiting record only the rotated resume budget retries — many ticks under crash load. The founder chose
+to record it (2026-11-30). A single-node RPC, or one that honours `minContextSlot`, removes it.
+
 ## 23 · Perps module: a ZEC short on Hyperliquid (design 2026-09-25; D2 built the same day, nothing deployed)
 
 Nothing of this module is deployed. The venue adapter, its libraries and their

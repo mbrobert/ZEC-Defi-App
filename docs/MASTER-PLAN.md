@@ -713,7 +713,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Also named by the review: spam accounts that borrow 1 wei through the router are real debt and stay hot — the
    flood fix raises the attacker's cost, it does not bound it. Contracts change: plan mode, founder decision on
    whether to refuse. touches: `contracts/src/router`, `contracts/test`.
-113. [~ 2026-11-30 builder] **The Solana monitor re-arms a counted rung on a confirmation from the same tick** (review of `96fe191`, L4's
+113. [ ] blocked: recorded, no code — `docs/BACKLOG.md` §9 Z-12 and RISKS §22 (founder, 2026-11-30: both guards tried delayed the last resort). **The Solana monitor re-arms a counted rung on a confirmation from the same tick** (review of `96fe191`, L4's
    older half, Low): the Base monitor skips a record its own tick confirmed (`handledThisTick`); the Solana monitor
    does so only for 107's free re-arm (`confirmedThisTick`). A crossing a resume confirms and the RPC has not yet shown
    delivered can be re-armed (counted) and answered with a second burn in the same tick. Applying the guard to the
