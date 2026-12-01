@@ -729,7 +729,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    the earliest capped records and grant one more free re-arm per prune. Bounded, but the docstring's "cannot spin"
    argument assumes the history is whole: keep the lowest leftover and the free-send count on the account record,
    reset at episode end. touches: `agent/src/monitors`, `agent/src/solana`, `agent/src/store`, `agent/test`.
-34. [~ 2026-11-30 builder] **Sybil last-resort records push a victim's emergency retry out** (RT-20261126-11, Medium, red team 2026-11-26;
+34. [x] 59342a5 (half the resume budget by priority, half least-recently-tried of any tier, by the pass each record was last taken up in; the last resort escalates once per maxDispatchAttempts counted attempts; the red team's proof imported with one expectation changed by the founder's choice; awaiting the red team's verification) **Sybil last-resort records push a victim's emergency retry out** (RT-20261126-11, Medium, red team 2026-11-26;
    proof: local `redteam/RT-20261126-11` @ `b1eefb4e`): the Base resume pass sorts records by insertion and slides
    its window of `maxResumePerTick` (25) by one record per tick (`resumePending`,
    `agent/src/monitors/healthMonitor.ts:454-469`; the audit's `:323-334` moved with `2316a68`), and the Solana
