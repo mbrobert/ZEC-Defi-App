@@ -17,7 +17,8 @@ import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, t
 import type { VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
-import { changes, DEFAULT_COLD_PER_TICK, HotColdState, rotate, scheduleAccounts } from "./hotCold.js";
+import { changes, DEFAULT_COLD_PER_TICK, HotColdState, scheduleAccounts } from "./hotCold.js";
+import { lastResortEscalationDue, resumeSlice } from "./resumeOrder.js";
 
 export { DEFAULT_COLD_PER_TICK, rotate, scheduleAccounts } from "./hotCold.js";
 
@@ -168,6 +169,13 @@ function errMsg(e: unknown): string {
 export class HealthMonitor {
   private readonly now: () => Date;
   private tickCount = 0;
+  /**
+   * RT-20261126-11: the attempts count at which each last-resort record past the cap was last escalated "still
+   * retrying" — once per `maxDispatchAttempts` counted attempts. In memory: a restart escalates each once more.
+   */
+  private readonly lastResortEscalatedAt = new Map<string, number>();
+  /** RT-20261126-11: the tick each resumable record was last picked in — the resume pass's least-recently-tried order. */
+  private readonly resumedAtTick = new Map<string, number>();
   /** The hot/cold schedule's in-memory state (RT-20261124-18; `monitors/hotCold.ts`). */
   private readonly hotCold = new HotColdState();
   /** The tick's account bookkeeping, written in one store write after evaluation (RT-20261124-18). */
@@ -550,7 +558,8 @@ export class HealthMonitor {
    *                           below it (audit C-MED-4: the protection of last
    *                           resort used to give up permanently at HF ≈ 1).
    * Every resume is bounded by its own deadline and the whole pass is bounded
-   * by `maxResumePerTick`, rotating so the head of the list cannot monopolise
+   * by `maxResumePerTick`: half by priority, half least-recently-tried of any
+   * tier (`resumeSlice`, RT-20261126-11), so no group of records can monopolise
    * every tick.
    */
   private async resumePending(handle: TickHandle, log: Logger): Promise<number> {
@@ -563,15 +572,27 @@ export class HealthMonitor {
       // A warning only the keeper's own log/store took is not delivered: retry it like a failure
       // until a person-facing channel accepts it or the attempts run out (audit wave 2, N-MED-1).
       ...this.d.store.listDispatches({ status: "LOGGED_ONLY" }),
-    ].sort((a, b) => a.seq - b.seq);
+    ];
+    // RT-20261126-11 (Next up 34): half the budget by priority (confirms, then what the keeper can still act on, then
+    // last resorts at the attempts cap), the rest least-recently-tried of any tier — a Sybil fleet can neither slide a
+    // victim's retry out of the window nor, by filling a tier, starve the others (`resumeSlice`).
     const budget = Math.max(1, this.d.config.maxResumePerTick);
-    const slice = rotate(candidates, BigInt(this.tickCount)).slice(0, budget);
+    // A record the pass has not seen yet was just tried by the main path: it starts as tried this tick, not as the
+    // oldest, so a stream of new records cannot keep jumping a waiting victim (second review of Next up 34). Half a
+    // tick: after every record taken in an earlier pass, before any taken in this one.
+    for (const c of candidates) if (!this.resumedAtTick.has(c.key)) this.resumedAtTick.set(c.key, this.tickCount - 0.5);
+    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget, turn: this.tickCount, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
+    const live = new Set(candidates.map((c) => c.key));
+    for (const k of this.lastResortEscalatedAt.keys()) if (!live.has(k.replace(/#first$/, ""))) this.lastResortEscalatedAt.delete(k);
+    for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
     if (candidates.length > slice.length) {
       log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     }
 
     for (const rec of slice) {
       if (handle.signal.aborted) break;
+      // Stamped when it is actually taken up, so a tick the watchdog ends early leaves the rest as untried.
+      this.resumedAtTick.set(rec.key, this.tickCount);
       const l = log.child({ account: rec.account, key: rec.key, action: rec.action, status: rec.status });
       const isLastResort = rec.rung === this.lastResortRung.id;
       if (rec.status === "FAILED" || rec.status === "REFUSED" || rec.status === "LOGGED_ONLY") {
@@ -594,17 +615,25 @@ export class HealthMonitor {
             await this.escalate(rec.account, [`dispatch ${rec.key} abandoned: ${rec.error ?? "?"}`], rec.attempts);
             continue;
           }
-          // Most severe rung: keep trying (with a wider band each attempt) and
-          // escalate every time, for as long as the account is below it.
+          // Most severe rung: keep trying (with a wider band each attempt) for as long as the account is below it,
+          // and escalate once per `maxDispatchAttempts` resumes — the Solana monitor's cadence. Escalating on EVERY
+          // resume let an outsider's fleet of stuck last resorts bury real alerts (RT-20261126-11).
           l.error("LAST-RESORT rung still failing — retrying, not abandoning", { attempts: rec.attempts, lastError: rec.error });
-          await this.escalate(
-            rec.account,
-            [`emergency dispatch ${rec.key} has failed ${rec.attempts} times: ${rec.error ?? "?"} — still retrying`],
-            rec.attempts
-          );
+          // Counted per record against the attempts at its last escalation, so a refusal that waits (attempts do not
+          // move) is never escalated again — attempts arithmetic alone re-fired on every waiting resume (review, F2).
+          if (lastResortEscalationDue(this.lastResortEscalatedAt.get(rec.key), rec.attempts, this.d.config.maxDispatchAttempts)) {
+            this.lastResortEscalatedAt.set(rec.key, rec.attempts);
+            await this.escalate(
+              rec.account,
+              [`emergency dispatch ${rec.key} has failed ${rec.attempts} times: ${rec.error ?? "?"} — still retrying`],
+              rec.attempts
+            );
+          }
         }
-        if (isLastResort && rec.attempts === 1) {
-          // Escalate on the FIRST failure of the last resort, not the fifth.
+        if (isLastResort && rec.attempts === 1 && !this.lastResortEscalatedAt.has(`${rec.key}#first`)) {
+          // Escalate on the FIRST failure of the last resort, not the fifth — once: a refusal that then waits leaves
+          // attempts at 1 for every resume (second review of Next up 34).
+          this.lastResortEscalatedAt.set(`${rec.key}#first`, 1);
           await this.escalate(rec.account, [`emergency dispatch ${rec.key} failed: ${rec.error ?? "?"}`], rec.attempts);
         }
       }

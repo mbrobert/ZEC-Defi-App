@@ -28,6 +28,7 @@ import { NULL_ORACLE, reserveOracleFields, type ReserveView } from "./layouts.js
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
 import { cappedRearm } from "../monitors/cappedClose.js";
+import { resumeSlice } from "../monitors/resumeOrder.js";
 
 type Rec = AccountRecord<string>;
 type Disp = DispatchRecord<string, string>;
@@ -134,8 +135,12 @@ async function mapBounded<T, R>(items: readonly T[], concurrency: number, fn: (t
 export class SolanaMonitor {
   private readonly now: () => Date;
   private views = new Map<string, DiscoveredSolanaAccount>();
-  /** Rotates the resume budget so a record that waits for ever cannot starve the ones behind it (L-2). */
-  private resumeTurn = 0;
+  /**
+   * RT-20261126-11 (Next up 34): the resume pass each record was last picked in — the least-recently-tried order. Set
+   * when picked, so a record whose resume never returns still moves to the back (review, F3).
+   */
+  private readonly resumedAtTick = new Map<string, number>();
+  private resumeTick = 0;
   /** Records whose unrecordable result a person has already been told about (RT-20261126-32). */
   private readonly unrecordedTold = new Set<string>();
   /**
@@ -327,14 +332,22 @@ export class SolanaMonitor {
 
   private async resumePending(handle: TickHandle, log: Logger): Promise<number> {
     const candidates = this.d.store.listDispatches().filter((d) => RESUMABLE.has(d.status));
-    // Rotated, as the Base monitor's is (AUDIT 2026-11-16 L-2): crossings waiting on Circle stay SENT for many
-    // ticks, and a fixed head of the list would take the whole budget every tick.
-    const offset = candidates.length ? this.resumeTurn++ % candidates.length : 0;
-    const slice = [...candidates.slice(offset), ...candidates.slice(0, offset)].slice(0, Math.max(1, this.d.config.maxResumePerTick));
+    // RT-20261126-11 (Next up 34), as the Base monitor: half the budget by priority (confirms and open crossings, then
+    // what the keeper can still act on, then last resorts at the cap), the rest least-recently-tried of any tier. A
+    // window sliding one record per tick (AUDIT 2026-11-16 L-2's rotation) let a Sybil fleet push a victim's retry out
+    // for L − budget ticks; strict tiers would let crossings stuck on an outage starve every retry (review, F4).
+    this.resumeTick += 1;
+    // Unseen records start as tried just before this pass (the main path just tried them) — after every record taken
+    // in an earlier pass, before any taken in this one; each picked one is stamped when taken up.
+    for (const c of candidates) if (!this.resumedAtTick.has(c.key)) this.resumedAtTick.set(c.key, this.resumeTick - 0.5);
+    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget: this.d.config.maxResumePerTick, isOpen: (r) => !!openBridge(r), turn: this.resumeTick, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
+    const live = new Set(candidates.map((c) => c.key));
+    for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
     if (slice.length < candidates.length) log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     let n = 0;
     for (const rec of slice) {
       if (handle.signal.aborted) break;
+      this.resumedAtTick.set(rec.key, this.resumeTick);
       const l = log.child({ key: rec.key, account: rec.account });
       // An episode that ended (account healthy again) makes the record moot — except a crossing in flight: the
       // USDC is already burned on Base and is delivered whether or not the account still needs it (M-3).

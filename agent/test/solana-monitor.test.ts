@@ -933,3 +933,29 @@ describe("Solana monitor: a capped Base burn does not spend a refire (Next up 10
     await r.close();
   });
 });
+
+// ---- Next up 34 (RT-20261126-11): the resume order — a record the keeper can still act on goes before stuck last resorts ----
+
+describe("Solana monitor: resume order (RT-20261126-11)", () => {
+  it("a last resort under the attempts cap is resumed before one stuck past it, though that one waited longer", async () => {
+    const r = await rig(undefined, { maxResumePerTick: 2 });
+    const stuck = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    const victim = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.02);
+    const refuse = (): SolanaDispatchResult => ({ status: "REFUSED", reason: "nothing the keeper can act on" });
+    r.fake.script.push(refuse, refuse);
+    await r.tick(); // both last resorts fire and are refused
+    const recs = r.store.listDispatches().filter((d) => d.status === "REFUSED");
+    assert.equal(recs.length, 2);
+    const stuckRec = recs.find((d) => d.account === stuck)!;
+    // The stuck one is past the cap and was touched FIRST (least recently tried): only the tiers put the victim ahead.
+    await r.store.updateDispatch(stuckRec.key, { attempts: 9 }, new Date(Date.parse(recs.find((d) => d.account === victim)!.updatedAt) - 60_000));
+    const before = r.fake.calls.length;
+    r.fake.script.push(refuse);
+    await r.tick();
+    const resumed = r.fake.calls.slice(before).map((c) => c.intent.record.account);
+    assert.equal(resumed[0], victim, `the victim's retry went first: ${JSON.stringify(resumed)}`);
+    await r.close();
+  });
+});
