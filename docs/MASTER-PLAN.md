@@ -781,7 +781,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    must pass. **Lands before stage 1 item 4 switches cbZEC on**; coordinate with item 10 (same file; its gate may
    read this record). proof: local `redteam/RT-20261126-19` @ `220b4233`. Money path, plan mode.
    touches: `contracts/src/router`, `contracts/test`.
-37. [~ 2026-11-30 builder] **A lagging TWAP shuts out the keeper's plain repay on Solana** (RT-20261126-21, Medium): `keeper_protect` requires
+37. [x] 6bb7156 (a plain repay needs klend's LIQUIDATION_CHECKS, a sale all six — read from klend's source into VERIFIED-SOLANA-FACTS; the agent plans no sale and holds the Base burn without them; the red team's localnet proof imported unchanged, not run here (process.env and the fixtures' keypairs) — the founder runs it; awaiting the red team's verification) **A lagging TWAP shuts out the keeper's plain repay on Solana** (RT-20261126-21, Medium): `keeper_protect` requires
    all six klend price-status bits (`PRICE_STATUS_ALL_CHECKS`, `keeper_protect.rs:185-188`) before it reaches the
    `sell_zec > 0` branch, so a repay-only rung that prices nothing is refused `PriceNotChecked` when only the TWAP
    (time-weighted average price) bit is clear, while the owner's own klend repay goes through; the agent's valuation
@@ -792,6 +792,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    drops to Low. **Waits for item 0 RT-20261124-19** (same instruction and agent folder, claimed). proof: local
    `redteam/RT-20261126-21` @ `6cfb2de2` (moved 2026-11-27 from `fb0a9b5f`; it also proves klend liquidates in the same state). Money path, plan mode. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
    `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `agent/test`.
+133. [ ] **The program never checks the obligation's or the USDC reserve's price status** (review of `6bb7156`, Low,
+   pre-existing): `keeper_protect` checks only the ZEC reserve's status (`price_status_ok`); `kamino.rs` decodes the
+   obligation's `price_status` and nothing reads it, while klend's liquidation checks both reserves and the obligation
+   (`LIQUIDATION_CHECKS`, VERIFIED-SOLANA-FACTS "klend price-status flags"). Requiring the obligation's status to carry
+   the rung's bits (klend's refresh folds both reserves into it) would cover both. Tightens a protection path: plan
+   mode, and a localnet run by the founder. touches: `solana/programs/oilskin`, `agent/src/solana`, `agent/test`.
 38. [ ] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
