@@ -536,7 +536,7 @@ contract StrategyRouter is Peripheral {
         // Without this, a withdrawal down to the registry floor left the ladder of a much higher
         // open in force and the keeper unwound a position the owner had deliberately moved — two
         // identical positions at HF 1.26 were treated oppositely because of how they were opened.
-        if (repaid != 0 || withdrawn != 0) _rerecordEntryHf(account, healthFactor);
+        if (repaid != 0 || withdrawn != 0) _rerecordEntryHf(account);
     }
 
     /// @dev Re-record after an owner action. Three things this must NOT do:
@@ -545,11 +545,21 @@ contract StrategyRouter is Peripheral {
     ///      (2) fire when the owner only closed liquidity positions, which moves no debt and no
     ///          collateral: the health factor is then simply wherever the market has taken it, and
     ///          recording it would quietly relax the protection the owner chose, at the worst time;
-    ///      (3) record a no-debt position, which has no entry to speak of — the record is cleared,
-    ///          and the next open writes a fresh one.
-    function _rerecordEntryHf(address account, uint256 healthFactor) internal {
+    ///      (3) record a no-debt position, which has no entry to speak of — the record is cleared only when no venue
+    ///          ANYWHERE owes more than dust, and the next open writes a fresh one.
+    ///      What it records is the account's worst book (`_accountWorstHf`), not the unwound asset's: the keeper runs
+    ///      the one ladder on the account's worst venue, so closing one asset's book must leave the record on the book
+    ///      that still owes (RT-20261126-19).
+    function _rerecordEntryHf(address account) internal {
         if (IOilskinAccount(account).keeperActor() != address(0)) return;
-        uint256 recorded = healthFactor == type(uint256).max ? 0 : healthFactor;
+        (uint256 recorded, address owingVenue,) = _walkAccount(account);
+        if (recorded == type(uint256).max) {
+            // Nothing READABLE owes. A book that owes but cannot be read (HF 0 from a reverting oracle, a debt view that
+            // fails while collateral is held) keeps the record as it is: cleared, the keeper would run the floor's
+            // ladder on that book once it reads again (review of Next up 36, M-2).
+            if (owingVenue != address(0)) return;
+            recorded = 0;
+        }
         if (recorded == entryHfWad[account]) return;
         entryHfWad[account] = recorded;
         emit EntryHfRecorded(account, recorded);
@@ -569,7 +579,8 @@ contract StrategyRouter is Peripheral {
         }
     }
 
-    /// @notice The entry health factor recorded at the account's last open (WAD; 0 = never opened
+    /// @notice The entry health factor recorded at the account's last open or owner re-record: the account's WORST book
+    ///         across every venue it owes on, the book the keeper's one ladder runs on (RT-20261126-19) (WAD; 0 = never opened
     ///         through this router, or opened before this record existed — the keeper then runs the
     ///         fixed floor ladder and says so, as `keeperGateThresholdWad` does). Read by the keeper and the dashboard.
     mapping(address account => uint256 healthFactorWad) public entryHfWad;
@@ -846,12 +857,16 @@ contract StrategyRouter is Peripheral {
         healthFactor = venue.healthFactor(account);
         uint256 floor = REGISTRY.entryHfFloorWad();
         if (healthFactor < floor) revert EntryHfTooLow(healthFactor, floor);
-        // The chosen entry HF, as measured: the one record the per-position ladder derives from. A keeper never gets here
+        // The one record the per-position ladder derives from. A keeper never gets here
         // (the opens refuse it first); this backstop reverts rather than borrowing for it, should a future path forget
         // (RT-20261129-1, review of da93088).
         if (_onKeeperPath(account)) revert KeeperCannotBorrow(account);
-        entryHfWad[account] = healthFactor;
-        emit EntryHfRecorded(account, healthFactor);
+        // The record is the account's worst book, this venue's reading included: a second open on another venue must
+        // not lift the ladder above a book that already owes lower (RT-20261126-19). The return value stays this venue's.
+        (uint256 recorded,,) = _walkAccount(account);
+        if (healthFactor < recorded) recorded = healthFactor;
+        entryHfWad[account] = recorded;
+        emit EntryHfRecorded(account, recorded);
     }
 
     /// @dev Close the ids, swap any non-USDC proceeds, and report what closed. Separated so the
@@ -1359,28 +1374,68 @@ contract StrategyRouter is Peripheral {
     /// @dev Next up 10: refuse when the account owes more than dust (`LoanDust`) on any venue any registered asset names
     ///      now or ever did (`venueOf` and `previousVenues`, the venues `unwind` repays across). `venueOf` is zero while
     ///      a registration still waits out its delay and never reverts: such an asset can hold no router position, and
-    ///      reading its venue would let the registry owner switch every burn off at once (RT-20261127-23). A debt view that reverts is
-    ///      refused too (`owed` = max) unless the account holds nothing of that asset there: a keeper burn is never
-    ///      allowed on a debt it cannot see, and a broken venue the account never used does not switch it off.
+    ///      reading its venue would let the registry owner switch every burn off at once (RT-20261127-23). A debt view that reverts
+    ///      or answers fewer than 32 bytes is refused too (`owed` = max) unless the account holds nothing of that asset
+    ///      there: a keeper burn is never allowed on a debt it cannot see, and a broken venue the account never used does
+    ///      not switch it off. The walk is `_walkAccount`'s, shared with the entry record (Next up 36).
     function _requireNoBaseDebt(address account) internal view {
+        (, address v, uint256 owed) = _walkAccount(account);
+        if (v != address(0)) revert KeeperBurnWithBaseDebt(account, v, owed);
+    }
+
+    /// @dev One walk over every venue any registered asset names now or ever did (`venueOf` + `previousVenues`; zero
+    ///      while a registration waits). It returns
+    ///      - `worst`: the lowest HF by the gate's rule (`_gateHealthFactor`) — a venue whose debt or HF cannot be read,
+    ///        that reads HF 0 or that owes only dust is skipped; max when nothing owes (RT-20261126-19);
+    ///      - `owingVenue`/`owing`: the first venue owing more than dust, for `_requireNoBaseDebt` (Next up 10). A debt
+    ///        that cannot be read counts as owing (`owing` = max) unless the account holds none of that asset there.
+    ///      A venue two assets share is read twice (neither answer changes). Reads are raw staticcalls that copy at most
+    ///      32 bytes (`_viewWord`), never `try`: this runs in every open and the owner's exit, and a venue answering short
+    ///      data would revert a `try` past its catch, one answering a huge payload would exhaust memory. Not guarded: a
+    ///      venue, or a contract behind one (an oracle, a pool proxy), that burns the gas it is given takes 63/64 of what
+    ///      is left, so an exit then needs a high gas limit (or the account's own `exec` to the venue); a gas cap was not
+    ///      used because a venue skipped for want of gas would lift the record. Reach (review of Next up 36, Low-2): a
+    ///      venue the registry owner names, after its timelock, that reads low for everyone lowers every account's
+    ///      record at its next open or re-record — within the timelocked owner's power, stated here.
+    function _walkAccount(address account)
+        internal
+        view
+        returns (uint256 worst, address owingVenue, uint256 owing)
+    {
+        worst = type(uint256).max;
         address[] memory assets_ = REGISTRY.assets();
         for (uint256 a = 0; a < assets_.length; a++) {
-            address current = REGISTRY.venueOf(assets_[a]);
-            address[] memory previous = REGISTRY.previousVenues(assets_[a]);
+            address asset = assets_[a];
+            address[] memory previous = REGISTRY.previousVenues(asset);
             for (uint256 i = 0; i <= previous.length; i++) {
-                address v = i == 0 ? current : previous[i - 1];
+                address v = i == 0 ? REGISTRY.venueOf(asset) : previous[i - 1];
                 if (v == address(0)) continue;
-                uint256 owed;
-                try ICollateralVenue(v).debt(account, USDC) returns (uint256 d) {
-                    owed = d;
-                } catch {
+                (bool ok, uint256 owed) = _viewWord(v, abi.encodeCall(ICollateralVenue.debt, (account, USDC)));
+                if (!ok) {
+                    (bool read, uint256 held) =
+                        _viewWord(v, abi.encodeCall(ICollateralVenue.collateral, (account, asset)));
+                    if (read && held == 0) continue;
                     owed = type(uint256).max;
-                    try ICollateralVenue(v).collateral(account, assets_[a]) returns (uint256 held) {
-                        if (held == 0) continue;
-                    } catch {}
                 }
-                if (!LoanDust.isDust(owed)) revert KeeperBurnWithBaseDebt(account, v, owed);
+                if (LoanDust.isDust(owed)) continue;
+                if (owingVenue == address(0)) (owingVenue, owing) = (v, owed);
+                if (!ok) continue;
+                uint256 hf;
+                (ok, hf) = _viewWord(v, abi.encodeCall(ICollateralVenue.healthFactor, (account)));
+                if (ok && hf != 0 && hf < worst) worst = hf;
             }
+        }
+    }
+
+    /// @dev One word from a view, or `ok` false (and `word` 0): a revert, no code or fewer than 32 bytes back. Only the
+    ///      first 32 bytes are copied, into scratch space, whatever the callee returns.
+    function _viewWord(address target, bytes memory data) internal view returns (bool ok, uint256 word) {
+        assembly ("memory-safe") {
+            // Two statements, not one `and(staticcall(..), gt(returndatasize(), 31))`: Yul evaluates arguments right to
+            // left, so that size check would read the PREVIOUS call's return data.
+            ok := staticcall(gas(), target, add(data, 32), mload(data), 0, 32)
+            ok := and(ok, gt(returndatasize(), 31))
+            word := mul(mload(0), ok)
         }
     }
 

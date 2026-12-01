@@ -1,8 +1,9 @@
 /**
  * The entry health factor the router recorded for an account (BUILD-PLAN-2026-09-12 D7 / step A4).
  *
- * `StrategyRouter.entryHfWad(account)` is written by every open (leveraged or borrow-only) as the
- * venue measured it, and is 0 for an account that never opened through the router — or opened
+ * `StrategyRouter.entryHfWad(account)` is written by every open (leveraged or borrow-only) and every
+ * owner repay or withdrawal as the account's WORST book across every venue it owes on (RT-20261126-19,
+ * Next up 36), and is 0 for an account that never opened through the router — or opened
  * through a router from before the record existed. The monitor derives the account's ladder from
  * it (`ladderFor` in packages/shared); 0 means "the floor's ladder", and the store says so.
  *
