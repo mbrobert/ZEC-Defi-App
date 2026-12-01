@@ -857,7 +857,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proof: local `redteam/RT-20261124-11` @ `86d0e103` (3 fail), `redteam/RT-20261124-12` @ `4fca0f18`
    (1 fail). Money path, plan mode. touches: `agent/src/dispatch`, `agent/src/monitors`,
    `agent/src/config.ts`, `agent/test`.
-41. [ ] **The perps resume pass: least-recently-tried, confirms first** (RT-20261126-10, Medium): the pass
+41. [~ 2026-11-30 builder] **The perps resume pass: least-recently-tried, confirms first** (RT-20261126-10, Medium): the pass
    takes the first `maxResumePerTick` resumable records (10, `perps/keeper.ts:46`) in store order and never
    rotates (`agent/src/perps/monitor.ts:263-265`), so ten last-resort records that an outsider's Sybil perps
    accounts keep retrying forever hold every slot, and a victim's confirm and retry never run. Fix: order
