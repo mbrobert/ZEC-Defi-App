@@ -706,6 +706,19 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    "complete" merge drops it (TokenNotBudgeted on that position's unwind). Fix: re-read the account beside the live
    grant at sign time, or carry every live line when the grant changed since the read the sizing used. Money path,
    plan mode. touches: `web/lib`, `web/app/new`, `web/app/dashboard`, `web/test`.
+131. [ ] **An owner action on one book re-records another book's drift** (review of `3c02784`, M-1, Medium; founder
+   decision): since 36 every open and owner repay or withdrawal records the account's worst book. With cbBTC opened at
+   1.55 and drifted to 1.25, and a cbZEC book at 2.6, the owner repaying 1 USDC on cbZEC (or any open) records 1.25:
+   the ladder and `keeperGateThresholdWad` fall to 1.25's although the owner never touched the cbBTC book, and an LP
+   close the keeper already sent reverts `KeeperAccountHealthy`. It is D9's rule (an owner action records where the
+   position is) applied account-wide. Options: keep it (today); books the call did not touch keep the existing record as
+   their bound (the record then only falls while another book owes); or per-venue records with a per-venue keeper
+   ladder. blocked: founder decision. touches: `contracts/src/router`, `contracts/test`.
+132. [ ] **The review screen's ladder for an account with a lower book elsewhere** (planning of 36, Low): `planLoan`
+   (`web/lib/math.ts`) derives the ladder from the HF the user picks, but since `3c02784` the chain records the
+   account's worst book, so a second open above an existing lower book is protected by the lower book's ladder. Say so
+   before the button, and show the ladder the chain will record. Matters once a second asset can be opened (stage 1
+   item 4). touches: `web/lib`, `web/components`, `web/test`.
 112. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-6 (founder-approved triage, 2026-11-29). **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
@@ -755,7 +768,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    lists together; either way both pages carry the line forward or refuse to size (the dashboard already refuses
    on `lpUnreadable`, `:301`). A fix on `/new` alone, or in `readPositions` alone, is a bypass. RT-20261124-16 (a
    failed `getCode`, same outcome) is not closed by this. Money path, plan mode. touches: `web/lib`, `web/test`.
-36. [~ 2026-11-30 builder] **One entry record for an account with two books** (RT-20261126-19, Medium): the router keeps one `entryHfWad`
+36. [x] 3c02784 (every open and owner re-record takes the worst HF over every venue any registered asset names now or ever did, by the item-10 gate's rule; cleared only when nothing owes, kept when an owing book cannot be read; walk shared with the burn guard, router 24,300 B; review's M-1 is 131) **One entry record for an account with two books** (RT-20261126-19, Medium): the router keeps one `entryHfWad`
    per account but writes it from one venue. `_supplyAndBorrow` records the entry venue's own HF (health factor,
    `StrategyRouter.sol:794`, reached from both open paths at `:394` and `:433`) and `_rerecordEntryHf` (`:520-525`)
    the worst HF over the unwound asset's venues only (`:497`), writing 0 when they owe nothing; the keeper derives one
