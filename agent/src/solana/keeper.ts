@@ -192,7 +192,7 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
       bridgeStallS: config.bridgeStallS,
     });
   } else {
-    log.warn("OBSERVE-ONLY: no KEEPER_SOLANA_KEYPAIR — rungs are recorded and warnings delivered, every on-chain action is REFUSED by name");
+    log.warn("OBSERVE-ONLY: no KEEPER_SOLANA_KEYPAIR — rungs are recorded and warnings delivered; an action this process would send is REFUSED by name, and work a keeper-mode process started is left for one");
     dispatcher = new SolanaObserveOnlyDispatcher(log, notifier);
   }
   const simPayer = keeperPubkey ?? config.simPayer;

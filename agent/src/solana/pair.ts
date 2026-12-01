@@ -88,7 +88,7 @@ export function bridgeDecision(input: {
   if (input.idleCoversNeed) return { route: "solana", reason: "the Account's own USDC reaches the disarm level — nothing needs to cross a chain" };
   if (input.smallGap) return { route: "solana", reason: "the Account's USDC covers ≥ 95 % of the need and reaches the disarm level without the keeper's margin — not crossing for the margin (D29)" };
   if (input.status !== "linked") return { route: "solana", reason: `pair is ${input.status}: no Base leg to close` };
-  if (!input.burnerAvailable) return { route: "solana", reason: "no Base burner configured (Stream C): the single-chain path" };
+  if (!input.burnerAvailable) return { route: "solana", reason: "no Base burner, or no CCTP_LOOKUP_TABLE to deliver a burn with: the single-chain path" };
   if (input.inFlightAgeS !== null && input.inFlightAgeS < input.stallS) {
     return { route: "wait", reason: `a Base burn is in flight (${input.inFlightAgeS} s old; stall window ${input.stallS} s) — waiting for delivery` };
   }

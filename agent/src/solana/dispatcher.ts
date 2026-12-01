@@ -17,6 +17,7 @@
  * Without a keeper key the observe-only dispatcher delivers `notify` rungs and REFUSES every action by name.
  */
 import { ComputeBudgetProgram, Connection, Keypair, PACKET_DATA_SIZE, PublicKey, Transaction, TransactionMessage, VersionedTransaction, sendAndConfirmRawTransaction, type AddressLookupTableAccount, type Commitment, type TransactionInstruction } from "@solana/web3.js";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_REFUSAL, OBSERVE_ONLY_SENT_NOTE } from "../dispatch/observeOnly.js";
 import { CCTP_DOMAINS, decodeCctpBurnMessageV2 } from "@zyo/shared";
 import type { DispatchRecord } from "../store/keeperStore.js";
 import type { Logger } from "../log.js";
@@ -40,7 +41,8 @@ export type SolanaDispatchResult =
   | { status: "NOTIFIED" }
   | { status: "LOGGED_ONLY"; reason: string }
   /** `bridge` is set when the rung was answered on Base (a burn home, A5.2); `signature` is then the Base hash. */
-  | { status: "SENT"; signature: string; bridge?: BridgeInfo }
+  /** `note` (K-8, Next up 54): `OBSERVE_ONLY_SENT_NOTE` when an observe-only process left the record for a keeper. */
+  | { status: "SENT"; signature: string; bridge?: BridgeInfo; note?: string }
   | { status: "CONFIRMED"; signature: string; note?: string; bridge?: BridgeInfo }
   /**
    * `waiting` (Next up 38, PK-1 ported from perps): a refusal only time clears — a Base burn still crossing. Retried every
@@ -55,7 +57,7 @@ export type SolanaDispatchResult =
    * both arms the same treatment. Default false: a failure is transient unless something has
    * established that it is not, which is the direction that costs an outage nothing.
    */
-  | { status: "FAILED"; error: string; permanent?: boolean };
+  | { status: "FAILED"; error: string; permanent?: boolean; waiting?: boolean };
 
 export interface SolanaGrantSnapshot {
   live: boolean;
@@ -230,7 +232,10 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     const decision = bridgeDecision({
       action: record.action,
       status: pair.status,
-      burnerAvailable: !!this.d.baseBurner,
+      // Next up 54 (AUDIT-2026-11-26, sixth hunt): a burn is only worth sending if its delivery can be — with no
+      // CCTP_LOOKUP_TABLE set, the single-chain path answers instead. (A set table this cluster does not hold is
+      // refused at delivery, and 46dae23 keeps that crossing open; reading it here would add a read per routed rung.)
+      burnerAvailable: !!this.d.baseBurner && !!this.d.cctpLookupTable,
       inFlightAgeS: intent.inFlightAgeS ?? null,
       stallS: this.d.bridgeStallS ?? 1800,
       // What makes the five-step sequence end: once a delivery has landed, the Account's own USDC covers the
@@ -798,8 +803,17 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
   }
 }
 
-/** Observe-only: the ladder runs and every firing is recorded; `notify` is delivered; every action is REFUSED by name. */
+/** A keeper-mode process's work, left by an observe-only process: waiting, never permanent, not an attempt. */
+const SOLANA_LEFT_FOR_KEEPER: SolanaDispatchResult = { status: "FAILED", waiting: true, error: OBSERVE_ONLY_LEFT_FOR_KEEPER };
+
+/**
+ * Observe-only: the ladder runs and every firing is recorded; `notify` is delivered; an action this process would have
+ * to send is REFUSED by name. Work a keeper-mode process started — a send out or maybe out, an open crossing, a rung
+ * it already tried — is left for a keeper-mode process, never judged or refused here (K-8, Next up 54, as perps and
+ * Base): its record keeps the status, error and attempts the keeper left.
+ */
 export class SolanaObserveOnlyDispatcher implements SolanaDispatcher {
+  readonly mode = "observe-only" as const;
   constructor(
     private readonly log: Logger,
     private readonly notifier?: Notifier,
@@ -820,10 +834,15 @@ export class SolanaObserveOnlyDispatcher implements SolanaDispatcher {
       this.log.warn("NOTIFY: health warning", { account: record.account, rung: record.rung, hf: record.hf, key: record.key });
       return { status: "NOTIFIED" };
     }
-    return { status: "REFUSED", permanent: true, reason: "observe-only mode: no KEEPER_SOLANA_KEYPAIR configured" };
+    // A record a keeper-mode process sent (a Solana signature, or a Base burn's nonce written before its broadcast)
+    // or already tried (attempts > 0: a wait, or a failure before any send — founder, 2026-11-30): left for a keeper.
+    if (record.txHash !== undefined || record.sentNonce !== undefined || record.attempts > 0) return SOLANA_LEFT_FOR_KEEPER;
+    return { status: "REFUSED", permanent: true, reason: `${OBSERVE_ONLY_REFUSAL}: no KEEPER_SOLANA_KEYPAIR configured` };
   }
-  async confirm(): Promise<SolanaDispatchResult> {
-    return { status: "REFUSED", permanent: true, reason: "observe-only mode: nothing was ever sent" };
+  async confirm(record: SolanaDispatchRecord): Promise<SolanaDispatchResult> {
+    // Reached only for a SENT record or an open crossing — a keeper-mode process's work. It stays as the keeper left it.
+    const hash = record.txHash ?? record.bridge?.burnTxHash;
+    return hash ? { status: "SENT", signature: hash, note: OBSERVE_ONLY_SENT_NOTE } : SOLANA_LEFT_FOR_KEEPER;
   }
 }
 

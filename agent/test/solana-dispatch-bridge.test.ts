@@ -94,7 +94,7 @@ function record(account: PublicKey, over: Partial<SolanaDispatchRecord> = {}): S
   return { key: `${account.toBase58()}:1:1:derisk`, account: account.toBase58(), episode: 1, seq: 1, action: "derisk", rung: "derisk", hf: 1.1, status: "PENDING", attempts: 0, createdAt: now, updatedAt: now, ...over };
 }
 
-function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number } = {}) {
+function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number; noTable?: boolean } = {}) {
   const sink = memorySink();
   const events: KeeperEvent[] = [];
   const burnerCalls: Parameters<BaseBurner["dispatch"]>[0][] = [];
@@ -121,6 +121,8 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
     log: new Logger(sink.sink, "debug"),
     pair: w.pair,
     baseBurner: burner,
+    // Next up 54: the bridge route needs a CCTP_LOOKUP_TABLE to deliver with (never read in these routing tests).
+    cctpLookupTable: opts.noTable ? undefined : Keypair.generate().publicKey,
     attestation: null,
     bridgeStallS: 1800,
     notifier: { channels: ["test"], hasPersonChannel: true, failures: 0, deliver: async (e: KeeperEvent) => (events.push(e), { personReached: true }) } as unknown as Notifier,
@@ -129,6 +131,14 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
 }
 
 describe("the Solana dispatcher's bridge route", () => {
+  it("Next up 54: with no CCTP_LOOKUP_TABLE set, a linked pair below the de-risk rung is answered on Solana — no burn that could never be delivered", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });
+    await r.d.dispatch({ record: record(w.account), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(r.burnerCalls.length, 0, "the Base burner is never called");
+    assert.ok(r.lines.some((l) => l.includes("CCTP_LOOKUP_TABLE")), "the route names why");
+  });
+
   it("a linked pair below the de-risk rung with no idle USDC goes to the Base leg, with the burn action named and the pre-burn write forwarded; a SENT burn comes back as the bridge record", async () => {
     const w = world();
     const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }));

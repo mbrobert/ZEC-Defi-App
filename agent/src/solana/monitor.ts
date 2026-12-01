@@ -15,6 +15,7 @@
  * (the program admits one collateral).
  */
 import { PublicKey } from "@solana/web3.js";
+import { OBSERVE_ONLY_SENT_NOTE } from "../dispatch/observeOnly.js";
 import { KAMINO_ZCASH_MARKET, MIN_LADDER_ENTRY_HF, ladderBpsFor } from "@zyo/shared";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import type { Logger } from "../log.js";
@@ -469,7 +470,11 @@ export class SolanaMonitor {
 
     if (!step.fire) {
       const patch: Partial<Rec> = { ladder: step.next, lastHf: Number.isFinite(hf) ? hf : null, lastValuation: valuation.kind, lastEvaluatedAt: nowIso, unknownStreak: 0, rungRefires: refires, cappedHistory, entryHf };
-      if (step.episodeEnded) patch.episode = null;
+      // PK-9 (Next up 54, RT-20261126-5): the refire bound is per episode, as on Base and perps — not per store lifetime.
+      if (step.episodeEnded) {
+        patch.episode = null;
+        patch.rungRefires = {};
+      }
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — account healthy again", { episode: rec.episode });
       await this.bookkeep(rec.account, patch, l);
@@ -757,6 +762,14 @@ export class SolanaMonitor {
 
   private async recordResult(rec: Disp, result: SolanaDispatchResult, l: Logger, signal: AbortSignal): Promise<void> {
     void signal;
+    // K-8 (Next up 54): an observe-only process's answer about a keeper's work changes nothing on the record — its
+    // status, error and attempts stay as the keeper left them (an undelivered crossing keeps its marker); only the
+    // time it was looked at moves.
+    if ((result.status === "SENT" && result.note === OBSERVE_ONLY_SENT_NOTE) || (result.status === "FAILED" && result.waiting === true && !result.permanent)) {
+      await this.d.store.updateDispatch(rec.key, {}, this.now());
+      l.info("left for a keeper-mode process", { key: rec.key, status: rec.status });
+      return;
+    }
     if (result.status === "CONFIRMED") this.confirmedThisTick.add(rec.key);
     const nowIso = this.now().toISOString();
     const crossing = openBridge(rec);
