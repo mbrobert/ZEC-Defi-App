@@ -284,7 +284,7 @@ async function createFarmStatesFirst(conn: Connection, wallet: SolanaWalletLike,
 export class SolanaGrantClockError extends Error {
   constructor() {
     super(
-      "This computer's clock and the time the Solana connection reports differ by more than 30 days, so the keeper's permission would not last the 30 days shown. Nothing was signed. Check your computer's date and time, then try again; if it is right, the Solana connection this site uses may be faulty.",
+      "This computer's clock and the time the Solana connection reports differ by 30 days or more, so Oilskin cannot tell when the keeper's permission would really end. Nothing was signed. Check your computer's date and time, then try again; if it is right, the Solana connection this site uses may be faulty.",
     );
     this.name = "SolanaGrantClockError";
   }
@@ -313,8 +313,9 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
   // A returning account's grant cannot be sized without the position it already holds: refuse before the first prompt,
   // never after a deposit and a borrow have been signed (RT-20261124-21).
   if (r.accountExists && !r.existing && steps.some((s) => s.id === "grant")) throw new SolanaGrantUnsizedError();
-  // RT-20261124-24: the clocks are checked before the first prompt, never after a deposit and a borrow were signed;
-  // the grant's expiry is read from this computer's clock again when the grant is built (30 days from that prompt).
+  // RT-20261124-24: the clocks are compared ONCE, before the first prompt — never after a deposit and a borrow were
+  // signed (review: a second comparison counted the time spent signing as clock gap, and refused mid-open). The grant's
+  // expiry is read from this computer's clock when the grant is built: 30 days from that prompt.
   if (steps.some((s) => s.id === "grant")) grantClockS(r.nowS);
   const sigs: string[] = [];
   const obligation = obligationPda(r.account);
@@ -330,7 +331,7 @@ export async function runSolanaOpen(r: OpenRun): Promise<string[]> {
     // RT-20261128-2: the borrow carries the most debt the owner expects after it — the debt read at signing (the landed
     // steps' plan added: a deposit adds none), this borrow, and the founder's slack — so a duplicate fails on chain.
     if (id === "borrow") return [ixBorrow(k, r.plan.borrowUnits, borrowDebtBound(r.existing?.debtUsdcUnits ?? 0n, r.plan.borrowUnits), f.usdc, await readReserveOracles(r.conn).catch(() => r.oracles))];
-    return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(left, grantClockS(r.nowS), choice, r.existing))];
+    return [ixGrant(k, r.keeper!, grantPda(r.programId, r.account, r.keeper!), grantParamsFor(left, Math.floor(Date.now() / 1000), choice, r.existing))];
   };
   // A step the page does not show has nowhere honest to go: refuse before any prompt.
   const unshown = r.shownOrder ? steps.find((x) => !r.shownOrder!.includes(x.id)) : undefined;

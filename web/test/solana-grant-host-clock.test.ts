@@ -116,5 +116,27 @@ test("the refusal names both causes, says nothing was signed, and uses no banned
   assert.match(r.rejected!.message, /computer's (date and time|clock)/);
   assert.match(r.rejected!.message, /Solana connection/);
   assert.match(r.rejected!.message, /Nothing was signed/);
+  assert.match(r.rejected!.message, /cannot tell when the keeper's permission would really end/);
   assert.deepEqual(bannedWordsIn(r.rejected!.message), []);
+});
+
+
+test("review: the clocks are compared once, before the first prompt — time spent signing the deposit and borrow never refuses the grant", async () => {
+  const realNow = Date.now;
+  const start = realNow();
+  let shift = 0;
+  Date.now = () => start + shift;
+  try {
+    const owner = Keypair.generate().publicKey;
+    const plan = planSolanaOpen({ collateralZec: 10, entryHf: 1.629, view: demoSolanaBorrow() })!;
+    const captured: Transaction[] = [];
+    const slow: SolanaWalletLike = { publicKey: owner, sendTransaction: async (tx: Transaction) => { captured.push(tx); shift += 30_000; return `sig${captured.length}`; } };
+    const chainNow = Math.floor(start / 1000) - 30 * DAY + 5; // 5 s inside the window when the open starts
+    await runSolanaOpen({ conn, wallet: slow, programId: PROGRAM, account: accountPda(PROGRAM, owner), keeper: Keypair.generate().publicKey, plan, accountExists: true, nowS: chainNow, existing: EXISTING, oracles: TODAY_ORACLES, emit: () => {} });
+    const expiry = expiryOf(captured);
+    assert.ok(expiry !== null, "the grant was signed after the slow deposit and borrow");
+    assert.ok(Math.abs(expiry - (Math.floor((start + shift) / 1000) + 30 * DAY)) <= 60, "30 days from the grant's own prompt, on this computer's clock");
+  } finally {
+    Date.now = realNow;
+  }
 });
