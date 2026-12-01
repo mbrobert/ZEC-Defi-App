@@ -827,3 +827,17 @@ describe("Next up 48 (RT-20261124-17) — a disabled asset is still read; its fa
     }
   });
 });
+
+
+describe("Next up 48 review — a disabled asset's collateral() that reverts never makes the venue unreadable", () => {
+  it("a PROVIDER() read that fails once on the Aave venue, with a disabled non-reserve asset routed there: the account stays OK (as before Next up 48)", async () => {
+    const av = await world((oil, chain) => {
+      cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.15));
+      oil.setEnabled(WETH, false); // stands in for cbZEC on the Sepolia registry: disabled, at the real Aave venue
+      oil.failVenueCall(AAVE_VENUE_ADDR, "collateral", WETH); // AaveV3Venue.collateral reverts for a non-reserve
+      oil.setVenueProvider(AAVE_VENUE_ADDR, null); // one flaky PROVIDER() read: the venue is read as "other"
+    }).value();
+    assert.equal(av.valuation.kind, "OK", JSON.stringify(av.valuation, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
+    if (av.valuation.kind === "OK") assert.ok(Math.abs(av.valuation.hf - 1.15) < 1e-2, `hf ${av.valuation.hf}`);
+  });
+});

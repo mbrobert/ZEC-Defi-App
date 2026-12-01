@@ -386,12 +386,23 @@ export class VenueReader {
           ]);
           const collateral: VenueCollateralRead[] = [];
           if (v.kind === "other") {
-            // Disabled assets too (RT-20261124-17): a live loan against one is still read, valued and protected.
+            // Disabled assets too (RT-20261124-17): a live loan against one is still read, valued and protected. A
+            // DISABLED asset's read that fails leaves its row out — exactly as before Next up 48, when it was never
+            // read — instead of making the whole venue unreadable (review of b3e0955: cbZEC registered disabled at the
+            // real AaveV3Venue reverts there, and one flaky PROVIDER() read makes that venue "other"). A holder who owes
+            // is then valued without it (a worse health factor, never a better one) or, with nothing else, V4 "debt
+            // with zero collateral" — fails closed. An ENABLED asset's failure still makes the venue unreadable.
             await Promise.all(
               v.assets.map(async (a) => {
-                const amount = (await this.call(`venue.collateral(${v.venue},${a.symbol},${account})`, signal, () =>
-                  this.client.readContract({ address: v.venue, abi: collateralVenueAbi, functionName: "collateral", args: [account, a.asset] })
-                )) as bigint;
+                let amount: bigint;
+                try {
+                  amount = (await this.call(`venue.collateral(${v.venue},${a.symbol},${account})`, signal, () =>
+                    this.client.readContract({ address: v.venue, abi: collateralVenueAbi, functionName: "collateral", args: [account, a.asset] })
+                  )) as bigint;
+                } catch (e) {
+                  if (a.enabled) throw e;
+                  return;
+                }
                 collateral.push({ symbol: a.symbol, asset: a.asset, decimals: a.decimals, amount, liquidationThresholdBps: a.liquidationThresholdBps });
               })
             );

@@ -283,17 +283,22 @@ configured streak, and the dashboard shows "unreadable", never "No debt"
 collateral's own faults (its threshold, its feed, an amount that values to 0)
 no longer count — anyone can donate collateral to a Morpho account, and with
 nothing owed there is nothing to protect — so that collateral is set aside and
-the account reads "No debt"; the venue's own read problems and its no-debt
-health-factor checks still make it UNKNOWN. The same rule holds market by market
+the account reads "No debt"; its no-debt health-factor checks still make it
+UNKNOWN, and the venue's own read problems count only while the account owes
+above dust there (2026-11-30, Next up 48: collateral alone can be donated, so it
+no longer exposes a debt-free account to them). The same rule holds market by market
 (2026-11-29, Next up 118): `MorphoBlueVenue.debt()` adds every market, so on a
 venue that owes, the keeper asks Morpho itself (`position(id, account)`) which
 markets carry borrow shares, and a collateral in a market with none — a
 stranger's donation, or the owner's leftover — is set aside and left out of the
 band, the shares and the collateral an unwind names. The split is used only when
 the venue's `MORPHO()` is the pinned Morpho Blue, Morpho confirms every one of its
-market ids, every market that owes is one the keeper values (not a disabled asset's,
-not one the registry routes elsewhere) and the venue's debt did not move across the
-reads; otherwise that account is valued venue-wide for the tick, as before. The ladder runs on the
+market ids, every market that owes is one the keeper values (not one the registry
+routes elsewhere) and the venue's debt did not move across the reads; otherwise that account is valued venue-wide for the tick, as before. A
+registry-DISABLED asset's position on a non-Aave venue is still read, valued and
+protected (2026-11-30, Next up 48: `setEnabled(asset, false)` closes entries, not
+positions); its failed threshold or collateral read is not the venue's problem and
+fails closed only for a holder who owes there. The ladder runs on the
 WORST venue. Startup is fatal only for a venue that does not answer the
 interface; a venue that answers but is not Aave is a warning, and the web marks
 an asset unsupported only on such a venue. **Accepting a venue switch on
