@@ -803,7 +803,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    30-day gap is accepted, so a clock 29 days 23 hours slow signs a grant that ends an hour after it lands while the
    page says "for 30 days" (a clock ahead gives up to 59 days). Options: a narrower refusal band (a number the founder
    names), or show the end date both clocks imply before the prompt. touches: `web/lib/solana`, `web/test`.
-142. [ ] **The keeper's venue reader infers "other" from a failed `PROVIDER()` read** (design of Next up 52; the web
+142. [~ 2026-11-30 builder] **The keeper's venue reader infers "other" from a failed `PROVIDER()` read** (design of Next up 52; the web
    half fixed in `32584d8`): `agent/src/services/venues.ts` sets `kind = "other"` whenever `PROVIDER()` throws (a
    deadline miss included), so one flaky read routes the real Aave venue into the "other" valuation and
    `morphoShape` for the tick (since `f1e71aa` it no longer makes the venue unreadable). Prove "other" as the web now
