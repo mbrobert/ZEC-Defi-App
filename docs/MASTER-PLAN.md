@@ -798,6 +798,26 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (`LIQUIDATION_CHECKS`, VERIFIED-SOLANA-FACTS "klend price-status flags"). Requiring the obligation's status to carry
    the rung's bits (klend's refresh folds both reserves into it) would cover both. Tightens a protection path: plan
    mode, and a localnet run by the founder. touches: `solana/programs/oilskin`, `agent/src/solana`, `agent/test`.
+141. [ ] blocked: founder decision. **A computer clock just under 30 days slow signs a short Solana grant** (review of
+   `3aaf284`, Low): with an honest chain, the grant's expiry is this computer's clock + 30 days, and anything under a
+   30-day gap is accepted, so a clock 29 days 23 hours slow signs a grant that ends an hour after it lands while the
+   page says "for 30 days" (a clock ahead gives up to 59 days). Options: a narrower refusal band (a number the founder
+   names), or show the end date both clocks imply before the prompt. touches: `web/lib/solana`, `web/test`.
+142. [ ] **The keeper's venue reader infers "other" from a failed `PROVIDER()` read** (design of Next up 52; the web
+   half fixed in `32584d8`): `agent/src/services/venues.ts` sets `kind = "other"` whenever `PROVIDER()` throws (a
+   deadline miss included), so one flaky read routes the real Aave venue into the "other" valuation and
+   `morphoShape` for the tick (since `f1e71aa` it no longer makes the venue unreadable). Prove "other" as the web now
+   does (`MORPHO()` answers) or record the miss as a problem. Money path (keeper valuation), plan mode.
+   touches: `agent/src/services`, `agent/test`.
+143. [ ] **The dashboard reads a disabled asset's position as no collateral** (RT-20261124-17's web half, out of item
+   48's scope): `readVenueHealth` reads `collateral()` and thresholds only for enabled assets, so after
+   `setEnabled(asset, false)` a live non-Aave loan shows "debt with no collateral" on the dashboard while the keeper
+   (since `4a4bc54`) values and protects it. Read disabled assets fail-soft, as the keeper does. touches: `web/lib`,
+   `web/test`.
+144. [ ] **The dashboard tiles still sum an unproven venue's debt** (review of `32584d8`, Low, display only): an
+   "unknown" venue's debt stays in `otherDebtUsdc` (never an under-count), so the Borrowed / Value / LTV tiles show
+   about twice the debt while the health factor reads unreadable; nothing is signed from them (`grantDebtUsd`
+   refuses). Show those tiles as unreadable too. touches: `web/app/dashboard`, `web/lib`, `web/test`.
 38. [~ 2026-11-30 builder] **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
@@ -922,7 +942,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    could not be read, do not sign again, check Positions; resume from the receipt, never the Permit2 step (the grant
    step is already guarded this way, `:271-290`). Money path, plan mode. touches: `web/lib`,
    `web/components/wizard`, `web/test`.
-47. [~ 2026-11-30 builder] **The bridge-in forgets "do not send ZEC to it"** (RT-20261124-2, Low, red team 2026-11-24): after a status
+47. [x] 2c0b090 (behaviour already latched by 8669139; the latch is named `disowned` and its rule is `entryDisownedLatch` in web/lib/entry.ts; no later read lifts it) **The bridge-in forgets "do not send ZEC to it"** (RT-20261124-2, Low, red team 2026-11-24): after a status
    read answers 404 (not found) or a mismatch, the next read that times out comes back "unreadable" and
    `setStatus` overwrites it (`web/components/ZecBridgeIn.tsx:150`, in the polling block `:148-158`);
    `disowned` (`:205`) looks only at the latest read, so the send prompt and the Copy button come back for an
@@ -932,7 +952,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    under a new name is a bypass. proof: local `redteam/RT-20261124-2` @ `31939b39`
    (`web/test/redteam-entry-disowned.test.ts`). Money path (a deposit address), plan mode.
    touches: `web/components`, `web/test`.
-48. [~ 2026-11-30 builder] **The keeper goes blind on a non-Aave venue** (RT-20261124-10, Low; RT-20261124-17, Low): two ways
+48. [x] 4a4bc54, f1e71aa (only debt above dust exposes an account to a venue's own problems; a disabled asset's position is still read and valued, its failed reads fail closed only for a holder who owes — both loosenings founder-approved) **The keeper goes blind on a non-Aave venue** (RT-20261124-10, Low; RT-20261124-17, Low): two ways
    `evaluateOtherVenue` (`agent/src/engine/venueValuation.ts`) turns an account UNKNOWN, so no rung fires.
    RT-10: an outsider's 1-wei Morpho `supplyCollateral` on the victim's behalf, on a venue where the victim owes
    nothing, values to 0 for an 18-decimal asset (`:178`), or, while that venue has a problem this tick, marks
@@ -971,7 +991,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `:547-550`). proof: local `redteam/RT-20261124-15` @ `7149a11f` (`agent/test/redteam-fake-pair.test.ts`).
    Money path (the burn by CCTP = Circle's Cross-Chain Transfer Protocol), plan mode.
    touches: `agent/src/dispatch`, `agent/src/solana`, `agent/test`.
-51. [~ 2026-11-30 builder] **The Solana grant's 30-day expiry trusts the RPC's clock** (RT-20261124-24, Low): `/solana/new` takes `nowS`
+51. [x] 3aaf284, f6df8b2 (the grant's 30 days on this computer's clock; refused before any prompt when the clocks differ by 30 days or more, either way — founder; compared once; ten tests' fixed chain time moved to now, founder-approved) **The Solana grant's 30-day expiry trusts the RPC's clock** (RT-20261124-24, Low): `/solana/new` takes `nowS`
    from `connection.getBlockTime(slot)` (`web/app/solana/new/page.tsx:129-130`), the grant's expiry is that plus
    30 days (`web/lib/solana/plan.ts:208`), and `grant.rs:45` checks only `expiry_ts > now`. A lying Solana RPC
    (remote procedure call) has the user sign "for 30 days" a grant that dies in two minutes, or never. The
@@ -981,7 +1001,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    program change the proof does not require. Lines moved (row: `page.tsx:95-96`, `plan.ts:145`). proof: local
    `redteam/RT-20261124-24` @ `eab49bf2` (`web/test/redteam-solana-grant-expiry.test.ts`). Money path (a grant
    the user signs), plan mode. touches: `web/app/solana`, `web/lib/solana`, `web/test`.
-52. [~ 2026-11-30 builder] **A dropped `PROVIDER()` read doubles the keeper grant** (RT-20261124-25, Low): in `readVenueHealth`
+52. [x] 32584d8, d9ffd53 (a venue is "other" only when it proves it — PROVIDER() names another provider or MORPHO() answers; "unknown" is unreadable, refuses the grant and the Close's collateral withdrawal) **A dropped `PROVIDER()` read doubles the keeper grant** (RT-20261124-25, Low): in `readVenueHealth`
    (`web/lib/reads.ts`) a `PROVIDER()` row that does not come back classifies the Aave venue as "other" (`:590`),
    so its debt is counted a second time in `otherDebtUsdc` (`:628`) and the pool-versus-venue cross-check, which
    needs an "aave" venue, is skipped (`:1030-1036`); `grantDebtUsd` (`web/lib/keeper.ts:261-269`) then sizes
