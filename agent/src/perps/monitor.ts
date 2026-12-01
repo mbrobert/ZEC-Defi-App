@@ -27,6 +27,7 @@ import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, t
 import type { Address, Hex } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
 import { changes, DEFAULT_COLD_PER_TICK, HotColdState, scheduleAccounts } from "../monitors/hotCold.js";
+import { resumeSlice } from "../monitors/resumeOrder.js";
 import { OBSERVE_ONLY_SENT_NOTE, type PerpsDispatchIntent, type PerpsDispatchResult, type PerpsDispatcher } from "./dispatcher.js";
 import type { PerpsEntry, PerpsReader } from "./reader.js";
 import { evaluatePerps, type PerpsValuation, type PerpsValuationParams } from "./valuation.js";
@@ -314,11 +315,27 @@ export class PerpsMonitor {
 
   private async resumePending(handle: TickHandle, log: Logger): Promise<number> {
     const candidates = this.d.store.listDispatches().filter((d) => RESUMABLE.has(d.status));
-    const slice = candidates.slice(0, this.d.config.maxResumePerTick);
+    // RT-20261126-10 (Next up 41), as the Base and Solana monitors (Next up 34): half the budget by priority (SENT /
+    // PENDING confirms, then what the keeper can still act on, then last resorts at the attempts cap), the rest
+    // least-recently-tried of any tier (`resumeSlice`). The first `maxResumePerTick` in store order let ten refused last
+    // resorts created first — an outsider's Sybil shorts, or honest top-up-only users in a pump — hold every slot on
+    // every tick, so a later account's retry and every later SENT confirm never ran.
+    this.resumeTick += 1;
+    // Unseen records start as tried just before this pass (the fire path just tried them) — after every record taken
+    // in an earlier pass, before any taken in this one, so a stream of new records cannot keep jumping a waiting one.
+    for (const c of candidates) if (!this.resumedAtTick.has(c.key)) this.resumedAtTick.set(c.key, this.resumeTick - 0.5);
+    // A record whose send may still be out ranks with the confirms, as an open crossing does on Solana: a record held at the
+    // attempt cap keeps its priced-out send alive from here (`maintain`), and that nonce holds every later one, other
+    // accounts' included — it must not wait behind a fleet of refused last resorts (review of Next up 41, M1).
+    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget: this.d.config.maxResumePerTick, isOpen: sendMayBeOut, turn: this.resumeTick, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
+    const live = new Set(candidates.map((c) => c.key));
+    for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
     if (slice.length < candidates.length) log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     let n = 0;
     for (const rec of slice) {
       if (handle.signal.aborted) break;
+      // Stamped when it is actually taken up, so a tick that stops early leaves the rest as untried.
+      this.resumedAtTick.set(rec.key, this.resumeTick);
       const l = log.child({ key: rec.key, account: rec.account });
       const acct = this.d.store.getAccount(rec.account);
       // RT-20261129-12: a record whose send may still be out is never superseded by an episode end — it would leave the
@@ -704,6 +721,12 @@ export class PerpsMonitor {
     await this.warnExpiry(rec.account, g, l);
   }
 
+  /**
+   * RT-20261126-10 (Next up 41): the resume pass each record was last taken up in — the least-recently-tried order. In
+   * memory: a restart starts every record afresh, half a pass back.
+   */
+  private readonly resumedAtTick = new Map<string, number>();
+  private resumeTick = 0;
   /** Accounts and expiries told this process, set before the first await so two readers cannot both tell. */
   private readonly expiryTold = new Set<string>();
   /** Records whose unrecordable result a person has already been told about (RT-20261127-10). */
