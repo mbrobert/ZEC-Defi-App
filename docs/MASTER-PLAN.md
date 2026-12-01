@@ -747,7 +747,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    lists together; either way both pages carry the line forward or refuse to size (the dashboard already refuses
    on `lpUnreadable`, `:301`). A fix on `/new` alone, or in `readPositions` alone, is a bypass. RT-20261124-16 (a
    failed `getCode`, same outcome) is not closed by this. Money path, plan mode. touches: `web/lib`, `web/test`.
-36. [ ] **One entry record for an account with two books** (RT-20261126-19, Medium): the router keeps one `entryHfWad`
+36. [~ 2026-11-30 builder] **One entry record for an account with two books** (RT-20261126-19, Medium): the router keeps one `entryHfWad`
    per account but writes it from one venue. `_supplyAndBorrow` records the entry venue's own HF (health factor,
    `StrategyRouter.sol:794`, reached from both open paths at `:394` and `:433`) and `_rerecordEntryHf` (`:520-525`)
    the worst HF over the unwound asset's venues only (`:497`), writing 0 when they owe nothing; the keeper derives one
