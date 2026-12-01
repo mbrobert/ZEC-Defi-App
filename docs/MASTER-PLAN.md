@@ -870,7 +870,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    honest-RPC control still burns nothing. Founder question: which second provider, set as a new variable beside
    `SOLANA_RPC_URL` (`agent/src/solana/config.ts:121`). Take it after the cross-chain burn item (same dispatcher).
    Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
-44. [ ] **Closing in a venue-change window does not protect** (RT-20261124-7, Medium; proof: local
+44. [~ 2026-11-30 builder] **Closing in a venue-change window does not protect** (RT-20261124-7, Medium; proof: local
    `redteam/RT-20261124-7` @ `adcb164e`, `contracts/test/redteam/RedTeamVenueSwapAfterExit.t.sol`): the dashboard's
    pending-venue banner (`web/app/dashboard/page.tsx:418`) says "close the position or revoke your keeper permission",
    but no exit clears `keeperAssetAllowed` (`StrategyRouter.sol:566`, set at `:577-581` and `:1115-1118`, checked at
@@ -883,7 +883,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `setKeeperAsset(asset, false)` in the same batch); the keeper pauses on `VenueChangeAccepted`. Take after item 10
    (same router and keeper files). Money path, plan mode. touches: `contracts/src/router`, `contracts/test`,
    `web/app/dashboard`, `agent/src`, the generated ABI (application binary interface) files.
-45. [ ] **A failed `getCode` reads a returning account as new** (RT-20261124-16, Medium; proof: local
+45. [~ 2026-11-30 builder] **A failed `getCode` reads a returning account as new** (RT-20261124-16, Medium; proof: local
    `redteam/RT-20261124-16` @ `6a805a8c`, `web/test/redteam-getcode-regrant.test.ts`): one failed `eth_getCode`
    (`web/lib/reads.ts:915`, `.catch(() => undefined)`; the row's `:857-859` has moved) makes the account read as not
    deployed, so `/new` sizes the re-grant from zero debt (`web/lib/keeper.ts:263`), skips the live-grant read
@@ -892,7 +892,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    do not swallow the failure; `readAccount` throws or keeps `deployed` three-valued (deployed / not deployed /
    unread), so `grantDebtUsd` refuses, and `runOpen` reads the predicted account's code itself at sign time. Money
    path, plan mode. touches: `web/lib`, `web/app/new`, `web/test`.
-46. [ ] **"Try again" after a sent open opens a second position** (RT-20261126-7, Medium; proof: local
+46. [~ 2026-11-30 builder] **"Try again" after a sent open opens a second position** (RT-20261126-7, Medium; proof: local
    `redteam/RT-20261126-7` @ `7198d420`, `web/test/redteam-open-retry-double.test.ts`): once the open is sent, a
    failed receipt read (`web/lib/execute.ts:110`, reached from the open at `:263`) escapes `runOpen`; no attacker is
    needed, a rate-limited or slow public RPC (remote procedure call) is enough. SignStep's catch
@@ -903,7 +903,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    could not be read, do not sign again, check Positions; resume from the receipt, never the Permit2 step (the grant
    step is already guarded this way, `:271-290`). Money path, plan mode. touches: `web/lib`,
    `web/components/wizard`, `web/test`.
-47. [ ] **The bridge-in forgets "do not send ZEC to it"** (RT-20261124-2, Low, red team 2026-11-24): after a status
+47. [~ 2026-11-30 builder] **The bridge-in forgets "do not send ZEC to it"** (RT-20261124-2, Low, red team 2026-11-24): after a status
    read answers 404 (not found) or a mismatch, the next read that times out comes back "unreadable" and
    `setStatus` overwrites it (`web/components/ZecBridgeIn.tsx:150`, in the polling block `:148-158`);
    `disowned` (`:205`) looks only at the latest read, so the send prompt and the Copy button come back for an
@@ -913,7 +913,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    under a new name is a bypass. proof: local `redteam/RT-20261124-2` @ `31939b39`
    (`web/test/redteam-entry-disowned.test.ts`). Money path (a deposit address), plan mode.
    touches: `web/components`, `web/test`.
-48. [ ] **The keeper goes blind on a non-Aave venue** (RT-20261124-10, Low; RT-20261124-17, Low): two ways
+48. [~ 2026-11-30 builder] **The keeper goes blind on a non-Aave venue** (RT-20261124-10, Low; RT-20261124-17, Low): two ways
    `evaluateOtherVenue` (`agent/src/engine/venueValuation.ts`) turns an account UNKNOWN, so no rung fires.
    RT-10: an outsider's 1-wei Morpho `supplyCollateral` on the victim's behalf, on a venue where the victim owes
    nothing, values to 0 for an 18-decimal asset (`:178`), or, while that venue has a problem this tick, marks
@@ -927,7 +927,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proof: local `redteam/RT-20261124-10` @ `9927df72` (`agent/test/redteam-donation-morpho-dust.test.ts`),
    local `redteam/RT-20261124-17` @ `c33a1295` (`agent/test/redteam-disabled-asset-protection.test.ts`).
    Money path (keeper rungs), plan mode. touches: `agent/src/engine`, `agent/src/services`, `agent/test`.
-49. [ ] **An observe-only restart abandons in-flight Base sends** (RT-20261124-13, Low): with no `KEEPER_PRIVATE_KEY`
+49. [~ 2026-11-30 builder] **An observe-only restart abandons in-flight Base sends** (RT-20261124-13, Low): with no `KEEPER_PRIVATE_KEY`
    for one tick, `ObserveOnlyDispatcher` answers every action and every confirm REFUSED permanent
    (`agent/src/dispatch/observeOnly.ts:49`, `:53`); the monitor marks the record ABANDONED and escalates
    "grant-misconfigured" (`agent/src/monitors/healthMonitor.ts:482-486`), and `reArmIneffective` re-arms only
@@ -938,7 +938,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    healthMonitor lines moved (row: `:365-369`, `:821`). proof: local `redteam/RT-20261124-13` @ `db2133a1`
    (`agent/test/redteam-base-observe-restart.test.ts`). Money path (keeper rungs), plan mode.
    touches: `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
-50. [ ] **A contract posing as a paired Base account steers the cross-chain keeper** (RT-20261124-15, Low; latent until
+50. [~ 2026-11-30 builder] **A contract posing as a paired Base account steers the cross-chain keeper** (RT-20261124-15, Low; latent until
    a process constructs `KeeperBaseBurner`, `agent/src/solana/keeper.ts:161`): `setSolanaRecipient` takes any
    caller (`contracts/src/router/StrategyRouter.sol:584-587`), and `dispatchBurn`
    (`agent/src/dispatch/keeperDispatcher.ts:777`) checks only that record and the target's own `grantOf`, then
@@ -952,7 +952,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `:547-550`). proof: local `redteam/RT-20261124-15` @ `7149a11f` (`agent/test/redteam-fake-pair.test.ts`).
    Money path (the burn by CCTP = Circle's Cross-Chain Transfer Protocol), plan mode.
    touches: `agent/src/dispatch`, `agent/src/solana`, `agent/test`.
-51. [ ] **The Solana grant's 30-day expiry trusts the RPC's clock** (RT-20261124-24, Low): `/solana/new` takes `nowS`
+51. [~ 2026-11-30 builder] **The Solana grant's 30-day expiry trusts the RPC's clock** (RT-20261124-24, Low): `/solana/new` takes `nowS`
    from `connection.getBlockTime(slot)` (`web/app/solana/new/page.tsx:129-130`), the grant's expiry is that plus
    30 days (`web/lib/solana/plan.ts:208`), and `grant.rs:45` checks only `expiry_ts > now`. A lying Solana RPC
    (remote procedure call) has the user sign "for 30 days" a grant that dies in two minutes, or never. The
@@ -962,7 +962,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    program change the proof does not require. Lines moved (row: `page.tsx:95-96`, `plan.ts:145`). proof: local
    `redteam/RT-20261124-24` @ `eab49bf2` (`web/test/redteam-solana-grant-expiry.test.ts`). Money path (a grant
    the user signs), plan mode. touches: `web/app/solana`, `web/lib/solana`, `web/test`.
-52. [ ] **A dropped `PROVIDER()` read doubles the keeper grant** (RT-20261124-25, Low): in `readVenueHealth`
+52. [~ 2026-11-30 builder] **A dropped `PROVIDER()` read doubles the keeper grant** (RT-20261124-25, Low): in `readVenueHealth`
    (`web/lib/reads.ts`) a `PROVIDER()` row that does not come back classifies the Aave venue as "other" (`:590`),
    so its debt is counted a second time in `otherDebtUsdc` (`:628`) and the pool-versus-venue cross-check, which
    needs an "aave" venue, is skipped (`:1030-1036`); `grantDebtUsd` (`web/lib/keeper.ts:261-269`) then sizes
@@ -983,7 +983,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (`contracts/test/redteam/RedTeamPerpContractOwner.t.sol`). Money path (the CCTP burn to HyperEVM), plan
    mode. touches: `contracts/src/router`, `contracts/test`, and the generated ABI files if a new error is added
    (shared with 7b-1: whichever lands second regenerates them).
-54. [ ] **RT-20261126-3 and -5: two perps keeper fixes the Solana keeper never got** (both Low, red team
+54. [~ 2026-11-30 builder] **RT-20261126-3 and -5: two perps keeper fixes the Solana keeper never got** (both Low, red team
    2026-11-26). RT-3 (K-8): one tick without `KEEPER_SOLANA_KEYPAIR` and the observe-only `confirm` answers
    every in-flight `keeper_protect` and every open crossing "permanent: nothing was ever sent"
    (`agent/src/solana/dispatcher.ts:696`; the row cites `:649`, code moved), the result handler marks it
