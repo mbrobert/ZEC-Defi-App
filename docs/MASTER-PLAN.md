@@ -781,7 +781,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    must pass. **Lands before stage 1 item 4 switches cbZEC on**; coordinate with item 10 (same file; its gate may
    read this record). proof: local `redteam/RT-20261126-19` @ `220b4233`. Money path, plan mode.
    touches: `contracts/src/router`, `contracts/test`.
-37. [ ] **A lagging TWAP shuts out the keeper's plain repay on Solana** (RT-20261126-21, Medium): `keeper_protect` requires
+37. [~ 2026-11-30 builder] **A lagging TWAP shuts out the keeper's plain repay on Solana** (RT-20261126-21, Medium): `keeper_protect` requires
    all six klend price-status bits (`PRICE_STATUS_ALL_CHECKS`, `keeper_protect.rs:185-188`) before it reaches the
    `sell_zec > 0` branch, so a repay-only rung that prices nothing is refused `PriceNotChecked` when only the TWAP
    (time-weighted average price) bit is clear, while the owner's own klend repay goes through; the agent's valuation
