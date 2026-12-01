@@ -164,6 +164,9 @@ export interface VenuePrices {
 }
 
 function priceDisagreementOf(v: VenueHealthRead, prices: VenuePrices): string | null {
+  // Next up 52 (review): a venue that proved neither kind this read is not cross-checked either, so a Close must not
+  // withdraw its collateral on its word — refused by name until it reads as one or the other.
+  if (v.kind === "unknown") return `venue ${v.venue.slice(0, 6)}…${v.venue.slice(-4)} did not say which lender it uses, so its health factor cannot be cross-checked; a Close that withdraws collateral is refused until it does`;
   if (v.kind !== "other" || !v.readable || v.healthFactor === null || v.debtUsdc === null || !(v.debtUsdc > 0)) return null;
   const tag = `venue ${v.venue.slice(0, 6)}…${v.venue.slice(-4)}`;
   const debtUsd = v.debtUsdc * prices.usdc;

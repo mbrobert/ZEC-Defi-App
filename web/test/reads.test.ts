@@ -1103,3 +1103,14 @@ test("Next up 52: a mis-read Aave venue's rows duplicate the pool's under anothe
   const a = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: providerDropped }, registryAaveOnly), OWNER, market, readOpts);
   assert.notEqual(lpCloseCollateral(holdingsOf(a)).refused, null);
 });
+
+
+test("Next up 52 review: a Morpho venue whose MORPHO() row dropped is not cross-checked, so the Close's collateral withdrawal is refused by name", async () => {
+  const market = await readMarket(fakeClient());
+  const { MORPHO: _m, ...silent } = morphoVenue();
+  const client = venueClient({ [AAVE_VENUE.toLowerCase()]: { ...aaveVenueMirror(2n ** 256n - 1n), debt: () => 0n, collateral: () => 0n }, [MORPHO_VENUE]: silent }, registryCbbtcOnMorpho, emptyPoolClient());
+  const a = await readAccount(client, OWNER, market, readOpts);
+  const m = a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!;
+  assert.match(m.priceDisagreement ?? "", /did not say which lender it uses/);
+  assert.match(m.priceDisagreement ?? "", /Close that withdraws collateral is refused/);
+});
