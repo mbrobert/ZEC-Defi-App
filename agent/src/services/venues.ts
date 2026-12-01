@@ -2,7 +2,7 @@ import type { Hex, PublicClient } from "viem";
 import { AAVE_V3, BASE_TOKENS, COLLATERAL_ASSETS, COLLATERAL_SYMBOLS, MORPHO_BLUE, isLoanDust, type CollateralSymbol } from "@zyo/shared";
 import { aaveVenueAbi, collateralRegistryAbi, collateralVenueAbi, morphoBlueAbi, morphoVenueViewsAbi, strategyRouterAbi } from "../abi/oilskin.js";
 import type { Address } from "../types/evm.js";
-import { withDeadline } from "./deadline.js";
+import { AbortedError, withDeadline } from "./deadline.js";
 
 /**
  * The venue-aware reader (audit wave 2, M-HIGH-2 — the real fix).
@@ -31,7 +31,11 @@ import { withDeadline } from "./deadline.js";
  * Addendum 36) was valued as if it backed the debt. Any doubt about the shape — a revert, another address, a market
  * that is not that collateral's — leaves `spec.morpho` null and the venue on the venue-wide rule.
  *
- * What is NOT here: nothing is cached across ticks (the registry can move an asset while the keeper
+ * Cached across ticks, one thing only (Next up 142): a venue's PROVEN kind — `PROVIDER()` and `MORPHO()` are immutable
+ * getters, so once a venue has proven what it is, a later failed read of them reuses that proof instead of failing
+ * the venue's accounts closed. A venue never proven in this process still records the miss as a problem.
+ *
+ * What is NOT here: nothing else is cached across ticks (the registry can move an asset while the keeper
  * is up), nothing is defaulted (a failed read is recorded and the valuation fails closed), and the
  * startup probe (`probe`) is only FATAL for a venue that cannot be talked to at all — a venue that
  * answers the interface but is not Aave is a WARNING, because it is now read, not ignored.
@@ -188,6 +192,8 @@ export function isZero(a: string | null | undefined): boolean {
 
 export class VenueReader {
   private registryAddress: Address | null = null;
+  /** Next up 142: each venue's kind as last PROVEN (by address, lowercase): immutable getters, so a proof stands. */
+  private readonly provenKind = new Map<string, { kind: VenueKind; provider: Address | null; morpho: Address | null }>();
   readonly usdc: Address;
   readonly aaveProvider: Address;
   readonly assets: Readonly<Record<CollateralSymbol, { address: Address; decimals: number }>>;
@@ -275,16 +281,44 @@ export class VenueReader {
 
     await Promise.all(
       [...byVenue.values()].map(async (v) => {
-        // Kind: an AaveV3Venue over the provider in @zyo/shared is the pool the G1–G4 valuation reads.
+        // Kind: an AaveV3Venue over the provider in @zyo/shared is the pool the G1–G4 valuation reads. "other" is
+        // PROVEN, never inferred from a failed read (Next up 142, the keeper's half of RT-20261124-25): `PROVIDER()`
+        // names another provider, or `MORPHO()` answers (only a Morpho venue has it). Neither answering is a venue
+        // problem — the Aave venue's PROVIDER() missing its deadline once must not route the pool into the "other"
+        // valuation for the tick. An account with nothing there is untouched; one exposed there fails closed (V1).
+        let morphoAnswer: Address | undefined;
+        let morphoUnread = false;
+        const vkey = v.venue.toLowerCase();
         try {
           const provider = (await this.call(`venue.PROVIDER(${v.venue})`, signal, () =>
             this.client.readContract({ address: v.venue, abi: aaveVenueAbi, functionName: "PROVIDER" })
           )) as Address;
           v.provider = provider;
           v.kind = provider.toLowerCase() === this.aaveProvider.toLowerCase() ? "aave" : "other";
-        } catch {
+          this.provenKind.set(vkey, { kind: v.kind, provider, morpho: null });
+        } catch (providerErr) {
+          if (providerErr instanceof AbortedError || signal?.aborted) throw providerErr;
           v.provider = null;
           v.kind = "other";
+          try {
+            morphoAnswer = (await this.call(`venue.MORPHO(${v.venue})`, signal, () =>
+              this.client.readContract({ address: v.venue, abi: morphoVenueViewsAbi, functionName: "MORPHO" })
+            )) as Address;
+            this.provenKind.set(vkey, { kind: "other", provider: null, morpho: morphoAnswer });
+          } catch (morphoErr) {
+            if (morphoErr instanceof AbortedError || signal?.aborted) throw morphoErr;
+            const proven = this.provenKind.get(vkey);
+            if (proven) {
+              // Proven earlier in this process; the getters are immutable, so the proof stands (a flaky read, not a change).
+              v.kind = proven.kind;
+              v.provider = proven.provider;
+              if (proven.morpho) morphoAnswer = proven.morpho;
+              else morphoUnread = proven.kind === "other";
+            } else {
+              morphoUnread = true;
+              v.problems.push(`neither PROVIDER() nor MORPHO() answered — which lender this venue uses is unknown this tick (${errMsg(providerErr)})`);
+            }
+          }
         }
         try {
           const enabled = (await this.call(`venue.enabled(${v.venue})`, signal, () =>
@@ -311,7 +345,8 @@ export class VenueReader {
           })
         );
         if (v.kind === "other") {
-          const shape = await this.morphoShape(v, signal);
+          // MORPHO() already failed this tick: not read again (a second answer could contradict the problem above).
+          const shape = morphoUnread && !morphoAnswer ? { morpho: null, note: "MORPHO() unread this tick" } : await this.morphoShape(v, signal, morphoAnswer);
           v.morpho = shape.morpho;
           v.morphoNote = shape.note;
         }
@@ -328,11 +363,14 @@ export class VenueReader {
    * are (USDC, that collateral) — Morpho's word, not the venue's. Anything else, including a failed read, is `null`
    * with a note: the venue stays on the venue-wide rule every venue was valued by before Next up 118.
    */
-  private async morphoShape(v: VenueSpec, signal?: AbortSignal): Promise<{ morpho: MorphoMarkets | null; note: string | null }> {
+  private async morphoShape(v: VenueSpec, signal?: AbortSignal, morphoAnswer?: Address): Promise<{ morpho: MorphoMarkets | null; note: string | null }> {
     try {
-      const m = (await this.call(`venue.MORPHO(${v.venue})`, signal, () =>
-        this.client.readContract({ address: v.venue, abi: morphoVenueViewsAbi, functionName: "MORPHO" })
-      )) as Address;
+      // Next up 142: the kind check may already have read it this tick.
+      const m =
+        morphoAnswer ??
+        ((await this.call(`venue.MORPHO(${v.venue})`, signal, () =>
+          this.client.readContract({ address: v.venue, abi: morphoVenueViewsAbi, functionName: "MORPHO" })
+        )) as Address);
       if (m.toLowerCase() !== this.morphoBlue.toLowerCase()) return { morpho: null, note: `MORPHO() is ${m}, not the pinned Morpho Blue ${this.morphoBlue}` };
       const listed = (await this.call(`venue.collaterals(${v.venue})`, signal, () =>
         this.client.readContract({ address: v.venue, abi: morphoVenueViewsAbi, functionName: "collaterals" })
@@ -389,7 +427,8 @@ export class VenueReader {
             // Disabled assets too (RT-20261124-17): a live loan against one is still read, valued and protected. A
             // DISABLED asset's read that fails leaves its row out — exactly as before Next up 48, when it was never
             // read — instead of making the whole venue unreadable (review of b3e0955: cbZEC registered disabled at the
-            // real AaveV3Venue reverts there, and one flaky PROVIDER() read makes that venue "other"). A holder who owes
+            // real AaveV3Venue reverts there; since Next up 142 a flaky PROVIDER() read no longer makes that venue
+            // "other", but a venue that is "other" may still not list a disabled asset). A holder who owes
             // is then valued without it (a worse health factor, never a better one) or, with nothing else, V4 "debt
             // with zero collateral" — fails closed. An ENABLED asset's failure still makes the venue unreadable.
             await Promise.all(

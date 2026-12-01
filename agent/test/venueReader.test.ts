@@ -712,7 +712,11 @@ describe("Next up 118 — a donation into a debt-free Morpho market never blinds
 
   it("the venue says it owes but Morpho shows no borrow shares in any of its markets → valued venue-wide, exactly as a venue not proven Morpho-shaped (never a new UNKNOWN)", async () => {
     const real = (more?: (oil: MockOilskin) => void) => owesCbBtc(1.1, 10n ** 18n, more);
-    const shapeless = await real((oil) => oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, null)).value();
+    // A venue PROVEN to be another lender (Next up 142: it names a provider) but not Morpho-shaped.
+    const shapeless = await real((oil) => {
+      oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, null);
+      oil.setVenueProvider(MORPHO_VENUE_ADDR, getAddress("0x0000000000000000000000000000000000000abc") as Address);
+    }).value();
     const noShares = await real((oil) => oil.overrideMorphoPosition(ACCOUNT_A, CBBTC, { borrowShares: 0n })).value();
     assert.equal(shapeless.valuation.kind, "OK", why(shapeless.valuation));
     assert.deepEqual(why(noShares.valuation), why(shapeless.valuation));
@@ -757,7 +761,11 @@ describe("Next up 118 — a donation into a debt-free Morpho market never blinds
 
   it("today's rule wherever the venue is not proven Morpho-shaped: MORPHO() reverts, names another address, or a market id whose params are not that collateral's — the donation with debt is UNKNOWN", async () => {
     const cases: [string, (oil: MockOilskin) => void][] = [
-      ["MORPHO() reverts", (oil) => oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, null)],
+      // Next up 142: a venue answering neither PROVIDER() nor MORPHO() is unproven; this one names another provider.
+      ["MORPHO() reverts", (oil) => {
+        oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, null);
+        oil.setVenueProvider(MORPHO_VENUE_ADDR, getAddress("0x0000000000000000000000000000000000000abc") as Address);
+      }],
       ["another Morpho", (oil) => oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, getAddress("0x00000000000000000000000000000000000b0b0b") as Address)],
       ["the WETH id points at the cbBTC market", (oil) => oil.setVenueMarketId(MORPHO_VENUE_ADDR, WETH, oil.pinnedMarketId(CBBTC))],
     ];
@@ -831,13 +839,63 @@ describe("Next up 48 (RT-20261124-17) — a disabled asset is still read; its fa
 
 describe("Next up 48 review — a disabled asset's collateral() that reverts never makes the venue unreadable", () => {
   it("a PROVIDER() read that fails once on the Aave venue, with a disabled non-reserve asset routed there: the account stays OK (as before Next up 48)", async () => {
-    const av = await world((oil, chain) => {
+    // Since Next up 142 a failed PROVIDER() no longer turns the venue "other": once the venue has PROVEN it is the
+    // Aave venue, a later flaky read reuses that proof (the getters are immutable), and the account is valued as before.
+    const w = world((oil, chain) => {
       cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.15));
       oil.setEnabled(WETH, false); // stands in for cbZEC on the Sepolia registry: disabled, at the real Aave venue
       oil.failVenueCall(AAVE_VENUE_ADDR, "collateral", WETH); // AaveV3Venue.collateral reverts for a non-reserve
-      oil.setVenueProvider(AAVE_VENUE_ADDR, null); // one flaky PROVIDER() read: the venue is read as "other"
-    }).value();
+    });
+    assert.equal((await w.value()).valuation.kind, "OK", "a first tick proves the venue's kind");
+    w.oil.failVenueCall(AAVE_VENUE_ADDR, "PROVIDER"); // one flaky PROVIDER() read
+    const av = await w.value();
     assert.equal(av.valuation.kind, "OK", JSON.stringify(av.valuation, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
     if (av.valuation.kind === "OK") assert.ok(Math.abs(av.valuation.hf - 1.15) < 1e-2, `hf ${av.valuation.hf}`);
+    const ctx = await readTickContexts({ reader: w.reader, venues: w.venues });
+    const aave = ctx.venues!.venues.find((v) => v.venue.toLowerCase() === AAVE_VENUE_ADDR.toLowerCase())!;
+    assert.equal(aave.kind, "aave", "the proven kind, not an inferred \"other\"");
+    assert.deepEqual(aave.problems, []);
+  });
+});
+
+describe("Next up 142 — a venue is \"other\" only when it proves it (the keeper's half of RT-20261124-25)", () => {
+  it("the Aave venue whose PROVIDER() read fails, with no MORPHO() either, is a named venue problem — not valued as another venue; an account owing there is UNKNOWN, one with nothing there is not", async () => {
+    const w = world((oil, chain) => {
+      oil.failVenueCall(AAVE_VENUE_ADDR, "PROVIDER");
+      cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.5));
+    });
+    const ctx = await readTickContexts({ reader: w.reader, venues: w.venues });
+    const aave = ctx.venues!.venues.find((v) => v.venue.toLowerCase() === AAVE_VENUE_ADDR.toLowerCase())!;
+    assert.match(aave.problems.join("\n"), /neither PROVIDER\(\) nor MORPHO\(\) answered/);
+    const owing = await w.value(ACCOUNT_A);
+    assert.equal(owing.valuation.kind, "UNKNOWN");
+    if (owing.valuation.kind === "UNKNOWN") assert.match(owing.valuation.reasons.join("\n"), /neither PROVIDER\(\) nor MORPHO\(\) answered/);
+    const empty = await w.value(ACCOUNT_B);
+    assert.equal(empty.valuation.kind, "NO_DEBT", "nothing there: the problem is inert");
+  });
+
+  it("controls: the Morpho venue (PROVIDER() reverts, MORPHO() answers) is \"other\" with no problem and its Morpho shape; a venue naming another provider is \"other\"; a venue answering nothing is a problem and the startup probe is fatal", async () => {
+    const w = world((oil) => oil.setVenue(CBBTC, MORPHO_VENUE_ADDR));
+    const ctx = await readTickContexts({ reader: w.reader, venues: w.venues });
+    const m = ctx.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE_ADDR.toLowerCase())!;
+    assert.equal(m.kind, "other");
+    assert.deepEqual(m.problems, []);
+    assert.ok(m.morpho, "Morpho-shaped as before");
+
+    const other = world((oil) => {
+      oil.setVenue(CBBTC, MORPHO_VENUE_ADDR);
+      oil.setVenueProvider(MORPHO_VENUE_ADDR, getAddress("0x0000000000000000000000000000000000000abc") as Address);
+      oil.setMorphoOfVenue(MORPHO_VENUE_ADDR, null);
+    });
+    const octx = await readTickContexts({ reader: other.reader, venues: other.venues });
+    const o = octx.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE_ADDR.toLowerCase())!;
+    assert.equal(o.kind, "other");
+    assert.ok(!o.problems.some((p) => /neither PROVIDER/.test(p)), "another provider named: proven");
+
+    const dead = world((oil) => oil.setVenue(CBBTC, DEAD_VENUE_ADDR));
+    const dctx = await readTickContexts({ reader: dead.reader, venues: dead.venues });
+    const d = dctx.venues!.venues.find((v) => v.venue.toLowerCase() === DEAD_VENUE_ADDR.toLowerCase())!;
+    assert.match(d.problems.join("\n"), /neither PROVIDER\(\) nor MORPHO\(\) answered/);
+    await assert.rejects(dead.venues.probe(), /neither PROVIDER\(\) nor MORPHO\(\) answered/);
   });
 });
