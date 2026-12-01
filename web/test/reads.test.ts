@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AAVE_V3, BASE_TOKENS, PERMIT2 } from "@zyo/shared";
+import { AAVE_V3, BASE_TOKENS, CURATED_POOLS, PERMIT2 } from "@zyo/shared";
 import { decodeReserve, readAccount, readDeployment, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
 import { accountHf, hfBand } from "../lib/math";
 import { DEMO_MARKET } from "../lib/demo";
@@ -41,8 +41,25 @@ const MORPHO_DEBT_USDC = Math.round((PX * 0.86) / 1.72);
 type Sym = keyof typeof CFG;
 const symOf = (addr: string): Sym => (Object.keys(BASE_TOKENS) as Sym[]).find((s) => BASE_TOKENS[s as keyof typeof BASE_TOKENS].address.toLowerCase() === addr.toLowerCase())!;
 
+const ACCOUNT_ADDR = "0x2222222222222222222222222222222222222222";
+const DIRECT_VENUE = "0x1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d";
+const CBZEC_POOL = "0x0fc47c17af86078d809358db1b4db2debc988566";
+const CBBTC_ENGINE_POOL = CURATED_POOLS.find((p) => p.id === "aero-cbbtc-usdc")!.enginePoolId!;
+
 /** A fake viem client that answers the same calls the real one would. */
-function fakeClient(opts: { multicallThrows?: boolean; deployed?: boolean; account?: string; positions?: bigint[]; positionsFault?: { code: number; index: bigint } | "plain"; log?: string[]; entryHfWad?: bigint | Error } = {}): ReadClient {
+function fakeClient(opts: {
+  multicallThrows?: boolean;
+  deployed?: boolean;
+  account?: string;
+  positions?: bigint[];
+  positionsFault?: { code: number; index: bigint } | "plain";
+  log?: string[];
+  entryHfWad?: bigint | Error;
+  /** Engine ids whose `positions(id)` detail row fails (RT-20261124-1). */
+  detailFails?: bigint[];
+  /** The direct Slipstream venue at DIRECT_VENUE: its list, failing rows, POOL() failure and unstakedOverflow answer. */
+  direct?: { ids: bigint[]; fails?: bigint[]; poolFails?: boolean; overflow?: [bigint, bigint] | "fail"; listFault?: boolean };
+} = {}): ReadClient {
   const answer = (c: { address: string; functionName: string; args?: readonly unknown[] }): unknown => {
     opts.log?.push(c.functionName);
     const asset = symOf(String(c.args?.[0] ?? ""));
@@ -69,6 +86,10 @@ function fakeClient(opts: { multicallThrows?: boolean; deployed?: boolean; accou
         if (opts.entryHfWad instanceof Error) throw opts.entryHfWad;
         return opts.entryHfWad ?? 0n;
       case "positionsOf":
+        if (c.address.toLowerCase() === DIRECT_VENUE) {
+          if (opts.direct?.listFault) throw new Error("rpc: direct list reset");
+          return opts.direct?.ids ?? [];
+        }
         if (opts.positionsFault === "plain") throw new Error("rpc: connection reset");
         if (opts.positionsFault) {
           throw new ContractFunctionRevertedError({
@@ -78,6 +99,22 @@ function fakeClient(opts: { multicallThrows?: boolean; deployed?: boolean; accou
           });
         }
         return opts.positions ?? [7n, 9n];
+      case "positions":
+        if (opts.detailFails?.includes(c.args?.[0] as bigint)) throw new Error("HTTP 429 Too Many Requests");
+        return [ACCOUNT_ADDR, CBBTC_ENGINE_POOL, 0n, 200, -100, 100, 0n, false, 3600n, 0n, 0n, 0n, 1_700_000_000n, 0n, 0n, 0n];
+      case "slot0":
+        return [2n ** 96n, -23_756, 0, 1, 1, true];
+      case "POOL":
+        if (opts.direct?.poolFails) throw new Error("HTTP 429 Too Many Requests");
+        return CBZEC_POOL;
+      case "positionRange":
+        if (opts.direct?.fails?.includes(c.args?.[0] as bigint)) throw new Error("HTTP 429 Too Many Requests");
+        return [-24_000, -23_600, 123_456n, false];
+      case "earlyWithdrawPenalty":
+        return [0n, 0n, 0n];
+      case "unstakedOverflow":
+        if (opts.direct?.overflow === "fail") throw new Error("HTTP 429 Too Many Requests");
+        return opts.direct?.overflow ?? [BigInt(opts.direct?.ids.length ?? 0), BigInt(opts.direct?.ids.length ?? 0)];
       default:
         throw new Error(`unexpected ${c.functionName}`);
     }
@@ -164,6 +201,7 @@ test("readAccount: deployed account → Aave data, holdings, USDC debt, LP ids",
   const a = await readAccount(fakeClient(), "0x1111111111111111111111111111111111111111", market, {
     factory: "0x3333333333333333333333333333333333333333",
     lpVenue: "0x5555555555555555555555555555555555555555",
+    engine: "0x6666666666666666666666666666666666666666",
   });
   assert.equal(a.account, "0x2222222222222222222222222222222222222222");
   assert.equal(a.deployed, true);
@@ -178,6 +216,8 @@ test("readAccount: deployed account → Aave data, holdings, USDC debt, LP ids",
   assert.ok(Math.abs(a.debtUsdc - AAVE_DEBT_USDC) < 1e-9);
   assert.deepEqual(a.lpPositionIds, [7n, 9n]);
   assert.equal(a.lpUnreadable, null);
+  assert.deepEqual(a.lpDetailUnread, []);
+  assert.deepEqual(a.lpPositions.map((p) => p.positionId), [7n, 9n]);
   assert.equal(a.walletBalances.cbBTC, 123_000_000n);
   assert.equal(a.entryHf, null);
   assert.equal(a.entryHfStatus, "no_router", "no router given: the record was not asked for");
@@ -778,4 +818,84 @@ test("W3-LOW-5: readDirectPositions reads positionRange, the pool's tick and ear
   assert.equal(rows[0].inRange, true);
   assert.deepEqual(rows[0].earlyPenalty, { bps: 10_000, untilBlock: 62_668_678, secondsLeft: 14 }, "70 blocks at 0.2 s");
   assert.equal(rows[1].earlyPenalty, null, "no open window → null");
+});
+
+
+// ---- Next up 35 (RT-20261124-1): a listed position whose detail row did not come back is reported, never left out ----
+
+const LP_OPTS = {
+  factory: "0x3333333333333333333333333333333333333333" as const,
+  lpVenue: "0x5555555555555555555555555555555555555555" as const,
+  engine: "0x6666666666666666666666666666666666666666" as const,
+};
+const LP_OWNER = "0x1111111111111111111111111111111111111111" as const;
+
+test("Next up 35: an engine detail row that failed sets lpUnreadable, names the count, and keeps the listed ids", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(fakeClient({ detailFails: [9n] }), LP_OWNER, market, LP_OPTS);
+  assert.match(a.lpUnreadable!, /^LP positions unreadable:/);
+  assert.match(a.lpUnreadable!, /1 of 2 listed positions/);
+  assert.match(a.lpUnreadable!, /not a statement that the account holds no positions/);
+  assert.ok(!a.lpUnreadable!.endsWith("."), "the page adds the full stop");
+  assert.deepEqual(a.lpDetailUnread, [9n]);
+  assert.deepEqual(a.lpPositionIds, [7n, 9n], "the venue's list is kept as it was read");
+  assert.deepEqual(a.lpPositions.map((p) => p.positionId), [7n]);
+});
+
+test("Next up 35: a direct venue row that failed is reported the same way", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(fakeClient({ positions: [], direct: { ids: [3n, 4n], fails: [4n] } }), LP_OWNER, market, { ...LP_OPTS, lpVenueDirect: DIRECT_VENUE });
+  assert.match(a.lpUnreadable!, /1 of 2 listed positions/);
+  assert.deepEqual(a.lpDetailUnread, [4n]);
+  assert.deepEqual(a.lpPositionIdsDirect, [3n, 4n]);
+});
+
+test("Next up 35: ids listed with no engine to read them are all unread", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(fakeClient(), LP_OWNER, market, { factory: LP_OPTS.factory, lpVenue: LP_OPTS.lpVenue });
+  assert.match(a.lpUnreadable!, /2 of 2 listed positions/);
+  assert.deepEqual(a.lpDetailUnread, [7n, 9n]);
+});
+
+test("Next up 35: rows are matched by venue — a direct id 9 that read does not stand in for a failed engine id 9", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(fakeClient({ detailFails: [9n], direct: { ids: [9n] } }), LP_OWNER, market, { ...LP_OPTS, lpVenueDirect: DIRECT_VENUE });
+  assert.notEqual(a.lpUnreadable, null);
+  assert.deepEqual(a.lpDetailUnread, [9n]);
+  assert.ok(a.lpPositions.some((p) => p.venue === "direct" && p.positionId === 9n), "the direct row itself read");
+});
+
+test("Next up 35: duplicate ids in a list are one id — reported once, and not unread when they all read", async () => {
+  const market = await readMarket(fakeClient());
+  const bad = await readAccount(fakeClient({ positions: [7n, 7n, 9n], detailFails: [9n] }), LP_OWNER, market, LP_OPTS);
+  assert.deepEqual(bad.lpDetailUnread, [9n]);
+  const good = await readAccount(fakeClient({ positions: [7n, 7n] }), LP_OWNER, market, LP_OPTS);
+  assert.equal(good.lpUnreadable, null);
+  assert.deepEqual(good.lpDetailUnread, []);
+});
+
+test("Next up 35: a refused list keeps its own reason; lpDetailUnread is filled only when the detail check set lpUnreadable", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(fakeClient({ positionsFault: "plain", direct: { ids: [3n, 4n], fails: [4n] } }), LP_OWNER, market, { ...LP_OPTS, lpVenueDirect: DIRECT_VENUE });
+  assert.match(a.lpUnreadable!, /positionsOf failed \(rpc: connection reset\)/);
+  assert.deepEqual(a.lpDetailUnread, []);
+});
+
+test("Next up 35: a direct POOL() that failed keeps the rows with no pool (sizing incomplete), not unread", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(fakeClient({ positions: [], direct: { ids: [3n], poolFails: true } }), LP_OWNER, market, { ...LP_OPTS, lpVenueDirect: DIRECT_VENUE });
+  assert.equal(a.lpUnreadable, null);
+  assert.equal(a.lpPositions.length, 1);
+  assert.equal(a.lpPositions[0].pool, undefined);
+});
+
+test("Next up 35: the read says whether a direct venue was configured, and carries its overflow answer", async () => {
+  const market = await readMarket(fakeClient());
+  const none = await readAccount(fakeClient(), LP_OWNER, market, LP_OPTS);
+  assert.equal(none.lpDirectConfigured, false);
+  const over = await readAccount(fakeClient({ positions: [], direct: { ids: [3n], overflow: [600n, 512n] } }), LP_OWNER, market, { ...LP_OPTS, lpVenueDirect: DIRECT_VENUE });
+  assert.equal(over.lpDirectConfigured, true);
+  assert.deepEqual(over.lpDirectOverflow, { held: 600, scanned: 512 });
+  const unread = await readAccount(fakeClient({ positions: [], direct: { ids: [3n], overflow: "fail" } }), LP_OWNER, market, { ...LP_OPTS, lpVenueDirect: DIRECT_VENUE });
+  assert.equal(unread.lpDirectOverflow, null);
 });

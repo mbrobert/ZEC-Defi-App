@@ -255,19 +255,29 @@ export interface AccountRead {
   /** Collateral under the account: the Aave pool's rows, plus one row per non-Aave venue holding. */
   collateral: CollateralHolding[];
   debtUsdc: number;
-  /** Snuggle position ids owned by the account (via the LP venue). Empty when `lpUnreadable` is set. */
+  /** Snuggle position ids owned by the account, as the LP venue listed them (empty when its `positionsOf` refused). */
   lpPositionIds: bigint[];
   /** Ids on the direct Slipstream venue (empty without one); their detail rows are in `lpPositions` with `venue: "direct"`. */
   lpPositionIdsDirect: bigint[];
-  /** Per-position detail from the engine (empty when the engine address is unknown). */
+  /**
+   * Per-position detail rows, engine and direct, one per listed id that answered. A listed id whose row did not
+   * come back (or ids listed with no engine to read them) is never silently left out: it is in `lpDetailUnread`
+   * and `lpUnreadable` is set (Next up 35, RT-20261124-1).
+   */
   lpPositions: LpPositionRead[];
   /**
    * Set when `positionsOf` refused to answer (slice A, `RISKS.md` §12: the venue names why —
    * out-of-gas, an inconsistent end, an owner mismatch, …) or failed for any other reason. The
-   * dashboard then shows the positions as UNREADABLE with this sentence, never as "No positions";
-   * `lpPositionIds` and `lpPositions` are empty and mean nothing while it is set.
+   * dashboard then shows the positions as UNREADABLE with this sentence, never as "No positions".
+   * Also set when a listed position's detail row did not come back (`lpDetailUnread`). While it is set the lists
+   * may be partial and nothing is sized or concluded from them: no keeper budget is re-signed.
    */
   lpUnreadable: string | null;
+  /**
+   * Listed ids (deduplicated) whose detail row did not come back, matched per venue. Filled only when this is what
+   * set `lpUnreadable` — the page's own read fell short, which says nothing about what the keeper reads.
+   */
+  lpDetailUnread: bigint[];
   /** The direct venue's `positionsOf` refused (`PositionsUnreadable`, or a read failure); mirrored into `lpUnreadable` when the engine read was fine. */
   lpUnreadableDirect: string | null;
   /**
@@ -276,6 +286,8 @@ export interface AccountRead {
    * not listed — a stranger may have sent them (audit wave 3, W3-MED-2). Staked positions are whole.
    */
   lpDirectOverflow: { held: number; scanned: number } | null;
+  /** A direct venue was configured for this read: its list is whole only with `lpDirectOverflow` read and not over. */
+  lpDirectConfigured: boolean;
   /** USDC held in the account (hold strategy / un-swept proceeds), base units. */
   accountUsdc: bigint;
   /**
@@ -786,7 +798,7 @@ export function symbolForAddress(a: Address): string {
   return `${a.slice(0, 6)}…${a.slice(-4)}`;
 }
 
-/** Engine positions + range state for a list of ids. Unreadable rows are dropped (never invented). */
+/** Engine positions + range state for a list of ids. Unreadable rows are dropped (never invented); `readAccount` reports them. */
 export async function readPositions(client: ReadClient, engine: Address, ids: bigint[]): Promise<LpPositionRead[]> {
   if (ids.length === 0) return [];
   const rows = await safeMulticall(
@@ -951,8 +963,10 @@ export async function readAccount(
     lpPositionIdsDirect: [],
     lpPositions: [],
     lpUnreadable: null,
+    lpDetailUnread: [],
     lpUnreadableDirect: null,
     lpDirectOverflow: null,
+    lpDirectConfigured: !!opts.lpVenueDirect,
     accountUsdc: 0n,
     debtIsDust: false,
     walletEth,
@@ -1071,6 +1085,20 @@ export async function readAccount(
     ...(opts.engine ? await readPositions(client, opts.engine, lpPositionIds) : []),
     ...(opts.lpVenueDirect ? await readDirectPositions(client, opts.lpVenueDirect, account, lpPositionIdsDirect) : []),
   ];
+  // Next up 35 (RT-20261124-1): both readers skip a row that did not come back, so the list is checked here, per
+  // venue (engine and direct ids are separate number spaces). One rate-limited row must never read as "every
+  // position sized": a re-grant would then drop the budget line that position's unwind needs.
+  const unreadOf = (ids: bigint[], venue: LpPositionRead["venue"]) => {
+    const read = new Set(lpPositions.filter((p) => p.venue === venue).map((p) => p.positionId));
+    return [...new Set(ids)].filter((id) => !read.has(id));
+  };
+  const listed = new Set(lpPositionIds).size + new Set(lpPositionIdsDirect).size;
+  const unread = [...unreadOf(lpPositionIds, "engine"), ...unreadOf(lpPositionIdsDirect, "direct")];
+  let lpDetailUnread: bigint[] = [];
+  if (unread.length > 0 && lpUnreadable === null) {
+    lpDetailUnread = unread;
+    lpUnreadable = `LP positions unreadable: ${unread.length} of ${listed} listed position${listed === 1 ? "" : "s"} did not return ${unread.length === 1 ? "its" : "their"} details — this is not a statement that the account holds no positions`;
+  }
 
   // ---- venue-aware health (audit wave 2, M-HIGH-2) ------------------------------------------
   let venues: VenueHealth | null = null;
@@ -1111,7 +1139,7 @@ export async function readAccount(
   }
 
   const debtIsDust = aaveDebtIsDust && (venues === null || venues.venues.every((v) => v.debtIsDust));
-  return { ...base, account, deployed, aave, venues, entryHf, entryHfStatus, collateral, debtUsdc, lpPositionIds, lpPositionIdsDirect, lpPositions, lpUnreadable, lpUnreadableDirect, lpDirectOverflow, accountUsdc, debtIsDust };
+  return { ...base, account, deployed, aave, venues, entryHf, entryHfStatus, collateral, debtUsdc, lpPositionIds, lpPositionIdsDirect, lpPositions, lpUnreadable, lpDetailUnread, lpUnreadableDirect, lpDirectOverflow, accountUsdc, debtIsDust };
 }
 
 /** The custom error a viem read rejected with, by name, or null when it was not a decoded revert. */

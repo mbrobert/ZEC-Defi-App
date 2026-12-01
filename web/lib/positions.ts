@@ -8,7 +8,7 @@
 import { CURATED_POOLS, type CuratedPool, presetForParams, type RangePreset } from "@zyo/shared";
 import type { DemoPosition } from "./demo";
 import type { IndexedAccount } from "./indexer";
-import type { EarlyPenalty, LpPositionRead } from "./reads";
+import type { AccountRead, EarlyPenalty, LpPositionRead } from "./reads";
 
 export interface PositionView {
   id: string;
@@ -76,6 +76,30 @@ export function fromDemo(p: DemoPosition): PositionView {
 function presetOf(rangeWidthBps: number | undefined, pool: CuratedPool | undefined): PositionView["preset"] {
   if (rangeWidthBps === undefined || !pool) return "UNKNOWN";
   return presetForParams({ rangeWidthBps, rebalanceDelayHours: 0, autoCompoundEnabled: true }, pool.pairClass);
+}
+
+/**
+ * The chain rows the dashboard shows (Next up 35, review M1). A list the venue refused means nothing, so the cache
+ * stands in (null). When only some detail rows did not come back (`lpDetailUnread`), the rows that DID read stay chain
+ * rows — with their venue and pool id, so a direct (cbZEC) position's Close still works; `lpUnreadable` still holds
+ * the re-grant and the hold-close back.
+ */
+export function chainRowsToShow(account: Pick<AccountRead, "lpUnreadable" | "lpDetailUnread" | "lpPositions"> | null | undefined): LpPositionRead[] | null {
+  if (!account) return null;
+  if (account.lpUnreadable !== null && account.lpDetailUnread.length === 0) return null;
+  return account.lpPositions;
+}
+
+/**
+ * The dashboard's "Positions could not be read" paragraph (Next up 35). A list the venue refused is refused to the
+ * keeper too, so it says so; details this page's own read did not get back (`lpDetailUnread`) say nothing about the
+ * keeper, which reads over its own connection — so that case says what the page holds back and how to retry.
+ */
+export function lpUnreadableNote(reason: string, detailUnread: readonly bigint[]): string {
+  if (detailUnread.length > 0) {
+    return `${reason}. Refresh to try again; until every position reads, this page will not build a new keeper permission. You can still close a position by its id from your account.`;
+  }
+  return `${reason}. The keeper reads the same list and does not act on it either. You can still close a position by its id from your account.`;
 }
 
 /**

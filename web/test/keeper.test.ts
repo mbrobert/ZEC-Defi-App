@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BASE_TOKENS, HF_LADDER } from "@zyo/shared";
+import { BASE_TOKENS, CURATED_POOLS, HF_LADDER } from "@zyo/shared";
 import { DEMO_KEEPER_GRANT } from "../lib/demo";
-import { GRANT_EXPIRY_WARN_DAYS, MAX_GRANT_TOKEN_LINES, RUNGS_SERVED_BY_UNWIND, describeGrant, grantCoversOpen, grantDebtUsd, grantMatchesPlan, mergeGrantLines, rungPlain, type KeeperGrantRead } from "../lib/keeper";
+import { GRANT_EXPIRY_WARN_DAYS, MAX_GRANT_TOKEN_LINES, RUNGS_SERVED_BY_UNWIND, describeGrant, grantCoversOpen, grantDebtUsd, grantMatchesPlan, grantSizingComplete, mergeGrantLines, rungPlain, type KeeperGrantRead } from "../lib/keeper";
 import { DEMO_DEPLOYMENT, KEEPER_GRANT_EXPIRY_DAYS, UNWIND_SELECTOR } from "../lib/plan";
 import { grantLineCaps } from "../lib/execute";
 
@@ -346,4 +346,45 @@ test("grantLineCaps: each token's cap is the line grantTokenLimits would size fo
   assert.equal(caps[BASE_TOKENS.cbBTC.address.toLowerCase()], 25_000_000n);
   assert.equal(caps[BASE_TOKENS.AERO.address.toLowerCase()], 10n ** 23n);
   assert.equal(caps[BASE_TOKENS.cbZEC.address.toLowerCase()], undefined, "no price, no cap: a carried cbZEC line would refuse");
+});
+
+
+// ---- Next up 35 (RT-20261124-1): one chain-only answer to "may a re-grant drop an unlisted live line?" ----
+
+const CBZEC_POOL_DEF = CURATED_POOLS.find((p) => p.id === "aero-cbzec-usdc")!;
+const lpAcct = (over: Record<string, unknown> = {}) =>
+  ({
+    deployed: true,
+    lpUnreadable: null,
+    lpDetailUnread: [],
+    lpPositions: [{ positionId: 3n, venue: "direct", pool: CBZEC_POOL_DEF }],
+    lpDirectConfigured: true,
+    lpDirectOverflow: { held: 1, scanned: 1 },
+    ...over,
+  }) as never;
+
+test("grantSizingComplete: a whole read with every pool known is complete; an undeployed account has nothing to size", () => {
+  assert.equal(grantSizingComplete(lpAcct()), true);
+  assert.equal(grantSizingComplete(lpAcct({ lpDirectConfigured: false, lpDirectOverflow: null })), true);
+  assert.equal(grantSizingComplete(lpAcct({ deployed: false, lpPositions: [], lpDirectOverflow: null })), true);
+});
+
+test("grantSizingComplete: an unreadable list, a row with no pool, or an account not read is incomplete", () => {
+  assert.equal(grantSizingComplete(lpAcct({ lpUnreadable: "LP positions unreadable: 1 of 2 listed positions did not return their details" })), false);
+  assert.equal(grantSizingComplete(lpAcct({ lpPositions: [{ positionId: 3n, venue: "direct", pool: undefined }] })), false);
+  assert.equal(grantSizingComplete(null), false);
+});
+
+test("grantSizingComplete: a direct list cut off at the venue's window, or whose window was not read, is incomplete", () => {
+  assert.equal(grantSizingComplete(lpAcct({ lpDirectOverflow: { held: 600, scanned: 512 } })), false, "a stranger's dust NFTs push a real position out of the list");
+  assert.equal(grantSizingComplete(lpAcct({ lpDirectOverflow: null })), false, "the overflow read failed");
+  assert.equal(grantSizingComplete(lpAcct({ lpDirectOverflow: { held: 512, scanned: 512 } })), true, "a full window that holds everything is whole");
+});
+
+test("Next up 35: an incomplete sizing carries the live cbZEC line at its cap — it never refuses for a stranger's dust", () => {
+  const U = BASE_TOKENS.USDC.address, Z = BASE_TOKENS.cbZEC.address;
+  const live = [{ token: Z, symbol: "cbZEC", amountPerPeriod: 5n * 10n ** 8n, spent: 0n }];
+  const merged = mergeGrantLines([{ token: U, amountPerPeriod: 100n }], live, !grantSizingComplete(lpAcct({ lpDirectOverflow: { held: 600, scanned: 512 } })), OPEN_CAPS);
+  assert.ok(!(merged instanceof Error));
+  assert.ok((merged as { token: string }[]).some((l) => l.token === Z));
 });

@@ -269,6 +269,28 @@ export function grantDebtUsd(account: AccountRead | null, usdcPriceUsd: number):
 }
 
 /**
+ * May a re-grant drop a live line no listed position needs (`mergeGrantLines`' `carryUnlisted = false`)? Only when
+ * the chain read of the account's positions is whole (Next up 35, RT-20261124-1): the list was read, every listed
+ * id returned its row (`lpUnreadable` null), every row's pool is known, and a configured direct venue's list was
+ * not cut off at its scan window (`unstakedOverflow` read, `held <= scanned` — a stranger can send dust NFTs to fill
+ * it, so a real position falls off the list). Chain rows only: a pool the indexer cache filled in is not evidence.
+ * An incomplete answer only carries the live lines forward at their caps — an unknown pool or a stranger's dust
+ * filling the direct window cannot block a re-grant. (An unreadable list or detail row, `lpUnreadable`, is refused
+ * separately by both pages before any sizing; a refresh clears a transient failure.)
+ */
+export function grantSizingComplete(account: AccountRead | null): boolean {
+  if (!account) return false;
+  if (!account.deployed) return true;
+  if (account.lpUnreadable !== null) return false;
+  if (!account.lpPositions.every((p) => !!p.pool)) return false;
+  if (account.lpDirectConfigured) {
+    const o = account.lpDirectOverflow;
+    if (!o || o.held > o.scanned) return false;
+  }
+  return true;
+}
+
+/**
  * A re-grant's lines: this sizing wins for every token it lists (sized from the whole debt after the change, so
  * an outdated larger line is not re-signed with a fresh expiry). A live line it does NOT list is carried forward
  * as it is only while the sizing is incomplete (`carryUnlisted`: a position whose pool or token this app cannot

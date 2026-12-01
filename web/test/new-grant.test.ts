@@ -67,3 +67,16 @@ test("the dashboard grant refuses to size from the bundled snapshot prices", () 
   const DASH = readFileSync(join(__dirname, "..", "app", "dashboard", "page.tsx"), "utf8");
   assert.match(DASH, /canSignWithMarketSource\(source, s\.mode\)/);
 });
+
+
+// ---- Next up 35 (RT-20261124-1): both pages ask one chain-only question before a re-grant may drop a line ----
+
+test("Next up 35: /new and the dashboard judge sizing complete with grantSizingComplete, never from cache-filled rows", () => {
+  const DASH = readFileSync(join(__dirname, "..", "app", "dashboard", "page.tsx"), "utf8");
+  assert.match(PAGE, /grantSizingComplete\(account\)/);
+  assert.match(DASH, /grantSizingComplete\(account\b/);
+  assert.doesNotMatch(DASH, /view\.positions\.every\(/, "pools the indexer filled in are not evidence the chain rows were sized");
+  assert.doesNotMatch(DASH, /The keeper reads the same list/, "the banner's sentence comes from lpUnreadableNote");
+  assert.match(DASH, /lpUnreadableNote\(/);
+  assert.match(DASH, /mergePositions\(chainRowsToShow\(account\), indexed\)/, "a partial detail read keeps the rows that read (review M1)");
+});

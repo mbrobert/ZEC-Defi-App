@@ -11,7 +11,7 @@ import { useAccountRead, useCbZecLane, useDeployment, useEntryCheck, useForecast
 import { marketForCollateral } from "@/lib/cbzec";
 import { cbzecPins } from "@/lib/env";
 import { entryRefusal } from "@/lib/entryGuard";
-import { grantCoversOpen, grantDebtUsd } from "@/lib/keeper";
+import { grantCoversOpen, grantDebtUsd, grantSizingComplete } from "@/lib/keeper";
 import { gateForDeployment } from "@/lib/gate";
 import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
@@ -274,7 +274,9 @@ function Wizard() {
   const keeperWanted = state.keeperProtection && !(deployment?.unsupportedVenues ?? []).includes(state.collateral);
   // Every held position's pool is known (its known tokens are then sized; an unknown token can never have had a
   // line): only then may a re-grant drop an unlisted live line instead of carrying it forward.
-  const grantSizingComplete = s.mode !== "live" || !account?.deployed || (!account.lpUnreadable && account.lpPositions.every((p) => !!p.pool));
+  // Next up 35: one chain-only answer (`grantSizingComplete` in lib/keeper) — a detail row that did not come back, or a
+  // direct list cut off at its window, keeps every live line carried forward.
+  const sizingComplete = s.mode !== "live" || !account?.deployed || grantSizingComplete(account);
   useEffect(() => {
     if (s.mode !== "live" || !keeperWanted || !deployment?.keeper) {
       setGrantCovered(undefined);
@@ -337,9 +339,9 @@ function Wizard() {
       entryHf: review.loan.entryHf,
       permit2Allowance: permit2Allowance,
       existingGrantCovers: grantCovered,
-      grantSizingComplete,
+      grantSizingComplete: sizingComplete,
     };
-  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, grantSizingComplete]);
+  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, sizingComplete]);
 
   const calls = useMemo(() => {
     if (!planInput) return [];

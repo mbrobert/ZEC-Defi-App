@@ -10,7 +10,7 @@ import { useAccountRead, useDeployment, useIndexed, useKeeperGrant, useMarket, u
 import { useMode } from "@/lib/mode";
 import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
 import { accountHf, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
-import { fromDemo, mergePositions, type PositionView } from "@/lib/positions";
+import { chainRowsToShow, fromDemo, lpUnreadableNote, mergePositions, type PositionView } from "@/lib/positions";
 import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { quoteErrorView, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
@@ -27,7 +27,7 @@ import Disclosures from "@/components/Disclosures";
 import Chip from "@/components/Chip";
 import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
-import { grantDebtUsd, mergeGrantLines } from "@/lib/keeper";
+import { grantDebtUsd, grantSizingComplete, mergeGrantLines } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { collateralPriceUsd, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
 import { readCbZecExit } from "@/lib/cbzec";
@@ -137,9 +137,11 @@ export default function DashboardPage() {
       venues: account?.venues ?? null,
       accountUsdc: account ? Number(account.accountUsdc) / 10 ** BASE_TOKENS.USDC.decimals : 0,
       // Slice A (RISKS §12): a refused `positionsOf` is UNREADABLE — cache rows may show, labelled
-      // as cache, and the page says why; it never says "No LP positions".
-      positions: mergePositions(account && !account.lpUnreadable ? account.lpPositions : null, indexed),
+      // as cache, and the page says why; it never says "No LP positions". Next up 35: when only some detail rows
+      // did not come back, the rows that read stay chain rows (chainRowsToShow).
+      positions: mergePositions(chainRowsToShow(account), indexed),
       lpUnreadable: account?.lpUnreadable ?? null,
+      lpDetailUnread: account?.lpDetailUnread ?? [],
       lpDirectOverflow: account?.lpDirectOverflow ?? null,
       // Slice C (RISKS §8): "no debt" is decided by the shared dust threshold on the USDC amounts the
       // read returned, never by a USD figure being exactly zero.
@@ -419,8 +421,9 @@ export default function DashboardPage() {
         return null;
       }
       const nowS = Math.floor(Date.now() / 1000);
-      // A live line no listed position needs is dropped only when every position's pool is known (and so sized).
-      const sizedAll = view.positions.every((p) => !!p.pool);
+      // A live line no listed position needs is dropped only when the chain read is whole and every chain row's pool
+      // is known (Next up 35): never from pools the indexer cache filled in, never with a direct list cut off.
+      const sizedAll = grantSizingComplete(account ?? null);
       // Next up 13: a carried live line is the read RPC's answer — checked against what this app would ever set.
       const caps = grantLineCaps(debt.usd, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH, ...(cbZecPrice !== undefined ? { cbZEC: cbZecPrice } : {}) });
       const merged = mergeGrantLines(limits, live && live.active && live.expiry > nowS ? live.tokens : [], !sizedAll, caps);
@@ -624,7 +627,7 @@ export default function DashboardPage() {
               {view.lpUnreadable && (
                 <div className="card p-5 text-[13.5px]" role="alert">
                   <div className="font-semibold">Positions could not be read.</div>
-                  <p className="mt-1 text-oil-ink3">{view.lpUnreadable}. The keeper reads the same list and does not act on it either. You can still close a position by its id from your account.</p>
+                  <p className="mt-1 text-oil-ink3">{lpUnreadableNote(view.lpUnreadable, view.lpDetailUnread)}</p>
                 </div>
               )}
               {view.lpDirectOverflow && view.lpDirectOverflow.held > view.lpDirectOverflow.scanned && (
