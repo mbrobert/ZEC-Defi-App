@@ -105,8 +105,13 @@ export interface CollateralHolding {
   liquidationThresholdBps?: number;
 }
 
-/** "aave" = an AaveV3Venue over the Aave provider in `@zyo/shared`, i.e. the pool the `aave` leg of an account read describes. */
-export type VenueKind = "aave" | "other";
+/**
+ * "aave" = an AaveV3Venue over the Aave provider in `@zyo/shared`, i.e. the pool the `aave` leg of an account read
+ * describes. "other" is PROVEN, never inferred from a missing answer (Next up 52, RT-20261124-25): `PROVIDER()` names
+ * another provider, or `MORPHO()` answers (only a Morpho venue has it). "unknown" = neither answered this read, so the
+ * venue may be the Aave pool's own book: unreadable, and no keeper grant is sized from it.
+ */
+export type VenueKind = "aave" | "other" | "unknown";
 
 /** One venue the registry names for the account's collateral, read through `ICollateralVenue`. */
 export interface VenueHealthRead {
@@ -195,7 +200,11 @@ export interface VenueHealth {
    * pool read — "unreadable", which the dashboard shows as a warning, never as "No debt" (N-MED-2).
    */
   healthFactor: number | null;
-  /** Σ `debt(account, USDC)` over venues that are NOT the Aave pool and keep their own book (not `sameBookAs`, Next up 129), human units (the pool's own debt is in `aave`). */
+  /**
+   * Σ `debt(account, USDC)` over venues that are not proven to be the Aave pool and keep their own book (not
+   * `sameBookAs`, Next up 129), human units (the pool's own debt is in `aave`). An "unknown" venue is summed — never
+   * an under-count — and makes the read unreadable, so no grant is sized from the sum (Next up 52).
+   */
   otherDebtUsdc: number;
   /** Why `healthFactor` is null, when it is. */
   unreadableReason: string | null;
@@ -729,10 +738,11 @@ export async function readVenueHealth(client: ReadClient, registry: Address, acc
 
   const venueList = [...specs.values()];
   const calls: Call[] = [];
-  const plan: { venue: Spec; provider: number; hf: number; debt: number; collateral: { symbol: CollateralSymbol; amount: number; lt: number }[] }[] = [];
+  const plan: { venue: Spec; provider: number; morpho: number; hf: number; debt: number; collateral: { symbol: CollateralSymbol; amount: number; lt: number }[] }[] = [];
   for (const v of venueList) {
-    const entry = { venue: v, provider: calls.length, hf: calls.length + 1, debt: calls.length + 2, collateral: [] as { symbol: CollateralSymbol; amount: number; lt: number }[] };
+    const entry = { venue: v, provider: calls.length, morpho: calls.length + 1, hf: calls.length + 2, debt: calls.length + 3, collateral: [] as { symbol: CollateralSymbol; amount: number; lt: number }[] };
     calls.push({ address: v.venue, abi: AAVE_VENUE_ABI, functionName: "PROVIDER" });
+    calls.push({ address: v.venue, abi: GUARDED_VENUE_ABI, functionName: "MORPHO" });
     calls.push({ address: v.venue, abi: COLLATERAL_VENUE_ABI, functionName: "healthFactor", args: [account] });
     calls.push({ address: v.venue, abi: COLLATERAL_VENUE_ABI, functionName: "debt", args: [account, BASE_TOKENS.USDC.address] });
     for (const [sym, a] of v.assets) {
@@ -747,10 +757,19 @@ export async function readVenueHealth(client: ReadClient, registry: Address, acc
 
   const venues: VenueHealthRead[] = plan.map((e) => {
     const provider = out[e.provider];
-    const kind: VenueKind = typeof provider === "string" && provider.toLowerCase() === AAVE_V3.poolAddressesProvider.toLowerCase() ? "aave" : "other";
+    const morpho = out[e.morpho];
+    // Next up 52: a dropped PROVIDER() row must not turn the Aave pool's own venue into a second book.
+    const kind: VenueKind =
+      typeof provider === "string"
+        ? provider.toLowerCase() === AAVE_V3.poolAddressesProvider.toLowerCase()
+          ? "aave"
+          : "other"
+        : typeof morpho === "string" && !isZeroAddress(morpho)
+          ? "other"
+          : "unknown";
     const hfRaw = out[e.hf];
     const debtRaw = out[e.debt];
-    let readable = typeof hfRaw === "bigint" && typeof debtRaw === "bigint";
+    let readable = kind !== "unknown" && typeof hfRaw === "bigint" && typeof debtRaw === "bigint";
     // Slice C (RISKS §8): a USDC residual at or below LOAN_DUST_UNITS is rounding, not a book — the
     // venue's finite, enormous health factor for it reads as "no debt" (∞), as the keeper values it.
     const debtIsDust = typeof debtRaw === "bigint" && isLoanDust(debtRaw);
@@ -796,7 +815,7 @@ export async function readVenueHealth(client: ReadClient, registry: Address, acc
   const bad = checked.filter((v) => !v.readable);
   const disputed = checked.filter((v) => v.priceDisagreement !== null);
   const healthFactor = bad.length || disputed.length ? null : checked.reduce((worst, v) => Math.min(worst, v.healthFactor ?? Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY);
-  const otherDebtUsdc = checked.filter((v) => v.kind === "other" && !v.debtIsDust && !v.sameBookAs).reduce((a, v) => a + (v.debtUsdc ?? 0), 0);
+  const otherDebtUsdc = checked.filter((v) => v.kind !== "aave" && !v.debtIsDust && !v.sameBookAs).reduce((a, v) => a + (v.debtUsdc ?? 0), 0);
   return {
     registry,
     venues: checked,
@@ -1223,9 +1242,11 @@ export async function readAccount(
         if (off) venues = { ...venues, healthFactor: null, unreadableReason: `venue ${off.venue.slice(0, 6)}…${off.venue.slice(-4)} reports HF ${off.healthFactor ?? "?"} but the Aave pool reports ${aave.healthFactor}` };
       }
     }
-    // Collateral the account holds on a venue that is not the Aave pool is part of the picture too.
+    // Collateral the account holds on a venue that is not the Aave pool is part of the picture too. An "unknown" venue's
+    // rows stay (Next up 52, review): hiding them could make the LP Close read "backs no loan" off one dropped row; a
+    // mis-read Aave venue's rows then duplicate the pool's under another venue, and the Close refuses as ambiguous.
     for (const v of venues.venues) {
-      if (v.kind !== "other") continue;
+      if (v.kind === "aave") continue;
       // Next up 129: a covered venue's row is its cover's — skipped only for an asset the cover itself shows. The
       // registry moves assets one at a time, so mid-migration the old venue may be the only one named for an asset
       // (review of 129: hiding it would drop real collateral from the page and from the Close's choice).

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { AAVE_V3, BASE_TOKENS, CURATED_POOLS, MORPHO_BLUE, PERMIT2 } from "@zyo/shared";
 import { decodeReserve, readAccount, readDeployment, readHoldCloseNeeds, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
 import { accountHf, hfBand } from "../lib/math";
+import { grantDebtUsd } from "../lib/keeper";
 import { DEMO_MARKET } from "../lib/demo";
 import { UNWIND_SELECTOR, lpCloseCollateral } from "../lib/plan";
 import { ContractFunctionRevertedError, encodeErrorResult, getAddress } from "viem";
@@ -541,6 +542,7 @@ const aaveVenueMirror = (hfWad = 1_950_000_000_000_000_000n) => ({
 });
 /** A Morpho-style venue: 1 cbBTC against PX × 0.86 / 1.72 USDC in its cbBTC market, HF = 0.86 / 0.50 = 1.72 (no PROVIDER view). */
 const morphoVenue = (hfWad = 1_720_000_000_000_000_000n, debt = e6(MORPHO_DEBT_USDC)) => ({
+  MORPHO: () => MORPHO_BLUE.address, // a Morpho venue says which Morpho it lends through (Next up 52: proves "other")
   healthFactor: () => hfWad,
   debt: (args?: readonly unknown[]) => (String(args?.[1] ?? "").toLowerCase() === BASE_TOKENS.USDC.address.toLowerCase() ? debt : 0n),
   collateral: (args?: readonly unknown[]) => (String(args?.[1] ?? "").toLowerCase() === BASE_TOKENS.cbBTC.address.toLowerCase() ? 100_000_000n : 0n),
@@ -1005,7 +1007,8 @@ test("129 controls: anything short of a proven shared book keeps today's sum", a
     (await readHoldCloseNeeds(twoMorpho(v1, v2, morpho), REGISTRY, OWNER, "cbBTC")).debtUnits;
   assert.equal(await sumOf(morphoShaped(["cbBTC"]), morphoShaped(["WETH"])), twice, "different markets");
   assert.equal(await sumOf(morphoShaped(["cbBTC", "WETH"]), morphoShaped(["cbBTC", "cbZEC"])), twice, "a partial overlap");
-  assert.equal(await sumOf(morphoVenue(), morphoShaped()), twice, "the old venue has no MORPHO() view");
+  const { MORPHO: _m, ...noMorphoView } = morphoVenue();
+  assert.equal(await sumOf(noMorphoView, morphoShaped()), twice, "the old venue has no MORPHO() view");
   assert.equal(await sumOf(morphoShaped(SYMS, { MORPHO: () => DEAD_VENUE }), morphoShaped()), twice, "MORPHO() is another address");
   assert.equal(await sumOf(morphoShaped(), morphoShaped(), morphoBlue({ cbBTC: "WETH" })), twice, "Morpho says the cbBTC id is another market");
   assert.equal(await sumOf(morphoShaped(SYMS, { marketIdOf: () => ZERO_ID }), morphoShaped()), twice, "a zero id");
@@ -1051,4 +1054,52 @@ test("129 review: an Aave twin owing more than the first is not folded; a cover 
   const market = await readMarket(fakeClient());
   const a = await readAccount(blind, OWNER, market, readOpts);
   assert.equal(a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!.sameBookAs, null);
+});
+
+
+// ---- Next up 52 (RT-20261124-25): a venue is "other" only when it proves it; one that proves nothing is "unknown" ----
+
+const holdingsOf = (a: Awaited<ReturnType<typeof readAccount>>) => a.collateral.map((c) => ({ symbol: c.symbol, venue: c.venueKind === "other" ? (c.venue ?? null) : null }));
+
+test("Next up 52: an Aave venue whose PROVIDER() row was dropped (and has no MORPHO()) is 'unknown' and unreadable, never a second book", async () => {
+  const market = await readMarket(fakeClient());
+  const { PROVIDER: _p, ...providerDropped } = aaveVenueMirror();
+  const a = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: providerDropped }, registryAaveOnly), OWNER, market, readOpts);
+  const v = a.venues!.venues[0];
+  assert.equal(v.kind, "unknown");
+  assert.equal(v.readable, false);
+  assert.equal(a.venues!.healthFactor, null, "the account reads unreadable");
+  assert.match(a.venues!.unreadableReason ?? "", /did not answer|did not say/);
+  assert.ok("refused" in grantDebtUsd(a, 1), "no grant is sized from a book that might be counted twice");
+  assert.ok(a.venues!.otherDebtUsdc >= AAVE_DEBT_USDC - 1e-6, "never under-counted");
+});
+
+test("Next up 52: a Morpho venue whose PROVIDER() reverts but whose MORPHO() answers is 'other' and readable", async () => {
+  const market = await readMarket(fakeClient());
+  const client = venueClient({ [AAVE_VENUE.toLowerCase()]: { ...aaveVenueMirror(2n ** 256n - 1n), debt: () => 0n, collateral: () => 0n }, [MORPHO_VENUE]: morphoVenue() }, registryCbbtcOnMorpho, emptyPoolClient());
+  const a = await readAccount(client, OWNER, market, readOpts);
+  const m = a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!;
+  assert.equal(m.kind, "other");
+  assert.equal(m.readable, true);
+  assert.ok(Math.abs((a.venues!.healthFactor ?? 0) - 1.72) < 1e-9);
+});
+
+test("Next up 52: a Morpho-only account whose PROVIDER() and MORPHO() rows both drop keeps its cbBTC row, and the Close still picks it", async () => {
+  const market = await readMarket(fakeClient());
+  const { MORPHO: _m, ...silent } = morphoVenue();
+  const client = venueClient({ [AAVE_VENUE.toLowerCase()]: { ...aaveVenueMirror(2n ** 256n - 1n), debt: () => 0n, collateral: () => 0n }, [MORPHO_VENUE]: silent }, registryCbbtcOnMorpho, emptyPoolClient());
+  const a = await readAccount(client, OWNER, market, readOpts);
+  const m = a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!;
+  assert.equal(m.kind, "unknown");
+  assert.equal(a.venues!.healthFactor, null);
+  const row = a.collateral.find((c) => c.symbol === "cbBTC" && c.venue?.toLowerCase() === MORPHO_VENUE);
+  assert.ok(row, "the row is not hidden: a dropped row never makes the LP Close think the position backs no loan");
+  assert.deepEqual(lpCloseCollateral(holdingsOf(a)), { collateral: "cbBTC", refused: null });
+});
+
+test("Next up 52: a mis-read Aave venue's rows duplicate the pool's under another venue, so the LP Close refuses rather than guess", async () => {
+  const market = await readMarket(fakeClient());
+  const { PROVIDER: _p, ...providerDropped } = aaveVenueMirror();
+  const a = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: providerDropped }, registryAaveOnly), OWNER, market, readOpts);
+  assert.notEqual(lpCloseCollateral(holdingsOf(a)).refused, null);
 });

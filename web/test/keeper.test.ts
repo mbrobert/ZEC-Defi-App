@@ -430,3 +430,12 @@ test("130: both pages wire it — the dashboard re-grant compares a fresh read b
   assert.match(open, /grantSizedFrom: s\.mode === "live" \? sizingBasisOf\(account\) : null/);
   assert.match(open, /async \(\) => \(await refetchAccount\(\)\)\.data \?\? null/);
 });
+
+
+test("Next up 52: grantDebtUsd refuses when a venue did not say which lender it uses; the same account with an 'aave' venue is sized", () => {
+  const unknown = acct({ venues: { venues: [{ debtUsdc: 10_000, kind: "unknown" }], otherDebtUsdc: 10_000, unreadableReason: "venue 0x7777…7777 did not answer" } });
+  const g = grantDebtUsd(unknown, 1);
+  assert.ok("refused" in g);
+  assert.match((g as { refused: string }).refused, /did not say which lender/);
+  assert.deepEqual(grantDebtUsd(acct({ venues: { venues: [{ debtUsdc: 10_000, kind: "aave" }], otherDebtUsdc: 0, unreadableReason: null } }), 1), { usd: 10_000 });
+});

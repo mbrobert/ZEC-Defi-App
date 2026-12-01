@@ -265,6 +265,9 @@ export function grantDebtUsd(account: AccountRead | null, usdcPriceUsd: number):
   const v = account.venues;
   if (v && v.venues.length === 0 && v.unreadableReason) return { refused: `the lending venues could not be read (${v.unreadableReason})` };
   if (v && v.venues.some((x) => x.debtUsdc === null)) return { refused: "a lending venue did not answer with your debt" };
+  // Next up 52 (RT-20261124-25): a venue that did not say which lender it uses may be the Aave pool's own book, and its
+  // debt would be counted twice — every budget line sized at about twice the loan.
+  if (v && v.venues.some((x) => x.kind === "unknown")) return { refused: "a lending venue did not say which lender it uses, so its debt cannot be told apart from the Aave pool's" };
   return { usd: account.aave.totalDebtUsd + (v?.otherDebtUsdc ?? 0) * usdcPriceUsd };
 }
 
