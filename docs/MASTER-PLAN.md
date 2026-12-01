@@ -698,6 +698,14 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Morpho-shaped over the same market ids (`MORPHO()` the pinned Morpho Blue, `marketIdOf` confirmed by Morpho's
    `idToMarketParams`, as `agent/src/services/venues.ts` does); otherwise keep the sum (it errs toward asking for
    more). touches: `web/lib`, `web/test`.
+130. [ ] **The position list is read when the page loads, the live grant when the user signs** (review of `94873cf`,
+   Low; older than it): `/new` sizes the open's grant and `grantSizingComplete` from the account read the page holds
+   (refreshed every 30 s, not on focus), while `runOpen` re-reads only the live grant at sign time
+   (`web/lib/execute.ts:328`); the dashboard re-grant is the same (`readKeeperGrant` fresh, positions from the last
+   read). A position opened in another tab inside that window adds a live line the stale sizing does not list, and a
+   "complete" merge drops it (TokenNotBudgeted on that position's unwind). Fix: re-read the account beside the live
+   grant at sign time, or carry every live line when the grant changed since the read the sizing used. Money path,
+   plan mode. touches: `web/lib`, `web/app/new`, `web/app/dashboard`, `web/test`.
 112. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-6 (founder-approved triage, 2026-11-29). **The router names any address in `EntryHfRecorded` for an empty open** (review of `d7b1588`, Low after
    `d7b1588`'s filter): a contract that is not an Oilskin account can call `openBorrowOnly` with nothing borrowed, and
    the router records and emits an entry HF for it. The keeper now drops names it does not know and reads a refused
@@ -734,7 +742,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    one escalation per `maxDispatchAttempts` resumes). The perps twin is RT-20261126-10
    (`agent/src/perps/monitor.ts:263-265`), same write-up. Money path, plan mode. touches: `agent/src/monitors`,
    `agent/src/solana`, `agent/test`.
-35. [~ 2026-11-30 builder] **A failed LP position read deletes that pool's keeper budget line** (RT-20261124-1, Medium, red team 2026-11-24;
+35. [x] 94873cf (a listed id with no detail row, matched per venue, sets `lpUnreadable` — both pages already refuse on it; one chain-only `grantSizingComplete` in `web/lib/keeper.ts`, also incomplete when the direct list overflows its 512-NFT window, which only carries lines at their caps; the dashboard keeps the rows that read; the red team's proof imported with one setup value changed, a WETH cap, by the founder's choice) **A failed LP position read deletes that pool's keeper budget line** (RT-20261124-1, Medium, red team 2026-11-24;
    proof: local `redteam/RT-20261124-1` @ `662a5f70`): a bypass of the FS-4 fix (AUDIT-2026-11-22), and no
    attacker is needed. `safeMulticall` turns one rate-limited LP (liquidity provision) row into `null`, and
    `readPositions` and `readDirectPositions` skip it without a word (`web/lib/reads.ts:744`, `:808`; the audit's
