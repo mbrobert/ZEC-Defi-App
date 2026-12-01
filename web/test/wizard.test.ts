@@ -6,7 +6,8 @@ import { DEMO_MARKET, demoForecast, demoGate } from "../lib/demo";
 import { findCell } from "../lib/forecast";
 import { planLoan } from "../lib/math";
 import type { MarketRead } from "../lib/reads";
-import { bindingPlain, hfText, clampEntryHf, defaultWizardState, deriveReview, entryHfForBorrow, hfAcknowledgmentText, hfBoundsFor, needsHfAcknowledgment } from "../lib/wizard";
+import { bindingPlain, hfText, clampEntryHf, defaultWizardState, deriveReview, entryHfForBorrow, hfAcknowledgmentText, hfBoundsFor, needsHfAcknowledgment, otherBooksFor } from "../lib/wizard";
+import type { VenueHealth, VenueHealthRead } from "../lib/reads";
 
 test("hfBoundsFor: the slider's stop on each asset is the smaller of the 1.13 floor and Aave's max LTV, named — the floor binds on both Base assets (cbBTC 69.02 %, WETH 73.45 %; 62.40 % and 66.40 % at the old 1.25 floor) and both marks are offered", () => {
   const btc = hfBoundsFor(DEMO_MARKET, "cbBTC")!;
@@ -311,4 +312,82 @@ test("Next up 89: web/lib/zec-falls-24h.json is what scripts/gen-zec-falls.mjs m
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const out = execFileSync(process.execPath, [`${root}scripts/gen-zec-falls.mjs`, "--check"], { encoding: "utf8" });
   assert.match(out, /matches/);
+});
+
+// Next up 132: since 3c02784 the router records the account's WORST book across every venue, and the keeper runs ONE
+// ladder from that record. A second open above an existing lower book is protected by the lower book's ladder.
+const venue = (o: Partial<VenueHealthRead>): VenueHealthRead => ({
+  venue: "0x0000000000000000000000000000000000000a01",
+  kind: "aave",
+  assets: ["cbBTC", "WETH"],
+  current: true,
+  currentFor: ["cbBTC", "WETH"],
+  healthFactor: Number.POSITIVE_INFINITY,
+  debtUsdc: 0,
+  debtIsDust: false,
+  collateral: [],
+  readable: true,
+  priceDisagreement: null,
+  sameBookAs: null,
+  ...o,
+});
+const health = (venues: VenueHealthRead[], healthFactor: number | null = 1): VenueHealth => ({ registry: "0x0000000000000000000000000000000000000001", venues, healthFactor, otherDebtUsdc: 0, unreadableReason: healthFactor === null ? "a venue could not be read" : null });
+
+test("Next up 132: otherBooksFor names the lowest book on ANOTHER venue — never the one this open adds to, a dust or debt-free one, or a second read of the same book", () => {
+  const aave = venue({ healthFactor: 1.3, debtUsdc: 40_000 });
+  const morpho = venue({ venue: "0x0000000000000000000000000000000000000b02", kind: "other", assets: ["cbZEC"], currentFor: ["cbZEC"], healthFactor: 1.6, debtUsdc: 900 });
+  assert.deepEqual(otherBooksFor(health([aave, morpho]), "cbZEC"), { worstHf: 1.3, assets: ["cbBTC", "WETH"], unreadable: false });
+  assert.deepEqual(otherBooksFor(health([aave, morpho]), "cbBTC"), { worstHf: 1.6, assets: ["cbZEC"], unreadable: false }, "the Aave pool is the book a cbBTC open adds to");
+  assert.equal(otherBooksFor(health([aave, venue({ ...morpho, debtIsDust: true, healthFactor: 1.01 })]), "cbBTC"), null, "dust is no book");
+  assert.equal(otherBooksFor(health([aave, venue({ ...morpho, healthFactor: Number.POSITIVE_INFINITY, debtUsdc: 0 })]), "cbBTC"), null);
+  assert.equal(otherBooksFor(health([aave, venue({ ...morpho, sameBookAs: aave.venue, healthFactor: 1.01 })]), "cbBTC"), null, "a second read of a book is not another book");
+  const previous = venue({ venue: "0x0000000000000000000000000000000000000c03", kind: "other", assets: ["cbZEC"], current: false, currentFor: [], healthFactor: 1.2, debtUsdc: 500 });
+  assert.equal(otherBooksFor(health([aave, morpho, previous]), "cbZEC")?.worstHf, 1.2, "a previous venue still owing is another book");
+  // Review of feb23e0: a venue current for WETH and only PREVIOUS for cbBTC is another book for a cbBTC open.
+  const movedFrom = venue({ assets: ["cbBTC", "WETH"], currentFor: ["WETH"], healthFactor: 1.3, debtUsdc: 40_000 });
+  const movedTo = venue({ venue: "0x0000000000000000000000000000000000000d04", kind: "other", assets: ["cbBTC"], currentFor: ["cbBTC"] });
+  assert.deepEqual(otherBooksFor(health([movedFrom, movedTo]), "cbBTC"), { worstHf: 1.3, assets: ["cbBTC", "WETH"], unreadable: false });
+  // Unreadable only when ANOTHER book is: this open's own venue unreadable says nothing here.
+  assert.deepEqual(otherBooksFor(health([aave, venue({ ...morpho, readable: false, healthFactor: null })], null), "cbBTC"), { worstHf: Number.NaN, assets: [], unreadable: true });
+  assert.equal(otherBooksFor(health([venue({ ...aave, readable: false, healthFactor: null }), morpho], null), "cbBTC")?.worstHf, 1.6, "this open's own book unreadable is not 'another loan'");
+  assert.ok(otherBooksFor(health([aave, venue({ ...morpho, priceDisagreement: "disputed" })], null), "cbBTC")?.unreadable, "a disputed price is not a number to show");
+  assert.equal(otherBooksFor(null, "cbZEC"), null, "no account read (demo): nothing to say");
+});
+
+test("Next up 132: an open above a lower book elsewhere shows the ladder the chain will record — the lower book's — and says so before the button", () => {
+  const st = { ...defaultWizardState("cbBTC"), entryHf: 1.95, strategy: { kind: "hold" as const } };
+  const d = deriveReview(st, DEMO_MARKET, demoGate(), null, undefined, null, null, null, { worstHf: 1.3, assets: ["cbZEC"], unreadable: false })!;
+  assert.deepEqual(d.problems, [], "it informs; it does not refuse");
+  assert.ok(d.recorded && !d.recorded.unreadable);
+  if (!d.recorded || d.recorded.unreadable) return;
+  assert.equal(d.recorded.hf, 1.3);
+  assert.deepEqual(d.recorded.rungs.map((x) => x.rung.hf), ladderFor(1.3).map((r) => r.hf), "the recorded entry's ladder");
+  const price = DEMO_MARKET.reserves.cbBTC!.priceUsd;
+  for (const x of d.recorded.rungs) assert.ok(Math.abs(x.priceUsd - price * (x.rung.hf / 1.95)) < 1e-6, "priced for THIS position's 1.95");
+  assert.match(d.recorded.text, /cbZEC loan is at a health factor of 1\.30, lower than this position's 1\.95/);
+  assert.match(d.recorded.text, /one ladder/);
+  assert.match(d.recorded.text, /While its permission is live/, "keeper protection on in the default state");
+  for (const w of BANNED_WORDS) assert.ok(!new RegExp(`\\b${w}\\b`, "i").test(d.recorded.text), `banned word ${w}`);
+  // This position is the lower one: the record is its own HF, nothing to say.
+  assert.equal(deriveReview(st, DEMO_MARKET, demoGate(), null, undefined, null, null, null, { worstHf: 2.4, assets: ["cbZEC"], unreadable: false })!.recorded, undefined);
+  // Another book unreadable: say the ladder may start lower than shown.
+  const u = deriveReview(st, DEMO_MARKET, demoGate(), null, undefined, null, null, null, { worstHf: Number.NaN, assets: [], unreadable: true })!;
+  assert.ok(u.recorded?.unreadable);
+  assert.match(u.recorded!.text, /could not be read/);
+});
+
+test("review of feb23e0: a lowest loan under HF 1 (liquidatable) or under the ladder minimum never throws — the floor's ladder, named as such, its passed steps said; above the 2.0 cap with identical ladders nothing is said; no keeper permission is said", () => {
+  const st = { ...defaultWizardState("cbBTC"), entryHf: 1.95, strategy: { kind: "hold" as const } };
+  for (const worstHf of [0.98, 0, 1.1]) {
+    const d = deriveReview(st, DEMO_MARKET, demoGate(), null, undefined, null, null, null, { worstHf, assets: ["cbZEC"], unreadable: false })!;
+    assert.ok(d.recorded && !d.recorded.unreadable, `worst ${worstHf}`);
+    if (!d.recorded || d.recorded.unreadable) continue;
+    assert.deepEqual(d.recorded.rungs.map((x) => x.rung.hf), ladderFor(1.13).map((r) => r.hf), "the floor's ladder, as the keeper runs it");
+    assert.match(d.recorded.text, /already under 1\.13, so it is the floor's ladder/);
+    assert.match(d.recorded.text, /already past/);
+  }
+  const high = { ...st, entryHf: 3 };
+  assert.equal(deriveReview(high, DEMO_MARKET, demoGate(), null, undefined, null, null, null, { worstHf: 2.5, assets: ["cbZEC"], unreadable: false })!.recorded, undefined, "both capped at 2.0: the same ladder, nothing to say");
+  const off = deriveReview({ ...st, keeperProtection: false }, DEMO_MARKET, demoGate(), null, undefined, null, null, null, { worstHf: 1.3, assets: ["cbZEC"], unreadable: false })!;
+  assert.match(off.recorded!.text, /With no keeper permission, nobody acts/);
 });

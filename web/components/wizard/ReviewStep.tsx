@@ -55,6 +55,7 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
         <Row k="Liquidation" v={`${d.asset.symbol} at ${fmtUsd0(d.loan.liquidationPriceUsd)} (−${d.loan.liquidationDropPct.toFixed(1)}%)`} tone="crit" />
         {needsHfAcknowledgment(d.loan.entryHf) && !state.hfAcknowledged && <Row k="Under the Sheltered mark" v="not yet ticked on the Borrow step" tone="crit" />}
         <Row k="Keeper protection" v={keeperLine} tone={state.keeperProtection && !grantWontProtect ? "good" : "crit"} testId="review-keeper" />
+        {d.recorded && <Row k="Keeper ladder" v={d.recorded.unreadable ? "may start lower: another loan could not be read" : `from your lowest loan, HF ${d.recorded.hf.toFixed(2)}`} tone="crit" testId="review-recorded" />}
         {lpOpen ? (
           <>
             <Row k="Pool" v={`${d.verdict!.pool.token0}/${d.verdict!.pool.token1} · ${d.verdict!.preset.toLowerCase()}`} />
@@ -80,6 +81,12 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
         )}
         {lpOpen && d.customWidth && <Row k="Custom width" v="the forecast priced the preset, not your band" tone="crit" />}
       </div>
+
+      {d.recorded && (
+        <p className="note note-crit text-[13px]" data-testid="review-recorded-note">
+          {d.recorded.text}
+        </p>
+      )}
 
       <div data-testid="forecast-acknowledgment">
         <label className="note flex cursor-pointer items-start gap-2.5 text-[13.5px] text-oil-ink">
@@ -118,10 +125,10 @@ export default function ReviewStep({ state, d, calls, marketSource, onAcknowledg
             {needsHfAcknowledgment(d.loan.entryHf) && (
               <Row k="Under the Sheltered mark" v={`${d.loan.entryHf.toFixed(2)} is under ${SHELTERED_MARK.hf.toFixed(2)}; ${state.hfAcknowledged ? "ticked on the Borrow step" : "not yet ticked on the Borrow step"}`} tone={state.hfAcknowledged ? undefined : "crit"} />
             )}
-            {d.loan.rungs.map(({ rung, priceUsd, dropPct }) => (
+            {(d.recorded && !d.recorded.unreadable ? d.recorded.rungs : d.loan.rungs).map(({ rung, priceUsd, dropPct }) => (
               <Row
                 key={rung.id}
-                k={`${rung.label} rung (HF < ${rung.hf.toFixed(2)})`}
+                k={`${rung.label} rung (HF < ${rung.hf.toFixed(2)})${d.recorded && !d.recorded.unreadable ? ", from your lowest loan" : ""}`}
                 v={
                   `${d.asset.symbol} at ${fmtUsd0(priceUsd)} (−${dropPct.toFixed(1)}%) → ${rungPlain(rung, d.asset.symbol)}` +
                   (rung.action === "notify" ? " (a message, not a transaction)" : state.keeperProtection ? " (needs the keeper permission, while it is live)" : " (nobody can do this for you: no keeper permission)")

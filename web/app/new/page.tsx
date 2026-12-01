@@ -18,7 +18,7 @@ import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/s
 import { fromAtomic } from "@/lib/math";
 import { buildOpenPlan, deadlineFromNow, lpEntriesClosedLine, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
 import { cbZecCapNeeded, cbZecGrantPriceUsd, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
-import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, needsLowHfAcknowledgment, type WizardState } from "@/lib/wizard";
+import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, needsLowHfAcknowledgment, otherBooksFor, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
 import Chip from "@/components/Chip";
@@ -178,8 +178,10 @@ function Wizard() {
         entryRefusal(entryCheck),
         effective.collateral === "cbZEC" ? { lane, registryEnabled: deployment?.registryEnabled?.cbZEC, b20: b20ForReview, floorWad: deployment?.entryHfFloorWad } : null,
         deployment ? { closed: deployment.lpEntriesClosed, note: deployment.lpEntriesNote } : null,
+        // Next up 132: the account's lowest book elsewhere — the chain records the worst book, and that sets the ladder.
+        s.mode === "live" && account?.deployed ? otherBooksFor(account.venues, effective.collateral) : null,
       ),
-    [effective, pricedMarket, gate, forecast, floor, entryCheck, lane, deployment, b20ForReview],
+    [effective, pricedMarket, gate, forecast, floor, entryCheck, lane, deployment, b20ForReview, s.mode, account],
   );
 
   // The acknowledgment names THIS position's numbers; any change to them un-ticks it.

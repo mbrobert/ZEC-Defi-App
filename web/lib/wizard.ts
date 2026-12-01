@@ -12,6 +12,8 @@
 import {
   ENTRY_HF_FLOOR,
   HF_MARKS,
+  MIN_LADDER_ENTRY_HF,
+  ladderForRecorded,
   offeredLtvBounds,
   presetToLpParams,
   validateLpParams,
@@ -26,7 +28,7 @@ import { findVerdict, type GateEntry, type GateView } from "./gate";
 import { fmtUsd } from "./format";
 import { planLoan, planYield, toAtomic, type LoanPlan, type YieldPlan } from "./math";
 import { DEFAULT_BAND_TOLERANCE_BPS, MAX_BAND_TOLERANCE_BPS, lpEntriesClosedLine } from "./plan";
-import type { MarketRead } from "./reads";
+import type { MarketRead, VenueHealth } from "./reads";
 import ZEC_FALLS_24H from "./zec-falls-24h.json";
 import type { B20ProbeVerdict } from "@zyo/shared";
 import { cbZecBorrowAtomic, cbZecOpenProblems, type CbZecLane } from "./cbzec";
@@ -268,6 +270,15 @@ export interface ReviewDerivation {
    */
   positionHf?: number;
   /**
+   * Next up 132: the account already owes on ANOTHER book at a lower health factor than this position opens at. Since
+   * 3c02784 the router records the account's worst book across every venue and the keeper runs one ladder from it, so
+   * this position is protected by THAT ladder; `rungs` are its HFs, priced for this position. `unreadable`: another book
+   * could not be read, so the ladder may start lower than the one shown. Absent when this position is the lowest.
+   */
+  recorded?:
+    | { unreadable: false; hf: number; assets: string[]; rungs: { rung: LoanPlan["rungs"][number]["rung"]; priceUsd: number; dropPct: number }[]; text: string }
+    | { unreadable: true; text: string };
+  /**
    * cbBTC / WETH: the borrow was cut to 99 % of the most the floor (or the venue's own LTV) allows, as Aave's own app
    * cuts a max borrow (Next up 89, founder 2026-11-28). False when the chosen HF sits further above the stop.
    */
@@ -286,6 +297,38 @@ export interface CbZecReviewInput {
   floorWad: bigint | undefined;
 }
 
+/** Next up 132: the account's lowest book on another venue than the one this open adds to (see `recorded`). */
+export interface OtherBooks {
+  worstHf: number;
+  assets: string[];
+  unreadable: boolean;
+}
+
+/**
+ * The lowest health factor among the account's OTHER books — every venue but the one the registry points `collateral`
+ * at NOW (`currentFor`, per asset: a venue that is current for WETH and only previous for cbBTC is another book for a
+ * cbBTC open), carrying more than dust and not a second read of a book already counted (`sameBookAs`). A previous venue
+ * still owing is another book. `unreadable` when such a venue could not be read or its price is disputed. `null` with
+ * no account read, or no other book owing.
+ */
+export function otherBooksFor(venues: VenueHealth | null | undefined, collateral: string): OtherBooks | null {
+  if (!venues) return null;
+  let worst: { hf: number; assets: string[] } | null = null;
+  let unreadable = false;
+  for (const v of venues.venues) {
+    if ((v.currentFor as string[]).includes(collateral)) continue; // the book this open adds to
+    if (v.sameBookAs) continue;
+    if (!v.readable || v.priceDisagreement || v.healthFactor === null) {
+      unreadable = true;
+      continue;
+    }
+    if (v.debtIsDust || !Number.isFinite(v.healthFactor)) continue;
+    if (!worst || v.healthFactor < worst.hf) worst = { hf: v.healthFactor, assets: [...v.assets] };
+  }
+  if (unreadable) return { worstHf: Number.NaN, assets: [], unreadable: true };
+  return worst ? { worstHf: worst.hf, assets: worst.assets, unreadable: false } : null;
+}
+
 export function deriveReview(
   state: WizardState,
   market: MarketRead,
@@ -299,6 +342,8 @@ export function deriveReview(
   cbZec: CbZecReviewInput | null = null,
   /** D26: the deployment's switch over new liquidity positions; null = open (demo, or before the read). */
   lpEntries: { closed: boolean; note: string } | null = null,
+  /** Next up 132: the account's lowest book elsewhere (`otherBooksFor`); null = none, or no account read. */
+  otherBooks: OtherBooks | null = null,
 ): ReviewDerivation | null {
   const r = market.reserves[state.collateral];
   const bounds = hfBoundsFor(market, state.collateral, floor);
@@ -470,6 +515,46 @@ export function deriveReview(
     }
   }
 
+  // Next up 132: the ladder the chain will record when another book is lower than this position.
+  let recorded: ReviewDerivation["recorded"];
+  const thisHf = positionHf ?? loan.entryHf;
+  const keeperClause = state.keeperProtection ? "While its permission is live, the keeper protects" : "With no keeper permission, nobody acts; a keeper would protect";
+  if (otherBooks?.unreadable) {
+    recorded = {
+      unreadable: true,
+      text: `A loan on this account could not be read. ${keeperClause} the whole account with one ladder taken from its lowest loan, so that ladder may start lower than the one shown here.`,
+    };
+  } else if (otherBooks && Number.isFinite(thisHf) && otherBooks.worstHf < thisHf - 1e-6) {
+    // The keeper's own rule (`resolveLadder` → `ladderForRecorded`): never throws, and gives the floor's ladder for a
+    // record under the ladder minimum — a loan already under HF 1 included (review of feb23e0).
+    const ladder = ladderForRecorded(otherBooks.worstHf).ladder;
+    const own = ladderForRecorded(thisHf).ladder;
+    // Only the rungs that ACT matter: above the 2.0 cap the ladders differ in the warn message alone (review of feb23e0).
+    const acting = (l: readonly { hf: number; action: string }[]) => l.filter((x) => x.action !== "notify").map((x) => x.hf);
+    const same = JSON.stringify(acting(ladder)) === JSON.stringify(acting(own));
+    if (!same) {
+      const rungs = ladder.map((rung) => ({ rung, priceUsd: r.priceUsd * (rung.hf / thisHf), dropPct: 100 * (1 - rung.hf / thisHf) }));
+      const first = rungs[0]!;
+      const last = rungs[rungs.length - 1]!;
+      const who = otherBooks.assets.join(" / ");
+      const lowHf = otherBooks.worstHf;
+      const under = lowHf < MIN_LADDER_ENTRY_HF;
+      const passed = ladder.filter((x) => lowHf < x.hf);
+      recorded = {
+        unreadable: false,
+        hf: lowHf,
+        assets: otherBooks.assets,
+        rungs,
+        text:
+          `This account's ${who} loan is at a health factor of ${lowHf.toFixed(2)}, lower than this position's ${thisHf.toFixed(2)}. ` +
+          `${keeperClause} the whole account with one ladder taken from its lowest loan` +
+          (under ? `, which is already under ${MIN_LADDER_ENTRY_HF.toFixed(2)}, so it is the floor's ladder` : `, so this position gets the ladder for ${lowHf.toFixed(2)}`) +
+          (passed.length ? `, and that loan is already past ${passed.length === ladder.length ? "every step" : `its ${passed.map((x) => x.label.toLowerCase()).join(", ")} step${passed.length === 1 ? "" : "s"}`}` : "") +
+          `. For this position alone its first step comes at HF ${first.rung.hf.toFixed(2)} (${state.collateral} −${first.dropPct.toFixed(1)}%) and its last at ${last.rung.hf.toFixed(2)} (−${last.dropPct.toFixed(1)}%), later than its own ladder would act.`,
+      };
+    }
+  }
+
   return {
     asset: COLLATERAL_ASSETS[state.collateral],
     amount,
@@ -490,6 +575,7 @@ export function deriveReview(
     ...(borrowAtomic !== undefined ? { borrowAtomic } : {}),
     ...(hfAfter !== undefined ? { hfAfter } : {}),
     ...(positionHf !== undefined ? { positionHf } : {}),
+    ...(recorded ? { recorded } : {}),
     problems,
   };
 }

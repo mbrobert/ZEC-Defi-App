@@ -116,6 +116,8 @@ export interface VenueHealthRead {
   assets: CollateralSymbol[];
   /** True when at least one asset's CURRENT pointer is this venue (else it is only a previous venue). */
   current: boolean;
+  /** Next up 132: the assets whose CURRENT pointer is this venue (`current` is true when this is not empty). */
+  currentFor: CollateralSymbol[];
   /** `healthFactor(account)`: ∞ = no debt on this venue; null = unreadable. */
   healthFactor: number | null;
   /** `debt(account, USDC)`, human units; null = unreadable. */
@@ -769,6 +771,7 @@ export async function readVenueHealth(client: ReadClient, registry: Address, acc
       kind,
       assets: [...e.venue.assets.keys()],
       current: [...e.venue.assets.values()].some((a) => a.current),
+      currentFor: [...e.venue.assets.entries()].filter(([, a]) => a.current).map(([sym]) => sym),
       healthFactor: typeof hfRaw === "bigint" ? (debtIsDust ? Number.POSITIVE_INFINITY : wadHealthFactor(hfRaw)) : null,
       debtUsdc: typeof debtRaw === "bigint" ? fromAtomic(debtRaw, BASE_TOKENS.USDC.decimals) : null,
       debtIsDust,
