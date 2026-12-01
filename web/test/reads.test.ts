@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AAVE_V3, BASE_TOKENS, CURATED_POOLS, PERMIT2 } from "@zyo/shared";
-import { decodeReserve, readAccount, readDeployment, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
+import { AAVE_V3, BASE_TOKENS, CURATED_POOLS, MORPHO_BLUE, PERMIT2 } from "@zyo/shared";
+import { decodeReserve, readAccount, readDeployment, readHoldCloseNeeds, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
 import { accountHf, hfBand } from "../lib/math";
 import { DEMO_MARKET } from "../lib/demo";
-import { UNWIND_SELECTOR } from "../lib/plan";
+import { UNWIND_SELECTOR, lpCloseCollateral } from "../lib/plan";
 import { ContractFunctionRevertedError, encodeErrorResult, getAddress } from "viem";
 import { parseDeploymentPins } from "../lib/env";
 import { LP_VENUE_ABI } from "../lib/abi/oilskin";
@@ -898,4 +898,157 @@ test("Next up 35: the read says whether a direct venue was configured, and carri
   assert.deepEqual(over.lpDirectOverflow, { held: 600, scanned: 512 });
   const unread = await readAccount(fakeClient({ positions: [], direct: { ids: [3n], overflow: "fail" } }), LP_OWNER, market, { ...LP_OPTS, lpVenueDirect: DIRECT_VENUE });
   assert.equal(unread.lpDirectOverflow, null);
+});
+
+// ---- Next up 129: two venues over ONE lending book are counted once ------------------------------------------------
+// A redeployed Morpho venue over the same market ids reads the very position its predecessor does (Morpho keys a
+// position by market id and account); the predecessor stays in `previousVenues`. Two AaveV3Venues over one pool, too.
+
+const VENUE_2 = "0xd2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2" as const;
+const ZERO_ADDR = "0x0000000000000000000000000000000000000000";
+const ZERO_ID = `0x${"00".repeat(32)}`;
+type BookSym = "cbBTC" | "WETH" | "cbZEC";
+const SYMS: BookSym[] = ["cbBTC", "WETH", "cbZEC"];
+const idOf = (s: BookSym) => MORPHO_BLUE.marketIds[`${s}_USDC`];
+/** The Morpho venue above, now proven Morpho-shaped: MORPHO() is the pinned Morpho Blue, over `markets`. */
+const morphoShaped = (markets: BookSym[] = SYMS, over: Record<string, (args?: readonly unknown[]) => unknown> = {}) => ({
+  ...morphoVenue(),
+  MORPHO: () => MORPHO_BLUE.address,
+  collaterals: () => markets.map((s) => BASE_TOKENS[s].address),
+  marketIdOf: (args?: readonly unknown[]) => {
+    const s = markets.find((m) => BASE_TOKENS[m].address.toLowerCase() === String(args?.[0] ?? "").toLowerCase());
+    return s ? idOf(s) : ZERO_ID;
+  },
+  ...over,
+});
+/** Morpho Blue: each pinned id is (USDC, its collateral). */
+const morphoBlue = (lie: Partial<Record<BookSym, BookSym>> = {}) => ({
+  idToMarketParams: (args?: readonly unknown[]) => {
+    const s = SYMS.find((x) => idOf(x).toLowerCase() === String(args?.[0] ?? "").toLowerCase());
+    if (!s) return [ZERO_ADDR, ZERO_ADDR, ZERO_ADDR, ZERO_ADDR, 0n];
+    return [BASE_TOKENS.USDC.address, BASE_TOKENS[lie[s] ?? s].address, ZERO_ADDR, ZERO_ADDR, 860_000_000_000_000_000n];
+  },
+});
+/** cbBTC moved from MORPHO_VENUE to VENUE_2: both Morpho venues are named for it. */
+const registryTwoMorpho = {
+  venueOf: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? VENUE_2 : AAVE_VENUE),
+  previousVenues: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? [AAVE_VENUE, MORPHO_VENUE] : []),
+  isEnabled: (asset: string) => asset !== BASE_TOKENS.cbZEC.address.toLowerCase(),
+};
+/** The fake pool emptied, so only the Morpho book is on the page (as in the M-HIGH-2 test). */
+function emptyPoolClient(): ReadClient {
+  const base = fakeClient();
+  return {
+    ...base,
+    async readContract(c) {
+      if (c.functionName === "getUserAccountData") return [0n, 0n, 0n, 0n, 0n, 2n ** 256n - 1n];
+      if (c.functionName === "getUserReserveData") return [0n, 0n, 0n, 0n, 0n, 0n, 0n, 0n, false];
+      return base.readContract(c);
+    },
+  };
+}
+const aaveEmpty = { ...aaveVenueMirror(2n ** 256n - 1n), debt: () => 0n, collateral: () => 0n };
+function twoMorpho(v1: Record<string, (args?: readonly unknown[]) => unknown>, v2: Record<string, (args?: readonly unknown[]) => unknown>, morpho = morphoBlue()): ReadClient {
+  return venueClient({ [AAVE_VENUE.toLowerCase()]: aaveEmpty, [MORPHO_VENUE]: v1, [VENUE_2]: v2, [MORPHO_BLUE.address.toLowerCase()]: morpho }, registryTwoMorpho, emptyPoolClient());
+}
+const DEBT_ONE = MORPHO_DEBT_USDC;
+
+test("129: two Morpho venues over the same markets — the debt and the collateral are counted once, the LP Close names cbBTC", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(twoMorpho(morphoShaped(), morphoShaped()), OWNER, market, readOpts);
+  assert.ok(a.venues);
+  assert.ok(Math.abs(a.venues!.otherDebtUsdc - DEBT_ONE) < 1e-9, `one book's debt, not two: ${a.venues!.otherDebtUsdc}`);
+  const old = a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!;
+  const cur = a.venues!.venues.find((v) => v.venue.toLowerCase() === VENUE_2)!;
+  assert.equal(cur.sameBookAs, null, "the current venue keeps the book");
+  assert.equal(old.sameBookAs?.toLowerCase(), VENUE_2, "the previous one reads the same book");
+  const rows = a.collateral.filter((c) => c.venueKind === "other");
+  assert.equal(rows.length, 1, "one cbBTC row, not one per venue");
+  assert.equal(rows[0]!.amount, 1);
+  const pick = lpCloseCollateral(a.collateral.map((c) => ({ symbol: c.symbol, venue: c.venueKind === "other" ? (c.venue ?? "other") : null })));
+  assert.deepEqual(pick, { collateral: "cbBTC", refused: null }, "one place, not an ambiguous two");
+  assert.ok(Math.abs((a.venues!.healthFactor ?? 0) - 1.72) < 1e-9, "the HF is the book's");
+});
+
+test("129: readHoldCloseNeeds asks for one book's debt over two venues on the same markets", async () => {
+  const client = twoMorpho(morphoShaped(), morphoShaped());
+  const n = await readHoldCloseNeeds(client, REGISTRY, OWNER, "cbBTC");
+  assert.equal(n.debtUnits, e6(DEBT_ONE), "once, not twice");
+  assert.equal(n.venueCollateral, 100_000_000n, "one cbBTC");
+  assert.deepEqual(n.venues.map((v) => v.toLowerCase()), [VENUE_2, AAVE_VENUE, MORPHO_VENUE], "every venue stays on the exit list");
+});
+
+test("129: a venue over a subset of another's markets is covered by it; the larger one's debt is counted", async () => {
+  const market = await readMarket(fakeClient());
+  // The old venue holds every market; the new one only cbBTC's. Same cbBTC position, same debt.
+  const a = await readAccount(twoMorpho(morphoShaped(SYMS), morphoShaped(["cbBTC"])), OWNER, market, readOpts);
+  assert.ok(Math.abs(a.venues!.otherDebtUsdc - DEBT_ONE) < 1e-9);
+  assert.equal(a.venues!.venues.find((v) => v.venue.toLowerCase() === VENUE_2)!.sameBookAs?.toLowerCase(), MORPHO_VENUE);
+  assert.equal(a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!.sameBookAs, null);
+});
+
+test("129: two Aave-kind venues over the pinned pool are one book for the Close", async () => {
+  const AAVE_2 = "0xa2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2" as const;
+  const registry = {
+    venueOf: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? AAVE_2 : AAVE_VENUE),
+    previousVenues: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? [AAVE_VENUE] : []),
+    isEnabled: (asset: string) => asset !== BASE_TOKENS.cbZEC.address.toLowerCase(),
+  };
+  const client = venueClient({ [AAVE_VENUE.toLowerCase()]: aaveVenueMirror(), [AAVE_2]: aaveVenueMirror() }, registry);
+  const n = await readHoldCloseNeeds(client, REGISTRY, OWNER, "cbBTC");
+  assert.equal(n.debtUnits, e6(AAVE_DEBT_USDC), "the pool's one debt");
+});
+
+test("129 controls: anything short of a proven shared book keeps today's sum", async () => {
+  const twice = e6(DEBT_ONE) * 2n;
+  const sumOf = async (v1: Record<string, (args?: readonly unknown[]) => unknown>, v2: Record<string, (args?: readonly unknown[]) => unknown>, morpho = morphoBlue()) =>
+    (await readHoldCloseNeeds(twoMorpho(v1, v2, morpho), REGISTRY, OWNER, "cbBTC")).debtUnits;
+  assert.equal(await sumOf(morphoShaped(["cbBTC"]), morphoShaped(["WETH"])), twice, "different markets");
+  assert.equal(await sumOf(morphoShaped(["cbBTC", "WETH"]), morphoShaped(["cbBTC", "cbZEC"])), twice, "a partial overlap");
+  assert.equal(await sumOf(morphoVenue(), morphoShaped()), twice, "the old venue has no MORPHO() view");
+  assert.equal(await sumOf(morphoShaped(SYMS, { MORPHO: () => DEAD_VENUE }), morphoShaped()), twice, "MORPHO() is another address");
+  assert.equal(await sumOf(morphoShaped(), morphoShaped(), morphoBlue({ cbBTC: "WETH" })), twice, "Morpho says the cbBTC id is another market");
+  assert.equal(await sumOf(morphoShaped(SYMS, { marketIdOf: () => ZERO_ID }), morphoShaped()), twice, "a zero id");
+  assert.equal(await sumOf(morphoShaped(SYMS, { collaterals: () => { throw new Error("reverted"); } }), morphoShaped()), twice, "collaterals() reverts");
+  // The covered venue owes MORE than the one said to cover it: the shape contradicts the debts.
+  assert.equal(await sumOf(morphoShaped(SYMS), morphoShaped(["cbBTC"], { debt: () => e6(DEBT_ONE) * 3n })), e6(DEBT_ONE) * 4n, "debt(covered) > debt(cover)");
+});
+
+test("129 review: mid-migration (cbBTC moved, WETH not yet) the old venue's WETH stays on the page; cbBTC is shown once", async () => {
+  const market = await readMarket(fakeClient());
+  const registry = {
+    venueOf: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? VENUE_2 : asset === BASE_TOKENS.WETH.address.toLowerCase() ? MORPHO_VENUE : AAVE_VENUE),
+    previousVenues: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? [AAVE_VENUE, MORPHO_VENUE] : asset === BASE_TOKENS.WETH.address.toLowerCase() ? [AAVE_VENUE] : []),
+    isEnabled: (asset: string) => asset !== BASE_TOKENS.cbZEC.address.toLowerCase(),
+  };
+  const both = (args?: readonly unknown[]) => {
+    const a = String(args?.[1] ?? "").toLowerCase();
+    return a === BASE_TOKENS.cbBTC.address.toLowerCase() ? 100_000_000n : a === BASE_TOKENS.WETH.address.toLowerCase() ? 2n * 10n ** 18n : 0n;
+  };
+  const client = venueClient(
+    { [AAVE_VENUE.toLowerCase()]: aaveEmpty, [MORPHO_VENUE]: morphoShaped(SYMS, { collateral: both }), [VENUE_2]: morphoShaped(SYMS, { collateral: both }), [MORPHO_BLUE.address.toLowerCase()]: morphoBlue() },
+    registry,
+    emptyPoolClient(),
+  );
+  const a = await readAccount(client, OWNER, market, readOpts);
+  const rows = a.collateral.filter((c) => c.venueKind === "other").map((c) => [c.symbol, c.amount]);
+  assert.deepEqual(rows.sort(), [["WETH", 2], ["cbBTC", 1]].sort(), "each asset once; WETH is not hidden behind a venue that does not show it");
+  assert.ok(Math.abs(a.venues!.otherDebtUsdc - DEBT_ONE) < 1e-9, "the debt still once");
+});
+
+test("129 review: an Aave twin owing more than the first is not folded; a cover whose debt failed covers nothing", async () => {
+  const AAVE_2 = "0xa2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2" as const;
+  const registry = {
+    venueOf: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? AAVE_2 : AAVE_VENUE),
+    previousVenues: (asset: string) => (asset === BASE_TOKENS.cbBTC.address.toLowerCase() ? [AAVE_VENUE] : []),
+    isEnabled: (asset: string) => asset !== BASE_TOKENS.cbZEC.address.toLowerCase(),
+  };
+  const more = venueClient({ [AAVE_VENUE.toLowerCase()]: { ...aaveVenueMirror(), debt: () => e6(AAVE_DEBT_USDC) * 2n }, [AAVE_2]: aaveVenueMirror() }, registry);
+  assert.equal((await readHoldCloseNeeds(more, REGISTRY, OWNER, "cbBTC")).debtUnits, e6(AAVE_DEBT_USDC) * 3n);
+  // The current Morpho venue's debt read fails: it cannot cover the previous one (whose debt is counted as it was).
+  const blind = twoMorpho(morphoShaped(), morphoShaped(SYMS, { debt: () => { throw new Error("reverted"); } }));
+  await assert.rejects(readHoldCloseNeeds(blind, REGISTRY, OWNER, "cbBTC"), /could not be read/, "the current venue must read, as before");
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(blind, OWNER, market, readOpts);
+  assert.equal(a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!.sameBookAs, null);
 });

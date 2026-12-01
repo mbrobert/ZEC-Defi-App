@@ -19,13 +19,13 @@ import { BaseError, ContractFunctionRevertedError, concatHex, encodeAbiParameter
 import { COLLATERAL_SYMBOLS, describeLpEnumerationFault, hfFloorFromWad, hfFromWad, isLoanDust, isZeroAddress, type CollateralSymbol } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS, COLLATERAL_ASSETS } from "./chain";
 import { AAVE_ORACLE_ABI, ERC20_ABI, POOL_ABI, POOL_DATA_PROVIDER_ABI } from "./abi/aave";
-import { AAVE_VENUE_ABI, ACCOUNT_ABI, AERODROME_CLPOOL_ABI, COLLATERAL_REGISTRY_ABI, COLLATERAL_VENUE_ABI, DIRECT_LP_VENUE_ABI, FACTORY_ABI, LP_VENUE_ABI, ROUTER_ABI, SNUGGLE_VAULT_ABI } from "./abi/oilskin";
+import { AAVE_VENUE_ABI, ACCOUNT_ABI, AERODROME_CLPOOL_ABI, COLLATERAL_REGISTRY_ABI, COLLATERAL_VENUE_ABI, DIRECT_LP_VENUE_ABI, FACTORY_ABI, GUARDED_VENUE_ABI, LP_VENUE_ABI, MORPHO_BLUE_ABI, ROUTER_ABI, SNUGGLE_VAULT_ABI } from "./abi/oilskin";
 import { baseUnitsToUsd, fromAtomic, rayToAprPct, wadHealthFactor } from "./math";
 import type { KeeperGrantRead } from "./keeper";
 import { DEMO_DEPLOYMENT, UNWIND_SELECTOR, type Deployment } from "./plan";
 import { ENV, contractsConfigured, deploymentPins, type DeploymentPins } from "./env";
 import { isInRange } from "./tickmath";
-import { CURATED_POOLS, PERMIT2, directPoolId, type CuratedPool } from "@zyo/shared";
+import { CURATED_POOLS, MORPHO_BLUE, PERMIT2, directPoolId, type CuratedPool } from "@zyo/shared";
 
 /**
  * The subset of a viem PublicClient the readers need. Structural, so wagmi's
@@ -133,6 +133,11 @@ export interface VenueHealthRead {
    * and a Close that would withdraw collateral is refused with this reason.
    */
   priceDisagreement: string | null;
+  /**
+   * Next up 129: the venue whose book this venue also reads (a redeployed Morpho venue over the same markets, a second
+   * Aave venue over the pool — `readSharedBooks`), or null. Its debt and collateral are that venue's, counted once.
+   */
+  sameBookAs: Address | null;
 }
 
 /**
@@ -188,7 +193,7 @@ export interface VenueHealth {
    * pool read — "unreadable", which the dashboard shows as a warning, never as "No debt" (N-MED-2).
    */
   healthFactor: number | null;
-  /** Σ `debt(account, USDC)` over venues that are NOT the Aave pool, human units (the pool's own debt is in `aave`). */
+  /** Σ `debt(account, USDC)` over venues that are NOT the Aave pool and keep their own book (not `sameBookAs`, Next up 129), human units (the pool's own debt is in `aave`). */
   otherDebtUsdc: number;
   /** Why `healthFactor` is null, when it is. */
   unreadableReason: string | null;
@@ -595,6 +600,92 @@ function hfAgree(a: number, b: number): boolean {
 }
 
 /**
+ * Next up 129: which venues read a book another venue already covers. Morpho keys a position by (market id, account),
+ * so a redeployed Morpho venue over the same markets reads the very position its predecessor (still in
+ * `previousVenues`) does; two AaveV3Venues over the pinned pool read one pool position. Summing such venues counted
+ * one loan twice — a Close asking for twice the USDC, a grant sized for twice the debt, one collateral shown twice.
+ *
+ * Returns venue (lowercase) → the venue that covers it, only for a covered venue. Proven the keeper's way
+ * (`agent/src/services/venues.ts` morphoShape): `MORPHO()` is the pinned Morpho Blue, every `collaterals()` entry has a
+ * non-zero `marketIdOf` that Morpho's own `idToMarketParams` says is (USDC, that collateral). A venue whose market set
+ * is a subset of another's is covered by it (largest sets first, ties in list order — the current venue first), and
+ * only when its debt is not above the cover's beyond dust (the shape must agree with the debts read). Aave-kind venues
+ * (`PROVIDER()` the pinned provider) are one book. Any failed read, a partial overlap, or a missing debt: not covered,
+ * and the caller's sum stays as it was — it errs toward counting more, never less. No reads below two venues.
+ */
+export async function readSharedBooks(client: ReadClient, venues: readonly Address[], debts: ReadonlyMap<string, bigint>): Promise<Map<string, Address>> {
+  const covered = new Map<string, Address>();
+  const list: Address[] = [];
+  for (const v of venues) if (!isZeroAddress(v) && !list.some((x) => x.toLowerCase() === v.toLowerCase())) list.push(v);
+  if (list.length < 2) return covered;
+  const same = (a: unknown, b: string) => typeof a === "string" && a.toLowerCase() === b.toLowerCase();
+  const r1 = await safeMulticall(
+    client,
+    list.flatMap((v) => [
+      { address: v, abi: AAVE_VENUE_ABI, functionName: "PROVIDER" },
+      { address: v, abi: GUARDED_VENUE_ABI, functionName: "MORPHO" },
+      { address: v, abi: GUARDED_VENUE_ABI, functionName: "collaterals" },
+    ]),
+  );
+  const debtOf = (v: Address) => debts.get(v.toLowerCase());
+  // Aave-kind: the first in list order keeps the pool's book.
+  let aaveKeeper: Address | null = null;
+  const morpho: { venue: Address; order: number; assets: Address[] }[] = [];
+  list.forEach((v, i) => {
+    if (same(r1[i * 3], AAVE_V3.poolAddressesProvider)) {
+      if (!aaveKeeper) aaveKeeper = v;
+      else {
+        const a = debtOf(aaveKeeper);
+        const b = debtOf(v);
+        if (a !== undefined && b !== undefined && (b <= a || isLoanDust(b - a))) covered.set(v.toLowerCase(), aaveKeeper);
+      }
+      return;
+    }
+    const listed = r1[i * 3 + 2];
+    if (!same(r1[i * 3 + 1], MORPHO_BLUE.address) || !Array.isArray(listed) || listed.length === 0 || !listed.every((c) => typeof c === "string" && !isZeroAddress(c))) return;
+    morpho.push({ venue: v, order: i, assets: listed as Address[] });
+  });
+  if (morpho.length < 2) return covered;
+  const idCalls = morpho.flatMap((m) => m.assets.map((asset) => ({ address: m.venue, abi: GUARDED_VENUE_ABI, functionName: "marketIdOf", args: [asset] })));
+  const ids = await safeMulticall(client, idCalls);
+  const isId = (x: unknown): x is Hex => typeof x === "string" && /^0x[0-9a-fA-F]{64}$/.test(x) && !/^0x0{64}$/.test(x);
+  const params = await safeMulticall(
+    client,
+    ids.map((id) => ({ address: MORPHO_BLUE.address as Address, abi: MORPHO_BLUE_ABI, functionName: "idToMarketParams", args: [isId(id) ? id : `0x${"00".repeat(32)}`] })),
+  );
+  let k = 0;
+  const proven: { venue: Address; order: number; markets: Set<string> }[] = [];
+  for (const m of morpho) {
+    const markets = new Set<string>();
+    let ok = true;
+    for (const asset of m.assets) {
+      const id = ids[k];
+      const p = params[k];
+      k++;
+      const tuple = Array.isArray(p) ? (p as unknown[]) : null;
+      if (!isId(id) || !tuple || !same(tuple[0], BASE_TOKENS.USDC.address) || !same(tuple[1], asset)) ok = false;
+      else markets.add(id.toLowerCase());
+    }
+    if (ok) proven.push({ venue: m.venue, order: m.order, markets });
+  }
+  proven.sort((a, b) => b.markets.size - a.markets.size || a.order - b.order);
+  const kept: typeof proven = [];
+  for (const b of proven) {
+    const db = debtOf(b.venue);
+    const cover =
+      db === undefined
+        ? undefined
+        : kept.find((a) => {
+            const da = debtOf(a.venue);
+            return da !== undefined && [...b.markets].every((id) => a.markets.has(id)) && (db <= da || isLoanDust(db - da));
+          });
+    if (cover) covered.set(b.venue.toLowerCase(), cover.venue);
+    else kept.push(b);
+  }
+  return covered;
+}
+
+/**
  * Read the account's health from EVERY venue the registry names for its collateral — the current
  * pointer per asset and every previous venue (`previousVenues`, kept by `acceptVenue` so positions
  * opened there stay reachable, M-HIGH-1) — through `ICollateralVenue`. Nothing is defaulted: a venue
@@ -684,15 +775,25 @@ export async function readVenueHealth(client: ReadClient, registry: Address, acc
       collateral,
       readable,
       priceDisagreement: null,
+      sameBookAs: null,
     };
   });
+  // Next up 129: a venue that reads a book another venue covers is counted once — its debt and collateral are that
+  // venue's. The health factor (the minimum) is unaffected: both venues report the same book's.
+  const debtAtomic = new Map<string, bigint>();
+  plan.forEach((e) => {
+    const d = out[e.debt];
+    if (typeof d === "bigint") debtAtomic.set(e.venue.venue.toLowerCase(), d);
+  });
+  const coveredBy = await readSharedBooks(client, venueList.map((v) => v.venue), debtAtomic);
+  for (const v of venues) v.sameBookAs = coveredBy.get(v.venue.toLowerCase()) ?? null;
   // Residual (b): a non-Aave venue's health factor is only shown when the prices this app reads
   // agree with it. Without prices (a caller that has none) nothing is cross-checked.
   const checked: VenueHealthRead[] = prices ? venues.map((v) => ({ ...v, priceDisagreement: priceDisagreementOf(v, prices) })) : venues;
   const bad = checked.filter((v) => !v.readable);
   const disputed = checked.filter((v) => v.priceDisagreement !== null);
   const healthFactor = bad.length || disputed.length ? null : checked.reduce((worst, v) => Math.min(worst, v.healthFactor ?? Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY);
-  const otherDebtUsdc = checked.filter((v) => v.kind === "other" && !v.debtIsDust).reduce((a, v) => a + (v.debtUsdc ?? 0), 0);
+  const otherDebtUsdc = checked.filter((v) => v.kind === "other" && !v.debtIsDust && !v.sameBookAs).reduce((a, v) => a + (v.debtUsdc ?? 0), 0);
   return {
     registry,
     venues: checked,
@@ -1122,8 +1223,13 @@ export async function readAccount(
     // Collateral the account holds on a venue that is not the Aave pool is part of the picture too.
     for (const v of venues.venues) {
       if (v.kind !== "other") continue;
+      // Next up 129: a covered venue's row is its cover's — skipped only for an asset the cover itself shows. The
+      // registry moves assets one at a time, so mid-migration the old venue may be the only one named for an asset
+      // (review of 129: hiding it would drop real collateral from the page and from the Close's choice).
+      const cover = v.sameBookAs ? venues.venues.find((x) => x.venue.toLowerCase() === v.sameBookAs!.toLowerCase()) : undefined;
       for (const c of v.collateral) {
         if (c.amountAtomic === 0n) continue;
+        if (cover?.collateral.some((r) => r.symbol === c.symbol)) continue;
         const price = collateralPriceUsd(market, c.symbol);
         collateral.push({
           symbol: c.symbol,
@@ -1184,5 +1290,18 @@ export async function readHoldCloseNeeds(client: ReadClient, registry: Address, 
   });
   // Collateral still on a venue: unreadable counts as some (never as "nothing left", which would skip the close).
   const held = rows.slice(venues.length + 1).map((r) => (typeof r === "bigint" ? r : 1n));
-  return { debtUnits: debts.reduce((a, b) => a + b, 0n), accountUsdc: rows[venues.length] as bigint, venueCollateral: held.reduce((a, b) => a + b, 0n), venues, warnings };
+  // Next up 129: a venue reading a book another venue covers is counted once (only debts that were read take part).
+  const readDebts = new Map<string, bigint>();
+  venues.forEach((v, i) => {
+    if (typeof rows[i] === "bigint") readDebts.set(v.toLowerCase(), rows[i] as bigint);
+  });
+  const coveredBy = await readSharedBooks(client, venues, readDebts);
+  const counted = (i: number) => !coveredBy.has(venues[i]!.toLowerCase());
+  return {
+    debtUnits: debts.reduce((a, b, i) => (counted(i) ? a + b : a), 0n),
+    accountUsdc: rows[venues.length] as bigint,
+    venueCollateral: held.reduce((a, b, i) => (counted(i) ? a + b : a), 0n),
+    venues,
+    warnings,
+  };
 }

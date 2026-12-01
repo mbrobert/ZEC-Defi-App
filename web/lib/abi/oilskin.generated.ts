@@ -6508,6 +6508,19 @@ export const GUARDED_MORPHO_BLUE_VENUE_ABI = [
   },
   {
     "type": "function",
+    "name": "collaterals",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address[]",
+        "internalType": "address[]"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "debt",
     "inputs": [
       {
@@ -7566,6 +7579,7 @@ export const SELECTORS = {
     "borrowRateRay(address)": "0x99431ce5",
     "checkEntry(address)": "0x36b89f1f",
     "collateral(address,address)": "0xcc218ece",
+    "collaterals()": "0x4113e5ca",
     "debt(address,address)": "0xd449300d",
     "enabled()": "0x238dafe0",
     "entryGuardOf(address)": "0x52e19534",
