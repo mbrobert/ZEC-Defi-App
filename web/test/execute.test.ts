@@ -1002,3 +1002,53 @@ test("130 review: a position list that could not all be read on the re-read is a
   assert.equal(await runOpen(unread.ctx, input, buildOpenPlan(input), ev.emit, LIMITS, undefined, async () => ({ ...(accountWith() as object), lpUnreadable: "LP positions unreadable" }) as never), null);
   assert.ok(ev.events.some((e) => e.type === "blocked" && /could not be re-read/.test(e.reason)));
 });
+
+// ---- Next up 46 (RT-20261126-7): once the open is sent, a failed receipt read never sends the owner back to the start ----
+
+const limitsForOpen = () => grantTokenLimits(15926.178, { address: BASE_TOKENS.cbBTC.address, symbol: "cbBTC", decimals: 8, priceUsd: 79630.89 }, []);
+
+test("Next up 46: the open is sent and its receipt read fails → runOpen resolves 'unconfirmed' with the hash; one open, no grant, nothing failed or blocked after", async () => {
+  const { ctx, writes } = fakeCtx();
+  let reads = 0;
+  ctx.wallet.waitForReceipt = async () => {
+    reads += 1;
+    if (reads === 2) throw new Error("HTTP request failed. Status: 429 Too Many Requests"); // the open's receipt (the approve's is read first)
+    return { status: "success" };
+  };
+  const { events, emit } = collect();
+  const res = await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, limitsForOpen());
+  assert.ok(res && res.unconfirmed, JSON.stringify(res));
+  assert.equal(res.account, ACCOUNT);
+  assert.equal(writes.filter((w) => w.functionName === "createAccountAndExec").length, 1);
+  assert.equal(writes.filter((w) => w.functionName === "grant").length, 0, "no keeper permission is asked after an unread open");
+  const u = events.find((e) => e.type === "unconfirmed") as Extract<StepEvent, { type: "unconfirmed" }>;
+  assert.ok(u, "the owner is told");
+  assert.match(u.reason, new RegExp(res.unconfirmed!.hash));
+  assert.match(u.reason, /Do not sign again/);
+  assert.match(u.reason, /keeper permission was not asked/);
+  const after = events.slice(events.findIndex((e) => e.type === "submitted" && e.step === res.unconfirmed!.step) + 1);
+  assert.ok(!after.some((e) => e.type === "failed" || e.type === "blocked"), "no failed or blocked event after the open was sent");
+});
+
+test("Next up 46: a wallet that refuses before any hash still rejects — nothing was sent, so starting again stays offered", async () => {
+  const { ctx, writes } = fakeCtx();
+  const write = ctx.wallet.writeContract;
+  ctx.wallet.writeContract = async (spec) => {
+    if (spec.functionName === "createAccountAndExec") throw new Error("User rejected the request.");
+    return write(spec);
+  };
+  const { events, emit } = collect();
+  await assert.rejects(runOpen(ctx, openInput, buildOpenPlan(openInput), emit, limitsForOpen()), /User rejected/);
+  assert.ok(!events.some((e) => e.type === "unconfirmed"));
+  assert.equal(writes.filter((w) => w.functionName === "createAccountAndExec").length, 0);
+});
+
+test("Next up 46: a mined-but-reverted open still returns null with the failed event — nothing opened, starting again is right", async () => {
+  const { ctx } = fakeCtx();
+  let reads = 0;
+  ctx.wallet.waitForReceipt = async () => ((reads += 1), { status: reads === 2 ? "reverted" : "success" });
+  const { events, emit } = collect();
+  assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, limitsForOpen()), null);
+  assert.ok(events.some((e) => e.type === "failed"));
+  assert.ok(!events.some((e) => e.type === "unconfirmed"));
+});

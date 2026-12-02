@@ -70,7 +70,15 @@ export type StepEvent =
   | { type: "done"; step: number; hash?: Hex }
   /** A planned step the chain showed was not needed at sign time (reduction 1: the Permit2 allowance already covers it). */
   | { type: "skipped"; step: number }
-  | { type: "failed"; step: number; error: string };
+  | { type: "failed"; step: number; error: string }
+  /**
+   * Next up 46 (RT-20261126-7): the open was SENT (its hash is known) but its result could not be read. The flow ends
+   * here: nothing is signed again, the owner is told to check Positions.
+   */
+  | { type: "unconfirmed"; step: number; hash: Hex; reason: string };
+
+/** What runOpen returns: the account, and — when the open was sent but its result could not be read — that hash. */
+export type OpenResult = { account: Address; unconfirmed?: { step: number; hash: Hex } } | null;
 
 export type Emit = (e: StepEvent) => void;
 
@@ -266,7 +274,7 @@ export async function runOpen(
   grantCaps?: Readonly<Record<string, bigint>>,
   /** Next up 130: a fresh account read (the page's own query, refetched), compared with `input.grantSizedFrom` before a re-grant. */
   rereadAccount?: () => Promise<AccountRead | null>,
-): Promise<{ account: Address } | null> {
+): Promise<OpenResult> {
   const d = input.deployment;
   if (!d || d.demo || !input.predictedAccount) {
     emit({ type: "blocked", step: 1, reason: "No live deployment configured." });
@@ -416,8 +424,28 @@ export async function runOpen(
         }
       }
       const spec = encodeOpenWrite(input, permit, band);
-      const hash = await guardedWrite(ctx, c.step, spec, emit);
-      if (!hash) return null;
+      // Next up 46 (RT-20261126-7): once the open is sent, a receipt read that fails (a 429, a timeout) must never send
+      // the owner back to the start — "Try again" signed a second permit and a second open of the same size.
+      const sent: { hash: Hex | null } = { hash: null };
+      const tap: Emit = (e) => {
+        if (e.type === "submitted" && e.step === c.step) sent.hash = e.hash;
+        emit(e);
+      };
+      let hash: Hex | null;
+      try {
+        hash = await guardedWrite(ctx, c.step, spec, tap);
+      } catch (e) {
+        if (!sent.hash) throw e; // nothing was broadcast (the wallet refused, say): starting again is safe, as before
+        const grantLeft = !!d.keeper && calls.some((x) => x.kind === "grant");
+        emit({
+          type: "unconfirmed",
+          step: c.step,
+          hash: sent.hash,
+          reason: `Your open was sent (transaction ${sent.hash}) but this page could not read its result: ${shortenRevert((e as Error).message ?? String(e))}. Do not sign again. Check Positions; the transaction goes on on-chain whether or not this page can read it.${grantLeft ? " The keeper permission was not asked: grant it from the dashboard once Positions shows this position." : ""}`,
+        });
+        return { account: input.predictedAccount, unconfirmed: { step: c.step, hash: sent.hash } };
+      }
+      if (!hash) return null; // mined and reverted: nothing opened and the permit was never used, so starting again is right
     } else if (c.kind === "grant") {
       if (!d.keeper) continue;
       if (grantDecision && "skip" in grantDecision) {

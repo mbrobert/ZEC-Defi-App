@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Hex } from "viem";
 import { shortAddress } from "@zyo/shared";
 import { BASE_CHAIN } from "@/lib/chain";
-import type { Emit, StepEvent } from "@/lib/execute";
+import type { Emit, OpenResult, StepEvent } from "@/lib/execute";
 import type { QuotedSwap } from "@/lib/plan";
 import type { GasAssessment } from "@/lib/gas";
 import { clearInflight, isInterrupted, loadInflight, saveInflight, type InflightFlow, type InflightStep } from "@/lib/inflight";
@@ -33,6 +33,7 @@ export default function SignStep({
   owner,
   demoAccount,
   run,
+  checkReceipt,
   onDone,
   doneTitle = "Your account",
   doneBody,
@@ -45,7 +46,12 @@ export default function SignStep({
   owner: Address;
   demoAccount: Address;
   /** Executes the plan against the wallet; resolves with the account address (open) or null on stop. */
-  run: (emit: Emit) => Promise<{ account: Address } | null>;
+  run: (emit: Emit) => Promise<OpenResult>;
+  /**
+   * Next up 46: re-reads a sent transaction's receipt — the read-only "Check again" after an open whose result could not
+   * be read. Never signs anything. Absent: the panel offers only "Go to Positions".
+   */
+  checkReceipt?: (hash: Hex) => Promise<{ status: "success" | "reverted" }>;
   onDone?: (account: Address) => void;
   doneTitle?: string;
   doneBody?: string;
@@ -60,6 +66,11 @@ export default function SignStep({
   const [quote, setQuote] = useState<QuotedSwap | null>(null);
   const [running, setRunning] = useState(false);
   const [account, setAccount] = useState<Address | null>(null);
+  /** Next up 46: the open was sent but its result could not be read — the flow ends; nothing is signed again. */
+  const [unconfirmed, setUnconfirmed] = useState<{ step: number; hash: Hex; reason: string; account: Address } | null>(null);
+  const [recheck, setRecheck] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  /** The open landed after an unconfirmed read: the done card says the keeper permission was not asked. */
+  const [grantNotAsked, setGrantNotAsked] = useState(false);
   const [resumed, setResumed] = useState<InflightFlow | null>(null);
   const flowId = useRef<string>(`${flowKind}-${Date.now().toString(36)}`);
   const signable = mode === "demo" || planIsSignable(calls);
@@ -156,7 +167,33 @@ export default function SignStep({
       setBlocked({ step: e.step, reason: e.error });
       setStates((s) => ({ ...s, [e.step]: "failed" }));
     }
+    if (e.type === "unconfirmed") setUnconfirmed((u) => ({ step: e.step, hash: e.hash, reason: e.reason, account: u?.account ?? ("0x" as Address) }));
   };
+
+  /** Next up 46: read the sent open's receipt again — the "resume from the receipt", never the Permit2 step. */
+  async function checkAgain() {
+    if (!unconfirmed || !checkReceipt) return;
+    setRecheck({ busy: true, note: null });
+    try {
+      const r = await checkReceipt(unconfirmed.hash);
+      if (r.status === "success") {
+        const n = { ...states, [unconfirmed.step]: "done" as StepState };
+        setStates(n);
+        setAccount(unconfirmed.account);
+        setGrantNotAsked(true);
+        setUnconfirmed(null);
+        persist(n, txs, unconfirmed.account);
+        clearInflight();
+        onDone?.(unconfirmed.account);
+        setRecheck({ busy: false, note: null });
+      } else {
+        setStates((s) => ({ ...s, [unconfirmed.step]: "failed" }));
+        setRecheck({ busy: false, note: "The open did not happen: the transaction was mined but reverted, so nothing was opened (the network fee was spent). Starting again from the beginning is safe." });
+      }
+    } catch (e) {
+      setRecheck({ busy: false, note: `Still could not read the result (${(e as Error).message?.split("\n")[0] ?? String(e)}). Do not sign again; check Positions, or try this again in a minute.` });
+    }
+  }
 
   async function start() {
     setRunning(true);
@@ -175,7 +212,11 @@ export default function SignStep({
         return;
       }
       const res = await run(emit);
-      if (res) {
+      if (res?.unconfirmed) {
+        // Sent, result unread: the flow is NOT complete — the inflight record keeps the open's hash, so a reload shows
+        // "check Positions before signing again" — and nothing here offers to sign again.
+        setUnconfirmed((u) => (u ? { ...u, account: res.account } : { step: res.unconfirmed!.step, hash: res.unconfirmed!.hash, reason: "", account: res.account }));
+      } else if (res) {
         setAccount(res.account);
         persist({ ...states }, txs, res.account);
         clearInflight();
@@ -243,7 +284,8 @@ export default function SignStep({
                     <Chip kind="mute">{c.wallet === "signature" ? "signature · free" : "transaction · network fee"}</Chip>
                     {st === "skipped" && <Chip kind="mute">not needed</Chip>}
                     {st === "signing" && <Chip kind="info">{mode === "demo" ? "simulating" : "check your wallet"}</Chip>}
-                    {st === "submitted" && <Chip kind="info">submitted — waiting for confirmation</Chip>}
+                    {st === "submitted" && unconfirmed?.step === c.step && <Chip kind="warn">sent — result not read</Chip>}
+                    {st === "submitted" && unconfirmed?.step !== c.step && <Chip kind="info">submitted — waiting for confirmation</Chip>}
                     {st === "done" && <Chip kind="good">{mode === "demo" ? "simulated" : "confirmed"}</Chip>}
                   </div>
                   <p className="mt-1 text-[13.5px] leading-relaxed text-oil-ink" data-testid={`plain-${c.kind}`}>
@@ -316,7 +358,26 @@ export default function SignStep({
         </div>
       )}
 
-      {!finished ? (
+      {unconfirmed && !finished ? (
+        <div className="card note-warn p-5" role="alert" data-testid="sign-unconfirmed">
+          <div className="font-semibold">Your open was sent — its result could not be read. Do not sign again.</div>
+          <p className="mt-1 text-[13.5px] text-oil-ink2">{unconfirmed.reason}</p>
+          <a className="mt-1 inline-block text-[12.5px] text-status-info" href={`${BASE_CHAIN.explorerUrl}/tx/${unconfirmed.hash}`} target="_blank" rel="noreferrer">
+            See the transaction
+          </a>
+          {recheck.note && <p className="mt-2 text-[13.5px]" data-testid="sign-recheck-note">{recheck.note}</p>}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {checkReceipt && (
+              <button className="btn-brass" onClick={checkAgain} disabled={recheck.busy} data-testid="sign-check-again">
+                {recheck.busy ? "Reading…" : "Check again"}
+              </button>
+            )}
+            <Link href="/dashboard" className="btn-ghost">
+              Go to Positions
+            </Link>
+          </div>
+        </div>
+      ) : !finished ? (
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn-brass btn-lg" onClick={start} disabled={running || !signable} data-testid="sign-run">
             {running ? (mode === "demo" ? "Simulating…" : "Follow the prompts in your wallet…") : mode === "demo" ? "Simulate signing (demo)" : blocked ? "Try again from where it stopped" : `Start — step 1 of ${calls.filter((c) => c.required).length}`}
@@ -332,6 +393,11 @@ export default function SignStep({
           <p className="mt-2 text-[13.5px] text-oil-ink2">
             {doneBody ?? `Your Oilskin account${mode === "demo" ? " (demo address)" : ""}. Only your wallet can act from it; the keeper only within the permission you grant.`}
           </p>
+          {grantNotAsked && (
+            <p className="mt-2 text-[13.5px]" data-testid="sign-grant-not-asked">
+              The keeper permission was not asked after this open. Grant it from the dashboard so the keeper can protect this position.
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="text-[12.5px] text-oil-ink3">Account</span>
             <code className="mono rounded-lg border border-oil-line bg-oil-bg2 px-3 py-2 text-brass" data-testid="account-address">
