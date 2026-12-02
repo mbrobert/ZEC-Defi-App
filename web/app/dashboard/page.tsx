@@ -9,7 +9,7 @@ import { BASE_CHAIN, BASE_TOKENS, CHAIN_ID } from "@/lib/chain";
 import { useAccountRead, useDeployment, useIndexed, useKeeperGrant, useMarket, usePendingVenues, useSession, useSigningOff } from "@/lib/hooks";
 import { useMode } from "@/lib/mode";
 import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
-import { accountHf, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
+import { accountHf, collateralTotals, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
 import { chainRowsToShow, fromDemo, lpUnreadableNote, mergePositions, type PositionView } from "@/lib/positions";
 import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { quoteErrorView, quoteUnwindSwap } from "@/lib/quote";
@@ -104,6 +104,7 @@ export default function DashboardPage() {
         readAt: market.readAt,
         dataSource: "demo" as const,
         venues: null,
+        unpriced: [] as string[],
       };
     }
     // One row per holding, whichever venue holds it: the Aave pool's rows carry the market read's
@@ -120,10 +121,12 @@ export default function DashboardPage() {
       venueKind: c.venueKind ?? ("aave" as const),
     }));
     const venueAware = !!account?.venues;
-    const collateralUsd = venueAware ? holdings.reduce((a, h) => a + h.usd, 0) : (account?.aave?.totalCollateralUsd ?? 0);
+    // Next up 143 (review of ebfaf1c): an unpriced holding is named, not summed as NaN.
+    const totals = collateralTotals(holdings);
+    const collateralUsd = venueAware ? totals.collateralUsd : (account?.aave?.totalCollateralUsd ?? 0);
     // Debt: the Aave pool's own total plus whatever the other venues report owed, at the USDC price the market read carries.
     const debtUsd = (account?.aave?.totalDebtUsd ?? 0) + (account?.venues?.otherDebtUsdc ?? 0) * (market.reserves.USDC?.priceUsd ?? 1);
-    const ltBps = venueAware && collateralUsd > 0 ? Math.round(holdings.reduce((a, h) => a + h.ltBps * h.usd, 0) / collateralUsd) : (account?.aave?.currentLiquidationThresholdBps ?? 0);
+    const ltBps = venueAware && collateralUsd > 0 ? totals.ltBps : (account?.aave?.currentLiquidationThresholdBps ?? 0);
     return {
       accountAddr: account?.account ?? null,
       deployed: !!account?.deployed,
@@ -131,6 +134,7 @@ export default function DashboardPage() {
       collateralUsd,
       debtUsd,
       ltBps,
+      unpriced: venueAware ? totals.unpriced : [],
       // null = unreadable (no account read, the Aave leg failed, or a venue the registry names could not
       // be read); never +∞ (audit wave 2, N-MED-2). With the registry known this is the WORST venue's HF.
       hf: accountHf(account),
@@ -152,7 +156,8 @@ export default function DashboardPage() {
     };
   }, [s.mode, market, account, indexed]);
 
-  const primary = view.holdings[0];
+  // The liquidation price is read off a holding that has a price (Next up 143, review of ebfaf1c).
+  const primary = view.holdings.find((h) => Number.isFinite(h.usd) && Number.isFinite(h.priceUsd)) ?? view.holdings[0];
   const liqPrice = primary ? liveLiquidationPrice(view.collateralUsd, view.debtUsd, view.ltBps, primary.priceUsd) : 0;
   const lpValue = view.positions.reduce((a, p) => a + (p.valueUsd ?? 0), 0);
   const claimableGross = view.positions.reduce((a, p) => a + (p.accruedRewardsUsd ?? 0), 0);
@@ -682,6 +687,11 @@ export default function DashboardPage() {
                     <p className="num">
                       Borrowed {fmtUsd(view.debtUsd)} USDC against {view.holdings.map((h) => `${fmtAmount(h.amount, 6)} ${h.symbol}`).join(", ")} ({fmtUsd0(view.collateralUsd)}); loan-to-value (LTV) {fmtPct(ltvBps / 100, 1)}, account liquidation threshold {fmtPct(view.ltBps / 100, 1)}.
                       {primary ? ` Liquidation at ${fmtUsd0(liqPrice)}; ${primary.symbol} now ${fmtUsd0(primary.priceUsd)}.` : ""}
+                    </p>
+                  )}
+                  {view.unpriced.length > 0 && (
+                    <p className="note note-brass" data-testid="unpriced-collateral">
+                      {view.unpriced.join(", ")} could not be priced right now, so {view.unpriced.length === 1 ? "it is" : "they are"} left out of the collateral, loan-to-value and liquidation figures here. The health factor above is the lender&apos;s own.
                     </p>
                   )}
                   <p>

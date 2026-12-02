@@ -129,7 +129,10 @@ export interface VenueHealthRead {
   debtUsdc: number | null;
   /** True when `debtUsdc` is at or below the shared LOAN_DUST_UNITS: rounding, shown as no debt (slice C). */
   debtIsDust: boolean;
-  /** `collateral(account, asset)` + `liquidationThresholdBps(asset)` per ENABLED asset routed here. */
+  /**
+   * `collateral(account, asset)` + `liquidationThresholdBps(asset)` per asset routed here, disabled ones included (Next
+   * up 143): a disabled asset's row is absent when its collateral() read failed, and its threshold null when that failed.
+   */
   collateral: { symbol: CollateralSymbol; amountAtomic: bigint; amount: number; liquidationThresholdBps: number | null }[];
   /** Every word above decoded. A venue that is not readable makes the whole account unreadable. */
   readable: boolean;
@@ -741,16 +744,18 @@ export async function readVenueHealth(client: ReadClient, registry: Address, acc
 
   const venueList = [...specs.values()];
   const calls: Call[] = [];
-  const plan: { venue: Spec; provider: number; morpho: number; hf: number; debt: number; collateral: { symbol: CollateralSymbol; amount: number; lt: number }[] }[] = [];
+  const plan: { venue: Spec; provider: number; morpho: number; hf: number; debt: number; collateral: { symbol: CollateralSymbol; enabled: boolean; amount: number; lt: number }[] }[] = [];
   for (const v of venueList) {
-    const entry = { venue: v, provider: calls.length, morpho: calls.length + 1, hf: calls.length + 2, debt: calls.length + 3, collateral: [] as { symbol: CollateralSymbol; amount: number; lt: number }[] };
+    const entry = { venue: v, provider: calls.length, morpho: calls.length + 1, hf: calls.length + 2, debt: calls.length + 3, collateral: [] as { symbol: CollateralSymbol; enabled: boolean; amount: number; lt: number }[] };
     calls.push({ address: v.venue, abi: AAVE_VENUE_ABI, functionName: "PROVIDER" });
     calls.push({ address: v.venue, abi: GUARDED_VENUE_ABI, functionName: "MORPHO" });
     calls.push({ address: v.venue, abi: COLLATERAL_VENUE_ABI, functionName: "healthFactor", args: [account] });
     calls.push({ address: v.venue, abi: COLLATERAL_VENUE_ABI, functionName: "debt", args: [account, BASE_TOKENS.USDC.address] });
     for (const [sym, a] of v.assets) {
-      if (!a.enabled) continue; // an unlisted asset makes some venues revert here; a disabled asset's debt is still in healthFactor / debt
-      entry.collateral.push({ symbol: sym, amount: calls.length, lt: calls.length + 1 });
+      // Every routed asset, disabled ones too (Next up 143, the keeper's rule since Next up 48): `setEnabled(asset,
+      // false)` closes entries, not the positions already there. A disabled asset's failed read is not the venue's
+      // problem (a venue that never listed it may revert — AaveV3Venue does for cbZEC); see the mapping below.
+      entry.collateral.push({ symbol: sym, enabled: a.enabled, amount: calls.length, lt: calls.length + 1 });
       calls.push({ address: v.venue, abi: COLLATERAL_VENUE_ABI, functionName: "collateral", args: [account, BASE_TOKENS[sym].address] });
       calls.push({ address: v.venue, abi: COLLATERAL_VENUE_ABI, functionName: "liquidationThresholdBps", args: [BASE_TOKENS[sym].address] });
     }
@@ -776,17 +781,22 @@ export async function readVenueHealth(client: ReadClient, registry: Address, acc
     // Slice C (RISKS §8): a USDC residual at or below LOAN_DUST_UNITS is rounding, not a book — the
     // venue's finite, enormous health factor for it reads as "no debt" (∞), as the keeper values it.
     const debtIsDust = typeof debtRaw === "bigint" && isLoanDust(debtRaw);
-    const collateral = e.collateral.map((c) => {
+    const collateral = e.collateral.flatMap((c) => {
       const amountRaw = out[c.amount];
       const ltRaw = out[c.lt];
-      if (typeof amountRaw !== "bigint" || typeof ltRaw !== "bigint") readable = false;
+      // An ENABLED asset's failed read makes the venue unreadable. A DISABLED one's does not: a failed collateral()
+      // leaves its row out (as before Next up 143, when it was never read), a failed threshold leaves the row without one.
+      if (c.enabled && (typeof amountRaw !== "bigint" || typeof ltRaw !== "bigint")) readable = false;
+      if (!c.enabled && typeof amountRaw !== "bigint") return [];
       const amountAtomic = typeof amountRaw === "bigint" ? amountRaw : 0n;
-      return {
-        symbol: c.symbol,
-        amountAtomic,
-        amount: fromAtomic(amountAtomic, COLLATERAL_ASSETS[c.symbol].decimals),
-        liquidationThresholdBps: typeof ltRaw === "bigint" ? Number(ltRaw) : null,
-      };
+      return [
+        {
+          symbol: c.symbol,
+          amountAtomic,
+          amount: fromAtomic(amountAtomic, COLLATERAL_ASSETS[c.symbol].decimals),
+          liquidationThresholdBps: typeof ltRaw === "bigint" ? Number(ltRaw) : null,
+        },
+      ];
     });
     return {
       venue: e.venue.venue,

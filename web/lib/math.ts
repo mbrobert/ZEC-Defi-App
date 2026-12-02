@@ -278,3 +278,16 @@ export function liveLiquidationPrice(
   const hfNow = (collateralUsd * currentLiquidationThresholdBps) / BPS_DENOMINATOR / debtUsd;
   return priceUsd / hfNow;
 }
+
+/**
+ * The dashboard's collateral totals (Next up 143, review of ebfaf1c): a holding whose USD value is not a finite number
+ * — cbZEC while ZEC/USD is unavailable, say, or a stranger's 1-wei donation of it — is left out of the collateral sum
+ * and the blended liquidation threshold, and named in `unpriced`, instead of turning every figure into NaN.
+ */
+export function collateralTotals(holdings: readonly { symbol: string; amount: number; usd: number; ltBps: number }[]): { collateralUsd: number; ltBps: number; unpriced: string[] } {
+  const priced = holdings.filter((h) => Number.isFinite(h.usd));
+  const collateralUsd = priced.reduce((a, h) => a + h.usd, 0);
+  const ltBps = collateralUsd > 0 ? Math.round(priced.reduce((a, h) => a + h.ltBps * h.usd, 0) / collateralUsd) : 0;
+  const unpriced = holdings.filter((h) => !Number.isFinite(h.usd) && h.amount > 0).map((h) => h.symbol);
+  return { collateralUsd, ltBps, unpriced: [...new Set(unpriced)] };
+}

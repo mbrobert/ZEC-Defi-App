@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AAVE_V3, BASE_TOKENS, CURATED_POOLS, MORPHO_BLUE, PERMIT2 } from "@zyo/shared";
 import { decodeReserve, readAccount, readDeployment, readHoldCloseNeeds, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
-import { accountHf, hfBand } from "../lib/math";
+import { accountHf, collateralTotals, hfBand } from "../lib/math";
 import { grantDebtUsd } from "../lib/keeper";
 import { DEMO_MARKET } from "../lib/demo";
 import { UNWIND_SELECTOR, lpCloseCollateral } from "../lib/plan";
@@ -1113,4 +1113,58 @@ test("Next up 52 review: a Morpho venue whose MORPHO() row dropped is not cross-
   const m = a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!;
   assert.match(m.priceDisagreement ?? "", /did not say which lender it uses/);
   assert.match(m.priceDisagreement ?? "", /Close that withdraws collateral is refused/);
+});
+
+// Next up 143 (RT-20261124-17's web half): `setEnabled(asset, false)` closes entries, not positions. The keeper reads
+// a disabled asset's collateral and values it (Next up 48); the dashboard must not show that loan as "no collateral".
+const registryCbbtcOnMorphoDisabled = { ...registryCbbtcOnMorpho, isEnabled: (asset: string) => asset !== BASE_TOKENS.cbZEC.address.toLowerCase() && asset !== BASE_TOKENS.cbBTC.address.toLowerCase() };
+
+test("Next up 143: a DISABLED asset's live loan on a non-Aave venue still shows its collateral and threshold — readable, never 'debt with no collateral'", async () => {
+  const market = await readMarket(fakeClient());
+  const client = venueClient({ [AAVE_VENUE.toLowerCase()]: aaveVenueMirror(), [MORPHO_VENUE]: morphoVenue() }, registryCbbtcOnMorphoDisabled);
+  const a = await readAccount(client, OWNER, market, readOpts);
+  const morpho = a.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!;
+  assert.equal(morpho.readable, true);
+  const cb = morpho.collateral.find((c) => c.symbol === "cbBTC");
+  assert.ok(cb, "the disabled asset's row is read");
+  assert.equal(cb!.amountAtomic, 100_000_000n);
+  assert.equal(cb!.liquidationThresholdBps, 8600);
+  assert.ok(Math.abs((morpho.healthFactor ?? 0) - 1.72) < 1e-9);
+});
+
+test("Next up 143: a disabled asset's read that fails is not the venue's problem — collateral() reverting leaves its row out, a failed threshold leaves the row without one; an ENABLED asset's failure still makes the venue unreadable", async () => {
+  const market = await readMarket(fakeClient());
+  // The real AaveV3Venue reverts collateral() for an asset the pool does not list (cbZEC, registered disabled there).
+  const aaveReverting = { ...aaveVenueMirror(), collateral: (args?: readonly unknown[]) => {
+    if (String(args?.[1] ?? "").toLowerCase() === BASE_TOKENS.cbZEC.address.toLowerCase()) throw new Error("execution reverted");
+    return String(args?.[1] ?? "").toLowerCase() === BASE_TOKENS.cbBTC.address.toLowerCase() ? 50_000_000n : 0n;
+  } };
+  const a = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: aaveReverting }, registryAaveOnly), OWNER, market, readOpts);
+  const aave = a.venues!.venues[0]!;
+  assert.equal(aave.readable, true, "cbZEC's revert does not make the Aave venue unreadable");
+  assert.equal(aave.collateral.some((c) => c.symbol === "cbZEC"), false, "and its row is left out");
+  assert.ok(Math.abs((a.venues!.healthFactor ?? 0) - 1.95) < 1e-9);
+
+  const ltFails = { ...morphoVenue(), liquidationThresholdBps: (args?: readonly unknown[]) => {
+    if (String(args?.[0] ?? "").toLowerCase() === BASE_TOKENS.cbBTC.address.toLowerCase()) throw new Error("execution reverted");
+    return 8600n;
+  } };
+  const b = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: aaveVenueMirror(), [MORPHO_VENUE]: ltFails }, registryCbbtcOnMorphoDisabled), OWNER, market, readOpts);
+  const m = b.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!;
+  assert.equal(m.readable, true);
+  assert.equal(m.collateral.find((c) => c.symbol === "cbBTC")?.liquidationThresholdBps, null, "the row stays, without a threshold");
+
+  const enabledFails = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: aaveVenueMirror(), [MORPHO_VENUE]: ltFails }, registryCbbtcOnMorpho), OWNER, market, readOpts);
+  assert.equal(enabledFails.venues!.venues.find((v) => v.venue.toLowerCase() === MORPHO_VENUE)!.readable, false, "an ENABLED asset's failed read still fails the venue");
+});
+
+test("review of ebfaf1c: an unpriced holding (cbZEC while ZEC/USD is unavailable, a stranger's 1 wei of it) is named, not summed — the dashboard's collateral and blended threshold stay numbers", () => {
+  const t = collateralTotals([
+    { symbol: "cbBTC", amount: 0.5, usd: 38_586.65, ltBps: 7800 },
+    { symbol: "cbZEC", amount: 1e-8, usd: Number.NaN, ltBps: 6250 },
+  ]);
+  assert.equal(t.collateralUsd, 38_586.65);
+  assert.equal(t.ltBps, 7800);
+  assert.deepEqual(t.unpriced, ["cbZEC"]);
+  assert.deepEqual(collateralTotals([]), { collateralUsd: 0, ltBps: 0, unpriced: [] });
 });
