@@ -98,6 +98,13 @@ export interface MonitorConfig {
    * "confirm", buys at most one keeper transaction and one critical alert per window, not one a tick. Default 120.
    */
   lastResortRetryS?: number;
+  /**
+   * RT-20261126-9 (Next up 39, K-7): how often each account with debt has its grant re-read while healthy. Default
+   * 3600 s — a design choice, not a chain fact.
+   */
+  grantCheckEveryS?: number;
+  /** A live grant this close to its expiry is told to a person, once per expiry. Default 7 days (the web's warning). */
+  grantExpiryWarnS?: number;
 }
 
 export interface MonitorDeps {
@@ -163,6 +170,9 @@ export interface TickReport {
   aborted: boolean;
 }
 
+/** RT-20261126-9 (Next up 39, review): after a failed standing grant read, wait this long before reading it again. */
+const GRANT_CHECK_RETRY_MS = 5 * 60_000;
+
 function errMsg(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e);
 }
@@ -177,6 +187,12 @@ export class HealthMonitor {
   private readonly lastResortEscalatedAt = new Map<string, number>();
   /** RT-20261126-11: the tick each resumable record was last picked in — the resume pass's least-recently-tried order. */
   private readonly resumedAtTick = new Map<string, number>();
+  /** RT-20261126-9: accounts and expiries told this process, set before the first await so two readers cannot both tell. */
+  private readonly expiryTold = new Set<string>();
+  /** Accounts told this process that their grant is not live (cleared when it is live again). */
+  private readonly grantNotLiveTold = new Set<string>();
+  /** When the standing grant read last failed, per account (back-off). */
+  private readonly grantCheckFailedAt = new Map<string, number>();
   /** The hot/cold schedule's in-memory state (RT-20261124-18; `monitors/hotCold.ts`). */
   private readonly hotCold = new HotColdState();
   /** The tick's account bookkeeping, written in one store write after evaluation (RT-20261124-18). */
@@ -874,6 +890,7 @@ export class HealthMonitor {
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — account healthy again", { episode: rec.episode });
       await this.bookkeep(rec.account, patch, l, handle.signal, rec);
+      if (valuation.kind === "OK") await this.checkGrant(rec.account, l, handle.signal);
       return { account: rec.account, valuation: valuation.kind, hf: Number.isFinite(hf) ? hf : null, fired: null, dispatch: null };
     }
 
@@ -1295,6 +1312,56 @@ export class HealthMonitor {
    * the dispatch, as always. A crash before the flush loses only this tick's re-arm / streak bookkeeping, which the
    * next tick recomputes from the HF it reads.
    */
+  /**
+   * RT-20261126-9 (Next up 39, K-7, the perps monitor's check ported): while an account with debt is healthy, its grant
+   * is re-read at most every `grantCheckEveryS` — a lapsed, revoked or wrong-key grant used to surface only at the repay
+   * rung. Not live: told when first seen so. Live and inside `grantExpiryWarnS`: a `grant-expiring` notice once per
+   * expiry. A failed read is logged and retried next tick; it never stops the ladder.
+   */
+  private async checkGrant(account: Address, l: Logger, signal: AbortSignal): Promise<void> {
+    const grantFor = this.d.dispatcher.grantFor?.bind(this.d.dispatcher);
+    if (!grantFor) return;
+    const prev = this.d.store.getAccount(account)?.grant;
+    const every = this.d.config.grantCheckEveryS ?? 3_600;
+    const nowMs = this.now().getTime();
+    if (prev && (nowMs - Date.parse(prev.checkedAt)) / 1000 < every) return;
+    // A failed read backs off (review of Next up 39): without it every healthy account re-read on every tick while
+    // reads fail, holding an evaluation slot each time.
+    const failedAt = this.grantCheckFailedAt.get(account);
+    if (failedAt !== undefined && nowMs - failedAt < GRANT_CHECK_RETRY_MS) return;
+    let g: Awaited<ReturnType<typeof grantFor>>;
+    try {
+      g = await grantFor(account, signal);
+    } catch (e) {
+      if (e instanceof AbortedError || signal.aborted) throw e;
+      this.grantCheckFailedAt.set(account, nowMs);
+      l.warn("grant check failed — retried after a back-off", { error: errMsg(e) });
+      return;
+    }
+    this.grantCheckFailedAt.delete(account);
+    await this.bookkeep(account, { grant: { target: g.target, selector: g.selector, active: g.active, allowCallback: g.allowCallback, expiry: g.expiry, checkedAt: this.now().toISOString() } }, l, signal);
+    if (!g.live) {
+      // Was the last snapshot live WHEN IT WAS TAKEN? Judged at today's time, a grant that has since simply expired read
+      // as never live and was never told (review of Next up 39).
+      const prevAtS = prev ? Math.floor(Date.parse(prev.checkedAt) / 1000) : 0;
+      const wasLive = !!prev && prev.active && prev.allowCallback && !(prev.expiry > 0 && prev.expiry <= prevAtS);
+      // Told once per lapse in this process too, so a store write that did not land cannot repeat it every tick.
+      if ((!prev || wasLive) && !this.grantNotLiveTold.has(account)) {
+        this.grantNotLiveTold.add(account);
+        await this.escalate(account, [`the keeper cannot protect this account: ${g.why} — only the owner can re-grant`], 0, "grant-misconfigured");
+      }
+      return;
+    }
+    this.grantNotLiveTold.delete(account);
+    const left = g.expiry - g.nowS;
+    if (!(g.expiry > 0) || left > (this.d.config.grantExpiryWarnS ?? 7 * 86_400)) return;
+    const key = `${account}:${g.expiry}`;
+    if (this.expiryTold.has(key) || this.d.store.getAccount(account)?.grantExpiryToldFor === g.expiry) return;
+    this.expiryTold.add(key);
+    await this.emit({ kind: "grant-expiring", severity: "warn", account, detail: { expiry: g.expiry, secondsLeft: left, target: g.target, selector: g.selector } });
+    await this.bookkeep(account, { grantExpiryToldFor: g.expiry }, l, signal);
+  }
+
   private async bookkeep(account: Address, patch: Partial<AccountRecord>, l: Logger, signal?: AbortSignal, current?: AccountRecord): Promise<void> {
     if (signal?.aborted) {
       l.warn("bookkeeping skipped: tick was abandoned by the watchdog");

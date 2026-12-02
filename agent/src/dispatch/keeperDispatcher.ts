@@ -39,7 +39,7 @@ import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import { planAction, planBurn, type KeeperCall, type PlannedPosition, type PoolInfo } from "./policy.js";
 import { quoteForPool, NO_SWAP, type SwapQuote } from "./quote.js";
-import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation } from "./types.js";
+import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation, type StandingGrant } from "./types.js";
 
 /**
  * The only component that signs anything. Every dispatch:
@@ -1194,6 +1194,21 @@ export class KeeperDispatcher implements Dispatcher {
     ];
     if (problems.length) throw new Error(problems.join("; "));
     return snap.venues.map((v) => ({ venue: v.venue, debtUsdc: v.debtUsdc.toString(), hfWad: v.healthFactorWad.toString() }));
+  }
+
+  /** RT-20261126-9 (Next up 39): the standing check's read — the same grant a dispatch reads, judged at chain time. */
+  async grantFor(account: Address, signal?: AbortSignal): Promise<StandingGrant> {
+    const selector = GRANT_SELECTORS["StrategyRouter.unwind"];
+    const g = await this.readGrant(account, this.d.router, selector, signal);
+    const nowS = Number(await this.chainNowS(signal));
+    const why = !g.active
+      ? "no active grant names this keeper for the router's unwind (never given, revoked, or given to another key)"
+      : !g.allowCallback
+        ? "the grant lacks allowCallback — every unwind would revert NotActivePeripheral (a mis-issued grant)"
+        : g.expiry > 0 && g.expiry <= nowS
+          ? `the grant expired at ${g.expiry}`
+          : undefined;
+    return { live: why === undefined, ...(why ? { why } : {}), target: this.d.router, selector, active: g.active, allowCallback: g.allowCallback, expiry: g.expiry, nowS };
   }
 
   async readGrant(account: Address, target: Address, selector: Hex, signal?: AbortSignal): Promise<GrantState> {

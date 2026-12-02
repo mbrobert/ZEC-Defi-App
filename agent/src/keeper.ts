@@ -389,6 +389,8 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
       coldPerTick: config.coldPerTick,
       lastResortRetryS: config.lastResortRetryS,
       clockDriftMaxS: config.clockDriftMaxS,
+      // RT-20261126-9 (Next up 39): the standing grant check warns inside the same window a dispatch does.
+      grantExpiryWarnS: config.grantExpiryWarnS,
     },
     notifier,
     onEscalate: (e) => {

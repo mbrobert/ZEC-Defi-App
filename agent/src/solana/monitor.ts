@@ -25,7 +25,7 @@ import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, t
 import type { TickHandle } from "../watchdog.js";
 import type { SolanaDispatcher, SolanaDispatchIntent, SolanaDispatchResult } from "./dispatcher.js";
 import type { PairView } from "./pair.js";
-import { NULL_ORACLE, reserveOracleFields, type ReserveView } from "./layouts.js";
+import { NULL_ORACLE, grantRemaining, reserveOracleFields, type ReserveView } from "./layouts.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
 import { cappedRearm, foldEpisode, type CappedHistory } from "../monitors/cappedClose.js";
@@ -41,6 +41,10 @@ export interface SolanaMonitorConfig {
   maxResumePerTick: number;
   dispatchDeadlineMs: number;
   maxRungRefires: number;
+  /** RT-20261126-9 (Next up 39, K-7): how often a healthy account's grant is re-read. Default 3600 s — a design choice. */
+  grantCheckEveryS?: number;
+  /** A live grant this close to its expiry is told to a person, once per expiry. Default 7 days (the web's warning). */
+  grantExpiryWarnS?: number;
 }
 
 export interface SolanaMonitorDeps {
@@ -53,6 +57,8 @@ export interface SolanaMonitorDeps {
   valuationParams: SolanaValuationParams;
   /** Fee payer named by the read-only refresh simulation. */
   simPayer: PublicKey;
+  /** RT-20261126-9 (Next up 39): the keeper's key, whose grant the standing check reads; default `simPayer`. */
+  keeper?: PublicKey;
   now?: () => Date;
   notifier?: Notifier;
   onEscalate?: (e: { account: string; reasons: string[]; streak: number }) => void;
@@ -141,6 +147,12 @@ export class SolanaMonitor {
    * when picked, so a record whose resume never returns still moves to the back (review, F3).
    */
   private readonly resumedAtTick = new Map<string, number>();
+  /** RT-20261126-9: accounts and expiries told this process, set before the first await so two readers cannot both tell. */
+  private readonly expiryTold = new Set<string>();
+  /** Accounts told this process that their grant is not live (cleared when it is live again). */
+  private readonly grantNotLiveTold = new Set<string>();
+  /** When the standing grant read last failed, per account (back-off). */
+  private readonly grantCheckFailedAt = new Map<string, number>();
   /** Next up 38: the attempts count at which each last-resort record past the cap was last escalated (in memory). */
   private readonly lastResortEscalatedAt = new Map<string, number>();
   private resumeTick = 0;
@@ -480,6 +492,7 @@ export class SolanaMonitor {
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — account healthy again", { episode: rec.episode });
       await this.bookkeep(rec.account, patch, l);
+      if (valuation.kind === "OK") await this.checkGrant(rec.account, view, nowS, l, handle.signal);
       return { account: rec.account, valuation: valuation.kind, hf: Number.isFinite(hf) ? hf : null, fired: null, dispatch: null };
     }
 
@@ -892,6 +905,54 @@ export class SolanaMonitor {
     await this.emit({ kind: "dispatch", severity: escalation ? "critical" : result.status === "CONFIRMED" ? "info" : "warn", account: rec.account, rung: rec.rung, action: rec.action, hf: rec.hf, status: patch.status, key: rec.key, txHash: sig, reasons: patch.error ? [patch.error] : undefined });
     // An open crossing is never an owner's grant problem, whatever the status says (review of the crossing fix, L-4).
     if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" && !crossing ? "grant-misconfigured" : "escalation");
+  }
+
+  /**
+   * RT-20261126-9 (Next up 39, K-7, the perps monitor's check ported): while an account with debt is healthy, the grant
+   * to this keeper is re-read at most every `grantCheckEveryS` and judged as `keeper_protect` judges it
+   * (`grantRemaining`: unexpired, the account's grant epoch). Not live, or none: told when first seen so. Live and inside
+   * `grantExpiryWarnS`: told once per expiry. A failed read is logged and retried next tick; it never stops the ladder.
+   */
+  private async checkGrant(account: string, view: DiscoveredSolanaAccount | undefined, nowS: bigint, l: Logger, signal: AbortSignal): Promise<void> {
+    // An observe-only process holds no keeper key: it cannot know whose grant to read.
+    if (!view || this.d.dispatcher.mode === "observe-only") return;
+    const prev = this.d.store.getAccount(account)?.grant;
+    const every = this.d.config.grantCheckEveryS ?? 3_600;
+    const nowMs = this.now().getTime();
+    if (prev && (nowMs - Date.parse(prev.checkedAt)) / 1000 < every) return;
+    const failedAt = this.grantCheckFailedAt.get(account);
+    if (failedAt !== undefined && nowMs - failedAt < 5 * 60_000) return; // back-off after a failed read (review)
+    const keeper = this.d.keeper ?? this.d.simPayer;
+    let g: Awaited<ReturnType<SolanaReader["readGrant"]>>;
+    try {
+      g = await this.d.reader.readGrant(new PublicKey(account), keeper, signal);
+    } catch (e) {
+      if (e instanceof AbortedError || signal.aborted) throw e;
+      this.grantCheckFailedAt.set(account, nowMs);
+      l.warn("grant check failed — retried after a back-off", { error: errMsg(e) });
+      return;
+    }
+    this.grantCheckFailedAt.delete(account);
+    const rem = g ? grantRemaining(g, view.view.grantEpoch, nowS) : null;
+    const live = !!rem?.live;
+    const expiry = g ? Number(g.expiryTs) : 0;
+    await this.bookkeep(account, { grant: { target: keeper.toBase58(), selector: "keeper_protect", active: live, allowCallback: true, expiry, checkedAt: this.now().toISOString() } }, l);
+    if (!live) {
+      const why = !g ? "no grant names this keeper" : `the grant is not live (expired at ${expiry}, or of an older epoch — revoked)`;
+      if ((!prev || prev.active) && !this.grantNotLiveTold.has(account)) {
+        this.grantNotLiveTold.add(account);
+        await this.escalate(account, [`the keeper cannot protect this account: ${why} — only the owner can re-grant`], 0, "grant-misconfigured");
+      }
+      return;
+    }
+    this.grantNotLiveTold.delete(account);
+    const left = expiry - Number(nowS);
+    if (left > (this.d.config.grantExpiryWarnS ?? 7 * 86_400)) return;
+    const key = `${account}:${expiry}`;
+    if (this.expiryTold.has(key) || this.d.store.getAccount(account)?.grantExpiryToldFor === expiry) return;
+    this.expiryTold.add(key);
+    await this.emit({ kind: "grant-expiring", severity: "warn", account, detail: { expiry, secondsLeft: left, keeper: keeper.toBase58() } });
+    await this.bookkeep(account, { grantExpiryToldFor: expiry }, l);
   }
 
   private async bookkeep(account: string, patch: Partial<Omit<Rec, "account" | "owner">>, l: Logger): Promise<void> {

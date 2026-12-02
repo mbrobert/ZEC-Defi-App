@@ -214,6 +214,8 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
     },
     valuationParams,
     simPayer,
+    // RT-20261126-9 (Next up 39): whose grant the standing check reads — none in observe-only mode.
+    ...(keeperPubkey ? { keeper: keeperPubkey } : {}),
     notifier,
     onEscalate: opts.onEscalate,
     onFatal: (e) => {

@@ -1,5 +1,6 @@
 import type { Valuation } from "../engine/valuation.js";
 import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
+import type { Address } from "../types/evm.js";
 
 export type OkValuation = Extract<Valuation, { kind: "OK" }>;
 
@@ -158,4 +159,22 @@ export interface Dispatcher {
   confirm(record: DispatchRecord, signal?: AbortSignal): Promise<DispatchResult>;
   /** "observe-only" when this process holds no keeper key (K-8, Next up 49); absent or "keeper" otherwise. */
   readonly mode?: "keeper" | "observe-only";
+  /**
+   * RT-20261126-9 (Next up 39, K-7): the account's grant to this keeper for the router's `unwind`, judged as a dispatch
+   * would judge it, at chain time — for the monitor's standing check while the position is healthy.
+   */
+  grantFor?(account: Address, signal?: AbortSignal): Promise<StandingGrant>;
+}
+
+export interface StandingGrant {
+  live: boolean;
+  /** Why it is not live, in words; absent when live. */
+  why?: string;
+  target: Address;
+  selector: string;
+  active: boolean;
+  allowCallback: boolean;
+  expiry: number;
+  /** The chain time it was judged at, seconds. */
+  nowS: number;
 }
