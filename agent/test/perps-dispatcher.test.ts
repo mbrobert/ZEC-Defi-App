@@ -336,6 +336,26 @@ describe("the notify rung and observe-only", () => {
   });
 });
 
+describe("Next up 146 · observe-only leaves a record a keeper already tried", () => {
+  it("a keeper's wait (attempts 0), a non-permanent refusal and a failure before any send are left for a keeper; a fresh record is still refused", async () => {
+    const d = new PerpsObserveOnlyDispatcher(new Logger(memorySink().sink, "debug", { svc: "test" }));
+    const leftFor = async (over: Partial<PerpsDispatchRecord>, why: string) => {
+      const r = await d.dispatch({ record: record(PERP_ACCOUNT_A, "emergency", over) });
+      assert.equal(r.status, "FAILED", `${why}: left as a wait, not ${r.status}`);
+      assert.equal((r as { waiting?: boolean }).waiting, true, `${why}: a wait only a keeper ends`);
+      assert.notEqual((r as { permanent?: boolean }).permanent, true, `${why}: never permanent`);
+    };
+    // On perps a wait is never counted (PK-1): a rung that only ever waited is FAILED with attempts 0.
+    await leftFor({ status: "FAILED", attempts: 0, error: "the owner acted on this account a block ago" }, "a keeper's wait");
+    await leftFor({ status: "REFUSED", attempts: 0, error: "reduce budget for this period is exhausted" }, "a keeper's non-permanent refusal");
+    await leftFor({ status: "FAILED", attempts: 1, error: "simulation failed: rpc timeout" }, "a failure before any send");
+    const fresh = await d.dispatch({ record: record(PERP_ACCOUNT_A, "emergency", { status: "PENDING", attempts: 0 }) });
+    assert.equal(fresh.status, "REFUSED", "a fresh record is this process's own: refused");
+    assert.equal((fresh as { permanent?: boolean }).permanent, true);
+    assert.match((fresh as { reason: string }).reason, /observe-only mode: no KEEPER_PERPS_PRIVATE_KEY/);
+  });
+});
+
 // keep the rung index import honest: the venue numbers them 1..3 and warn is 0
 void PERP_RUNG_INDEX;
 void MARK_20;

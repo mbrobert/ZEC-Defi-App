@@ -11,7 +11,7 @@ import { type HfRungId } from "@zyo/shared";
 import { accountCreatedEvent } from "../src/abi/oilskin.js";
 import { Logger, memorySink } from "../src/log.js";
 import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
-import type { PerpsGrantSnapshot, PerpsDispatchIntent, PerpsDispatchRecord, PerpsDispatchResult, PerpsDispatcher } from "../src/perps/dispatcher.js";
+import { PerpsObserveOnlyDispatcher, type PerpsGrantSnapshot, type PerpsDispatchIntent, type PerpsDispatchRecord, type PerpsDispatchResult, type PerpsDispatcher } from "../src/perps/dispatcher.js";
 import { PerpsMonitor, perpLadderRungs, type PerpsMonitorConfig } from "../src/perps/monitor.js";
 import { PerpsReader } from "../src/perps/reader.js";
 import type { PerpsValuationParams } from "../src/perps/valuation.js";
@@ -62,9 +62,11 @@ class ScriptedDispatcher implements PerpsDispatcher {
   calls: PerpsDispatchIntent[] = [];
   confirms: PerpsDispatchRecord[] = [];
   default: (i: PerpsDispatchIntent) => PerpsDispatchResult = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "CONFIRMED", txHash: hashOf(i.record.key) });
+  /** When set, dispatches go to it instead of `default` (the real observe-only dispatcher, Next up 146). */
+  delegate?: PerpsDispatcher;
   async dispatch(intent: PerpsDispatchIntent): Promise<PerpsDispatchResult> {
     this.calls.push(intent);
-    return this.default(intent);
+    return this.delegate ? this.delegate.dispatch(intent) : this.default(intent);
   }
   async confirm(record: PerpsDispatchRecord): Promise<PerpsDispatchResult> {
     this.confirms.push(record);
@@ -202,6 +204,37 @@ describe("Next up 41 · the perps resume pass under a fleet of stuck last resort
         }
       }
       assert.ok(reached > 0, `the victim's capped last resort waited behind the waiting records: ${r.records("emergency").map((d) => `${d.status}/${d.attempts}`).join(", ")}`);
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("Next up 146: a keeper's emergency that only waited survives an observe-only restart and is sent when the keeper is back", async () => {
+    const r = await monitorRig();
+    try {
+      r.fake.mode = "keeper";
+      r.fake.default = () => ({ status: "FAILED", error: "the owner acted on this account a block ago", waiting: true });
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B, { spotE6: 0n }, { emit: true });
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      await r.tick();
+      const waited = r.records("emergency")[0];
+      assert.ok(waited && waited.status === "FAILED" && waited.attempts === 0, `setup: the keeper's emergency waited, uncounted: ${waited?.status}/${waited?.attempts}`);
+
+      // The process restarts without its key.
+      r.fake.mode = "observe-only";
+      r.fake.delegate = new PerpsObserveOnlyDispatcher(new Logger(memorySink().sink, "debug", { svc: "test" }));
+      await r.tick();
+      await r.tick();
+      const held = r.records("emergency");
+      assert.equal(held.length, 1, "no second record beside the keeper's");
+      assert.ok(held[0]!.status === "FAILED" && held[0]!.attempts === 0, `the keeper's record was refused or abandoned by the keyless process: ${held[0]!.status}/${held[0]!.attempts} ${held[0]!.error ?? ""}`);
+
+      // The key is back.
+      r.fake.mode = "keeper";
+      r.fake.delegate = undefined;
+      r.fake.default = (i) => ({ status: "CONFIRMED", txHash: hashOf(i.record.key) });
+      await r.tick();
+      assert.equal(r.records("emergency")[0]!.status, "CONFIRMED", "the keeper resumed its own record");
     } finally {
       await r.close();
     }

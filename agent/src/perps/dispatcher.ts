@@ -1128,7 +1128,7 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
 }
 
 export const OBSERVE_ONLY_SENT_NOTE = "observe-only process: left SENT for a keeper-mode process to confirm";
-const LEFT_FOR_KEEPER: PerpsDispatchResult = { status: "FAILED", waiting: true, error: "observe-only process: a keeper-mode send of this record may already be out — left for a keeper-mode process to confirm or replay" };
+const LEFT_FOR_KEEPER: PerpsDispatchResult = { status: "FAILED", waiting: true, error: "observe-only process: a keeper-mode process already tried or sent this record — left for a keeper-mode process to confirm, replay or retry" };
 
 /** Observe-only: the ladder runs and every firing is recorded; `notify` is delivered; every action is REFUSED by name. */
 export class PerpsObserveOnlyDispatcher implements PerpsDispatcher {
@@ -1165,7 +1165,15 @@ export class PerpsObserveOnlyDispatcher implements PerpsDispatcher {
     // A record a keeper-mode process already sent (or may have): it is not this process's to judge or refuse.
     // Refused permanently, it was ABANDONED and its rung stayed fired after the keeper came back (K-8). Left
     // waiting, the keeper-mode process's replay guard picks it up where it stopped.
-    if (record.sentNonce !== undefined || record.txHash !== undefined) return LEFT_FOR_KEEPER;
+    // Nor one a keeper already TRIED (Next up 146, the founder's Solana rule of 2026-11-30): a failure before any send
+    // (attempts > 0) or a wait — and on perps a wait is never counted (PK-1), so a rung that only ever waited has
+    // attempts 0 and is told apart by its status: this process's own answers end its records (a permanent refusal is
+    // ABANDONED before it is dispatched again; notifies end above), so a record reaching here that is no longer
+    // PENDING was, in practice, answered by a keeper. A PENDING record is this process's own fresh fire: refused below.
+    // One edge (review of Next up 146): a fire this process held as a wait behind another record's possibly-out send
+    // (`otherInFlight`) is left too, should that send ever clear here — it stays live and is acted on once a keeper is
+    // back, never latched silently.
+    if (record.sentNonce !== undefined || record.txHash !== undefined || record.attempts > 0 || record.status !== "PENDING") return LEFT_FOR_KEEPER;
     return { status: "REFUSED", permanent: true, reason: "observe-only mode: no KEEPER_PERPS_PRIVATE_KEY configured" };
   }
   async confirm(record: PerpsDispatchRecord): Promise<PerpsDispatchResult> {
