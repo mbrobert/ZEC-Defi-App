@@ -858,7 +858,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (`agent/src/solana/dispatcher.ts:687`, `:393`), and a last resort in that state still reaches RT-20261126-1's
    abandonment (`agent/src/solana/monitor.ts:752-755`), so this item's "never abandon the last resort" covers that
    case too; making the transaction fit still needs `CCTP_LOOKUP_TABLE` configured.
-39. [~ 2026-11-30 builder] **A standing grant check on the Base and Solana keepers** (RT-20261126-9, Medium; K-7 never ported): both keepers
+39. [x] 012efa7 (a healthy account's grant re-read at most hourly on both keepers: a lapse told once, an expiry inside 7 days told once, a failed read backs off; the proof imported with the founder's two setup choices; awaiting the red team's verification) **A standing grant check on the Base and Solana keepers** (RT-20261126-9, Medium; K-7 never ported): both keepers
    read a grant only inside a dispatch (`agent/src/dispatch/keeperDispatcher.ts:599-630`,
    `agent/src/solana/dispatcher.ts:198-203`), so a lapsed, revoked or wrong-keeper grant is first found at the repay
    rung, and the 7-day expiry warning `web/lib/keeper.ts:53-58` promises arrives only during a dispatch. Fix, copied
