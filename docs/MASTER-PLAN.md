@@ -827,7 +827,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    a resume that runs to its deadline does not `bump()` the watchdog, and a PENDING record whose dispatch always times
    out never counts an attempt. Money path, plan mode. touches: `agent/src/monitors`, `agent/src/perps`,
    `agent/src/solana`, `agent/test`.
-146. [ ] **Perps: an observe-only process should leave a record the keeper already tried** (founder's choice on Next up
+146. [~ 2026-12-01 builder] **Perps: an observe-only process should leave a record the keeper already tried** (founder's choice on Next up
    54, 2026-11-30): Solana leaves a record with `attempts > 0` (a wait, or a failure before any send) for a keeper;
    perps leaves only one with a nonce or a hash, so a keeper's waiting rung is still refused permanently and abandoned
    when the key returns. Port the same rule. Money path, plan mode. touches: `agent/src/perps`, `agent/test`.
