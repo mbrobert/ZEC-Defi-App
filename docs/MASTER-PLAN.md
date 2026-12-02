@@ -867,7 +867,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `grantExpiryWarnS`; a failed read never stops the ladder. Reads and notices only. After item 0 RT-20261124-19 and
    the PK-1 / PK-3 port (same Solana monitor). proof: local `redteam/RT-20261126-9` @ `53d79a75`. Money path, plan
    mode. touches: `agent/src/monitors`, `agent/src/dispatch`, `agent/src/solana`, `agent/test`.
-40. [ ] **The Base keeper's sends: one nonce at a time, and a dropped send declared dead** (RT-20261124-11 and
+40. [~ 2026-12-01 builder] **The Base keeper's sends: one nonce at a time, and a dropped send declared dead** (RT-20261124-11 and
    -12, both Medium; perps' PK-2 and PK-4 fixes never reached Base): dispatches run four at a time
    (`healthMonitor.ts:379-384`) and each reads the pending nonce unqueued (`keeperDispatcher.ts:714-719`,
    `:864-869`; the audit's `:657-662`, `:807-812` have moved), so an outsider who pushes Sybil accounts
