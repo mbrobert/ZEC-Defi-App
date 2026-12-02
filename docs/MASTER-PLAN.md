@@ -809,7 +809,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `morphoShape` for the tick (since `f1e71aa` it no longer makes the venue unreadable). Prove "other" as the web now
    does (`MORPHO()` answers) or record the miss as a problem. Money path (keeper valuation), plan mode.
    touches: `agent/src/services`, `agent/test`.
-143. [~ 2026-12-01 builder] **The dashboard reads a disabled asset's position as no collateral** (RT-20261124-17's web half, out of item
+143. [x] b610f88 (every routed asset read, disabled ones fail-soft as the keeper does; an unpriced holding is named and left out of the dashboard's totals, `collateralTotals`) **The dashboard reads a disabled asset's position as no collateral** (RT-20261124-17's web half, out of item
    48's scope): `readVenueHealth` reads `collateral()` and thresholds only for enabled assets, so after
    `setEnabled(asset, false)` a live non-Aave loan shows "debt with no collateral" on the dashboard while the keeper
    (since `4a4bc54`) values and protects it. Read disabled assets fail-soft, as the keeper does. touches: `web/lib`,
