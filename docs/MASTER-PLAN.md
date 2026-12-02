@@ -827,7 +827,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    a resume that runs to its deadline does not `bump()` the watchdog, and a PENDING record whose dispatch always times
    out never counts an attempt. Money path, plan mode. touches: `agent/src/monitors`, `agent/src/perps`,
    `agent/src/solana`, `agent/test`.
-146. [~ 2026-12-01 builder] **Perps: an observe-only process should leave a record the keeper already tried** (founder's choice on Next up
+146. [x] d5a793e (left when sent, tried (attempts > 0) or no longer PENDING — on perps a wait is never counted; a fresh record still refused; the late page joins 148) **Perps: an observe-only process should leave a record the keeper already tried** (founder's choice on Next up
    54, 2026-11-30): Solana leaves a record with `attempts > 0` (a wait, or a failure before any send) for a keeper;
    perps leaves only one with a nonce or a hash, so a keeper's waiting rung is still refused permanently and abandoned
    when the key returns. Port the same rule. Money path, plan mode. touches: `agent/src/perps`, `agent/test`.
@@ -840,7 +840,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 148. [ ] **An observe-only refusal pages the owner "grant-misconfigured / needs the owner"** (review of `f617a81`, Low,
    older than it): on Base and Solana, a rung first crossed in a keyless window is refused with "observe-only mode" and
    escalated as the owner's grant problem, though the fix is the operator's key. Escalate it as the keeper's own
-   configuration, in plain words. touches: `agent/src/monitors`, `agent/src/solana`, `agent/test`.
+   configuration, in plain words. Perps too (review of Next up 146): a keeper record an observe-only process leaves
+   is told only by the generic 600 s wait page; tell it once, at once, "held for a keeper — restart with the key", as
+   Solana does (`agent/src/solana/monitor.ts` `leftForKeeperTold`). touches: `agent/src/monitors`, `agent/src/solana`, `agent/test`.
 38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
