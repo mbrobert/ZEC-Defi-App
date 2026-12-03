@@ -99,6 +99,11 @@ export interface MonitorConfig {
    */
   lastResortRetryS?: number;
   /**
+   * RT-20261124-11 (Next up 40): a send with no receipt is told to a person each time it outlasts another this many
+   * seconds. Default 600 — the perps monitor's, a design choice.
+   */
+  waitingEscalateS?: number;
+  /**
    * RT-20261126-9 (Next up 39, K-7): how often each account with debt has its grant re-read while healthy. Default
    * 3600 s — a design choice, not a chain fact.
    */
@@ -662,7 +667,7 @@ export class HealthMonitor {
         result = await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
           rec.status === "SENT" && rec.txHash
             ? this.d.dispatcher.confirm(rec, handle.signal)
-            : this.d.dispatcher.dispatch({ record: rec, valuation: null, persistBeforeSend: this.preSend(rec) }, handle.signal)
+            : this.d.dispatcher.dispatch({ record: rec, valuation: null, persistBeforeSend: this.preSend(rec), sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs }, handle.signal)
         );
       } catch (e) {
         if (e instanceof DeadlineError) {
@@ -701,6 +706,19 @@ export class HealthMonitor {
         key: rec.key,
         reasons: [`dispatch ${rec.key} stalled (${stalls}/${this.d.config.maxRecordStalls})`],
       });
+      return;
+    }
+    // Review of Next up 40: a record whose nonce was persisted may have a send out — re-arming its rung under a fresh
+    // key (no nonce) could land a second unwind beside it. It is kept, counted and told; its own replay guard decides.
+    const stored = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key === rec.key);
+    if ((stored?.sentNonce ?? rec.sentNonce) !== undefined) {
+      l.error("dispatch stalled repeatedly but a send of it may be out — kept, not quarantined", { stalls, sentNonce: stored?.sentNonce ?? rec.sentNonce });
+      try {
+        await this.d.store.updateDispatch(rec.key, { stalls }, this.now());
+      } catch (e) {
+        if (!this.fatal(e)) l.error("bookkeeping write failed", { error: errMsg(e) });
+      }
+      await this.escalate(rec.account, [`dispatch ${rec.key} has stalled ${stalls} times with a send that may be out (nonce ${stored?.sentNonce ?? rec.sentNonce}) — kept until that nonce settles`], stalls);
       return;
     }
     l.error("QUARANTINING a dispatch that has stalled repeatedly — its rung is re-armed for a fresh attempt", { stalls });
@@ -996,6 +1014,8 @@ export class HealthMonitor {
           record,
           valuation: okValuation,
           persistBeforeSend: this.preSend(record),
+          // RT-20261124-12 (Next up 40): a send still queued behind others past this tick's deadline is not broadcast.
+          sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs,
           // The grant (expiry included) is SURFACED, not discarded: a dashboard
           // can now say "protection expires in N days" instead of the user
           // finding out on day 31 that nothing fires any more (audit C-MED-3).
@@ -1189,7 +1209,15 @@ export class HealthMonitor {
     // K-8 (Next up 49): an observe-only process re-confirming a keeper's SENT record is not an attempt — keyless hours
     // must not use up the cap a real failure would then hit.
     const reconfirm = result.status === "SENT" && result.note === OBSERVE_ONLY_SENT_NOTE;
-    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting || reconfirm ? record.attempts : record.attempts + 1, waitingSince };
+    // RT-20261124-11 (Next up 40, PK-2): a send the node dropped, or whose nonce another transaction took, is re-planned
+    // on the next tick — not an attempt, as a wait is not.
+    const droppedSend = result.status === "FAILED" && result.waiting === true;
+    // When this run of an UNMINED send began — SENT with no receipt, or dropped/replaced and re-sent — so a send that
+    // never mines is told (below). The clock carries across drop-and-resend cycles (review of Next up 40: restarting it
+    // on every re-send left a send the sequencer always refuses silent for ever).
+    const prevUnmined = record.status === "SENT" || (record.status === "FAILED" && /^(dropped|replaced):/.test(record.error ?? ""));
+    const sentWaitingSince = result.status === "SENT" || droppedSend ? (prevUnmined ? (record.waitingSince ?? nowIso) : nowIso) : undefined;
+    const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting || reconfirm || droppedSend ? record.attempts : record.attempts + 1, waitingSince: waitingSince ?? sentWaitingSince };
     switch (result.status) {
       case "NOTIFIED":
         patch.status = "NOTIFIED";
@@ -1260,6 +1288,16 @@ export class HealthMonitor {
     }
     if (result.status === "REFUSED" && result.permanent) {
       await this.escalate(record.account, [`dispatch ${record.key} refused permanently: ${result.reason}`], record.attempts + 1, "grant-misconfigured");
+    }
+    if (sentWaitingSince !== undefined) {
+      // RT-20261124-11 (Next up 40, the perps rule): an unmined send is not capped, so it must not be silent — a person is
+      // told each time it outlasts another `waitingEscalateS`, measured from when it started waiting.
+      const limit = this.d.config.waitingEscalateS ?? 600;
+      const waitedS = Math.floor((Date.parse(nowIso) - Date.parse(sentWaitingSince)) / 1000);
+      const beforeS = prevUnmined && record.waitingSince ? Math.floor((Date.parse(record.updatedAt) - Date.parse(sentWaitingSince)) / 1000) : -1;
+      if (waitedS >= limit && Math.floor(waitedS / limit) > Math.max(0, Math.floor(beforeS / limit))) {
+        await this.escalate(record.account, [`transaction ${"txHash" in result ? result.txHash : record.txHash} for ${record.key} has not mined for ${waitedS} s (no receipt, or dropped and re-sent) — the protection may never land`], record.attempts);
+      }
     }
     if (overCap && result.status === "REFUSED") {
       // A capped wait that outlasted its cap (Next up 12): counted above, so the attempt cap now governs it (the

@@ -1068,3 +1068,36 @@ describe("Next up 125 — two venues over ONE Morpho book (a redeployed venue ov
     assert.equal(c.status, "CONFIRMED", JSON.stringify(c));
   });
 });
+
+describe("Next up 40 (RT-20261124-11/-12): the Base send queue and the unmined-send verdict", () => {
+  it("a send still queued past its sendByMs is not broadcast", async () => {
+    const r = await rig(1.15, { venues: true });
+    r.oil.setUsdc(ACCOUNT_A, 60_000_000_000n); // a repay from idle USDC: something to send
+    r.grantAll();
+    const res = await r.dispatcher.dispatch({ record: record("repay", "repay", 1.15), valuation: await r.valuation(), sendByMs: 0 });
+    assert.equal(res.status, "FAILED");
+    assert.match((res as { error: string }).error, /deadline passed while this send was queued/);
+    assert.equal(r.oil.txFrom.length, 0, "nothing broadcast");
+  });
+
+  it("a receipt a lagging node shows only on the second read is judged, not declared replaced", async () => {
+    const r = await rig(1.15, { venues: true });
+    r.oil.setUsdc(ACCOUNT_A, 60_000_000_000n); // a repay from idle USDC: something to send
+    r.grantAll();
+    const pre: { nonce?: number }[] = [];
+    const res = await r.dispatcher.dispatch({ record: record("repay", "repay", 1.15), valuation: await r.valuation(), persistBeforeSend: async (i) => void pre.push(i) });
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    const orig = r.chain.request.bind(r.chain);
+    let hidden = 1;
+    r.chain.request = async (args: { method: string; params?: unknown }) => {
+      if (args.method === "eth_getTransactionReceipt" && hidden > 0) {
+        hidden--;
+        return null;
+      }
+      return orig(args as never);
+    };
+    const c = await r.dispatcher.confirm(record("repay", "repay", 1.15, { status: "SENT", txHash: (res as { txHash: Hex }).txHash, sentNonce: pre[0].nonce }));
+    assert.notEqual(c.status, "FAILED", `the mined transaction was found on the second read: ${JSON.stringify(c)}`);
+    assert.equal(hidden, 0, "the first read was the lagging one");
+  });
+});

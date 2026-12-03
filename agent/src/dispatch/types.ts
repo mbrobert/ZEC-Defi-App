@@ -26,6 +26,11 @@ export interface DispatchIntent {
   persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void>;
   /** Surface the on-chain grant (expiry included) to the caller for the store. */
   onGrantRead?: (g: GrantSnapshot) => void;
+  /**
+   * RT-20261124-12 (Next up 40): wall-clock ms after which a send still queued behind others is not broadcast — the
+   * dispatch's own deadline has passed, and the next attempt re-plans on a fresh read. Absent = no cut-off.
+   */
+  sendByMs?: number;
 }
 
 /**
@@ -80,7 +85,11 @@ export type DispatchResult =
   | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean; escalateNow?: boolean; waitCapS?: number }
   | { status: "SUPERSEDED"; reason: string }
   /** `permanent` (Next up 50): a burn receipt that burned nothing — reverted, or no router BurnedToSolana — ends the crossing. */
-  | { status: "FAILED"; error: string; permanent?: boolean };
+  /**
+   * `waiting` (Next up 40, PK-2 ported): a failure only time and a re-plan clear — a send the node dropped, or whose nonce
+   * another transaction took. Retried, never counted as an attempt.
+   */
+  | { status: "FAILED"; error: string; waiting?: boolean; permanent?: boolean };
 
 /**
  * What a confirmed Base burn leaves for the Solana side to finish (BUILD-PLAN D6 / A5.2; Stream C fills the
@@ -143,6 +152,11 @@ export interface BurnIntent {
   minFinalityThreshold: number;
   persistBeforeSend?: (info: { nonce?: number; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
   onGrantRead?: (g: GrantSnapshot) => void;
+  /**
+   * RT-20261124-12 (Next up 40): wall-clock ms after which a send still queued behind others is not broadcast — the
+   * dispatch's own deadline has passed, and the next attempt re-plans on a fresh read. Absent = no cut-off.
+   */
+  sendByMs?: number;
 }
 
 export type BurnResult = DispatchResult & { bridge?: BridgeInfo };

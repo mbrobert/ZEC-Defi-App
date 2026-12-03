@@ -9,6 +9,7 @@ import {
   type Chain,
   type Hex,
   type PublicClient,
+  type TransactionReceipt,
   type Transport,
   type WalletClient,
 } from "viem";
@@ -540,6 +541,14 @@ export class KeeperDispatcher implements Dispatcher {
     this.now = d.now ?? (() => new Date());
   }
 
+  /** RT-20261124-12 (Next up 40): the queue the nonce-read-to-broadcast sections run through, one at a time. */
+  private sendQueue: Promise<unknown> = Promise.resolve();
+  private serialised<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.sendQueue.then(work, work);
+    this.sendQueue = run.catch(() => undefined);
+    return run;
+  }
+
   private call<T>(label: string, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
     return withDeadline(label, this.d.config.deadlineMs, signal, work);
   }
@@ -576,6 +585,42 @@ export class KeeperDispatcher implements Dispatcher {
     }
     log.warn("the persisted pre-send nonce never reached the node — the replay is pinned to it", { sentNonce: sent, pending });
     return null;
+  }
+
+  /**
+   * RT-20261124-11 (Next up 40): what became of a send with no receipt, from the keeper's nonces. `out` — still in the
+   * node's pool, or its fate cannot be read (kept SENT, as before); `dead` — the node holds nothing under its nonce, or
+   * the nonce mined without it (checked against a second receipt read first, for a node that lags the one that answered
+   * the count); `receipt` — that second read found it.
+   */
+  private async unminedVerdict(record: DispatchRecord, hash: Hex, signal?: AbortSignal): Promise<{ kind: "out" } | { kind: "dead"; why: string } | { kind: "receipt"; receipt: TransactionReceipt }> {
+    const sent = record.sentNonce;
+    if (sent === undefined) return { kind: "out" };
+    let latest: number;
+    let pending: number;
+    try {
+      latest = await this.call("getTransactionCount(latest)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "latest" }));
+      pending = await this.call("getTransactionCount(pending)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "pending" }));
+    } catch {
+      return { kind: "out" };
+    }
+    if (latest > sent) {
+      let again: TransactionReceipt | null = null;
+      try {
+        again = await this.call("getTransactionReceipt#2", signal, () =>
+          this.d.client.getTransactionReceipt({ hash }).catch((e: unknown) => {
+            if (e instanceof BaseError && /not be found|not found/i.test(e.shortMessage)) return null;
+            throw e;
+          })
+        );
+      } catch {
+        return { kind: "out" };
+      }
+      if (again) return { kind: "receipt", receipt: again };
+      return { kind: "dead", why: `replaced: the keeper's nonce ${sent} mined (latest ${latest}) without transaction ${hash}, which can never mine now — re-planning` };
+    }
+    if (pending <= sent) return { kind: "dead", why: `dropped: the node holds nothing under the keeper's nonce ${sent} (pending ${pending}), so transaction ${hash} will not mine — re-planning` };
+    return { kind: "out" };
   }
 
   /** The keeper's pending nonce, which every send is pinned to and persisted with (M-2). Throws if unreadable. */
@@ -761,17 +806,23 @@ export class KeeperDispatcher implements Dispatcher {
     //    judged: fail closed before the send, not after. The nonce too (M-2): the send is pinned to
     //    exactly the nonce persisted, and a nonce that cannot be read is a send that a replay could
     //    not be told apart from.
-    let nonce: number;
-    try {
-      nonce = await this.pendingNonce(signal);
-    } catch (e) {
-      return { status: "FAILED", error: `cannot read the keeper's nonce before sending (fail closed): ${errMsg(e)}` };
-    }
     let venueBooks: VenueBook[] | undefined;
     try {
       venueBooks = (await this.readBooks(account, signal)) ?? undefined;
     } catch (e) {
       return { status: "REFUSED", reason: `cannot snapshot the account's books before sending (fail closed): ${errMsg(e)}` };
+    }
+    // RT-20261124-12 (Next up 40, PK-4 ported): from the nonce read to the broadcast, one send at a time — dispatches run
+    // in parallel, and two reading the same pending nonce lost the second send to the node ("replacement underpriced").
+    return this.serialised(async (): Promise<DispatchResult> => {
+    if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
+      return { status: "FAILED", error: "the dispatch deadline passed while this send was queued behind others — not broadcast; the next attempt re-plans" };
+    }
+    let nonce: number;
+    try {
+      nonce = await this.pendingNonce(signal);
+    } catch (e) {
+      return { status: "FAILED", error: `cannot read the keeper's nonce before sending (fail closed): ${errMsg(e)}` };
     }
     if (intent.persistBeforeSend) {
       try {
@@ -782,6 +833,12 @@ export class KeeperDispatcher implements Dispatcher {
       }
     }
 
+    // Review of Next up 40: checked again here, after the nonce read and the persist — a send that entered the queue
+    // just before its deadline must not broadcast after the monitor gave up on it. Its persisted nonce reaches the
+    // node empty, which the next attempt's replay guard reads as "nothing out".
+    if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
+      return { status: "FAILED", error: "the dispatch deadline passed before the broadcast — not sent; the next attempt re-plans" };
+    }
     // 7. Broadcast.
     log.warn("sending execAsKeeper", {
       closeIds: plan.closeIds.map(String),
@@ -813,6 +870,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     log.info("sent", { txHash });
     return { status: "SENT", txHash };
+    });
   }
 
   // ------------------------------------------------------------------ the cross-chain burn (D6 / A5.2)
@@ -920,6 +978,11 @@ export class KeeperDispatcher implements Dispatcher {
       if (held) return held;
       return { status: "FAILED", error: `simulation failed: ${rv ? `${rv.name}(${rv.args.join(",")})` : errMsg(e)}` };
     }
+    // RT-20261124-12 (Next up 40): one send at a time from the nonce read to the broadcast, as `dispatch`.
+    return this.serialised(async (): Promise<BurnResult> => {
+    if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
+      return { status: "FAILED", error: "the dispatch deadline passed while this burn was queued behind others — not broadcast; the next attempt re-plans" };
+    }
     let nonce: number;
     try {
       nonce = await this.pendingNonce(signal);
@@ -932,6 +995,9 @@ export class KeeperDispatcher implements Dispatcher {
       } catch (e) {
         return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${errMsg(e)}` };
       }
+    }
+    if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
+      return { status: "FAILED", error: "the dispatch deadline passed before the broadcast — not sent; the next attempt re-plans" };
     }
     log.warn("sending execAsKeeper (closeLpAndBurn)", { closeIds: plan.closeIds.map(String), calls: calls.length, usdcNeeded: intent.usdcNeeded?.toString() ?? null, expectedProceedsUsdc: plan.expectedProceedsUsdc?.toString() ?? null, recipient, nonce });
     let txHash: Hex;
@@ -946,6 +1012,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     log.info("sent", { txHash });
     return { status: "SENT", txHash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: txHash, amountUsdc: "0", recipient } };
+    });
   }
 
   /**
@@ -1004,7 +1071,14 @@ export class KeeperDispatcher implements Dispatcher {
     } catch (e) {
       return { status: "FAILED", error: `receipt read failed: ${errMsg(e)}` };
     }
-    if (!receipt) return { status: "SENT", txHash: hash };
+    if (!receipt) {
+      // RT-20261124-11 (Next up 40): a send the node forgot, or whose nonce another transaction took, never mines —
+      // answering SENT for ever left the burn silently gone.
+      const v = await this.unminedVerdict(record, hash, signal);
+      if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
+      if (v.kind === "out") return { status: "SENT", txHash: hash };
+      receipt = v.receipt;
+    }
     // Next up 50: a burn that burned nothing is final — nothing left the account, so nothing is in flight to deliver —
     // but only once its block is at or below the chain's safe head and still canonical (review: a receipt read at the
     // unsafe head can be reorged into a burn that succeeded). Until then it is an ordinary, retried failure.
@@ -1047,8 +1121,13 @@ export class KeeperDispatcher implements Dispatcher {
       return { status: "FAILED", error: `receipt read failed: ${errMsg(e)}` };
     }
     if (!receipt) {
-      // Still pending: keep SENT (the monitor keeps it SENT when we return SENT again).
-      return { status: "SENT", txHash: record.txHash };
+      // RT-20261124-11 (Next up 40, PK-2 ported): still pending keeps SENT — but a send the node forgot (pending ≤ its
+      // nonce) or whose nonce another transaction took (latest > its nonce, still no receipt) never mines, and answering
+      // SENT for ever left the emergency unwind silently gone. Those are a re-plan, not an attempt.
+      const v = await this.unminedVerdict(record, record.txHash, signal);
+      if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
+      if (v.kind === "out") return { status: "SENT", txHash: record.txHash };
+      receipt = v.receipt;
     }
     if (receipt.status === "success") {
       // A successful transaction is not a successful PROTECTION. The router's

@@ -130,3 +130,74 @@ describe("RT-20261126-9: the Base standing grant check", () => {
     assert.equal(told.length, 1, "told once, when it lapsed");
   });
 });
+
+describe("Next up 40 (RT-20261124-11): a send with no receipt is told, on a cadence", () => {
+  it("escalates once at waitingEscalateS and again at twice it, not every tick", async () => {
+    const chain = newMockChain();
+    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.15));
+    chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    const client = chain.publicClient();
+    const hash = ("0x" + "77".repeat(32)) as Hex;
+    const dispatcher: Dispatcher = {
+      dispatch: async () => ({ status: "SENT", txHash: hash }),
+      confirm: async () => ({ status: "SENT", txHash: hash }),
+    };
+    const store = new MemoryStore();
+    await store.open();
+    const escalations: { reasons: string[] }[] = [];
+    const monitor = new HealthMonitor({
+      reader: new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 }),
+      store, ladder: ladderFor(1.25), dispatcher, log: new Logger(memorySink().sink, "debug"), config: { ...CONFIG, waitingEscalateS: 600 },
+      now: () => new Date(Number(chain.nowS) * 1000), onEscalate: (e) => escalations.push(e),
+      discovery: new AccountDiscovery(client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1000, deadlineMs: 300 }),
+    });
+    const watchdog = new ProgressWatchdog({ stallMs: 10_000, backoff: { initialMs: 10, maxMs: 100, factor: 2 } });
+    const tick = async (s: bigint) => {
+      chain.nowS += s;
+      chain.blockNumber += s / 2n;
+      await monitor.tick(watchdog.beginTick());
+    };
+    await tick(30n); // the repay rung fires and is SENT
+    const told = () => escalations.filter((e) => e.reasons.some((x) => x.includes("has not mined for"))).length;
+    for (let i = 0; i < 4; i++) await tick(150n); // 600 s
+    assert.equal(told(), 1, "told once at 600 s");
+    for (let i = 0; i < 3; i++) await tick(150n); // 1050 s
+    assert.equal(told(), 1, "not again before 1200 s");
+    await tick(200n); // 1250 s
+    assert.equal(told(), 2, "told again past 1200 s");
+  });
+});
+
+describe("review of Next up 40: a send that is dropped and re-sent for ever is still told", () => {
+  it("the unmined clock carries across drop-and-resend cycles", async () => {
+    const chain = newMockChain();
+    cbBtcPosition(chain, ACCOUNT_A, debtForHf(1.15));
+    chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    const client = chain.publicClient();
+    const hash = ("0x" + "78".repeat(32)) as Hex;
+    let n = 0;
+    const dispatcher: Dispatcher = {
+      dispatch: async () => ({ status: "SENT", txHash: hash }),
+      // every confirm: the node dropped it; every resume re-sends it
+      confirm: async () => (n++, { status: "FAILED", waiting: true, error: "dropped: the node holds nothing under the keeper's nonce 0 (pending 0) — re-planning" }),
+    };
+    const store = new MemoryStore();
+    await store.open();
+    const escalations: { reasons: string[] }[] = [];
+    const monitor = new HealthMonitor({
+      reader: new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 }),
+      store, ladder: ladderFor(1.25), dispatcher, log: new Logger(memorySink().sink, "debug"), config: { ...CONFIG, waitingEscalateS: 600 },
+      now: () => new Date(Number(chain.nowS) * 1000), onEscalate: (e) => escalations.push(e),
+      discovery: new AccountDiscovery(client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1000, deadlineMs: 300 }),
+    });
+    const watchdog = new ProgressWatchdog({ stallMs: 10_000, backoff: { initialMs: 10, maxMs: 100, factor: 2 } });
+    for (let i = 0; i < 10; i++) {
+      chain.nowS += 150n;
+      chain.blockNumber += 75n;
+      await monitor.tick(watchdog.beginTick());
+    }
+    assert.ok(n >= 2, `the drop was seen and re-sent (${n})`);
+    assert.ok(escalations.some((e) => e.reasons.some((x) => x.includes("has not mined for"))), "a person is told within the 1,500 s it has not mined");
+  });
+});
+
