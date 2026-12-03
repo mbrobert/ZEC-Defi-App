@@ -4,7 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { Address } from "viem";
-import { readExitVenues } from "@/lib/reads";
+import { readExitVenues, readKeeperPaused } from "@/lib/reads";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { COLLATERAL_SYMBOLS, ENTRY_HF_FLOOR, isCollateralSymbol, lpPoolId, type CollateralSymbol } from "@zyo/shared";
 import { BASE_TOKENS, CHAIN_ID, COLLATERAL_ASSETS } from "@/lib/chain";
@@ -272,19 +272,36 @@ function Wizard() {
   // the open adds the owner's explicit allow for the keeper, showing every contract (the router will not let an open
   // consent to that list).
   const [keeperAssetVenues, setKeeperAssetVenues] = useState<Address[] | undefined>(undefined);
+  /** Review of 443edd8: the list could not be read — Start stays off (the allow step cannot be decided). */
+  const [keeperAssetUnread, setKeeperAssetUnread] = useState(false);
+  /**
+   * Review of 443edd8: a returning account whose recorded list is out of date (a previous contract removed since) is
+   * paused even on a one-contract list, and an open does not re-consent — so the allow step is added whenever the chain
+   * says the keeper would be refused on this collateral, or cannot say.
+   */
+  const [keeperAssetNeedsAllow, setKeeperAssetNeedsAllow] = useState(false);
   useEffect(() => {
-    if (s.mode !== "live" || !publicClient || !deployment || deployment.demo) {
-      setKeeperAssetVenues(undefined);
-      return;
-    }
+    setKeeperAssetVenues(undefined); // a collateral switch never carries the old list
+    setKeeperAssetUnread(false);
+    setKeeperAssetNeedsAllow(false);
+    if (s.mode !== "live" || !publicClient || !deployment || deployment.demo) return;
     let current = true;
-    readExitVenues(publicClient as never, deployment.registry, BASE_TOKENS[state.collateral].address as Address)
-      .then((v) => current && setKeeperAssetVenues(v))
-      .catch(() => current && setKeeperAssetVenues(undefined));
+    const asset = BASE_TOKENS[state.collateral].address as Address;
+    (async () => {
+      const v = await readExitVenues(publicClient as never, deployment.registry, asset);
+      let needs = v.length > 1;
+      if (!needs && account?.deployed && account.account && deployment.keeper) {
+        needs = (await readKeeperPaused(publicClient as never, { account: account.account, keeper: deployment.keeper, router: deployment.router, asset, nowS: 0 })) !== false;
+      }
+      if (current) {
+        setKeeperAssetVenues(v);
+        setKeeperAssetNeedsAllow(needs);
+      }
+    })().catch(() => current && setKeeperAssetUnread(true));
     return () => {
       current = false;
     };
-  }, [s.mode, publicClient, deployment, state.collateral]);
+  }, [s.mode, publicClient, deployment, state.collateral, account?.deployed, account?.account]);
   // Why the grant cannot be sized, shown on the review step before Start (runOpen refuses the same case, before any prompt).
   const [grantSizingError, setGrantSizingError] = useState<string | null>(null);
   // A permanent reason (a pool token this app cannot know): the open goes ahead without keeper protection, said first.
@@ -359,12 +376,12 @@ function Wizard() {
       entryHf: review.loan.entryHf,
       permit2Allowance: permit2Allowance,
       existingGrantCovers: grantCovered,
-      keeperAssetVenues,
+      keeperAssetVenues: keeperAssetVenues && keeperAssetNeedsAllow ? keeperAssetVenues : undefined,
       grantSizingComplete: sizingComplete,
       // Next up 130: the read this grant is sized from; runOpen re-reads the account at sign time and compares.
       grantSizedFrom: s.mode === "live" ? sizingBasisOf(account) : null,
     };
-  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, sizingComplete, keeperAssetVenues]);
+  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, sizingComplete, keeperAssetVenues, keeperAssetNeedsAllow]);
 
   const calls = useMemo(() => {
     if (!planInput) return [];
@@ -388,7 +405,7 @@ function Wizard() {
       case 2:
         return !!state.strategy;
       case 3:
-        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk && !grantSizingError && !laneSuspect && !(s.mode === "live" && accountUnread);
+        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk && !grantSizingError && !laneSuspect && !(s.mode === "live" && accountUnread) && !(s.mode === "live" && state.keeperProtection && keeperAssetVenues === undefined);
       default:
         return false;
     }
@@ -536,6 +553,11 @@ function Wizard() {
           {grantWontProtect && step === 3 && (
             <div className="note note-warn" data-testid="grant-wont-protect">
               This position will open WITHOUT keeper protection: {grantWontProtect}. Nobody will reduce or close it if its health factor falls.
+            </div>
+          )}
+          {s.mode === "live" && state.keeperProtection && keeperAssetUnread && step === 3 && (
+            <div className="note note-warn" data-testid="keeper-asset-unread">
+              This collateral&apos;s lending contracts could not be read just now, so the keeper&apos;s permission on it cannot be set up. Nothing can be signed until they are. Try again in a minute.
             </div>
           )}
           {s.mode === "live" && accountUnread && step === 3 && (

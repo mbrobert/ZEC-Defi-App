@@ -11,7 +11,7 @@ import { BASE_TOKENS, CHAIN_ID } from "@zyo/shared";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 import { runKeeperAsset, type RunContext, type StepEvent } from "../lib/execute";
 import { buildKeeperAssetPlan, encodeKeeperAssetWrite, DEMO_DEPLOYMENT, type Deployment, type WriteSpec } from "../lib/plan";
-import { readExitVenues, readKeeperPaused, type ReadClient } from "../lib/reads";
+import { readExitVenues, readKeeperPaused, readPendingListChange, type ReadClient } from "../lib/reads";
 import { bannedWordsIn } from "../lib/copy";
 
 const ACCOUNT = "0x2222222222222222222222222222222222222222" as Address;
@@ -147,4 +147,29 @@ test("review: readKeeperPaused asks the chain — KeeperAssetNotAllowed is pause
   const accountError = (ACCOUNT_ABI as unknown as readonly { type?: string; name?: string; inputs?: { type: string }[] }[]).find((x) => x.type === "error" && (x.inputs ?? []).length === 0)!;
   assert.equal(await ask(revert(ACCOUNT_ABI, accountError.name!, [])), null);
   assert.equal(await ask(() => { throw new Error("HTTP 429"); }), null);
+});
+
+
+test("review of 443edd8: a pending removal of a contract no longer in the previous list cannot take effect and does not block", async () => {
+  assert.equal(await readPendingListChange(registry(() => A, () => [B], { removal: "0x000000000000000000000000000000000000dead" }), REGISTRY, CBBTC), null);
+  assert.match((await readPendingListChange(registry(() => A, () => [B], { removal: B }), REGISTRY, CBBTC)) ?? "", /removal/);
+});
+
+test("review of 443edd8: the pause probe's deadline never expires, whatever this computer's clock says", async () => {
+  let sent: unknown;
+  await readKeeperPaused({ readContract: async (a: { args?: readonly unknown[] }) => ((sent = a.args), []), multicall: async () => [], getCode: async () => "0x" } as never, { account: ACCOUNT, keeper: ACCOUNT, router: ROUTER, asset: CBBTC, nowS: 0 });
+  const [[call]] = sent as [[{ data: Hex }]];
+  const u = decodeFunctionData({ abi: ROUTER_ABI, data: call.data });
+  assert.equal((u.args as unknown as [{ deadline: bigint }])[0].deadline, 2n ** 40n);
+});
+
+test("review of 443edd8: /new waits for the list (and resets it on a collateral switch); the dashboard names the largest collateral by value", () => {
+  const NEW = readFileSync(join(__dirname, "..", "app", "new", "page.tsx"), "utf8");
+  assert.match(NEW, /setKeeperAssetVenues\(undefined\); \/\/ a collateral switch never carries the old list/);
+  assert.match(NEW, /!\(s\.mode === "live" && state\.keeperProtection && keeperAssetVenues === undefined\)/);
+  assert.match(NEW, /readKeeperPaused\(/);
+  const DASH = readFileSync(join(__dirname, "..", "app", "dashboard", "page.tsx"), "utf8");
+  assert.match(DASH, /largestCollateral && keeperPaused\[largestCollateral\] === true/);
+  assert.doesNotMatch(DASH, /primary && keeperPaused\[primary\.symbol\]/);
+  assert.match(DASH, /could not be checked/);
 });

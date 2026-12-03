@@ -203,6 +203,14 @@ export default function DashboardPage() {
   // Demo mode pins "now" to the snapshot so the grant's remaining days never drift.
   const nowSeconds = s.mode === "demo" ? Math.floor(Date.parse(DEMO_SNAPSHOT_AT) / 1000) : Math.floor(Date.now() / 1000);
   const heldSymbols = [...new Set(view.holdings.map((h) => h.symbol))].join(",");
+  // Review of 443edd8: the largest collateral BY VALUE (summed per symbol across venues) — the one the keeper names.
+  const largestCollateral = (() => {
+    const by = new Map<string, number>();
+    for (const h of view.holdings) by.set(h.symbol, (by.get(h.symbol) ?? 0) + (Number.isFinite(h.usd) ? h.usd : 0));
+    let best: string | null = null;
+    for (const [sym, usd] of by) if (best === null || usd > (by.get(best) ?? 0)) best = sym;
+    return best;
+  })();
   useEffect(() => {
     // Review of Next up 44: after a lending-contract change the keeper is paused on that collateral until the owner
     // allows it again — the page asks the chain, so a paused keeper is never shown as protecting.
@@ -709,6 +717,7 @@ export default function DashboardPage() {
                     {[...new Set(view.holdings.map((h) => h.symbol))].map((sym) => (
                       <span key={sym} className="inline-flex items-center gap-2">
                       {keeperPaused[sym] === true && <Chip kind="warn">keeper paused on {sym}</Chip>}
+                      {keeperPaused[sym] === null && <Chip kind="mute">keeper on {sym}: could not be checked</Chip>}
                       <button
                         className="btn-ghost"
                         disabled={!!action}
@@ -733,7 +742,7 @@ export default function DashboardPage() {
                   {Object.values(keeperPaused).some((v) => v === true) && (
                     <p className="mt-2 text-status-warn" data-testid="keeper-paused">
                       The keeper is paused on {Object.entries(keeperPaused).filter(([, v]) => v === true).map(([k]) => k).join(" and ")}: its lending contracts changed, or you have not allowed them yet.
-                      {primary && keeperPaused[primary.symbol] === true ? ` ${primary.symbol} is your largest collateral, so the keeper does not protect this account at all until you allow it again.` : ""}
+                      {largestCollateral && keeperPaused[largestCollateral] === true ? ` ${largestCollateral} is your largest collateral, so the keeper does not protect this account at all until you allow it again.` : ""}
                     </p>
                   )}
                   {keeperAssetError && <p className="mt-2 text-status-warn">The lending contracts could not be read, so nothing can be signed yet: {keeperAssetError}.</p>}

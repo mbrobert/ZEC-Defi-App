@@ -254,9 +254,10 @@ export interface OpenPlanInput {
    */
   existingGrantCovers?: boolean;
   /**
-   * Review of Next up 44: the collateral's lending contracts as read before Review (`readExitVenues`). When the list
-   * holds more than the current one, the router does not let an open consent for the keeper, so the open adds the
-   * owner's explicit allow, showing every contract before the button (founder, 2026-12-02).
+   * Review of Next up 44: the collateral's lending contracts as read before Review (`readExitVenues`), passed only when
+   * the open needs the owner's explicit allow: the list holds more than the current one (the router does not let an
+   * open consent to that), or the account's recorded list is out of date (the chain says the keeper would be paused).
+   * The open then adds the allow, showing every contract before the button (founder, 2026-12-02).
    */
   keeperAssetVenues?: readonly Address[];
   /**
@@ -417,7 +418,7 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
     encodable: abiOk && !!account && (hold || !!i.enginePoolId),
   });
 
-  if (i.keeperProtection && i.keeperAssetVenues && i.keeperAssetVenues.length > 1) {
+  if (i.keeperProtection && i.keeperAssetVenues && i.keeperAssetVenues.length > 0) {
     const [allow] = buildKeeperAssetPlan({ account, deployment: d, symbol: asset.symbol, asset: asset.address as Address, venues: i.keeperAssetVenues });
     calls.push({ ...allow!, step: step++ });
   }

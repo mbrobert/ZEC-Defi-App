@@ -475,11 +475,22 @@ export async function runOpen(
       // Review of Next up 44: the list holds a previous contract, so the open did not consent for the keeper; the
       // owner's explicit allow, the list shown. The position is OPEN here: nothing may return null or throw (a "Try
       // again" would open a second position) — a refusal is said, and the dashboard can allow it later.
+      const allowSent: { hash: Hex | null } = { hash: null };
+      const allowTap: Emit = (e) => {
+        if (e.type === "submitted" && e.step === c.step) allowSent.hash = e.hash;
+        emit(e);
+      };
       try {
-        const hash = await runKeeperAsset(ctx, { account: input.predictedAccount, router: d.router, registry: d.registry, asset: COLLATERAL_ASSETS[input.collateral].address as Address, shown: input.keeperAssetVenues ?? [] }, emit, c.step);
+        const hash = await runKeeperAsset(ctx, { account: input.predictedAccount, router: d.router, registry: d.registry, asset: COLLATERAL_ASSETS[input.collateral].address as Address, shown: input.keeperAssetVenues ?? [] }, allowTap, c.step);
         if (!hash) emit({ type: "failed", step: c.step, error: "The keeper was not allowed on this collateral. Your position is open; allow it from the dashboard, after reading its lending contracts." });
       } catch (e) {
-        emit({ type: "failed", step: c.step, error: `The keeper was not allowed on this collateral (${shortenRevert((e as Error).message ?? String(e))}). Your position is open; allow it from the dashboard, after reading its lending contracts.` });
+        emit({
+          type: "failed",
+          step: c.step,
+          error: allowSent.hash
+            ? `The keeper's allow was sent (transaction ${allowSent.hash}) but its result could not be read. Your position is open; the dashboard shows whether the keeper is paused on this collateral.`
+            : `The keeper was not allowed on this collateral (${shortenRevert((e as Error).message ?? String(e))}). Your position is open; allow it from the dashboard, after reading its lending contracts.`,
+        });
       }
     } else if (c.kind === "grant") {
       if (!d.keeper) continue;

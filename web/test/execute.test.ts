@@ -1134,8 +1134,25 @@ test("review of Next up 44: the allow step comes after the open and before the g
   assert.equal(inner.functionName, "setKeeperAsset");
 });
 
-test("review of Next up 44: a single-contract list adds no allow step (the open consents to it)", () => {
-  assert.ok(!buildOpenPlan({ ...openInput, keeperAssetVenues: [CUR_VENUE as Address] }).some((c) => c.kind === "keeper-asset"));
+test("review of Next up 44: no list passed adds no allow step; a one-contract list passed (an out-of-date record) adds it", () => {
+  assert.ok(!buildOpenPlan({ ...openInput, keeperAssetVenues: undefined }).some((c) => c.kind === "keeper-asset"));
+  assert.ok(buildOpenPlan({ ...openInput, keeperAssetVenues: [CUR_VENUE as Address] }).some((c) => c.kind === "keeper-asset"));
+});
+
+test("review of 443edd8: an allow that was SENT but whose result could not be read says so, with its hash", async () => {
+  const input = { ...openInput, keeperAssetVenues: [CUR_VENUE, OLD_VENUE] as Address[] };
+  const { ctx } = fakeCtx({ previousVenues: [OLD_VENUE] });
+  let reads = 0;
+  ctx.wallet.waitForReceipt = async () => {
+    reads += 1;
+    if (reads === 3) throw new Error("HTTP 429"); // approve, open, then the allow
+    return { status: "success" };
+  };
+  const { events, emit } = collect();
+  assert.deepEqual(await runOpen(ctx, input, buildOpenPlan(input), emit, limitsForOpen()), { account: ACCOUNT });
+  const f = events.find((e) => e.type === "failed") as { error: string };
+  assert.match(f.error, /allow was sent \(transaction 0x/);
+  assert.doesNotMatch(f.error, /was not allowed/);
 });
 
 test("review of Next up 44: an allow refused after the open never fails the open — the account comes back, nothing is re-run", async () => {

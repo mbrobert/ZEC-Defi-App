@@ -1398,7 +1398,14 @@ export async function readPendingListChange(client: ReadClient, registry: Addres
   if (!pv || typeof pv.venue !== "string" || !pr || typeof pr.venue !== "string" || typeof cur !== "string") throw new Error("the registry did not answer whether a change is pending");
   const day = (eta: bigint | number | undefined) => new Date(Number(eta ?? 0) * 1000).toISOString().slice(0, 10);
   if (!isZeroAddress(pv.venue) && pv.venue.toLowerCase() !== cur.toLowerCase()) return `a change of this collateral's lending contract is announced for ${day(pv.eta)}`;
-  if (!isZeroAddress(pr.venue)) return `the removal of one of this collateral's previous lending contracts is announced for ${day(pr.eta)}`;
+  if (!isZeroAddress(pr.venue)) {
+    // Review of 443edd8: a removal can only take effect while its contract is still a PREVIOUS one; otherwise it can
+    // never be accepted and must not block every re-allow.
+    const prev = await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "previousVenues", args: [asset] });
+    if (Array.isArray(prev) && (prev as string[]).some((p) => typeof p === "string" && p.toLowerCase() === pr.venue!.toLowerCase())) {
+      return `the removal of one of this collateral's previous lending contracts is announced for ${day(pr.eta)}`;
+    }
+  }
   return null;
 }
 
@@ -1422,7 +1429,7 @@ export async function readKeeperPaused(client: ReadClient, i: { account: Address
         swap: { quotedIn: 0n, quotedOut: 0n, maxSlippageBps: 0, routeData: "0x" },
         repayAmount: 0n,
         withdrawAmount: 0n,
-        deadline: BigInt(i.nowS + 600),
+        deadline: 2n ** 40n, // review: never Expired before the keeper check, whatever this computer's clock says
       },
     ],
   } as never);
