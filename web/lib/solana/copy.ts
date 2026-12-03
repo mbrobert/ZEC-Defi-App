@@ -75,7 +75,7 @@ export const SOLANA_RISKS: readonly { id: string; title: string; body: string }[
   {
     id: "keeper-sells",
     title: "The keeper may sell your ZEC",
-    body: "If you grant the keeper protection, it can repay from your account's idle USDC and, when liquidation threatens, sell your ZEC to it: it pays USDC in and takes ZEC out at no worse than a fixed allowance under Kamino's oracle price — up to the daily budgets you sign, for the days you sign, and never more than the program checks on chain. Revoke it at any time. If the keeper is down or the permission has lapsed, nobody acts for you; you can always act yourself.",
+    body: "If you grant the keeper protection, it can repay from your account's idle USDC and, when liquidation threatens, sell your ZEC to it: it pays USDC in and takes ZEC out at no worse than a fixed allowance under Kamino's oracle price — up to the daily budgets you sign, for the days you sign, and never more than the program checks on chain. Kamino also caps how much ZEC can leave its ZCASH market in each daily window, for everyone together: once other withdrawals have used that window up, the keeper cannot sell your ZEC and you cannot withdraw or close until the window resets, while Kamino's own liquidations are not held by the cap — the keeper then repays from your idle USDC only. Revoke it at any time. If the keeper is down or the permission has lapsed, nobody acts for you; you can always act yourself.",
   },
   {
     id: "cross-chain-circle",

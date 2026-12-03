@@ -285,6 +285,31 @@ export interface ReserveView {
   /** The reserve's collateral and debt farms (default key = none; RT-20261124-27, facts Addendum 9: offsets 64, 96). */
   farmCollateral: PublicKey;
   farmDebt: PublicKey;
+  /**
+   * klend `config.deposit_withdrawal_cap` at 5,416 — `{configCapacity i64, currentTotal i64, lastIntervalStartTimestamp
+   * u64, configIntervalLengthSeconds u64}` (VERIFIED-SOLANA-FACTS). Every redeeming withdraw, the keeper's sale and the
+   * owner's exit included, counts against it; klend's liquidation does not (Addendum 12, RT-20261127-3). Absent =
+   * not read (fixtures that predate it).
+   */
+  depositWithdrawalCap?: WithdrawalCap;
+}
+export interface WithdrawalCap {
+  configCapacity: bigint;
+  currentTotal: bigint;
+  lastIntervalStartTimestamp: bigint;
+  configIntervalLengthSeconds: bigint;
+}
+/**
+ * What may still be withdrawn (liquidity base units) under a klend withdrawal cap at unix time `nowS` — klend
+ * `remaining_withdrawal_caps_amount` (withdrawal_cap_operations.rs, read at klend c3258aa): no interval = no cap
+ * (null here); a negative capacity = nothing; a lapsed interval counts from zero; a total above the capacity = nothing.
+ */
+export function withdrawalCapRoom(cap: WithdrawalCap, nowS: bigint): bigint | null {
+  if (cap.configIntervalLengthSeconds === 0n) return null;
+  if (cap.configCapacity < 0n) return 0n;
+  const spent = nowS > cap.lastIntervalStartTimestamp ? nowS - cap.lastIntervalStartTimestamp : 0n;
+  const total = spent >= cap.configIntervalLengthSeconds ? 0n : cap.currentTotal;
+  return total <= cap.configCapacity ? cap.configCapacity - total : 0n;
 }
 export const RESERVE_LEN = 8624;
 export function decodeReserve(b: Buffer): ReserveView {
@@ -313,6 +338,7 @@ export function decodeReserve(b: Buffer): ReserveView {
     switchboardTwap: pk(b, 5192),
     farmCollateral: pk(b, 64),
     farmDebt: pk(b, 96),
+    depositWithdrawalCap: { configCapacity: b.readBigInt64LE(5416), currentTotal: b.readBigInt64LE(5424), lastIntervalStartTimestamp: u64(b, 5432), configIntervalLengthSeconds: u64(b, 5440) },
   };
 }
 

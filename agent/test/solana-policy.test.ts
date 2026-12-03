@@ -207,3 +207,24 @@ test("RT-20261127-15: a discounted sale is planned only when idle USDC cannot re
     }
   }
 });
+
+test("RT-20261127-3: no sale over what Kamino's ZEC withdrawal cap still lets out — the idle USDC is repaid instead, else a wait", () => {
+  const v = { ...ok(P_DERISK, DEBT, 0) };
+  const free = planProtect(base(v, rung("derisk")));
+  assert.equal(free.kind, "sale", "control: no cap read → today's sale");
+  if (free.kind !== "sale") return;
+  const roomy = planProtect(base({ ...v, zecWithdrawRoom: free.sellZec }, rung("derisk")));
+  assert.equal(roomy.kind, "sale", "exactly enough room: the sale stands");
+  const capped = planProtect(base({ ...v, zecWithdrawRoom: free.sellZec - 1n }, rung("derisk")));
+  assert.equal(capped.kind, "refused");
+  if (capped.kind === "refused") {
+    assert.equal(capped.permanent, false, "the interval resets: a wait, not the owner's problem");
+    assert.match(capped.reason, /withdrawal cap/);
+  }
+  const withIdle = planProtect(base({ ...ok(P_DERISK, DEBT, 50), zecWithdrawRoom: 0n }, rung("derisk")));
+  assert.equal(withIdle.kind, "repay-only", "the idle USDC still goes to the debt (RT-20261127-5)");
+  if (withIdle.kind === "repay-only") {
+    assert.equal(withIdle.repayUsdc, 50n * USDC);
+    assert.match(withIdle.note ?? "", /withdrawal cap/);
+  }
+});

@@ -8,6 +8,7 @@ import {
   NULL_ORACLE,
   SF_ONE,
   ctokensToLiquidity,
+  withdrawalCapRoom,
   decodeObligation,
   decodeReserve,
   decodeScopeEntry,
@@ -64,6 +65,22 @@ test("the ZEC reserve decodes to LTV 40 / LT 65 / 8 decimals / Scope 430, and th
   assert.ok(one >= 99_990_000n && one <= 100_010_000n, one.toString());
   // RT-20261127-14: the capture's fee totals decode (offsets 344 / 360 / 376 after the 48-byte borrow-rate field)
   assert.equal(typeof zec.liquidityFeesSf, "bigint");
+  // RT-20261127-3: the deposit-withdrawal cap decodes to the facts file's capture: 3,000 ZEC per 86,400 s, the
+  // window's total at −111.01606145 ZEC (deposits subtract)
+  assert.equal(zec.depositWithdrawalCap?.configCapacity, 300_000_000_000n);
+  assert.equal(zec.depositWithdrawalCap?.configIntervalLengthSeconds, 86_400n);
+  assert.equal(zec.depositWithdrawalCap?.currentTotal, -11_101_606_145n);
+});
+
+test("RT-20261127-3: what klend's withdrawal cap still lets out (remaining_withdrawal_caps_amount)", () => {
+  const cap = { configCapacity: 3_000n, currentTotal: 2_900n, lastIntervalStartTimestamp: 1_000n, configIntervalLengthSeconds: 86_400n };
+  assert.equal(withdrawalCapRoom(cap, 2_000n), 100n);
+  assert.equal(withdrawalCapRoom({ ...cap, currentTotal: 3_000n }, 2_000n), 0n, "filled");
+  assert.equal(withdrawalCapRoom({ ...cap, currentTotal: 3_500n }, 2_000n), 0n, "over (a capacity lowered under the total)");
+  assert.equal(withdrawalCapRoom({ ...cap, currentTotal: -111n }, 2_000n), 3_111n, "net deposits give room back");
+  assert.equal(withdrawalCapRoom(cap, 1_000n + 86_400n), 3_000n, "the interval lapsed: counted from zero");
+  assert.equal(withdrawalCapRoom({ ...cap, configCapacity: -1n }, 2_000n), 0n, "a negative capacity: nothing");
+  assert.equal(withdrawalCapRoom({ ...cap, configIntervalLengthSeconds: 0n }, 2_000n), null, "no interval: no cap");
 });
 
 test("RT-20261127-14: the cToken rate takes klend's accumulated fees off the liquidity (klend total_supply)", () => {

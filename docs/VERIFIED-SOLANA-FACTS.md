@@ -839,3 +839,13 @@ available + borrowed, without the fees, so once a reserve has accrued them a sal
 charged for and the keeper paid for. The program (`reserve_total_supply_sf`), the keeper's `ctokensToLiquidity` and the
 web's now subtract all three. The ZEC reserve cannot be borrowed today (borrow limit 0, above), so its fees are zero and
 nothing changed in practice yet.
+
+| Subject (withdrawal cap, RT-20261127-3) | What was read | Source |
+|---|---|---|
+| Which withdraws count against `deposit_withdrawal_cap` | `redeem_reserve_collateral` adds the redeemed liquidity to the cap only when `add_amount_to_withdrawal_caps`; `REGULAR` (the redeeming withdraw `withdraw_obligation_collateral_and_redeem_reserve_collateral` and `repay_and_withdraw_redeem`) = **true**; `FOR_WITHDRAW_QUEUED_LIQUIDITY` = true; `FOR_LIQUIDATION` (`post_liquidate_redeem`) = **false** | klend `lending_market/lending_operations.rs` `redeem_reserve_collateral` and its three call sites; `state/types.rs` `RedeemCollateralOptions` |
+| The plain collateral withdraw | `withdraw_obligation_collateral` (cTokens to the user, not redeemed) does not touch the cap | klend `lending_operations.rs` `withdraw_obligation_collateral` |
+| What the cap still lets out | interval length 0 → no cap; capacity < 0 → 0; the interval lapsed (`now − last_interval_start ≥ interval`) → counted from 0; otherwise `capacity − current_total` when that is ≥ 0, else 0; a withdraw over it fails `WithdrawalCapReached`; deposits subtract from the total | klend `lending_market/withdrawal_cap_operations.rs` `remaining_withdrawal_caps_amount`, `check_and_update_withdrawal_caps` |
+
+**What it settles (RT-20261127-3).** Once a window is full, every keeper sale and the owner's `withdraw` /
+`close_position` fail while a stranger's liquidation does not. The keeper now decodes the cap (`layouts.ts`, offset
+5,416) and plans no sale above the room left (`withdrawalCapRoom`, the rule above); `RISKS.md` §22 states the residual.

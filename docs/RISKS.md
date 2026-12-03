@@ -1574,6 +1574,18 @@ Scope feed also makes the keeper value accounts UNKNOWN (it alerts, takes no act
 every owner exit keep working. A new feed outside the cross-chain lookup table makes `deposit_for_burn` 32 bytes
 larger until the table is extended (SOLANA-DEPLOY §2b).
 
+**Residual — Kamino's per-day ZEC withdrawal cap holds the keeper and the owner, not liquidators (RT-20261127-3,
+read 2026-12-02).** The ZCASH market caps how much ZEC every redeeming withdraw together may take out of the ZEC
+reserve per interval (3,000 ZEC per 86,400 s at the 2026-09-12 read; the market owner can change it). The keeper's sale
+and the owner's `withdraw` / `close_position` are redeeming withdraws and count against it; klend's liquidation redeems
+with the cap switched off (`RedeemCollateralOptions::FOR_LIQUIDATION`, VERIFIED-SOLANA-FACTS Addendum 12). So once
+other holders' withdrawals fill a window — or the owner lowers the cap — the keeper cannot sell and the owner cannot
+leave until the window resets, while a liquidator still can. What is built: the keeper reads the cap and plans no sale
+larger than what the window still lets out; it repays from the Account's idle USDC instead (RT-20261127-5) and waits.
+The web's keeper card says it. What the program could add, a founder decision: an exit through klend's plain
+`withdraw_obligation_collateral` (cTokens out, not redeemed), which the cap does not count — for the owner's exit, and
+for the keeper paid in cTokens (kZEC) rather than ZEC.
+
 **Residual — a second burn on a read that lags its own delivery (Next up 113, recorded 2026-11-30, no code).** A
 delivered crossing moves no health factor: the USDC lands idle in the Account and the repay is the rung firing again
 (`agent/src/solana/pair.ts` `idleCoversNeed`). In the tick whose resume confirms the delivery, the rung re-arms and the

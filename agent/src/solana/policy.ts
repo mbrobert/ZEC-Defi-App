@@ -189,6 +189,12 @@ export function planProtect(i: PlanInput): ProtectPlan {
   if (X > keeperCash) return refuseOrSpendIdle(`keeper capital short: the sale needs ${X.toFixed(2)} USDC, the keeper has ${keeperCash.toFixed(2)}`);
   if (!(Y > 0) || !(X > 0)) return refuseOrSpendIdle("nothing to sell after the bounds");
   const sellZec = BigInt(Math.floor(Y * ZEC_UNIT));
+  // RT-20261127-3: Kamino's per-interval ZEC withdrawal cap binds every redeeming withdraw — this sale's included, klend's
+  // liquidation not. A sale over what is left would only fail `WithdrawalCapReached`; a smaller one may not reach the
+  // disarm level or Kamino's LTV cap. Repay the idle USDC instead, and wait for the interval (not permanent).
+  if (v.zecWithdrawRoom !== undefined && v.zecWithdrawRoom !== null && sellZec > v.zecWithdrawRoom) {
+    return refuseOrSpendIdle(`Kamino's ZEC withdrawal cap leaves ${(Number(v.zecWithdrawRoom) / ZEC_UNIT).toFixed(4)} ZEC this interval and the sale needs ${(Number(sellZec) / ZEC_UNIT).toFixed(4)}: no sale until the interval resets (klend's liquidation is not capped)`);
+  }
   // In base units (M-1): the idle part is never more than the Account holds nor the budget allows, and the
   // keeper's part never more than the budget's remainder nor the keeper's own USDC.
   const r1Units = minBig(v.idleUsdc, i.grant.repayLeft);

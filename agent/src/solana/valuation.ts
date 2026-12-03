@@ -19,7 +19,7 @@
  *   S6 the numbers are sane (finite, positive collateral value when there is debt).
  */
 import { LOAN_DUST_UNITS } from "@zyo/shared";
-import { PRICE_STATUS_ALL_CHECKS, PRICE_STATUS_LIQUIDATION_CHECKS, SF_ONE, ctokensToLiquidity, type ObligationView, type ReserveView, type ScopeEntry } from "./layouts.js";
+import { PRICE_STATUS_ALL_CHECKS, PRICE_STATUS_LIQUIDATION_CHECKS, SF_ONE, ctokensToLiquidity, withdrawalCapRoom, type ObligationView, type ReserveView, type ScopeEntry } from "./layouts.js";
 
 export interface IndependentPrice {
   priceUsd: number;
@@ -85,6 +85,12 @@ export type SolanaValuation =
        * crossing ends in a plain repay, which needs no USDC TWAP check (review of Next up 133, M).
        */
       zecChecksWhole: boolean;
+      /**
+       * RT-20261127-3: ZEC (base units) Kamino's per-interval deposit-withdrawal cap still lets out of the ZEC reserve
+       * now — a sale withdraws against it, klend's liquidation does not. null = no cap (or not read). Optional so
+       * fixtures that predate it still type.
+       */
+      zecWithdrawRoom?: bigint | null;
     }
   | { kind: "UNKNOWN"; reasons: string[] };
 
@@ -172,5 +178,6 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
     independent: s.independent !== null,
     saleAllowed: pricesAllowSale(s.zecReserve.priceStatus, s.obligation.priceStatus),
     zecChecksWhole: (s.zecReserve.priceStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS,
+    zecWithdrawRoom: s.zecReserve.depositWithdrawalCap ? withdrawalCapRoom(s.zecReserve.depositWithdrawalCap, s.nowS) : null,
   };
 }
