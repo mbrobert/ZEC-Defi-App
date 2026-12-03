@@ -583,7 +583,8 @@ test("W3-MED-1: a pool token Aave does not list is refused without a pool price 
   assert.ok(Number.isNaN(noPrice.find((t) => t.symbol === "cbZEC")!.priceUsd));
   assert.throws(() => grantTokenLimits(30_000, cbbtc, noPrice), /no USD price for cbZEC/);
   // With the pool-implied price (1,075.5 USDC per cbZEC on 2026-09-10) the line is sized in cbZEC's 8 decimals.
-  const priced = grantPoolTokenPricing(["USDC", "cbZEC"], DEMO_MARKET, { cbZEC: 1_075.5 });
+  // RT-20261128-18 (review of d2ed604): a cbZEC pool price is used only under a ZEC/USD floor, so ZEC/USD is read here.
+  const priced = grantPoolTokenPricing(["USDC", "cbZEC"], { ...DEMO_MARKET, zecUsd: 1_075.5 }, { cbZEC: 1_075.5 });
   const l = grantTokenLimits(30_000, cbbtc, priced);
   const zec = l.find((x) => x.token.toLowerCase() === BASE_TOKENS.cbZEC.address.toLowerCase())!;
   assert.ok(zec, "a cbZEC line exists");

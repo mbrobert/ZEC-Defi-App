@@ -914,10 +914,14 @@ export function cbZecPriceFloorUsd(zecUsd: number | null | undefined): number | 
   return typeof zecUsd === "number" && Number.isFinite(zecUsd) && zecUsd > 0 ? zecUsd * (1 - MAX_QUOTE_DIVERGENCE) : null;
 }
 
-/** A cbZEC price raised to `cbZecPriceFloorUsd` (RT-20261128-18); an unusable price, or no floor, is returned as it is. */
+/**
+ * A cbZEC price raised to `cbZecPriceFloorUsd` (RT-20261128-18). Undefined when there is no floor (ZEC/USD unread) or
+ * no usable price: an unbounded cbZEC price never sizes or caps a keeper line (review of d2ed604 — the pool-token line
+ * and the carried-line cap used to take the raw pool price when ZEC/USD was unread).
+ */
 export function boundCbZecPrice(priceUsd: number | undefined, zecUsd: number | null | undefined): number | undefined {
   const floor = cbZecPriceFloorUsd(zecUsd);
-  if (floor === null || typeof priceUsd !== "number" || !Number.isFinite(priceUsd) || priceUsd <= 0) return priceUsd;
+  if (floor === null || typeof priceUsd !== "number" || !Number.isFinite(priceUsd) || priceUsd <= 0) return undefined;
   return Math.max(priceUsd, floor);
 }
 
@@ -931,8 +935,10 @@ export function boundCbZecPrice(priceUsd: number | undefined, zecUsd: number | n
  */
 export function grantCapPrices(i: { implied: Readonly<Partial<Record<string, number>>>; market: Pick<MarketRead, "reserves" | "zecUsd">; cbZecPrice?: number }): Partial<Record<string, number>> {
   const cbZEC = i.cbZecPrice ?? boundCbZecPrice(i.implied.cbZEC, i.market.zecUsd) ?? cbZecPriceFloorUsd(i.market.zecUsd) ?? undefined;
+  // The raw pool price is never spread through: cbZEC is keyed only by its bounded price (review of d2ed604).
+  const { cbZEC: _rawPoolPrice, ...rest } = i.implied;
   return {
-    ...i.implied,
+    ...rest,
     cbBTC: i.market.reserves.cbBTC?.priceUsd ?? i.implied.cbBTC,
     WETH: i.market.reserves.WETH?.priceUsd ?? i.implied.WETH,
     ...(cbZEC !== undefined ? { cbZEC } : {}),
@@ -984,7 +990,8 @@ export function grantPoolTokenPricing(symbols: readonly string[], market: Market
     // keeper grant (its cbZEC line — the pool-direct callback's payment — could not be sized) and
     // the wizard's "grant it later" was a promise nothing could keep. A budget line is a CAP in the
     // token's own units, so the pool's own USDC price is an honest size for it when Aave has none.
-    // RT-20261128-18: cbZEC's pool price is floored at ZEC/USD less 3 %, so a pushed pool cannot size an unbounded line.
+    // RT-20261128-18: cbZEC's pool price is floored at ZEC/USD less 3 %, so a pushed pool cannot size an unbounded line;
+    // with ZEC/USD unread it is no price at all, and `grantTokenLimits` refuses the grant by name.
     const implied = sym === "cbZEC" ? boundCbZecPrice(poolImplied[sym], market.zecUsd) : poolImplied[sym];
     const priceUsd = sym === "USDC" ? 1 : Number.isFinite(aave) && (aave as number) > 0 ? (aave as number) : (implied ?? NaN);
     return { address: t.address, symbol: sym as TokenSymbol, decimals: t.decimals, priceUsd };
