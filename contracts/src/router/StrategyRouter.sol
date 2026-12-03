@@ -109,6 +109,9 @@ contract StrategyRouter is Peripheral {
         Permit2Pull permit;
         /// @dev USDC to borrow and deploy. Must be > 0.
         uint256 borrowAmount;
+        /// @dev The lowest health factor (WAD) the owner accepts the open landing at — what Review showed, less a
+        ///      feed-move cushion (RT-20261126-23). 0 = the registry floor alone. See `_supplyAndBorrow`.
+        uint256 minHealthFactor;
         bytes32 poolId;
         uint24 rangeWidthBps;
         uint64 rebalanceDelay;
@@ -125,6 +128,8 @@ contract StrategyRouter is Peripheral {
         Permit2Pull permit;
         /// @dev USDC to borrow. Must be > 0. Lands in the account.
         uint256 borrowAmount;
+        /// @dev As `OpenParams.minHealthFactor` (RT-20261126-23).
+        uint256 minHealthFactor;
         uint256 deadline;
     }
 
@@ -416,7 +421,7 @@ contract StrategyRouter is Peripheral {
         uint256 beforeT0 = _balance(t0);
         uint256 beforeT1 = _balance(t1);
 
-        healthFactor = _supplyAndBorrow(venue, account, p.collateralAsset, p.collateralAmount, p.permit, p.borrowAmount);
+        healthFactor = _supplyAndBorrow(venue, account, p.collateralAsset, p.collateralAmount, p.permit, p.borrowAmount, p.minHealthFactor);
 
         LpOpenParams memory lpParams = LpOpenParams({
             poolId: p.poolId,
@@ -456,7 +461,7 @@ contract StrategyRouter is Peripheral {
         uint256 beforeCollateral = _balance(p.collateralAsset);
         uint256 beforeUsdc = _balance(USDC);
 
-        healthFactor = _supplyAndBorrow(venue, account, p.collateralAsset, p.collateralAmount, p.permit, p.borrowAmount);
+        healthFactor = _supplyAndBorrow(venue, account, p.collateralAsset, p.collateralAmount, p.permit, p.borrowAmount, p.minHealthFactor);
 
         _assertUnchanged(p.collateralAsset, beforeCollateral);
         _assertUnchanged(USDC, beforeUsdc);
@@ -859,8 +864,15 @@ contract StrategyRouter is Peripheral {
         address collateralAsset,
         uint256 collateralAmount,
         Permit2Pull calldata permit,
-        uint256 borrowAmount
+        uint256 borrowAmount,
+        uint256 minHf
     ) internal returns (uint256 healthFactor) {
+        // RT-20261126-23: the owner's signed minimum, so the HF Review showed is the HF the open lands at (within the
+        // cushion the site signs) whatever the page's price read said or the price did since. Capped at the book's HF
+        // BEFORE this borrow: a loan added to a book that already owes lands between the two, so a top-up of a lower
+        // book is not refused for being lower than the new loan alone.
+        uint256 hfBefore = _healthFactorOf(address(venue), account);
+        if (hfBefore < minHf) minHf = hfBefore;
         if (collateralAmount != 0) {
             if (permit.signature.length != 0) _pull(account, collateralAsset, collateralAmount, permit);
             _nested(address(venue), abi.encodeCall(ICollateralVenue.supply, (collateralAsset, collateralAmount)));
@@ -878,6 +890,7 @@ contract StrategyRouter is Peripheral {
         // own named error is what a caller sees when the router is the one composing the call.
         healthFactor = venue.healthFactor(account);
         uint256 floor = REGISTRY.entryHfFloorWad();
+        if (minHf > floor) floor = minHf;
         if (healthFactor < floor) revert EntryHfTooLow(healthFactor, floor);
         // The one record the per-position ladder derives from. A keeper never gets here
         // (the opens refuse it first); this backstop reverts rather than borrowing for it, should a future path forget

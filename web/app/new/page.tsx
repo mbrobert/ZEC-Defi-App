@@ -374,6 +374,10 @@ function Wizard() {
       // Audit wave 2, M-HIGH-2: never ask for a keeper permission the keeper cannot honour.
       keeperProtection: state.keeperProtection && !(deployment?.unsupportedVenues ?? []).includes(state.collateral),
       entryHf: review.loan.entryHf,
+      // RT-20261126-23: the open carries this as its signed minimum (less the cushion). The lower of the HF shown and the
+      // slider's: for a cbZEC loan the shown HF is priced in USD, the venue counts its own oracle, and the borrow is
+      // sized so the venue lands at or above the slider.
+      minEntryHf: Math.min(review.loan.entryHf, effective.entryHf),
       permit2Allowance: permit2Allowance,
       existingGrantCovers: grantCovered,
       keeperAssetVenues: keeperAssetVenues && keeperAssetNeedsAllow ? keeperAssetVenues : undefined,

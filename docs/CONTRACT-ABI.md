@@ -474,10 +474,12 @@ be the pool's (**`NotPoolPair(address,address)`** `0x0014ed04`); **`NotPool(addr
 Permit2Pull      { uint256 nonce; uint256 deadline; bytes signature }
 SwapQuote        { uint256 quotedIn; uint256 quotedOut; uint16 maxSlippageBps; bytes routeData }
 OpenParams       { address collateralAsset; uint256 collateralAmount; Permit2Pull permit;
-                   uint256 borrowAmount; bytes32 poolId; uint24 rangeWidthBps; uint64 rebalanceDelay;
-                   bool autoCompound; PriceBand band; uint256 deadline }
+                   uint256 borrowAmount; uint256 minHealthFactor; bytes32 poolId; uint24 rangeWidthBps;
+                   uint64 rebalanceDelay; bool autoCompound; PriceBand band; uint256 deadline }
 BorrowOnlyParams { address collateralAsset; uint256 collateralAmount; Permit2Pull permit;
-                   uint256 borrowAmount; uint256 deadline }
+                   uint256 borrowAmount; uint256 minHealthFactor; uint256 deadline }
+// minHealthFactor (WAD, RT-20261126-23, 2026-12-02): the open reverts EntryHfTooLow(hf, required) below
+// max(registry floor, min(minHealthFactor, the venue's HF for the account BEFORE this borrow)); 0 = floor only.
 UnwindParams     { address collateralAsset; uint256[] positionIds; PriceBand band; SwapQuote swap;
                    uint256 repayAmount; uint256 withdrawAmount; uint256 deadline }
 LpOnlyParams     { uint256 usdcAmount; bytes32 poolId; uint24 rangeWidthBps; uint64 rebalanceDelay;
@@ -489,8 +491,8 @@ BurnToPerpParams { uint256 amount; uint256 maxFee; uint32 minFinalityThreshold; 
 
 | selector | function | notes |
 |---|---|---|
-| `0x3c2639d6` | `openLeveragedLp(OpenParams) → (uint256 positionId,uint256 healthFactor)` | Permit2 pull → supply → borrow USDC → LP open (USDC single-sided; pool must contain USDC) |
-| `0x16e05d79` | `openBorrowOnly(BorrowOnlyParams) → uint256 healthFactor` | **new** — the "hold" shape; same registry gate, deadline, floor and delta assertions; nothing deployed |
+| `0x35de68fd` | `openLeveragedLp(OpenParams) → (uint256 positionId,uint256 healthFactor)` | Permit2 pull → supply → borrow USDC → LP open (USDC single-sided; pool must contain USDC) |
+| `0x65e45981` | `openBorrowOnly(BorrowOnlyParams) → uint256 healthFactor` | **new** — the "hold" shape; same registry gate, deadline, floor and delta assertions; nothing deployed |
 | `0x08435e75` | `unwind(UnwindParams) → (uint256 usdcFromLp,uint256 repaid,uint256 withdrawn,uint256 healthFactor)` | closeMany on the venue that says the account owns the first id (`ownedPool`: the engine venue first, then the direct one; stale ids reported at any index) → swap the non-USDC leg under the quote through THAT venue's adapter → repay on EVERY venue the account owes, lowest HF first, one `VenueRepaid` each (a fixed repay against zero debt is a no-op) → **since 2026-09-11** withdraw from EVERY venue holding the account's collateral, current pointer first, each gated on its own GLOBAL HF, one `VenueWithdrawn` each (`max` = all everywhere; a fixed amount is a total in venue order, `CollateralShort` if unmet). Works on a DISABLED ASSET; refuses through a DISABLED VENUE. Selector unchanged |
 | `0x780469bb` | `sweep(address[] tokens)` | whole balances to `account.owner()` — earnings to the wallet |
 | `0x7d24b87e` | `openLpOnly(LpOnlyParams) → uint256 positionId` | **2026-09-13, D6 / A5.1** — USDC the account already holds (arrived by CCTP from the user's Solana account, or idle) → `lpVenue.open` single-sided; no supply, no borrow, `entryHfWad` untouched; `ZeroAmount` / `UsdcShort(asked, held)` / `PoolWithoutUsdc` / `UnknownPool` / `Expired`; balance-delta assertions |

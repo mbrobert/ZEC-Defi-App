@@ -17,7 +17,7 @@
  */
 import type { Address, Hex } from "viem";
 import { LP_VENUE_ABI } from "./abi/oilskin";
-import { AAVE_ORACLE_ABI, ERC20_ABI } from "./abi/aave";
+import { AAVE_ORACLE_ABI, ERC20_ABI, POOL_DATA_PROVIDER_ABI } from "./abi/aave";
 import { AERO_DEX, COLLATERAL_ASSETS, poolByLpPoolId, type CuratedPool, type TokenSymbol } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS, CHAIN, CHAIN_ID, PERMIT2 } from "./chain";
 import { assessGas, shortenRevert, type GasAssessment, type GasClient } from "./gas";
@@ -29,6 +29,8 @@ import {
   lpEntriesClosedLine,
   type HoldCloseInput,
   encodeOpenWrite,
+  openBorrowAtomic,
+  openMinHfWad,
   encodeRevokeAllWrite,
   encodeKeeperAssetWrite,
   encodeUnwindWrite,
@@ -263,6 +265,35 @@ async function requireBandCentreNearOracle(read: ReadClient, pool: CuratedPool, 
 }
 
 /**
+ * RT-20261126-23: the borrow was sized from the page's price read, and the open carries the minimum health factor the
+ * owner saw (`openMinHfWad`), which the router enforces. This re-reads the price the borrow was sized from (Aave's
+ * oracle and liquidation threshold, as Review did) just before any prompt, so a fall since Review is said here — not as
+ * an open that reverts `EntryHfTooLow` after an approval and a signature. It is a courtesy, not the protection: a lying
+ * read RPC could pass it, and the router's check still refuses. cbZEC's own fresh check runs in `cbZecSignTimeRefusal`.
+ * Returns the refusal sentence, or null to go ahead.
+ */
+export async function signTimeHfRefusal(ctx: RunContext, input: OpenPlanInput): Promise<string | null> {
+  const minWad = openMinHfWad(input);
+  if (input.collateral === "cbZEC" || minWad === 0n) return null;
+  const token = BASE_TOKENS[input.collateral];
+  const [price, cfg] = await safeMulticall(ctx.read, [
+    { address: AAVE_V3.oracle, abi: AAVE_ORACLE_ABI, functionName: "getAssetPrice", args: [token.address] },
+    { address: AAVE_V3.poolDataProvider, abi: POOL_DATA_PROVIDER_ABI, functionName: "getReserveConfigurationData", args: [token.address] },
+  ]);
+  const lt = Array.isArray(cfg) && typeof cfg[2] === "bigint" ? cfg[2] : null;
+  if (typeof price !== "bigint" || price <= 0n || lt === null || lt <= 0n) {
+    return `${input.collateral}'s price could not be re-read just now, so this loan cannot be checked against the health factor you reviewed. Nothing was signed. Try again in a minute.`;
+  }
+  // Collateral value and debt in Aave's 8-decimal USD, as the venue counts them (USDC at $1).
+  const collateralUsd8 = (toAtomic(input.collateralAmount, token.decimals) * price) / 10n ** BigInt(token.decimals);
+  const debtUsd8 = openBorrowAtomic(input) * 100n;
+  const landedWad = (collateralUsd8 * lt * 10n ** 18n) / (10_000n * debtUsd8);
+  if (landedWad >= minWad) return null;
+  const hf = (w: bigint) => (Number(w / 10n ** 14n) / 1e4).toFixed(2);
+  return `${input.collateral}'s price has moved since you reviewed this loan: at today's price it would open at a health factor of ${hf(landedWad)}, under the ${(input.minEntryHf ?? input.entryHf ?? 0).toFixed(2)} you reviewed. Nothing was signed. Go back to Review to see the new numbers.`;
+}
+
+/**
  * Open flow: approve (if needed) → permit signature → [band quote] → the one
  * transaction (createAccountAndExec / execWithCallback) → optional grant.
  */
@@ -337,6 +368,11 @@ export async function runOpen(
       emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `New ${input.collateral} positions wait while ${listChange}: opening now would put new collateral behind a lending contract list that is about to change, and the keeper stops acting on ${input.collateral} once it does until you allow it again. Nothing was signed. Your dashboard shows the change; open after it takes effect.` });
       return null;
     }
+  }
+  const hfRefusal = await signTimeHfRefusal(ctx, input);
+  if (hfRefusal) {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: hfRefusal });
+    return null;
   }
 
   // The keeper grant is decided BEFORE any prompt (reduction 2 and its review): a grant that cannot be sized is

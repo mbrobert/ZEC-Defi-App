@@ -1201,7 +1201,7 @@ const OIL_CONTRACTS = Object.freeze({
      execBatch hits it too; openBorrowOnly is the first-class "hold" shape that
      replaced that batch. */
   entry: {
-    borrowOnly: "StrategyRouter.openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256))",
+    borrowOnly: "StrategyRouter.openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256,uint256))",
     leveragedLp: "StrategyRouter.openLeveragedLp(...)",
     floorEnforcedAt: "AaveV3Venue.borrow — reads the account's GLOBAL health factor after the borrow",
     floorError: "EntryHfTooLow(hf, floor)",

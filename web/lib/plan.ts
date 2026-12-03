@@ -34,6 +34,7 @@ import { toAtomic } from "./math";
 import type { PriceBand } from "./tickmath";
 import type { EarlyPenalty, EarlyPenaltyRead } from "./reads";
 import type { SizingBasis } from "./keeper";
+import { CBZEC_SIZING_MARGIN_BPS } from "./cbzec";
 
 export const DEADLINE_MINUTES = 20;
 /** Product policy: price may move this much between quote and execution before the venue refuses (Simple mode). */
@@ -283,6 +284,29 @@ export interface OpenPlanInput {
   keeperProtection: boolean;
   /** Entry health factor the venue will check against the registry floor, for the plain sentence. */
   entryHf?: number;
+  /**
+   * RT-20261126-23: the health factor the open must land at or above, before the cushion (`openMinHfWad`). The page
+   * sets it to the lower of the HF shown and the slider's. A top-up of a book that already owes lower is not refused:
+   * the router caps the minimum at the book's HF before the borrow. Absent = `entryHf`.
+   */
+  minEntryHf?: number;
+}
+
+/** The cushion under the stop for cbBTC / WETH borrows, bps: Aave's own app multiplies a max borrow by 0.99 (Addendum 31 §3). */
+export const AAVE_LIKE_CUSHION_BPS = 100;
+
+/**
+ * RT-20261126-23: the minimum health factor the owner signs into the open (`minHealthFactor`, WAD): the HF shown on
+ * Review less the founder's feed-move cushion for the collateral (2026-11-28, Next up 89: 1.3 % cbZEC, 1 % cbBTC /
+ * WETH), so one ordinary price tick between Review and the block does not revert the open, but a lying price read or a
+ * fall since Review that would land a "Sheltered 1.55" choice near the floor does (the router refuses `EntryHfTooLow`).
+ * 0 = no HF given: the registry floor alone, as before.
+ */
+export function openMinHfWad(i: Pick<OpenPlanInput, "collateral" | "entryHf" | "minEntryHf">): bigint {
+  const hf = i.minEntryHf ?? i.entryHf;
+  if (hf === undefined || !Number.isFinite(hf) || hf <= 0) return 0n;
+  const cushionBps = i.collateral === "cbZEC" ? CBZEC_SIZING_MARGIN_BPS : BigInt(AAVE_LIKE_CUSHION_BPS);
+  return (BigInt(Math.floor(hf * 1e6)) * 10n ** 12n * (10_000n - cushionBps)) / 10_000n;
 }
 
 /** The borrow the chain will be asked for, in USDC base units: the sized bigint, or (cbBTC / WETH) the float to 6 places. */
@@ -544,6 +568,7 @@ export function encodeOpenWrite(i: OpenPlanInput, permit: PermitSig, band: Price
               collateralAmount: collateralAtomic,
               permit: permitTuple,
               borrowAmount: borrowAtomic,
+              minHealthFactor: openMinHfWad(i),
               deadline: BigInt(i.deadline),
             },
           ],
@@ -559,6 +584,7 @@ export function encodeOpenWrite(i: OpenPlanInput, permit: PermitSig, band: Price
                 collateralAmount: collateralAtomic,
                 permit: permitTuple,
                 borrowAmount: borrowAtomic,
+                minHealthFactor: openMinHfWad(i),
                 poolId: i.enginePoolId,
                 rangeWidthBps: chainLp.rangeWidthBps,
                 rebalanceDelay: chainLp.rebalanceDelay,

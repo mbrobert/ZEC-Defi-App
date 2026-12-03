@@ -1417,6 +1417,19 @@ three-call batch cannot be produced by either entry point).
 first-time-user transaction through `createAccountAndExec` and shows it is
 atomic — the account is not even created.
 
+**Since RT-20261126-23 (2026-12-02): the HF shown is the HF the open lands at.**
+The borrow is a fixed USDC amount sized from the page's price read, so a lying
+read RPC (24 % high on cbBTC) or a fall between Review and the block used to
+open a "Sheltered 1.55" choice near the floor, with no acknowledgement asked.
+Both opens now carry `minHealthFactor`, the HF Review showed less the founder's
+feed-move cushion (1 % cbBTC / WETH, 1.3 % cbZEC; Next up 89), and the router
+refuses `EntryHfTooLow` below it. It is capped at the account's HF on the venue
+before the borrow (a loan added to a book lands between the two), so a top-up of
+a book that already owes lower is held only to that book. `runOpen` re-reads the
+price first and says so before any prompt. Residual: a fall of up to the cushion
+between Review and the block still lands that much under the HF shown; a fall
+beyond it reverts the open (no funds move; the network fee is spent).
+
 **Does not.** As in §8: an owner calling Aave directly from their own account
 can still open below the floor. The product's job is never to *build* such a
 sequence, and it no longer does.

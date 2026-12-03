@@ -81,7 +81,9 @@ sequenceDiagram
 ```
 
 `OpenParams` (`StrategyRouter.sol`): `collateralAsset`, `collateralAmount`,
-`permit{nonce, deadline, signature}`, `borrowAmount` (> 0), `poolId`,
+`permit{nonce, deadline, signature}`, `borrowAmount` (> 0), `minHealthFactor`
+(WAD; the HF Review showed less the feed-move cushion, 1 % cbBTC / WETH and 1.3 %
+cbZEC, RT-20261126-23), `poolId`,
 `rangeWidthBps` (total tick span, [150, 5000]), `rebalanceDelay` (seconds),
 `autoCompound`, `band{minSqrtPriceX96, maxSqrtPriceX96}`, `deadline`. Web
 defaults: deadline 20 minutes, band tolerance 100 bps of price in Simple mode,
@@ -90,8 +92,11 @@ enabled (`AssetDisabled(asset, note)` — cbZEC — or `AssetNotOffered` at the
 venue), a disabled venue (`VenueDisabled`), a pool without USDC, a pool whose
 two tokens are the same (`DegeneratePool`), a width outside the bounds, a band
 wider than `MAX_BAND_BPS` (`BandTooWide`), a price outside the band, a
-post-borrow HF below the registry floor (1.13), an expired deadline, a wrong-spender or
-reused Permit2 nonce.
+post-borrow HF below the registry floor (1.13) or below the signed `minHealthFactor`
+(capped at the account's HF on that venue before the borrow, so a top-up of a lower book
+is not refused), an expired deadline, a wrong-spender or reused Permit2 nonce. Before any
+prompt `runOpen` re-reads the Aave price and liquidation threshold the cbBTC / WETH borrow
+was sized from and refuses, in words, an open that would now land under that minimum.
 
 ## 2 · Deposit — borrow and hold (no LP)
 

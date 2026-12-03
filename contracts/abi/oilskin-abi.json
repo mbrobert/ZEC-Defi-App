@@ -10117,13 +10117,13 @@
           "stateMutability": "view",
           "outputs": "uint256"
         },
-        "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256))": {
-          "selector": "0x16e05d79",
+        "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256,uint256))": {
+          "selector": "0x65e45981",
           "stateMutability": "nonpayable",
           "outputs": "uint256"
         },
-        "openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": {
-          "selector": "0x3c2639d6",
+        "openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": {
+          "selector": "0x35de68fd",
           "stateMutability": "nonpayable",
           "outputs": "uint256,uint256"
         },
@@ -10935,6 +10935,11 @@
                   "internalType": "uint256"
                 },
                 {
+                  "name": "minHealthFactor",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                },
+                {
                   "name": "deadline",
                   "type": "uint256",
                   "internalType": "uint256"
@@ -10994,6 +10999,11 @@
                 },
                 {
                   "name": "borrowAmount",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                },
+                {
+                  "name": "minHealthFactor",
                   "type": "uint256",
                   "internalType": "uint256"
                 },

@@ -27,7 +27,7 @@ import { findCell, refusalPlain, type ForecastCell, type ForecastView } from "./
 import { findVerdict, type GateEntry, type GateView } from "./gate";
 import { fmtUsd } from "./format";
 import { planLoan, planYield, toAtomic, type LoanPlan, type YieldPlan } from "./math";
-import { DEFAULT_BAND_TOLERANCE_BPS, MAX_BAND_TOLERANCE_BPS, lpEntriesClosedLine } from "./plan";
+import { AAVE_LIKE_CUSHION_BPS, DEFAULT_BAND_TOLERANCE_BPS, MAX_BAND_TOLERANCE_BPS, lpEntriesClosedLine } from "./plan";
 import type { MarketRead, VenueHealth } from "./reads";
 import ZEC_FALLS_24H from "./zec-falls-24h.json";
 import type { B20ProbeVerdict } from "@zyo/shared";
@@ -163,8 +163,8 @@ export function lowHfAcknowledgmentText(i: { entryHf: number; collateral: string
   );
 }
 
-/** The cushion under the stop for cbBTC / WETH borrows, bps: Aave's own app multiplies a max borrow by 0.99 (Addendum 31 §3). */
-export const AAVE_LIKE_CUSHION_BPS = 100;
+/** The cushion under the stop for cbBTC / WETH borrows (defined in plan.ts, where the signed minimum HF uses it too). */
+export { AAVE_LIKE_CUSHION_BPS };
 
 /** What stops the slider, in words. */
 export function bindingPlain(binding: LtvBindingCap, floor: number): string {

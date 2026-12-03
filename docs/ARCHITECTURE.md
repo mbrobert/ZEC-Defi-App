@@ -352,7 +352,10 @@ actually sticks to the router still reverts.
   signature = the account already holds the collateral; `collateralAmount = 0`
   = borrow against collateral already supplied) → `venue.supply` →
   `venue.borrow(USDC)` (the venue enforces the floor) → the router re-reads the
-  HF and raises its own named `EntryHfTooLow` → `lpVenue.open` single-sided in
+  HF and raises its own named `EntryHfTooLow` below the floor or below the
+  owner's signed `minHealthFactor` (the HF Review showed less the feed-move
+  cushion, capped at the venue's HF before the borrow; RT-20261126-23) →
+  `lpVenue.open` single-sided in
   USDC with the caller's band, width, delay, auto-compound.
 - `openBorrowOnly(BorrowOnlyParams)` — **new**: the "hold" shape as a
   first-class entry point. Permit2 pull → supply → borrow, nothing deployed,

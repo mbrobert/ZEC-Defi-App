@@ -110,8 +110,8 @@ test("every function the web encodes exists in the artifact bundle with an ident
 });
 
 test("the selectors the web actually encodes are the artifact's, byte for byte", () => {
-  assert.equal(SELECTORS.StrategyRouter["openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))"], "0x3c2639d6");
-  assert.equal(SELECTORS.StrategyRouter["openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256))"], "0x16e05d79");
+  assert.equal(SELECTORS.StrategyRouter["openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))"], "0x35de68fd");
+  assert.equal(SELECTORS.StrategyRouter["openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256,uint256))"], "0x65e45981");
   assert.equal(SELECTORS.StrategyRouter["unwind((address,uint256[],(uint160,uint160),(uint256,uint256,uint16,bytes),uint256,uint256,uint256))"], "0x08435e75");
   assert.equal(SELECTORS.StrategyRouter["sweep(address[])"], "0x780469bb");
   assert.equal(SELECTORS.OilskinAccount["exec(address,uint256,bytes)"], "0x0565bb67");
@@ -216,10 +216,10 @@ test("every call the product builds starts with the selector the artifact bundle
   const inner = (data: Hex) => (decodeFunctionData({ abi: ACCOUNT_ABI, data }).args[2] as Hex).slice(0, 10);
   assert.equal(
     inner(encodeOpenWrite(open, permit, BAND).data),
-    selectorOf("StrategyRouter", "openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))"),
+    selectorOf("StrategyRouter", "openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))"),
     "openLeveragedLp",
   );
-  assert.equal(inner(encodeOpenWrite({ ...open, strategy: "hold", enginePoolId: undefined }, permit, BAND).data), selectorOf("StrategyRouter", "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256))"), "openBorrowOnly");
+  assert.equal(inner(encodeOpenWrite({ ...open, strategy: "hold", enginePoolId: undefined }, permit, BAND).data), selectorOf("StrategyRouter", "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256,uint256))"), "openBorrowOnly");
   assert.equal(
     inner(encodeUnwindWrite({ account: ACCOUNT, positionIds: [42n], collateral: "cbBTC", deployment: LIVE, deadline: 1_800_000_000, bandToleranceBps: 100, quote }, BAND).data),
     selectorOf("StrategyRouter", "unwind((address,uint256[],(uint160,uint160),(uint256,uint256,uint16,bytes),uint256,uint256,uint256))"),
