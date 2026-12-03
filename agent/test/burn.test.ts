@@ -355,11 +355,15 @@ describe("review of Next up 50: 'burned nothing' is final only when it cannot ch
 describe("RT-20261126-20: dust is not worth a crossing, and a burn whose simulation reverted is REFUSED", () => {
   const base = { account: ACCOUNT_A, router: ROUTER, pools: poolMap(POOL_A), positions: [], maxFeeBps: 2, minFinalityThreshold: 1000, bandToleranceBps: 100, nowS: 1_800_000_000n, txDeadlineS: 120 };
 
-  it("idle-only: planned only when the idle USDC alone delivers the need after the fee; less is NOTHING", () => {
+  it("idle-only: planned when the idle USDC covers at least D29's 95 % of what delivers the need after the fee; less is NOTHING", () => {
     const need = 1_000_000_000n;
     const gross = grossForFee(need, 2);
+    const at95 = (gross * 9_500n + 9_999n) / 10_000n; // the least idle that covers 95 % of the grossed-up need
     assert.equal(planBurn({ ...base, action: "burn-emergency", idleUsdc: 1n, usdcNeeded: need }).kind, "NOTHING", "a 1-unit donation");
-    assert.equal(planBurn({ ...base, action: "burn-derisk", idleUsdc: gross - 1n, usdcNeeded: need }).kind, "NOTHING", "one unit short");
+    assert.equal(planBurn({ ...base, action: "burn-derisk", idleUsdc: at95 - 1n, usdcNeeded: need }).kind, "NOTHING", "one unit under 95 %");
+    assert.equal(planBurn({ ...base, action: "burn-derisk", idleUsdc: at95, usdcNeeded: need }).kind, "CALLS", "95 % of it");
+    assert.equal(planBurn({ ...base, action: "burn-emergency", idleUsdc: (gross * 99n) / 100n, usdcNeeded: need }).kind, "CALLS", "review of 935d258: 99 % of the need is not left unused on Base");
+    assert.equal(planBurn({ ...base, action: "burn-derisk", idleUsdc: gross - 1n, usdcNeeded: need }).kind, "CALLS", "one unit short");
     assert.equal(planBurn({ ...base, action: "burn-derisk", idleUsdc: gross, usdcNeeded: need }).kind, "CALLS", "covers it exactly");
   });
 

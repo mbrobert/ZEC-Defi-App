@@ -2,6 +2,7 @@ import { encodeFunctionData, type Hex } from "viem";
 import { strategyRouterAbi } from "../abi/oilskin.js";
 import type { Address } from "../types/evm.js";
 import { MAX_UINT256 } from "../types/evm.js";
+import { TOPUP_SKIP_COVER_BPS } from "../solana/pair.js";
 import { NO_SWAP, type SwapQuote } from "./quote.js";
 
 /**
@@ -442,13 +443,19 @@ export function planBurn(input: BurnPlanInput): Plan {
   }
   // RT-20261126-20: an idle-only burn opens a crossing, and while it is in flight every later firing of the rung waits
   // on it (bridgeDecision) — so one that cannot answer the rung is worse than none. With nothing to close it is planned
-  // only when the idle USDC alone delivers the need after Circle's fee, or, with no need given, when it can carry a fee
-  // under the router's cap at all (`unfeeable`, the rule dust ids already follow). Anything less is NOTHING: the Base
-  // leg is refused and the Solana side answers the rung (reserve, keeper-funded sale) the same tick (CC-2). A stranger's
-  // 1-unit donation, or a close's dust, no longer turns the rung into a crossing of dust.
+  // only when the idle USDC covers at least TOPUP_SKIP_COVER_BPS (D29, 95 %) of what delivers the need after Circle's
+  // fee, or, with no need given, when it can carry a fee under the router's cap at all (`unfeeable`, the rule dust ids
+  // already follow). Anything less is NOTHING: the Base leg is refused and the Solana side answers the rung (reserve,
+  // keeper-funded sale) the same tick (CC-2). A stranger's 1-unit donation, or a close's dust, no longer turns the rung
+  // into a crossing of dust.
+  // Review of 935d258: the full grossed-up need as the floor left 99 % of it unused on Base whenever the Solana side
+  // had no reserve and no sale allowance. D29 is the founder's line for this same question — is USDC the Account already
+  // holds near enough to a rung's need to be the answer rather than another route (there, a crossing or a ZEC sale;
+  // here, the reserve or a sale) — so it is reused, not a new number: a donation that opens a crossing must be nearly
+  // the whole need, and delivering it is then most of the repay.
   if (selection.ids.length === 0) {
-    if (grossNeeded !== null && input.idleUsdc < grossNeeded) {
-      return { kind: "NOTHING", reason: `no LP value to close, and the ${input.idleUsdc} idle USDC base units on Base cannot deliver the ${input.usdcNeeded} the rung needs after Circle's fee (${grossNeeded} to burn) — not worth a crossing; the Solana side answers` };
+    if (grossNeeded !== null && input.idleUsdc * BPS < grossNeeded * BigInt(TOPUP_SKIP_COVER_BPS)) {
+      return { kind: "NOTHING", reason: `no LP value to close, and the ${input.idleUsdc} idle USDC base units on Base cover under ${TOPUP_SKIP_COVER_BPS / 100} % of the ${grossNeeded} that delivers the ${input.usdcNeeded} the rung needs after Circle's fee — not worth a crossing; the Solana side answers` };
     }
     if (grossNeeded === null && unfeeable(input.idleUsdc)) {
       return { kind: "NOTHING", reason: `no LP value to close, and ${input.idleUsdc} idle USDC base units is too little to carry any fee under the router's cap — not worth a crossing` };
