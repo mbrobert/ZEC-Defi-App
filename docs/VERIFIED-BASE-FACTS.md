@@ -2215,6 +2215,16 @@ So an open's own gas use (1.32 M) sat inside the window in which the stake was s
 mine the position unstaked for its life. After the fix the smallest limit that succeeds is the smallest that stakes, and
 the read of the cap costs about 900 gas.
 
+**Only a cap a transaction can meet is a guard** (review of 9ce993b, 2026-12-02). The guard is bounded by the
+per-transaction gas cap of 16,777,216 (EIP-7825, Addendum 33 §1), not by the block gas limit (40,000,000, Addendum 33
+§2): Aero's Safe can set `clGaugeTapeGasLimit()` to any value, and a value no transaction can hand the factory would
+otherwise make every deposit fail `'GL'` and every open revert `StakeGasShort` at every gas limit. The venue keeps the cap
+as a guard only while the cap plus an eighth fits below `min(16,777,216, block gas limit)` less the gas the venue itself
+has spent in this open before the deposit; any other cap is treated as no guard and the stake is skipped
+(`StakeSkipped`). The eighth covers the five frames' 1/64 hold-back on the way down (about 7.6 %) with a margin of
+about 3.8 % of the reachable gas for what the transaction spent before reaching the venue, which the venue cannot see;
+a cap inside that margin can still go either way. Pinned by `contracts/test/audit-regressions/AeroUnmeetableTape.t.sol`.
+
 ### 3 · What the keeper gate's health reads cost (Next up 79, item 10's plan)
 
 `StrategyRouter.unwind` on the keeper path reads every exit venue's `healthFactor` and `debt(account, USDC)` before an

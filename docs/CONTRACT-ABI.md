@@ -362,7 +362,9 @@ spacing; the NFT is `approve`d to the gauge and `deposit`ed when Aero's LeafVote
 `isActivated(gauge)` and the gauge factory's `emissionCap(gauge)` is above zero, else held unstaked
 (`StakeSkipped`) — but never for want of gas: a deposit that fails while the venue holds less than the
 factory's `clGaugeTapeGasLimit()` plus an eighth of the gas it called with reverts the open with
-**`StakeGasShort(uint256 gasAtStake)`** `0x9f301f97` (RT-20261127-12, `VERIFIED-BASE-FACTS.md` Addendum 37 §2);
+**`StakeGasShort(uint256 gasAtStake)`** `0x9f301f97` (RT-20261127-12, `VERIFIED-BASE-FACTS.md` Addendum 37 §2) —
+only for a cap one transaction can meet (EIP-7825's 16,777,216 per-transaction cap, less what the open has already
+spent in the venue); a cap no transaction can meet is no guard and the stake is skipped;
 `rebalanceDelay` / `autoCompound` are accepted and ignored (no rebalancer);
 `close` = gauge `withdraw` (pays the AERO, or defers it when Aero's mint refuses — never reverts on
 the reward side) or NPM `collect` (fees while unstaked) — fee once per distinct token — then

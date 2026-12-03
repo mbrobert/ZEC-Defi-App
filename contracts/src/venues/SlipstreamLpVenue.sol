@@ -88,6 +88,9 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     uint256 public constant MAX_ENUMERATION = 512;
     /// @dev Pool fees are in pips (1e-6): `fee()` = 2000 is 0.2 %.
     uint256 private constant PIPS = 1_000_000;
+    /// @dev EIP-7825's per-transaction gas cap, enforced on Base since the Azul hardfork (VERIFIED-BASE-FACTS
+    ///      Addendum 33 §1): no open, however it is sent, holds more gas than this.
+    uint256 private constant TX_GAS_CAP = 16_777_216;
     uint256 private constant Q96 = 2 ** 96;
     /// @dev Reference liquidity for the to-ratio sizing: only the RATIO of the two amounts matters.
     uint128 private constant REF_LIQUIDITY = 1e24;
@@ -235,12 +238,13 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     ///      staked when the gauge is activated and paying; what the pool did not take stays in the account; no
     ///      allowance survives.
     function open(LpOpenParams calldata p) external override returns (uint256 positionId) {
+        uint256 gIn = gasleft();
         _validate(p.rangeWidthBps, p.rebalanceDelay, p.deadline);
         if (p.amount0 == 0 && p.amount1 == 0) revert ZeroAmounts();
         if (p.poolId != POOL_ID) revert PoolInactive(p.poolId);
         (, int24 tick) = _checkBand(p.band);
         (int24 lower, int24 upper) = _centredTicks(tick, p.rangeWidthBps);
-        positionId = _openRange(lower, upper, p.amount0, p.amount1, p.band, p.deadline);
+        positionId = _openRange(lower, upper, p.amount0, p.amount1, p.band, p.deadline, gIn);
         emit LpOpened(msg.sender, POOL_ID, positionId, p.amount0, p.amount1, p.rangeWidthBps);
     }
 
@@ -255,12 +259,13 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         PriceBand calldata band,
         uint256 deadline
     ) external override returns (uint256 newPositionId) {
+        uint256 gIn = gasleft();
         if (amount0 == 0 && amount1 == 0) revert ZeroAmounts();
         if (deadline < block.timestamp) revert Expired(deadline);
         _requireOwned(positionId);
         (,,,,, int24 lower, int24 upper,,,,,) = NPM.positions(positionId);
         _checkBand(band);
-        newPositionId = _openRange(lower, upper, amount0, amount1, band, deadline);
+        newPositionId = _openRange(lower, upper, amount0, amount1, band, deadline, gIn);
         emit LpIncreased(msg.sender, positionId, newPositionId, amount0, amount1);
     }
 
@@ -536,10 +541,16 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
 
     // -------------------------------------------------------------- internal
 
-    function _openRange(int24 lower, int24 upper, uint256 a0, uint256 a1, PriceBand calldata band, uint256 deadline)
-        internal
-        returns (uint256 id)
-    {
+    /// @dev `gIn` = the gas the venue held when the open or increase began (for `_stake`'s reach test).
+    function _openRange(
+        int24 lower,
+        int24 upper,
+        uint256 a0,
+        uint256 a1,
+        PriceBand calldata band,
+        uint256 deadline,
+        uint256 gIn
+    ) internal returns (uint256 id) {
         if (a0 == 0 || a1 == 0) (a0, a1) = _toRatio(a0, a1, lower, upper, band, deadline);
         uint128 liquidity;
         uint256 used0;
@@ -547,7 +558,7 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
         (id, liquidity, used0, used1) = _mint(lower, upper, a0, a1, deadline);
         if (a0 > used0) emit RefundLeft(msg.sender, TOKEN0, a0 - used0);
         if (a1 > used1) emit RefundLeft(msg.sender, TOKEN1, a1 - used1);
-        bool staked = _stake(id);
+        bool staked = _stake(id, gIn);
         emit LpMinted(msg.sender, id, lower, upper, liquidity, used0, used1, staked);
     }
 
@@ -694,7 +705,15 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     ///      frame's gas held back on the way down (EIP-150; five frames from here to the factory), so
     ///      such a failure is always below that line, and an estimator searching higher reaches the
     ///      limit that stakes. A refusal with ample gas is still skipped and reported.
-    function _stake(uint256 id) internal returns (bool) {
+    ///      Only a cap a transaction can meet is a guard. No Base transaction carries more than
+    ///      `TX_GAS_CAP` (nor more than the block's gas), and this open has already spent `gIn - g` of it
+    ///      in the venue, so the venue can hold at most `cap - (gIn - g)` at the deposit. A tape cap that,
+    ///      with the same eighth added, does not fit below that is treated as no guard and the stake is
+    ///      skipped: otherwise every open would revert `StakeGasShort` at every gas limit (the review of
+    ///      9ce993b). The eighth covers the five frames' 1/64 hold-back (about 7.6 %) with a margin of about
+    ///      3.8 % of the reachable gas for what the transaction spent before reaching the venue, which the
+    ///      venue cannot see; a cap inside that margin can still go either way.
+    function _stake(uint256 id, uint256 gIn) internal returns (bool) {
         bool payable_;
         uint256 tape;
         try VOTER.isActivated(address(GAUGE)) returns (bool a) {
@@ -703,9 +722,9 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
                     try ISlipstreamGaugeFactory(f).emissionCap(address(GAUGE)) returns (uint128 c) {
                         payable_ = c != 0;
                     } catch {}
-                    // Unreadable, or above the block's gas: no tape guard can pass anyway, so none is assumed.
+                    // Unreadable, or at or above what one transaction can carry: no guard is assumed.
                     try ISlipstreamGaugeFactory(f).clGaugeTapeGasLimit() returns (uint256 l) {
-                        if (l < block.gaslimit) tape = l;
+                        if (l < _txGasCap()) tape = l;
                     } catch {}
                 } catch {}
             }
@@ -731,10 +750,22 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
             _stakedHere[msg.sender].add(id);
             return true;
         } catch (bytes memory r) {
-            if (gasleft() < tape + g / 8) revert StakeGasShort(g);
+            if (gasleft() < tape + g / 8 && _tapeMeetable(tape, gIn - g)) revert StakeGasShort(g);
             emit StakeSkipped(msg.sender, id, r);
             return false;
         }
+    }
+
+    /// @dev The most gas one transaction can carry here: EIP-7825's cap, or the block's gas if lower.
+    function _txGasCap() internal view returns (uint256) {
+        return block.gaslimit < TX_GAS_CAP ? block.gaslimit : TX_GAS_CAP;
+    }
+
+    /// @dev Whether a tape cap (below `_txGasCap()`, so no overflow) is one a transaction could meet, the
+    ///      venue having spent `used` of the open's gas before the deposit (see `_stake`).
+    function _tapeMeetable(uint256 tape, uint256 used) internal view returns (bool) {
+        uint256 cap = _txGasCap();
+        return used < cap && tape + tape / 8 < cap - used;
     }
 
     /// @dev Collect what `ids` have earned into the account and take the fee once per distinct
