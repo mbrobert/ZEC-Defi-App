@@ -6,7 +6,7 @@
 //       → the build's hash (sha256 of the file with trailing zero bytes removed — what `solana-verify
 //         get-executable-hash` prints). Record it beside the reviewed commit in docs/DEPLOYMENTS.md.
 //   node solana/scripts/upgrade-check.mjs --proposal <squads multisig> <transaction index> --program <id>
-//                                         (--hash <hex> | --so <path>) --expect <squads vault>
+//                                         (--hash <hex> | --so <path>) --expect <squads vault> --spill <agreed address>
 //                                         [--vault-index <n>] [--buffer <announced buffer>] [--rpc <url>]
 //       → BEFORE approving, and again before executing: reads the Squads v4 VaultTransaction the proposal will run
 //         (PDA [b"multisig", multisig, b"transaction", index as u64 LE]) and exits 0 only when its message holds
@@ -15,7 +15,9 @@
 //         vault (so its writer can no longer change it) and whose bytes hash to the reviewed build's hash; and when
 //         the vault is proven by derivation from a Squads v4 multisig that is autonomous, at least 2-of-n and HAS A
 //         TIME LOCK (`authority.mjs` `checkSquadsVault`). `--buffer`, if given, must be the buffer the proposal
-//         names. Exit 1 on any refusal, by name. (A check of an announced buffer alone proves nothing about what the
+//         names. The Upgrade's spill account (paid the buffer's whole balance on execution) must be exactly
+//         `--spill`, the address the members agreed (docs/SOLANA-DEPLOY.md §5): a member who proposes could
+//         otherwise name their own. Exit 1 on any refusal, by name. (A check of an announced buffer alone proves nothing about what the
 //         proposal upgrades from: a second, poisoned, vault-owned buffer is an equally valid source — triage bypass
 //         of RT-20261126-18.)
 //   node solana/scripts/upgrade-check.mjs --program <id> (--hash <hex> | --so <path>) [--rpc <url>]
@@ -221,12 +223,12 @@ export async function main(argv, fetchImpl = fetch, out = console.log, readFile 
   }
   if (!buffer && !programId && proposalAt < 0) {
     if (so) return 0;
-    out("usage: node solana/scripts/upgrade-check.mjs --so <file> | --proposal <multisig> <transaction index> --program <id> (--hash <hex> | --so <file>) --expect <vault> [--vault-index <n>] [--buffer <buffer>] | --program <id> (--hash <hex> | --so <file>) [--rpc <url>]");
+    out("usage: node solana/scripts/upgrade-check.mjs --so <file> | --proposal <multisig> <transaction index> --program <id> (--hash <hex> | --so <file>) --expect <vault> --spill <address> [--vault-index <n>] [--buffer <buffer>] | --program <id> (--hash <hex> | --so <file>) [--rpc <url>]");
     return 1;
   }
   if (proposalAt < 0 && buffer) {
     out("REFUSED: a buffer alone proves nothing about what the proposal upgrades from. Run this once the Squads proposal exists:");
-    out("  --proposal <squads multisig> <transaction index> --program <program id> --hash <recorded hash> --expect <squads vault>");
+    out("  --proposal <squads multisig> <transaction index> --program <program id> --hash <recorded hash> --expect <squads vault> --spill <agreed address>");
     return 1;
   }
   if (!want) {
@@ -263,6 +265,7 @@ async function checkProposal(argv, arg, url, want, fetchImpl, out) {
   const programId = arg("--program");
   const expect = arg("--expect");
   const buffer = arg("--buffer");
+  const spill = arg("--spill");
   const vaultIndex = arg("--vault-index") === undefined ? 0 : Number(arg("--vault-index"));
   if (!programId || !isBase58Key(programId)) {
     out("REFUSED: --proposal needs --program <the program id the upgrade must be for>");
@@ -270,6 +273,10 @@ async function checkProposal(argv, arg, url, want, fetchImpl, out) {
   }
   if (!expect) {
     out("REFUSED: --proposal needs --expect <squads vault>");
+    return 1;
+  }
+  if (!spill || !isBase58Key(spill)) {
+    out("REFUSED: --proposal needs --spill <the address the buffer's balance is returned to on execution — the key that wrote the buffer and paid its rent, or the vault, as recorded in DEPLOYMENTS.md>");
     return 1;
   }
   if (arg("--multisig") !== undefined && arg("--multisig") !== multisig) {
@@ -297,6 +304,10 @@ async function checkProposal(argv, arg, url, want, fetchImpl, out) {
   out(`upgrades program   ${programId}`);
   out(`from buffer        ${u.buffer}`);
   out(`spill account      ${u.spill}`);
+  if (u.spill !== spill) {
+    out(`REFUSED: the proposal's spill account is ${u.spill}, not ${spill} — on execution the loader pays it the buffer's whole balance. Do not approve.`);
+    return 1;
+  }
   if (buffer !== undefined && buffer !== u.buffer) {
     out(`REFUSED: the proposal upgrades from ${u.buffer}, not the announced buffer ${buffer}. Do not approve.`);
     return 1;
@@ -315,7 +326,7 @@ async function checkProposal(argv, arg, url, want, fetchImpl, out) {
     return 1;
   }
   out("MATCH: the proposal is one loader Upgrade of this program, by the vault, from a buffer that holds the reviewed");
-  out("build and that only the vault can change. Run this again just before executing.");
+  out("build and that only the vault can change, returning the buffer's balance to the agreed spill account. Run this again just before executing.");
   return 0;
 }
 

@@ -118,7 +118,7 @@ function vaultTransactionAccount(o = {}) {
   ]);
 }
 const withProposal = (accounts, vt = vaultTransactionAccount(), owner = SQUADS_V4_PROGRAM) => ({ ...accounts, [VT]: { owner, data: vt } });
-const before = ["--proposal", MULTISIG, String(INDEX), "--program", PROGRAM, "--hash", H, "--expect", VAULT, "--rpc", "http://rpc"];
+const before = ["--proposal", MULTISIG, String(INDEX), "--program", PROGRAM, "--hash", H, "--expect", VAULT, "--spill", SPILL, "--rpc", "http://rpc"];
 const honest = () => withProposal(chain(bufferAccount(REVIEWED, VAULT)));
 
 test("the hash is solana-verify's: sha256 with trailing zero bytes trimmed, so a padded buffer hashes like the file", async () => {
@@ -149,7 +149,7 @@ test("RT-20261126-18: a proposal that is one Upgrade of the program, by the vaul
   assert.match(r.text, /^MATCH:/m);
   assert.ok(r.text.includes(VT), "names the VaultTransaction it read");
   assert.match(r.text, new RegExp(`from buffer +${BUFFER}`));
-  const viaSo = await run(["--proposal", MULTISIG, String(INDEX), "--program", PROGRAM, "--so", "target/deploy/oilskin.so", "--expect", VAULT, "--buffer", BUFFER, "--rpc", "http://rpc"], honest());
+  const viaSo = await run(["--proposal", MULTISIG, String(INDEX), "--program", PROGRAM, "--so", "target/deploy/oilskin.so", "--expect", VAULT, "--spill", SPILL, "--buffer", BUFFER, "--rpc", "http://rpc"], honest());
   assert.equal(viaSo.code, 0, viaSo.text);
   const trailing = await run(before, withProposal(chain(bufferAccount(REVIEWED, VAULT)), vaultTransactionAccount({ slack: 40 })));
   assert.equal(trailing.code, 0, "bytes past the message (an over-allocated account) are ignored");
@@ -236,6 +236,35 @@ test("RT-20261126-18: no proposal yet, a proposal of another multisig, index or 
   assert.match(noHash.text, /reviewed build's hash/);
 });
 
+test("RT-20261126-18 review: the Upgrade's spill account must be the one named by --spill — a member who proposes cannot send the buffer's rent to themselves", async () => {
+  // On execution the loader pays the buffer's whole balance (its rent-exempt lamports, several SOL for this program)
+  // to the spill account, so a member with Initiate permission who names their own address there is paid by the vault.
+  const THIEF = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+  const thieving = withProposal(
+    chain(bufferAccount(REVIEWED, VAULT)),
+    vaultTransactionAccount({ message: upgradeMessage({ keys: [VAULT, programDataAddress(PROGRAM), PROGRAM, BUFFER, THIEF, SYSVAR_RENT, SYSVAR_CLOCK, BPF_UPGRADEABLE_LOADER] }) })
+  );
+  const r = await run(before, thieving);
+  assert.equal(r.code, 1, r.text);
+  assert.match(r.text, new RegExp(`the proposal's spill account is ${THIEF}, not ${SPILL}`));
+  assert.match(r.text, /Do not approve/);
+  assert.doesNotMatch(r.text, /^MATCH/m);
+  // --spill is required with --proposal, and must be a key
+  const noSpill = await run(before.filter((a, i) => a !== "--spill" && before[i - 1] !== "--spill"), honest());
+  assert.equal(noSpill.code, 1, noSpill.text);
+  assert.match(noSpill.text, /--proposal needs --spill/);
+  const badSpill = await run([...before.slice(0, -2).filter((a, i) => a !== "--spill" && before[i - 1] !== "--spill"), "--spill", "not-a-key", "--rpc", "http://rpc"], honest());
+  assert.equal(badSpill.code, 1, badSpill.text);
+  assert.match(badSpill.text, /--proposal needs --spill/);
+  // the vault itself is an acceptable spill when that is what the members agreed
+  const toVault = await run(
+    [...before.filter((a, i) => a !== "--spill" && before[i - 1] !== "--spill"), "--spill", VAULT],
+    withProposal(chain(bufferAccount(REVIEWED, VAULT)), vaultTransactionAccount({ message: upgradeMessage({ keys: [VAULT, programDataAddress(PROGRAM), PROGRAM, BUFFER, VAULT, SYSVAR_RENT, SYSVAR_CLOCK, BPF_UPGRADEABLE_LOADER] }) }))
+  );
+  assert.equal(toVault.code, 0, toVault.text);
+  assert.match(toVault.text, new RegExp(`spill account +${VAULT}`));
+});
+
 test("RT-20261126-18: the proposal's buffer poisoned, still held by its writer, or a multisig with no time lock or a non-vault target is REFUSED", async () => {
   const poisoned = await run(before, withProposal(chain(bufferAccount(POISONED, VAULT))));
   assert.equal(poisoned.code, 1);
@@ -246,7 +275,7 @@ test("RT-20261126-18: the proposal's buffer poisoned, still held by its writer, 
   const noLock = await run(before, withProposal(chain(bufferAccount(REVIEWED, VAULT), 0)));
   assert.equal(noLock.code, 1);
   assert.match(noLock.text, /time lock 0/);
-  const notVault = await run(["--proposal", MULTISIG, "7", "--program", PROGRAM, "--hash", H, "--expect", WRITER, "--rpc", "http://rpc"], honest());
+  const notVault = await run(["--proposal", MULTISIG, "7", "--program", PROGRAM, "--hash", H, "--expect", WRITER, "--spill", SPILL, "--rpc", "http://rpc"], honest());
   assert.equal(notVault.code, 1);
   assert.match(notVault.text, /is not vault 0/);
   const notABuffer = honest();

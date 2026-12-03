@@ -238,22 +238,27 @@ them to the reviewed commit before a member approves (RT-20261126-18).
    `node solana/scripts/upgrade-check.mjs --so target/deploy/oilskin.so` — that hash and the commit go in
    `DEPLOYMENTS.md` before any buffer exists. At least one member other than the builder repeats the build and
    must get the same hash.
-2. Write the buffer with any funded key: `solana program write-buffer target/deploy/oilskin.so --url <rpc>`.
+2. Write the buffer with any funded key: `solana program write-buffer target/deploy/oilskin.so --url <rpc>`. That
+   key pays the buffer's rent (several SOL for this program). Record its public address in `DEPLOYMENTS.md` as the
+   upgrade's **spill account**: on execution the loader returns the buffer's whole balance there. (The vault is the
+   other acceptable choice, if the members prefer the balance to come back to the multisig; record whichever is
+   agreed before the proposal exists.)
 3. **At once**, hand the buffer to the vault: `solana program set-buffer-authority <buffer> --new-buffer-authority
    <squads vault>`. Until this lands the writer can overwrite the bytes; after it, only the multisig can.
 4. In Squads, propose a transaction with the BPF Upgradeable Loader **Upgrade** instruction (program, the buffer,
-   spill account, authority = the vault) and nothing else. Note the proposal's transaction index (the Squads app
+   spill account = the recorded one from step 2, authority = the vault) and nothing else. Note the proposal's transaction index (the Squads app
    shows it).
 5. **Every member, after the proposal exists and before approving**, runs:
 
    ```bash
-   node solana/scripts/upgrade-check.mjs --proposal <squads multisig> <transaction index> --program <program id> --hash <recorded hash> --expect <squads vault> --buffer <announced buffer> --rpc <rpc>
+   node solana/scripts/upgrade-check.mjs --proposal <squads multisig> <transaction index> --program <program id> --hash <recorded hash> --expect <squads vault> --spill <recorded spill account> --buffer <announced buffer> --rpc <rpc>
    ```
 
    It reads the proposal itself — the Squads v4 VaultTransaction the multisig will execute — not only the buffer
    someone announced. Exit 0 (MATCH) only when that transaction holds exactly one instruction, a loader Upgrade
    of this program signed by the vault, with no address lookup table; the buffer the Upgrade names is the
-   announced one, its authority is already the vault, and its bytes hash to the recorded build (the same value
+   announced one, its spill account is the recorded one (a member who proposes could otherwise name their own
+   address and be paid the buffer's balance), its authority is already the vault, and its bytes hash to the recorded build (the same value
    `solana-verify get-buffer-hash` prints); and the multisig is proven as in §4 with a time lock. Anything else is
    a refusal by name: do not approve. Checking the announced buffer alone is not enough: a member who writes two
    buffers, hands both to the vault and proposes can name the poisoned one in the Upgrade, and the loader would
