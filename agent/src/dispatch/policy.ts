@@ -440,6 +440,20 @@ export function planBurn(input: BurnPlanInput): Plan {
   if (selection.ids.length === 0 && input.idleUsdc === 0n) {
     return { kind: "NOTHING", reason: "no LP value to close and no idle USDC to burn — only the owner can add USDC on Base" };
   }
+  // RT-20261126-20: an idle-only burn opens a crossing, and while it is in flight every later firing of the rung waits
+  // on it (bridgeDecision) — so one that cannot answer the rung is worse than none. With nothing to close it is planned
+  // only when the idle USDC alone delivers the need after Circle's fee, or, with no need given, when it can carry a fee
+  // under the router's cap at all (`unfeeable`, the rule dust ids already follow). Anything less is NOTHING: the Base
+  // leg is refused and the Solana side answers the rung (reserve, keeper-funded sale) the same tick (CC-2). A stranger's
+  // 1-unit donation, or a close's dust, no longer turns the rung into a crossing of dust.
+  if (selection.ids.length === 0) {
+    if (grossNeeded !== null && input.idleUsdc < grossNeeded) {
+      return { kind: "NOTHING", reason: `no LP value to close, and the ${input.idleUsdc} idle USDC base units on Base cannot deliver the ${input.usdcNeeded} the rung needs after Circle's fee (${grossNeeded} to burn) — not worth a crossing; the Solana side answers` };
+    }
+    if (grossNeeded === null && unfeeable(input.idleUsdc)) {
+      return { kind: "NOTHING", reason: `no LP value to close, and ${input.idleUsdc} idle USDC base units is too little to carry any fee under the router's cap — not worth a crossing` };
+    }
+  }
   const byPool = new Map<Hex, bigint[]>();
   const poolValue = new Map<Hex, bigint>();
   for (const p of selection.ids) {

@@ -1190,7 +1190,10 @@ export class KeeperDispatcher implements Dispatcher {
       if (rv && (rv.name === "CrossChainDisabled" || rv.name === "NoSolanaRecipient")) return { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}: the deployment or the account cannot burn` };
       const held = twapGuardRefusal(rv);
       if (held) return held;
-      return { status: "FAILED", error: `simulation failed: ${rv ? `${rv.name}(${rv.args.join(",")})` : errMsg(e)}` };
+      // RT-20261126-20: a simulation that reverted sent nothing, so it is REFUSED — the Solana side may answer the rung
+      // this tick (CC-2). FAILED is kept for a call that may have reached the chain, or a read that did not answer.
+      if (rv) return { status: "REFUSED", reason: `simulation reverted ${rv.name}(${rv.args.join(",")}) — nothing was sent` };
+      return { status: "FAILED", error: `simulation failed: ${errMsg(e)}` };
     }
     // RT-20261124-12 (Next up 40): one send at a time from the nonce read to the broadcast, as `dispatch`.
     return this.serialised(async (): Promise<BurnResult> => {

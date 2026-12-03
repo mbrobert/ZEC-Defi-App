@@ -351,3 +351,37 @@ describe("review of Next up 50: 'burned nothing' is final only when it cannot ch
     assert.match((res as { error: string }).error, /router/);
   });
 });
+
+describe("RT-20261126-20: dust is not worth a crossing, and a burn whose simulation reverted is REFUSED", () => {
+  const base = { account: ACCOUNT_A, router: ROUTER, pools: poolMap(POOL_A), positions: [], maxFeeBps: 2, minFinalityThreshold: 1000, bandToleranceBps: 100, nowS: 1_800_000_000n, txDeadlineS: 120 };
+
+  it("idle-only: planned only when the idle USDC alone delivers the need after the fee; less is NOTHING", () => {
+    const need = 1_000_000_000n;
+    const gross = grossForFee(need, 2);
+    assert.equal(planBurn({ ...base, action: "burn-emergency", idleUsdc: 1n, usdcNeeded: need }).kind, "NOTHING", "a 1-unit donation");
+    assert.equal(planBurn({ ...base, action: "burn-derisk", idleUsdc: gross - 1n, usdcNeeded: need }).kind, "NOTHING", "one unit short");
+    assert.equal(planBurn({ ...base, action: "burn-derisk", idleUsdc: gross, usdcNeeded: need }).kind, "CALLS", "covers it exactly");
+  });
+
+  it("idle-only with no need given: dust the router's cap lets carry no fee is NOTHING, a feeable amount is planned", () => {
+    assert.equal(planBurn({ ...base, action: "burn-emergency", idleUsdc: 99n, usdcNeeded: null }).kind, "NOTHING");
+    assert.equal(planBurn({ ...base, action: "burn-emergency", idleUsdc: 100n, usdcNeeded: null }).kind, "CALLS");
+  });
+
+  it("a burn whose simulation reverts by name sent nothing: REFUSED (the Solana side may answer), not FAILED", async () => {
+    const r = await rig();
+    r.grantBurn();
+    r.oil.setPositions(ACCOUNT_A, []);
+    r.oil.usdcBalances.set(ACCOUNT_A.toLowerCase(), 5_000_000_000n);
+    r.oil.solanaRecipients.set(ACCOUNT_A.toLowerCase(), RECIPIENT);
+    // The head cannot be read, and the host clock is a day behind the chain: the burn's deadline has passed by the
+    // chain's time, and the router's simulation reverts `Expired` — a revert by name, before any send.
+    r.chain.faults.set("eth_getBlockByNumber", { kind: "revert" });
+    (r.dispatcher as unknown as { now: () => Date }).now = () => new Date(Number(r.chain.nowS - 86_400n) * 1000);
+    const res = await r.dispatcher.dispatchBurn(r.intent("burn-emergency", null));
+    assert.equal(res.status, "REFUSED", JSON.stringify(res));
+    assert.match((res as { reason: string }).reason, /simulation reverted Expired.*nothing was sent/);
+    assert.notEqual((res as { permanent?: boolean }).permanent, true);
+    assert.equal(r.chain.calls.filter((c) => c.method === "eth_sendRawTransaction").length, 0);
+  });
+});

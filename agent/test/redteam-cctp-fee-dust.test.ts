@@ -31,7 +31,7 @@ import type { SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot } from "../src/solana/valuation.js";
 import type { KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import { Logger, memorySink } from "../src/log.js";
-import { ACCOUNT_A, CBBTC as CBBTC_FIXTURE, USDC, newMockChain } from "./fixtures.js";
+import { ACCOUNT_A, CBBTC as CBBTC_FIXTURE, FACTORY, USDC, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
 
 // ---- Circle's recorded fee schedule (in-repo file, served by a stub fetch: no network)
@@ -60,7 +60,7 @@ function baseRig(account: `0x${string}`, recipient: `0x${string}`, idle: bigint)
   const wallet = createWalletClient({ account: privateKeyToAccount(KEY), chain: baseChain, transport: chain.transport() });
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 500 });
   const notifier = { failures: 0, channels: ["test"], hasPersonChannel: true, deliver: async () => ({ personReached: true }) };
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER_BASE, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: HF_LADDER, log: new Logger(memorySink().sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER_BASE, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, factory: FACTORY, reader, ladder: HF_LADDER, log: new Logger(memorySink().sink, "debug"), config: CFG, now: () => new Date(Number(chain.nowS) * 1000), notifier });
   oil.setPositions(account, []);
   oil.usdcBalances.set(account.toLowerCase(), idle);
   oil.solanaRecipients.set(account.toLowerCase(), recipient);
@@ -136,6 +136,10 @@ function solanaDispatcher(w: ReturnType<typeof world>, baseBurner: KeeperBaseBur
     valuationParams: { priceMaxAgeS: 180, independentMaxAgeS: 120, oracleDeviationBps: 200, hfToleranceBps: 100, requireIndependent: false },
     saleDiscountBps: 0, keeperMaxSaleUsdc: 5_000n * ONE_USDC, planMarginBps: 50, confirmTimeoutMs: 2_000, idlErrors: OILSKIN_ERRORS,
     log: new Logger(sink.sink, "debug"), pair: w.pair, baseBurner, attestation: null, bridgeStallS: 1800,
+    // Setup (founder's standing permission, 2026-12-02 triage; the triage verifier's bypass 1bb487c): the factory on the
+    // Base dispatcher (Next up 50 refuses every burn without one) and a lookup table here (Next up 54 routes no burn
+    // without one) — without them the rig stopped before the code the row is about.
+    cctpLookupTable: Keypair.generate().publicKey,
     notifier: { channels: ["test"], hasPersonChannel: true, failures: 0, deliver: async (e: KeeperEvent) => (events.push(e), { personReached: true }) } as unknown as Notifier,
   });
   return { d, lines: sink.lines as string[] };
