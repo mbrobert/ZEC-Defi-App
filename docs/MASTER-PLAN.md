@@ -843,25 +843,25 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    configuration, in plain words. Perps too (review of Next up 146): a keeper record an observe-only process leaves
    is told only by the generic 600 s wait page; tell it once, at once, "held for a keeper — restart with the key", as
    Solana does (`agent/src/solana/monitor.ts` `leftForKeeperTold`). touches: `agent/src/monitors`, `agent/src/solana`, `agent/test`.
-149. [ ] **Bind the keeper's re-allow to the list the owner read, on chain** (review of `78b822f`, Low): `setKeeperAsset`
+149. [~ 2026-12-02 builder] **Bind the keeper's re-allow to the list the owner read, on chain** (review of `78b822f`, Low): `setKeeperAsset`
    records whatever exit list is current when it MINES; the web refuses while a change is pending and re-reads before
    the prompt, but a change accepted inside the signing window still binds a list the owner never read. Add an
    expected-hash argument that reverts on mismatch (an ABI change; the router has 22 B of EIP-170 margin, so room is
    made first). Money path, plan mode. touches: `contracts/src/router`, `contracts/test`, `web/lib`, the ABI files.
-150. [ ] **The keeper protects through another allowed collateral when the dominant one is paused** (review of `78b822f`,
+150. [~ 2026-12-02 builder] **The keeper protects through another allowed collateral when the dominant one is paused** (review of `78b822f`,
    Low): the keeper names the account's largest collateral, so a venue change on it stops all protection until the
    owner re-allows, even when an unchanged collateral's unwind would repay the same debt. On KeeperAssetNotAllowed,
    try the other held collaterals whose exit lists owe that debt. Money path, plan mode. touches: `agent/src/dispatch`,
    `agent/test`.
-151. [ ] **Mark which lending contracts are new on the re-allow screen** (review of `78b822f`, Low): the list is shown in
+151. [~ 2026-12-02 builder] **Mark which lending contracts are new on the re-allow screen** (review of `78b822f`, Low): the list is shown in
    full, but nothing says which contract arrived since the owner last allowed the keeper (VenueChangeAccepted after the
    account's last KeeperAssetSet). touches: `web/lib`, `web/app/dashboard`, `web/test`.
-152. [ ] **A reload after an unread open re-offers Start** (review of `867f2f2`, Low): the in-flight record keeps the
+152. [~ 2026-12-02 builder] **A reload after an unread open re-offers Start** (review of `867f2f2`, Low): the in-flight record keeps the
    open's hash and the banner says to check Positions, but runOpen itself does not refuse while an open it sent is
    unread; and a wallet-cancelled or replaced open can resolve as the replacement's receipt (viem). Refuse before any
    prompt while an un-completed open record holds a submitted hash; treat a replaced/cancelled open as not opened.
    Money path, plan mode. touches: `web/lib`, `web/components/wizard`, `web/test`.
-153. [ ] **runOpen signs an empty keeper grant for a caller with no limits** (review of `214eeac`, Low, latent):
+153. [~ 2026-12-02 builder] **runOpen signs an empty keeper grant for a caller with no limits** (review of `214eeac`, Low, latent):
    `tokenLimits: grantDecision ? … : (grantLimits ?? [])` — a caller that passes no limits (no page does) would re-grant
    with no lines, deleting every budget. Refuse instead. touches: `web/lib`, `web/test`.
 38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
