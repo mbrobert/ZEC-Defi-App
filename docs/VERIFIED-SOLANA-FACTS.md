@@ -882,3 +882,21 @@ From the v4 source at that commit (`programs/squads_multisig_program/src/`):
 multisig's address with these seeds, reading the multisig under the v4 id, and refusing a controlled or 1-of-n
 multisig; an account owned by the v3 program is refused by name. Borsh writes `rent_collector` = None as one byte, so
 the decoder reads the bump at offset 95 or 127 (the account's allocated size reserves 32 bytes either way).
+
+## Addendum 14 (2026-12-03) · klend's borrow factor in HF and the withdraw bound (RT-20261126-37)
+
+Read 2026-12-03 from klend's Rust source, `github.com/Kamino-Finance/klend` at commit **c3258aa**
+(`c3258aaab68c1820fb0e34cab33d0d5e09ebf118`, still `master` at the read; raw files fetched, read-only). As with
+Addendum 12, the commit is the public `master`, not a build hash matched to the deployed program.
+
+| Subject | What was read | Source |
+|---|---|---|
+| The factor klend applies | `borrow_factor_f` = 1 inside an elevation group, else `get_borrow_factor() = max(1, borrow_factor_pct ÷ 100)`; `refresh_obligation_borrows` sums each borrow's market value × that into `borrow_factor_adjusted_debt_value` | klend `state/reserve.rs` `borrow_factor_f`, `get_borrow_factor`; `lending_market/lending_operations.rs` `refresh_obligation_borrows` |
+| The obligation's LTV | `loan_to_value() = borrow_factor_adjusted_debt_value ÷ deposited_value` | klend `state/obligation.rs` `loan_to_value` |
+| How much a withdraw may take while there is debt | `max_withdraw_value`: zero when `allowed_borrow_value ≤ borrow_factor_adjusted_debt_value`, else `(allowed_borrow_value − borrow_factor_adjusted_debt_value) × 100 ÷ the reserve's LTV %` (the liquidation-threshold variant uses `unhealthy_borrow_value − 1`); a larger withdraw fails `WithdrawTooLarge` | klend `state/obligation.rs` `max_withdraw_value`; `lending_market/lending_operations.rs` `withdraw_obligation_collateral` |
+
+So the USDC reserve's `borrowFactorPct` (100 today, the table above) multiplies the debt in Kamino's HF
+(`unhealthy_borrow_value ÷ borrow_factor_adjusted_debt_value`), in its LTV and in the bound a sale's withdraw must
+meet; a repay of R USDC lowers the weighted debt by R × the factor ÷ 100. The keeper's S5, repay sizing and sale
+bounds use it (`agent/src/solana/valuation.ts`, `policy.ts`).
+

@@ -255,7 +255,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // the valuation lets differ by up to `hfToleranceBps`. Without the margin to absorb that, the bare target is
     // scaled by how far the keeper's figure sits ABOVE Kamino's (review of the D29 change), so a repay sized here
     // still lands at disarm by Kamino's own count.
-    const recomputedHf = (Number(valuation.collateralZec) / 1e8) * valuation.zecUsd * (valuation.liquidationThresholdBps / 10_000) / (Number(valuation.debtUsdc) / 1e6);
+    const recomputedHf = (Number(valuation.collateralZec) / 1e8) * valuation.zecUsd * (valuation.liquidationThresholdBps / 10_000) / ((Number(valuation.debtUsdc) / 1e6) * (valuation.debtBorrowFactor ?? 1));
     const overstate = valuation.hf > 0 && Number.isFinite(recomputedHf) ? Math.max(1, recomputedHf / valuation.hf) : Number.POSITIVE_INFINITY;
     const bareNeeded = Number.isFinite(overstate) ? usdcNeededFor(valuation, rung.disarmHf * overstate) : needed + 1n;
     const smallGap =

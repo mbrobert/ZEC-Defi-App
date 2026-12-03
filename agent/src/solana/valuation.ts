@@ -15,7 +15,8 @@
  *      `saleAllowed` reports whether all six are set on both (a sale needs them);
  *   S3 the Scope ZEC price is positive and no older than the reserve's max age (klend's own bound);
  *   S4 an independent price, when required, exists, is fresh, and agrees with Scope within the deviation;
- *   S5 the HF recomputed from collateral × price × LT / debt agrees with Kamino's within the tolerance;
+ *   S5 the HF recomputed from collateral × price × LT / (debt × the USDC reserve's borrow factor) agrees with Kamino's
+ *      within the tolerance (klend weights debt by its reserve's borrow factor — RT-20261126-37);
  *   S6 the numbers are sane (finite, positive collateral value when there is debt).
  */
 import { LOAN_DUST_UNITS } from "@zyo/shared";
@@ -71,6 +72,12 @@ export type SolanaValuation =
       loanToValueBps: number;
       /** Kamino's LTV cap on the ZEC reserve, bps — the bound a withdraw must leave the obligation under. */
       ltvCapBps: number;
+      /**
+       * RT-20261126-37: the USDC reserve's borrow factor as a multiplier (`borrowFactorPct` ÷ 100; 1 = 100 %). klend's HF
+       * and LTV divide by the debt × this, and a repay of R lowers that by R × this, so every repay and sale size uses it.
+       * Optional so fixtures that predate it still type (absent = 1).
+       */
+      debtBorrowFactor?: number;
       idleUsdc: bigint;
       idleZec: bigint;
       independent: boolean;
@@ -148,12 +155,15 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
     return reasons.length ? { kind: "UNKNOWN", reasons } : { kind: "NO_DEBT" };
   }
 
-  // Kamino's HF and the recomputation (S5, S6)
+  // Kamino's HF and the recomputation (S5, S6). RT-20261126-37: klend weights the debt by the USDC reserve's borrow factor
+  // (`borrow_factor_adjusted_debt_value`), so the recomputation does too — as klend reads it, `max(1, pct ÷ 100)`
+  // (`ReserveConfig::get_borrow_factor`; an elevation group would make it 1, and this market has none).
+  const bf = Math.max(1, Number(s.usdcReserve.borrowFactorPct) / 100);
   const hfKamino = Number((ob.unhealthyBorrowValueSf * 10_000n) / ob.borrowFactorAdjustedDebtValueSf) / 10_000;
   const ltBps = s.zecReserve.liquidationThresholdPct * 100;
   const collateralUsd = (Number(collateralZec) / 10 ** s.zecReserve.mintDecimals) * s.scopeZec.priceUsd;
   const debtUsd = (Number(debtUsdc) / 10 ** s.usdcReserve.mintDecimals) * s.scopeUsdc.priceUsd;
-  const hfRecomputed = debtUsd > 0 ? (collateralUsd * ltBps) / 10_000 / debtUsd : Number.POSITIVE_INFINITY;
+  const hfRecomputed = debtUsd > 0 ? (collateralUsd * ltBps) / 10_000 / (debtUsd * bf) : Number.POSITIVE_INFINITY;
   if (!(collateralUsd > 0)) reasons.push("S6 debt with no collateral value");
   if (!Number.isFinite(hfKamino) || hfKamino <= 0) reasons.push(`S6 Kamino HF ${hfKamino} is not a positive number`);
   if (Number.isFinite(hfRecomputed) && Number.isFinite(hfKamino) && hfKamino > 0) {
@@ -173,6 +183,7 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
     liquidationThresholdBps: ltBps,
     loanToValueBps: ltvBps,
     ltvCapBps: s.zecReserve.loanToValuePct * 100,
+    debtBorrowFactor: bf,
     idleUsdc: s.accountUsdc,
     idleZec: s.accountZec,
     independent: s.independent !== null,

@@ -289,3 +289,23 @@ test("review of RT-20261127-5: the dispatcher reads the rung's fire level from t
   }
   assert.equal(rungFireHf(16_250n, 7), undefined);
 });
+
+test("RT-20261126-37: a sale at a USDC borrow factor of 120 % lands Kamino's HF (debt × 1.2) at the disarm level and leaves its LTV under the cap", () => {
+  const BF = 1.2;
+  // Kamino's HF with the factor: C·P·LT ÷ (D × BF). A price that puts it midway in the de-risk band.
+  const price = (between(R.derisk, R.emergency) * DEBT * BF) / (10 * LT);
+  const v: Ok = { ...ok(price, DEBT), hf: (10 * price * LT) / (DEBT * BF), loanToValueBps: Math.round(((DEBT * BF) / (10 * price)) * 10_000), debtBorrowFactor: BF };
+  const p = planProtect(base(v, rung("derisk"), { grant: grant({ repayLeft: 50_000n * USDC, sellLeft: 10n * ZEC }), keeperUsdc: 50_000n * USDC }));
+  assert.equal(p.kind, "sale", JSON.stringify(p, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
+  if (p.kind !== "sale") return;
+  const sold = Number(p.sellZec) / 1e8;
+  const repaid = Number(p.repayUsdc) / 1e6;
+  const kaminoAfter = ((10 - sold) * price * LT) / ((DEBT - repaid) * BF);
+  assert.ok(kaminoAfter >= R.derisk.disarmHf, `Kamino's HF after the sale ${kaminoAfter} under the disarm level ${R.derisk.disarmHf}`);
+  assert.ok(Math.abs(p.expectedHf - kaminoAfter) < 1e-9, `the plan's expected HF ${p.expectedHf} is Kamino's ${kaminoAfter}`);
+  // klend's withdraw bound: the weighted debt stays under the cap of what is left.
+  assert.ok((DEBT - repaid) * BF <= (10 - sold) * price * CAP + 1e-6, "Kamino's LTV cap would refuse the withdraw");
+  // Without the factor the same plan would have been sized for HF = C·P·LT ÷ D and landed short by Kamino's count.
+  const unweighted = planProtect(base({ ...v, debtBorrowFactor: undefined }, rung("derisk"), { grant: grant({ repayLeft: 50_000n * USDC, sellLeft: 10n * ZEC }), keeperUsdc: 50_000n * USDC }));
+  if (unweighted.kind === "sale") assert.ok(((10 - Number(unweighted.sellZec) / 1e8) * price * LT) / ((DEBT - Number(unweighted.repayUsdc) / 1e6) * BF) < R.derisk.disarmHf, "control: the factor-blind size falls short");
+});

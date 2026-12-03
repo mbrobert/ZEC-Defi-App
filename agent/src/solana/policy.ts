@@ -86,19 +86,24 @@ const USDC_UNIT = 1e6;
 
 const minBig = (...xs: bigint[]): bigint => xs.reduce((a, b) => (b < a ? b : a));
 
-function hfAfter(collateralZec: number, priceUsd: number, ltBps: number, debtUsdc: number): number {
-  return debtUsdc <= 0 ? Number.POSITIVE_INFINITY : (collateralZec * priceUsd * ltBps) / 10_000 / debtUsdc;
+/** Kamino's HF: C·P·LT ÷ (D × the USDC borrow factor) — klend weights debt by its reserve's borrow factor (RT-20261126-37). */
+function hfAfter(collateralZec: number, priceUsd: number, ltBps: number, debtUsdc: number, bf: number): number {
+  return debtUsdc <= 0 ? Number.POSITIVE_INFINITY : (collateralZec * priceUsd * ltBps) / 10_000 / (debtUsdc * bf);
 }
+
+/** The valuation's USDC borrow factor as a multiplier; 1 for a fixture that predates it (RT-20261126-37). */
+const borrowFactorOf = (v: Extract<SolanaValuation, { kind: "OK" }>): number => v.debtBorrowFactor ?? 1;
 
 /**
  * USDC (base units) that must reach the debt to lift HF to `targetHf` with no collateral change:
- * D − C·P·LT ÷ T, rounded up; 0 when the position is already there. The same arithmetic `planProtect` sizes a
+ * D − C·P·LT ÷ (T × bf), rounded up (bf = the USDC reserve's borrow factor: a repay of R lowers klend's weighted debt by
+ * R × bf — RT-20261126-37); 0 when the position is already there. The same arithmetic `planProtect` sizes a
  * repay with; exported so the bridge route (a Base burn for a paired account, A5.2) asks for the same amount.
  */
 export function usdcNeededFor(v: Extract<SolanaValuation, { kind: "OK" }>, targetHf: number): bigint {
   const C = Number(v.collateralZec) / ZEC_UNIT;
   const D = Number(v.debtUsdc) / USDC_UNIT;
-  const need = Math.max(0, D - (C * v.zecUsd * (v.liquidationThresholdBps / 10_000)) / targetHf);
+  const need = Math.max(0, D - (C * v.zecUsd * (v.liquidationThresholdBps / 10_000)) / (targetHf * borrowFactorOf(v)));
   return BigInt(Math.ceil(need * USDC_UNIT));
 }
 
@@ -114,19 +119,21 @@ export function planProtect(i: PlanInput): ProtectPlan {
   const P = v.zecUsd;
   const LT = v.liquidationThresholdBps;
   const T = i.rung.disarmHf * (1 + i.marginBps / 10_000);
+  // RT-20261126-37: klend's HF is C·P·LT ÷ (D × BF), so every target below is reached at T × BF on the unweighted debt.
+  const BF = borrowFactorOf(v);
   if (i.marginless) {
     const Tbare = i.rung.disarmHf * Math.max(1, i.hfOverstate ?? 1);
-    const bareNeed = Math.max(0, D - (C * P * (LT / 10_000)) / Tbare);
-    const marginNeed = Math.max(0, D - (C * P * (LT / 10_000)) / T);
+    const bareNeed = Math.max(0, D - (C * P * (LT / 10_000)) / (Tbare * BF));
+    const marginNeed = Math.max(0, D - (C * P * (LT / 10_000)) / (T * BF));
     const idleNow = Number(v.idleUsdc) / USDC_UNIT;
     if (Number(i.grant.repayLeft) <= 0) return { kind: "refused", reason: "repay budget for this period is exhausted", permanent: false };
     if (idleNow < bareNeed) return { kind: "refused", reason: `marginless: idle ${idleNow.toFixed(2)} USDC does not reach the bare disarm level (${bareNeed.toFixed(2)} needed)`, permanent: false };
     const repayUsdc = minBig(v.idleUsdc, BigInt(Math.ceil(marginNeed * USDC_UNIT)), i.grant.repayLeft);
     const repaid = Number(repayUsdc) / USDC_UNIT;
-    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `D29 small gap: ${repaid.toFixed(2)} of ${marginNeed.toFixed(2)} USDC with the margin, ${bareNeed.toFixed(2)} without — repaid on Solana, not crossed or sold for the margin` };
+    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid, BF), note: `D29 small gap: ${repaid.toFixed(2)} of ${marginNeed.toFixed(2)} USDC with the margin, ${bareNeed.toFixed(2)} without — repaid on Solana, not crossed or sold for the margin` };
   }
-  // Repay needed with no collateral change: (D − R) × T ≤ C × P × LT
-  const needUsd = Math.max(0, D - (C * P * (LT / 10_000)) / T);
+  // Repay needed with no collateral change: (D − R) × BF × T ≤ C × P × LT
+  const needUsd = Math.max(0, D - (C * P * (LT / 10_000)) / (T * BF));
   const idle = Number(v.idleUsdc) / USDC_UNIT;
   const repayLeft = Number(i.grant.repayLeft) / USDC_UNIT;
   if (repayLeft <= 0) return { kind: "refused", reason: "repay budget for this period is exhausted", permanent: false };
@@ -138,7 +145,7 @@ export function planProtect(i: PlanInput): ProtectPlan {
     // for ~1 % of amounts, and one unit over the idle balance or the budget is a revert every tick.
     const repayUsdc = minBig(BigInt(Math.ceil(repay * USDC_UNIT)), v.idleUsdc, i.grant.repayLeft);
     const note = repay < needUsd ? `repay budget binds: ${repay.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed (the program accepts an exhausted budget)` : undefined;
-    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repay), note };
+    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repay, BF), note };
   }
 
   // ---- RT-20261127-5: idle USDC short of the need is still repaid — ALL of it (or the repay budget's remainder, when
@@ -158,7 +165,7 @@ export function planProtect(i: PlanInput): ProtectPlan {
     if (v.idleUsdc <= 0n || i.grant.repayLeft <= 0n) return null;
     const repayUsdc = minBig(v.idleUsdc, i.grant.repayLeft);
     const repaid = Number(repayUsdc) / USDC_UNIT;
-    const expectedHf = hfAfter(C, P, LT, D - repaid);
+    const expectedHf = hfAfter(C, P, LT, D - repaid, BF);
     const exhausts = repayUsdc === i.grant.repayLeft;
     if (wait && !exhausts && !(i.rung.fireHf !== undefined && expectedHf >= i.rung.fireHf)) return null;
     const bound = repayUsdc === v.idleUsdc ? "all the Account's idle USDC" : "the repay budget binds: its remainder";
@@ -188,10 +195,12 @@ export function planProtect(i: PlanInput): ProtectPlan {
   const Dp = D - r1;
   const d = i.saleDiscountBps / 10_000;
   const ltvCap = v.ltvCapBps / 10_000;
-  // HF target after the sale:   (C − Y) P LT ≥ T (Dp − Y P (1 − d))  → Y ≥ (T Dp − C P LT) / (P (T (1 − d) − LT))
-  const yHf = (T * Dp - C * P * (LT / 10_000)) / (P * (T * (1 - d) - LT / 10_000));
-  // Kamino must allow the withdraw: (Dp − Y P (1 − d)) ≤ (C − Y) P ltvCap → Y ≥ (Dp − C P ltvCap) / (P ((1 − d) − ltvCap))
-  const yLtv = (Dp - C * P * ltvCap) / (P * (1 - d - ltvCap));
+  // klend weights the debt by BF (RT-20261126-37), so T × BF stands where T did and BF × debt where debt did:
+  // HF target after the sale:   (C − Y) P LT ≥ T BF (Dp − Y P (1 − d))  → Y ≥ (T BF Dp − C P LT) / (P (T BF (1 − d) − LT))
+  const TB = T * BF;
+  const yHf = (TB * Dp - C * P * (LT / 10_000)) / (P * (TB * (1 - d) - LT / 10_000));
+  // Kamino must allow the withdraw: BF (Dp − Y P (1 − d)) ≤ (C − Y) P ltvCap → Y ≥ (BF Dp − C P ltvCap) / (P (BF (1 − d) − ltvCap))
+  const yLtv = (BF * Dp - C * P * ltvCap) / (P * (BF * (1 - d) - ltvCap));
   let Y = Math.max(yHf, yLtv, 0) * (1 + i.marginBps / 10_000);
   if (!(Y > 0)) Y = 0;
   const sellLeft = Number(i.grant.sellLeft) / ZEC_UNIT;
@@ -226,5 +235,5 @@ export function planProtect(i: PlanInput): ProtectPlan {
   const keeperUsdcIn = minBig(BigInt(Math.ceil(X * USDC_UNIT)), i.grant.repayLeft - r1Units, i.keeperUsdc);
   if (keeperUsdcIn <= 0n) return refuseOrSpendIdle("nothing to sell after the bounds");
   const repayUsdc = r1Units + keeperUsdcIn;
-  return { kind: "sale", rungId: i.rung.id, repayUsdc, keeperUsdcIn, sellZec, expectedHf: hfAfter(C - Y, P, LT, Dp - X), note };
+  return { kind: "sale", rungId: i.rung.id, repayUsdc, keeperUsdcIn, sellZec, expectedHf: hfAfter(C - Y, P, LT, Dp - X, BF), note };
 }
