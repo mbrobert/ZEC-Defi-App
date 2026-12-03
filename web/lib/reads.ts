@@ -1128,9 +1128,17 @@ export async function readAccount(
   const [predicted] = await safeMulticall(client, [
     { address: opts.factory, abi: FACTORY_ABI, functionName: "accountOf", args: [owner] },
   ]);
-  if (typeof predicted !== "string" || isZeroAddress(predicted)) return base;
+  // Next up 45 (RT-20261124-16): the factory always answers a nonzero counterfactual address, and a failed code read is
+  // not "no code" — either read failing makes the whole account read fail, never "a new account with no debt" (which
+  // sized a re-grant from zero and skipped the live grant, deleting every held position's budget line).
+  if (typeof predicted !== "string" || isZeroAddress(predicted)) throw new Error("your Oilskin account address could not be read");
   const account = predicted as Address;
-  const code = await client.getCode({ address: account }).catch(() => undefined);
+  let code: `0x${string}` | undefined;
+  try {
+    code = await client.getCode({ address: account });
+  } catch (e) {
+    throw new Error(`your Oilskin account's code could not be read (${(e as Error).message?.split("\n")[0] ?? String(e)})`);
+  }
   const deployed = !!code && code !== "0x";
   if (!deployed) return { ...base, account, deployed };
 

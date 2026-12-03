@@ -68,6 +68,9 @@ function fakeCtx(
     grant: { active: boolean; expiry: number; lines: Record<string, bigint> };
     /** D26: the registry's switch over new liquidity positions; unset = open, "down" = unreadable. */
     lpEntries: { closed: boolean; note: string } | "down";
+    /** Next up 45: the predicted account's code at sign time ("0x" by default: new); "throw" = the read fails. */
+    accountCode: `0x${string}`;
+    accountCodeThrows: boolean;
   }> = {},
 ) {
   const writes: WriteSpec[] = [];
@@ -148,7 +151,11 @@ function fakeCtx(
       }
     },
     // A venue with the entry guard carries `entryGuardOf`'s selector in its code; the default venue does not.
-    getCode: async () => (over.entry === undefined ? ("0x6080" as const) : ("0x60806040526352e1953414" as const)),
+    // Next up 45: the predicted account has no code while the input says it is new (runOpen reads it at sign time).
+    getCode: async (a: { address: string }) => {
+      if (a.address.toLowerCase() === ACCOUNT.toLowerCase() && over.accountCodeThrows) throw new Error("HTTP request failed. Status: 429 Too Many Requests");
+      return a.address.toLowerCase() === ACCOUNT.toLowerCase() ? (over.accountCode ?? ("0x" as const)) : over.entry === undefined ? ("0x6080" as const) : ("0x60806040526352e1953414" as const);
+    },
   };
   const ctx: RunContext = {
     wallet: {
@@ -1051,4 +1058,32 @@ test("Next up 46: a mined-but-reverted open still returns null with the failed e
   assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, limitsForOpen()), null);
   assert.ok(events.some((e) => e.type === "failed"));
   assert.ok(!events.some((e) => e.type === "unconfirmed"));
+});
+
+
+// ---- Next up 45 (RT-20261124-16): "new" is checked again at sign time, before any prompt ----
+
+test("Next up 45: the predicted account's code read fails at sign time → refused before any prompt, nothing signed", async () => {
+  const { ctx, writes, signed } = fakeCtx({ accountCodeThrows: true });
+  const { events, emit } = collect();
+  assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, limitsForOpen()), null);
+  assert.equal(writes.length + signed.length, 0);
+  assert.match((events.find((e) => e.type === "blocked") as { reason: string }).reason, /could not be checked/);
+});
+
+test("Next up 45: the page read the account as new but it has code → refused before any prompt ('already exists')", async () => {
+  const { ctx, writes, signed } = fakeCtx({ accountCode: "0x6080" });
+  const { events, emit } = collect();
+  assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, limitsForOpen()), null);
+  assert.equal(writes.length + signed.length, 0);
+  assert.match((events.find((e) => e.type === "blocked") as { reason: string }).reason, /already exists/);
+});
+
+test("Next up 45: a live deployment with no account read says so — not 'No live deployment configured'", async () => {
+  const { ctx } = fakeCtx();
+  const { events, emit } = collect();
+  assert.equal(await runOpen(ctx, { ...openInput, predictedAccount: null as never }, buildOpenPlan(openInput), emit, limitsForOpen()), null);
+  const r = (events.find((e) => e.type === "blocked") as { reason: string }).reason;
+  assert.match(r, /could not be read just now/);
+  assert.doesNotMatch(r, /No live deployment/);
 });

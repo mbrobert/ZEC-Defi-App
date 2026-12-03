@@ -276,8 +276,13 @@ export async function runOpen(
   rereadAccount?: () => Promise<AccountRead | null>,
 ): Promise<OpenResult> {
   const d = input.deployment;
-  if (!d || d.demo || !input.predictedAccount) {
+  if (!d || d.demo) {
     emit({ type: "blocked", step: 1, reason: "No live deployment configured." });
+    return null;
+  }
+  if (!input.predictedAccount) {
+    // Next up 45: a live deployment whose account read failed — say that, not "no deployment".
+    emit({ type: "blocked", step: 1, reason: "Your Oilskin account could not be read just now, so nothing can be signed until it is. Nothing was signed. Try again in a minute." });
     return null;
   }
   // Before ANY prompt: the approve's guardedWrite used to be the first thing to run and refused a wrong chain.
@@ -348,6 +353,22 @@ export async function runOpen(
         return null;
       }
       checkedBasis = now_;
+    }
+    // Next up 45 (RT-20261124-16): "new" is the page's read; the predicted account's code is read again here, before any
+    // prompt. A read that fails, or code already there (another tab created it, or a read that failed quietly), would
+    // size the grant from zero and skip the live grant — deleting every budget line the account already holds.
+    if (!input.accountDeployed) {
+      let code: string | undefined;
+      try {
+        code = await ctx.read.getCode({ address: input.predictedAccount });
+      } catch {
+        emit({ type: "blocked", step: firstStep, reason: "Your Oilskin account could not be checked just now, so a new keeper permission could drop a budget another position needs. Nothing was signed and nothing is open. Try again in a minute." });
+        return null;
+      }
+      if (code && code !== "0x") {
+        emit({ type: "blocked", step: firstStep, reason: "Your Oilskin account already exists, but this page read it as new, so the keeper permission was sized without your loan and positions. Nothing was signed and nothing is open. Refresh the page and try again." });
+        return null;
+      }
     }
     // An account not yet deployed can hold no grant. A deployed one's grant must be read IN FULL: a re-grant
     // built on a partial read would delete the lines it could not see.

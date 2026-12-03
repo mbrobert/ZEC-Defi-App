@@ -51,7 +51,7 @@ function Wizard() {
   const offReason = useSigningOff();
   // W3-LOW-3: a direct-venue pool is only offered where the deployment has the direct venue.
   const gate = useMemo(() => gateForDeployment(servedGate, deployment), [servedGate, deployment]);
-  const { account, refetch: refetchAccount } = useAccountRead(market);
+  const { account, refetch: refetchAccount, error: accountUnread } = useAccountRead(market);
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
   const { signTypedDataAsync } = useSignTypedData();
@@ -369,7 +369,7 @@ function Wizard() {
       case 2:
         return !!state.strategy;
       case 3:
-        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk && !grantSizingError && !laneSuspect;
+        return !!review && review.problems.length === 0 && calls.length > 0 && state.acknowledged && marketOk && !grantSizingError && !laneSuspect && !(s.mode === "live" && accountUnread);
       default:
         return false;
     }
@@ -517,6 +517,11 @@ function Wizard() {
           {grantWontProtect && step === 3 && (
             <div className="note note-warn" data-testid="grant-wont-protect">
               This position will open WITHOUT keeper protection: {grantWontProtect}. Nobody will reduce or close it if its health factor falls.
+            </div>
+          )}
+          {s.mode === "live" && accountUnread && step === 3 && (
+            <div className="note note-warn" data-testid="account-unread">
+              Your Oilskin account could not be read just now, so nothing can be signed until it is. Try again in a minute.
             </div>
           )}
           {grantSizingError && step === 3 && (

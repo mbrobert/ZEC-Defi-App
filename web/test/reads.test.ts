@@ -1185,3 +1185,27 @@ test("Next up 144: the dashboard's debt sum is unproven while a venue that has n
   assert.equal(debtSumUnproven(empty.venues), null);
   assert.equal(debtSumUnproven(null), null, "no venue read (Aave-only, or demo): nothing to say");
 });
+
+// ---- Next up 45 (RT-20261124-16): a failed account read is a failed read, never "a new account with no debt" ----
+
+test("Next up 45: a getCode that throws makes readAccount reject; an accountOf that does not answer does too", async () => {
+  const market = await readMarket(fakeClient());
+  const base = fakeClient();
+  const codeFails: ReadClient = { ...base, getCode: async () => { throw new Error("HTTP request failed. Status: 429 Too Many Requests"); } };
+  await assert.rejects(readAccount(codeFails, "0x1111111111111111111111111111111111111111", market, { factory: "0x3333333333333333333333333333333333333333" }), /code could not be read/);
+  const noAccountOf: ReadClient = {
+    ...base,
+    async multicall(a) {
+      const out = await base.multicall(a);
+      return (a.contracts as { functionName: string }[]).map((c, i) => (c.functionName === "accountOf" ? { status: "failure" as const } : out[i]));
+    },
+  };
+  await assert.rejects(readAccount(noAccountOf, "0x1111111111111111111111111111111111111111", market, { factory: "0x3333333333333333333333333333333333333333" }), /address could not be read/);
+});
+
+test("Next up 45 control: an empty code answer still reads a genuinely new account (undeployed, no debt)", async () => {
+  const market = await readMarket(fakeClient());
+  const a = await readAccount(fakeClient({ deployed: false }), "0x1111111111111111111111111111111111111111", market, { factory: "0x3333333333333333333333333333333333333333" });
+  assert.equal(a.deployed, false);
+  assert.equal(a.debtUsdc, 0);
+});

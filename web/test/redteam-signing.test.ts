@@ -60,8 +60,8 @@ function ctx(over: { chainId?: number; signFails?: boolean; allowance?: bigint }
       if (c.functionName === "lpEntriesNote") return "";
       throw new Error(`unexpected ${c.functionName}`);
     },
-    async getCode() {
-      return "0x60";
+    async getCode(a: { address: string }) {
+      return a.address.toLowerCase() === ACCOUNT.toLowerCase() ? "0x" : "0x60"; // the predicted account is new (Next up 45, founder-approved setup edit)
     },
   };
   const c: RunContext = {
