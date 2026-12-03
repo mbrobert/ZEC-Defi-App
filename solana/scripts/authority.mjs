@@ -4,12 +4,15 @@
 //
 //   node solana/scripts/authority.mjs --program <id> [--rpc <url>]                 → the current authority
 //   node solana/scripts/authority.mjs --program <id> --expect <squads vault> --multisig <squads multisig>
-//                                     [--vault-index <n>] [--rpc <url>]
+//                                     [--vault-index <n>] [--expect-members <key[:mask]>,…] [--rpc <url>]
 //       → proves the vault IS vault <n> (default 0) of that Squads v4 multisig, by deriving it from the multisig's
 //         address with the program's own seeds, and that the multisig is a real, autonomous, at-least-2-of-n
-//         Squads v4 multisig with a time lock (RT-20261126-18); only then reports. Exit 0 when the hand-over is DONE (authority already the vault),
-//         exit 2 when it is PENDING (command printed), exit 1 on any refusal. DONE is never reported before the
-//         vault check has passed (RT-20261126-16).
+//         Squads v4 multisig with a time lock (RT-20261126-18); then prints every member's key and permissions, and,
+//         given `--expect-members`, refuses unless the members are exactly that list (a `:mask` — Squads' permission
+//         bits, 1 initiate + 2 vote + 4 execute — pins that member's permissions too); only then reports. Exit 0
+//         when the hand-over is DONE (authority already the vault), exit 2 when it is PENDING (command printed),
+//         exit 1 on any refusal. DONE is never reported before the vault and member checks have passed
+//         (RT-20261126-16).
 //
 // The BPF upgradeable loader's account layouts (solana-sdk `bpf_loader_upgradeable::UpgradeableLoaderState`):
 //   Program     = u32 enum tag 2 + programdata_address (32)                          → 36 bytes
@@ -32,8 +35,45 @@ export const SQUADS_SEED_PREFIX = "multisig";
 export const SQUADS_SEED_VAULT = "vault";
 /** Anchor's account discriminator for Squads v4 `Multisig`: sha256("account:Multisig")[0..8]. */
 export const MULTISIG_DISCRIMINATOR = createHash("sha256").update("account:Multisig").digest().subarray(0, 8);
-/** Squads v4 `Permission::Vote` (1 << 1). */
+/** Squads v4 `Permission` bits (`state/multisig.rs`): Initiate 1 << 0, Vote 1 << 1, Execute 1 << 2. */
+export const PERMISSION_INITIATE = 1;
 export const PERMISSION_VOTE = 2;
+export const PERMISSION_EXECUTE = 4;
+
+/** A member's permission mask in words, e.g. "initiate, vote, execute (7)". */
+export function permissionNames(mask) {
+  const names = [[PERMISSION_INITIATE, "initiate"], [PERMISSION_VOTE, "vote"], [PERMISSION_EXECUTE, "execute"]].filter(([b]) => (mask & b) !== 0).map(([, n]) => n);
+  const unknown = mask & ~(PERMISSION_INITIATE | PERMISSION_VOTE | PERMISSION_EXECUTE);
+  if (unknown) names.push(`unknown bits 0x${unknown.toString(16)}`);
+  return `${names.length ? names.join(", ") : "none"} (${mask})`;
+}
+
+/** `--expect-members`: comma-separated `key` or `key:mask` (mask 0..7). Throws on a malformed or repeated entry. */
+export function parseExpectedMembers(list) {
+  const out = [];
+  for (const raw of String(list).split(",").map((x) => x.trim()).filter(Boolean)) {
+    const [key, mask, ...rest] = raw.split(":");
+    if (rest.length || !isBase58Key(key)) throw new Error(`--expect-members entry ${raw} is not <key> or <key>:<mask>`);
+    if (mask !== undefined && !/^[0-7]$/.test(mask)) throw new Error(`--expect-members entry ${raw}: the mask must be 0..7 (1 initiate + 2 vote + 4 execute)`);
+    if (out.some((m) => m.key === key)) throw new Error(`--expect-members names ${key} twice`);
+    out.push({ key, permissions: mask === undefined ? null : Number(mask) });
+  }
+  if (!out.length) throw new Error("--expect-members is empty");
+  return out;
+}
+
+/** Every difference between the multisig's members and the expected list, in words (empty = the same). */
+export function memberDifferences(members, expected) {
+  const diffs = [];
+  for (const e of expected) {
+    const m = members.find((x) => x.key === e.key);
+    if (!m) diffs.push(`expected member ${e.key} is not a member`);
+    else if (e.permissions !== null && m.permissions !== e.permissions) diffs.push(`member ${e.key} has ${permissionNames(m.permissions)}, expected ${permissionNames(e.permissions)}`);
+  }
+  for (const m of members) if (!expected.some((e) => e.key === m.key)) diffs.push(`member ${m.key} (${permissionNames(m.permissions)}) is not in the expected list`);
+  if (new Set(members.map((m) => m.key)).size !== members.length) diffs.push("the multisig lists a member twice");
+  return diffs;
+}
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 export function base58(bytes) {
@@ -173,8 +213,21 @@ export async function main(argv, fetchImpl = fetch, out = console.log) {
   const multisig = arg("--multisig");
   const vaultIndex = arg("--vault-index") === undefined ? 0 : Number(arg("--vault-index"));
   if (!programId) {
-    out("usage: node solana/scripts/authority.mjs --program <id> [--expect <squads vault> --multisig <squads multisig> [--vault-index <n>]] [--rpc <url>]");
+    out("usage: node solana/scripts/authority.mjs --program <id> [--expect <squads vault> --multisig <squads multisig> [--vault-index <n>] [--expect-members <key[:mask]>,…]] [--rpc <url>]");
     return 1;
+  }
+  let expectedMembers = null;
+  if (argv.includes("--expect-members")) {
+    try {
+      expectedMembers = parseExpectedMembers(arg("--expect-members") ?? "");
+    } catch (e) {
+      out(`REFUSED: ${e.message}`);
+      return 1;
+    }
+    if (!expect) {
+      out("REFUSED: --expect-members needs --expect <squads vault> and --multisig <squads multisig>");
+      return 1;
+    }
   }
   const a = await readUpgradeAuthority(url, programId, fetchImpl);
   out(`program            ${a.programId}`);
@@ -195,6 +248,16 @@ export async function main(argv, fetchImpl = fetch, out = console.log) {
   }
   out(`target             ${expect} — ${v.kind}`);
   out(`multisig           threshold ${v.multisig.threshold} of ${v.voters} voting members (${v.multisig.members.length} members), time lock ${v.multisig.timeLock} s`);
+  for (const m of v.multisig.members) out(`member             ${m.key}  ${permissionNames(m.permissions)}`);
+  if (expectedMembers) {
+    const diffs = memberDifferences(v.multisig.members, expectedMembers);
+    if (diffs.length) {
+      for (const d of diffs) out(`REFUSED: ${d}`);
+      out("REFUSED: the multisig's members are not the expected list — check them with every member before anything is handed over");
+      return 1;
+    }
+    out(`members            exactly the ${expectedMembers.length} expected (--expect-members)`);
+  }
   if (a.upgradeAuthority === null) {
     out("REFUSED: an immutable program has no authority to hand over");
     return 1;

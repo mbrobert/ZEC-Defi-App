@@ -164,3 +164,49 @@ test("RT-20261126-16: DONE is never reported before the vault check — an autho
   assert.ok(!lines.some((l) => l.startsWith("DONE")), lines.join("\n"));
   assert.ok(lines.some((l) => l.startsWith("REFUSED")));
 });
+
+test("RT-20261126-16 residual: PENDING and DONE print every member's key and permissions; --expect-members refuses on any difference", async () => {
+  const W = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+  const members = [[DEPLOYER, 7], [PROGRAM, 3], [W, 2]];
+  const chain = { [PROGRAM]: { owner: BPF_UPGRADEABLE_LOADER, executable: true, data: programAccount(PROGRAMDATA) }, [PROGRAMDATA]: { owner: BPF_UPGRADEABLE_LOADER, data: programDataAccount(447_000_000, DEPLOYER) }, ...squadsChain({ members }) };
+  const base = ["--program", PROGRAM, "--expect", VAULT, "--multisig", MULTISIG, "--rpc", "http://rpc"];
+  const run = async (argv, accounts = chain) => {
+    const lines = [];
+    const code = await main(argv, fakeRpc(accounts).fetch, (l) => lines.push(l));
+    return { code, text: lines.join("\n") };
+  };
+  const pending = await run(base);
+  assert.equal(pending.code, 2, pending.text);
+  assert.match(pending.text, new RegExp(`^member +${DEPLOYER} +initiate, vote, execute \\(7\\)$`, "m"));
+  assert.match(pending.text, new RegExp(`^member +${PROGRAM} +initiate, vote \\(3\\)$`, "m"));
+  assert.match(pending.text, new RegExp(`^member +${W} +vote \\(2\\)$`, "m"));
+  const done = await run(base, { ...chain, [PROGRAMDATA]: { owner: BPF_UPGRADEABLE_LOADER, data: programDataAccount(447_000_001, VAULT) } });
+  assert.equal(done.code, 0, done.text);
+  assert.match(done.text, new RegExp(`^member +${W}`, "m"));
+
+  // the same members in any order, with or without masks: the check passes and PENDING / DONE follows
+  const same = await run([...base, "--expect-members", `${W},${DEPLOYER}:7,${PROGRAM}:3`]);
+  assert.equal(same.code, 2, same.text);
+  assert.match(same.text, /exactly the 3 expected/);
+  // a missing member, an extra member, a changed permission: each REFUSED by name, nothing else reported
+  const cases = [
+    [`${DEPLOYER},${PROGRAM}`, new RegExp(`member ${W} \\(vote \\(2\\)\\) is not in the expected list`)],
+    [`${DEPLOYER},${PROGRAM},${W},${SYSTEM}`, new RegExp(`expected member ${SYSTEM} is not a member`)],
+    [`${DEPLOYER},${PROGRAM}:7,${W}`, new RegExp(`member ${PROGRAM} has initiate, vote \\(3\\), expected initiate, vote, execute \\(7\\)`)],
+  ];
+  for (const [list, why] of cases) {
+    const r = await run([...base, "--expect-members", list]);
+    assert.equal(r.code, 1, r.text);
+    assert.match(r.text, why);
+    assert.ok(!/PENDING|^DONE/m.test(r.text), "no hand-over report after a member mismatch");
+  }
+  // malformed lists are refused before any read
+  for (const list of ["", "not-a-key", `${W}:9`, `${W},${W}`, `${W}:1:2`]) {
+    const r = await run([...base, "--expect-members", list]);
+    assert.equal(r.code, 1, list);
+    assert.match(r.text, /^REFUSED: --expect-members/m);
+  }
+  const noExpect = await run(["--program", PROGRAM, "--expect-members", W, "--rpc", "http://rpc"]);
+  assert.equal(noExpect.code, 1);
+  assert.match(noExpect.text, /--expect-members needs --expect/);
+});

@@ -165,7 +165,7 @@ cluster the deploy went to.
 | 4 | `anchor idl fetch <program id> --provider.cluster <cluster>` (after `anchor idl init`) | the same instructions as `solana/idl/oilskin.json` |
 | 5 | `node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <rpc>` | exit 0 (all 31 addresses present, authority NONE — frozen) |
 | 6 | the keeper, observe-only (§4b), against `<rpc>` | its `cluster` log line with the hash from read 1, no refusal; the program id it names |
-| 7 | `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig> --rpc <rpc>` | PENDING before the hand-over; DONE after it (§4) |
+| 7 | `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig> --rpc <rpc>` | each member's key and permissions, then PENDING before the hand-over; DONE after it (§4) |
 
 On mainnet, before reads 5 and 6 mean anything, the generated constants must still match the chain:
 `node solana/scripts/gen-addresses.mjs --check` proves the file matches `@zyo/shared`, not that the market and
@@ -174,15 +174,19 @@ reserves are unchanged on chain, so re-read them first as `VERIFIED-SOLANA-FACTS
 ## 4. The hand-over
 
 ```bash
-node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig> [--vault-index <n>] --rpc <rpc>
+node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig> [--vault-index <n>] --expect-members <key>[:<mask>],<key>[:<mask>],… --rpc <rpc>
 ```
 
 The script first proves the target: `--expect` must equal vault `n` (default 0) derived from `--multisig` with
 Squads v4's seeds, and the multisig must be an account the Squads v4 program owns, autonomous, with a threshold of
-at least 2 and at least that many voting members. Only then does it report — DONE included.
+at least 2 and at least that many voting members, and a time lock. It then prints every member's key and
+permissions (initiate, vote, execute). `--expect-members` is the list the members agreed on, comma-separated;
+`:<mask>` pins a member's permissions as Squads' bit mask (1 initiate + 2 vote + 4 execute, so 7 is all three).
+Given the list, the script refuses unless the multisig's members are exactly those keys (and masks). Only then does
+it report — DONE included.
 
-- Exit **2 (PENDING)**: the vault is proven; the script prints the threshold, the members and the time lock, and
-  the exact command, which only the founder runs:
+- Exit **2 (PENDING)**: the vault is proven; the script prints the threshold, each member and its permissions, the
+  time lock, and the exact command, which only the founder runs:
 
   ```bash
   solana program set-upgrade-authority <program id> --new-upgrade-authority <squads vault> --skip-new-upgrade-authority-signer-check --url <rpc>
@@ -192,8 +196,8 @@ at least 2 and at least that many voting members. Only then does it report — D
   script proves the vault by derivation first.
 - Exit **0 (DONE)**: the authority already is the proven vault. Run it once more after the transaction to see DONE.
 - Exit **1**: a refusal by name (program not found, not upgradeable, immutable, no `--multisig`, the vault not
-  derived from it, the multisig absent, owned by Squads v3 or anything else, controlled, under 2-of-n, or with no
-  time lock).
+  derived from it, the multisig absent, owned by Squads v3 or anything else, controlled, under 2-of-n, with no
+  time lock, or members that differ from `--expect-members`: one missing, one extra, or other permissions).
   Nothing to run.
 
 Record in `DEPLOYMENTS.md` (Solana table): program id, ProgramData, deploy slot, the hand-over signature, the
