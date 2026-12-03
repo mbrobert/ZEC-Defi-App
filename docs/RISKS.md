@@ -1658,6 +1658,16 @@ The web's keeper card says it. What the program could add, a founder decision: a
 `withdraw_obligation_collateral` (cTokens out, not redeemed), which the cap does not count — for the owner's exit, and
 for the keeper paid in cTokens (kZEC) rather than ZEC.
 
+**Residual — Kamino can liquidate a healthy position by deleveraging it (RT-20261126-39, read 2026-12-03).** klend
+liquidates not only under HF 1.0 but also an obligation its risk council marked for auto-deleveraging (after the
+market's margin-call period, down to a target LTV, loan-to-value), positions in a reserve whose deposit or borrow limit
+was crossed with auto-deleveraging on, and debt past its reserve's maturity — each at any health factor
+(VERIFIED-SOLANA-FACTS Addendum 15). The ZCASH market has all of them off today (`autodeleverageEnabled` 0, no debt
+maturity, the 2026-09-12 read). What is built: the keeper reads the obligation's mark, the USDC reserve's maturity and
+both reserves' limit-crossed times and tells the owner once per state, critically, with what avoids it; the ladder still
+runs on HF, so it does not repay to a deleveraging target by itself (a founder decision if wanted). Not read: the
+LendingMarket's own `autodeleverageEnabled` gate and margin-call period, so each state is said as what Kamino may do.
+
 **Residual — a second burn on a read that lags its own delivery (Next up 113, recorded 2026-11-30, no code).** A
 delivered crossing moves no health factor: the USDC lands idle in the Account and the repay is the rung firing again
 (`agent/src/solana/pair.ts` `idleCoversNeed`). In the tick whose resume confirms the delivery, the rung re-arms and the

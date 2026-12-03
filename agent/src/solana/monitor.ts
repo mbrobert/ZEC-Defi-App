@@ -187,7 +187,9 @@ export class SolanaMonitor {
     return `${one(r.ZEC.scopePriceChain)}|${one(r.USDC.scopePriceChain)}`;
   })();
 
-  /** RT-20261126-38: the reserves' klend status last announced ("zec|usdc"); both Active in the dated facts read. */
+  /** RT-20261126-39: deleveraging states already told, per account and state key (in memory: told again after a restart). */
+  private readonly deleveragingTold = new Set<string>();
+    /** RT-20261126-38: the reserves' klend status last announced ("zec|usdc"); both Active in the dated facts read. */
   private statusAnnounced = `${RESERVE_STATUS.active}|${RESERVE_STATUS.active}`;
 
   constructor(private readonly d: SolanaMonitorDeps) {
@@ -545,6 +547,16 @@ export class SolanaMonitor {
       await this.bookkeep(rec.account, { lastValuation: "UNKNOWN", unknownStreak: streak, lastEvaluatedAt: nowIso, lastReasons: valuation.reasons }, l);
       if (streak >= this.d.config.unknownEscalationStreak) await this.escalate(rec.account, valuation.reasons, streak);
       return { account: rec.account, valuation: "UNKNOWN", hf: null, fired: null, dispatch: null };
+    }
+
+    // RT-20261126-39: a state under which Kamino may liquidate at ANY health factor is told to the owner, once per state.
+    if (valuation.kind === "OK" && valuation.deleveraging?.length) {
+      const fresh = valuation.deleveraging.filter((d) => !this.deleveragingTold.has(`${rec.account}|${d.key}`));
+      for (const d of fresh) this.deleveragingTold.add(`${rec.account}|${d.key}`);
+      if (fresh.length) {
+        l.error("Kamino may liquidate this position whatever its health factor (RT-20261126-39)", { states: fresh.map((d) => d.key) });
+        await this.escalate(rec.account, fresh.map((d) => d.text), 0);
+      }
     }
 
     const hf = valuation.kind === "OK" ? valuation.hf : Number.POSITIVE_INFINITY;

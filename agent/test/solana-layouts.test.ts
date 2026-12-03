@@ -169,3 +169,31 @@ test("valuation from the mainnet bytes: refreshed-at-slot rules turn a cached vi
     assert.ok(v.reasons.some((r) => r.startsWith("S4")), "no independent price");
   }
 });
+
+test("RT-20261126-39: the deleveraging fields decode at klend-sdk 12.0.0's offsets — zero on the 2026-09-12 capture, and each byte where the SDK puts it", () => {
+  const ob = bytes("obligationTopBorrower");
+  const zero = decodeObligation(ob);
+  assert.equal(zero.deleverageMarkedAtS, 0n);
+  assert.equal(zero.deleverageTargetLtvPct, 0);
+  const marked = Buffer.from(ob);
+  marked.writeBigUInt64LE(1_789_000_000n, 2336);
+  marked[2321] = 45;
+  const m = decodeObligation(marked);
+  assert.equal(m.deleverageMarkedAtS, 1_789_000_000n);
+  assert.equal(m.deleverageTargetLtvPct, 45);
+  assert.equal(m.borrowFactorAdjustedDebtValueSf, zero.borrowFactorAdjustedDebtValueSf, "neighbouring fields untouched");
+  const usdc = bytes("usdcReserve");
+  const r0 = decodeReserve(usdc);
+  assert.equal(r0.debtMaturityTimestamp, 0n);
+  assert.equal(r0.autodeleverageEnabled, 0);
+  assert.equal(r0.borrowLimitCrossedAtS, 0n);
+  const r = Buffer.from(usdc);
+  r.writeBigUInt64LE(1_790_000_000n, 5776);
+  r[5502] = 1;
+  r.writeBigUInt64LE(1_788_000_000n, 288);
+  const d = decodeReserve(r);
+  assert.equal(d.debtMaturityTimestamp, 1_790_000_000n);
+  assert.equal(d.autodeleverageEnabled, 1);
+  assert.equal(d.borrowLimitCrossedAtS, 1_788_000_000n);
+  assert.equal(d.mintDecimals, r0.mintDecimals, "mintDecimals (272) and the cumulative rate (296) bracket the two timestamps");
+});

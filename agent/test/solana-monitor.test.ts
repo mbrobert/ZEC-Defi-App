@@ -75,6 +75,9 @@ class FakeWorld {
   /** Age of the Scope stamp at read time (S3 refuses > 180 s). */
   scopeAgeS = 0;
   readFailures = new Set<string>();
+  /** RT-20261126-39: Kamino's deleveraging inputs — the obligation's mark, the USDC debt's maturity. 0 = none. */
+  deleverageMarkedAtS = 0n;
+  debtMaturityTimestamp = 0n;
   positions = new Map<string, Position>();
 
   add(collateralZec: bigint, debtUsdc: bigint, idleUsdc = 0n): string {
@@ -98,6 +101,7 @@ class FakeWorld {
       stale: false,
       priceStatus: 63,
       status: zec ? this.zecStatus : this.usdcStatus,
+      debtMaturityTimestamp: zec ? 0n : this.debtMaturityTimestamp,
       loanToValuePct: 40,
       liquidationThresholdPct: 65,
       borrowFactorPct: 100n,
@@ -140,6 +144,8 @@ class FakeWorld {
       allowedBorrowValueSf: usdSf(collateralUsd * 0.4),
       unhealthyBorrowValueSf: usdSf(collateralUsd * LT),
       hasDebt: p.debtUsdc > 0n,
+      deleverageMarkedAtS: this.deleverageMarkedAtS,
+      deleverageTargetLtvPct: this.deleverageMarkedAtS > 0n ? 30 : 0,
     };
     const scope = (index: number, priceUsd: number): ScopeEntry => ({ index, value: BigInt(Math.round(priceUsd * 1e8)), exp: 8, lastUpdatedSlot: this.slot, unixTimestamp: this.nowS - BigInt(this.scopeAgeS), priceUsd });
     return { slot: this.slot, nowS: this.nowS, obligation, zecReserve: this.reserve(true), usdcReserve: this.reserve(false), scopeZec: scope(430, this.zecUsd), scopeUsdc: scope(13, 1), independent: null, accountUsdc: p.idleUsdc, accountZec: p.idleZec };
@@ -291,6 +297,34 @@ describe("Solana monitor: an account discovery did not list (RT-20261127-9)", ()
     monitor.d.reader = { ...reader, discover: async () => { throw new Error("rpc: getProgramAccounts refused"); }, readAccount: async () => r.world.positions.get(id)!.view };
     const back = await r.tick();
     assert.equal(back.outcomes[0]!.valuation, "OK", "valued from its own reads while the scan fails");
+    await r.close();
+  });
+});
+
+describe("Solana monitor: Kamino's deleveraging (RT-20261126-39)", () => {
+  it("an obligation Kamino marked for auto-deleveraging, and USDC debt near or past maturity, are told to the owner once each — while HF is healthy and the ladder is quiet", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC); // HF 1.63: nothing fires
+    await r.tick();
+    const told = () => r.escalations.filter((e) => e.account === id && e.reasons.some((x) => /whatever (its|the) health factor/.test(x)));
+    assert.equal(told().length, 0, "nothing marked: nothing said");
+    r.world.deleverageMarkedAtS = r.world.nowS;
+    const rep = await r.tick();
+    assert.equal(rep.outcomes[0]!.valuation, "OK");
+    assert.equal(rep.outcomes[0]!.fired, null, "the ladder is unchanged");
+    assert.equal(told().length, 1);
+    assert.match(told()[0]!.reasons.join(" "), /auto-deleveraging.*target LTV 30 %/);
+    await r.tick();
+    assert.equal(told().length, 1, "once per state, not every tick");
+    r.world.debtMaturityTimestamp = r.world.nowS + 3_600n * 10n;
+    await r.tick();
+    assert.equal(told().length, 2);
+    assert.match(told()[1]!.reasons.join(" "), /matures at .* in 10\.0 h|matures at .* in 9\.9 h/);
+    r.world.debtMaturityTimestamp = r.world.nowS - 1n;
+    await r.tick();
+    assert.equal(told().length, 3, "past maturity is a new state");
+    assert.match(told()[2]!.reasons.join(" "), /reached its maturity/);
+    assert.ok(r.notifier.events.some((e) => e.kind === "escalation" && e.severity === "critical" && e.owner === r.store.getAccount(id)!.owner));
     await r.close();
   });
 });

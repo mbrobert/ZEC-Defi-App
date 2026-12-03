@@ -930,3 +930,22 @@ Not verified: the nonce's textual form the endpoint takes for a V2 (bytes32) non
 keeper sends the record's `0x`-hex nonce, and whatever Circle answers it only polls the attestation again (no message
 is ever delivered unless its expiry is ahead of the slot). The technical guide's endpoint table lists `POST /v2/reattest`
 without `{nonce}`; the OpenAPI spec is the more specific. Not run against Circle.
+
+## Addendum 15 (2026-12-03) · klend's deleveraging liquidations and where their inputs sit (RT-20261126-39)
+
+Read 2026-12-03 from klend at **c3258aa** (as Addendum 13) and klend-sdk 12.0.0's borsh layouts (`Obligation.layout`,
+`Reserve.layout`, `ReserveConfig.layout()`, `ReserveLiquidity.layout()` `offsetOf`, the method of Addendum 2; each
+offset below sits between neighbours Addendum 2 already pinned, and all read 0 on the 2026-09-12 capture).
+
+| Subject | What was read | Source |
+|---|---|---|
+| When an obligation is liquidatable | `get_liquidation_params` tries, in order: `check_liquidate_obligation` (LTV over the unhealthy LTV — HF < 1), `check_individual_autodeleverage_obligation`, `check_market_wide_autodeleverage_obligation`, `check_reserve_debt_maturity_reached`, `check_borrow_reserve_debt_term_reached`; any one makes it liquidatable | klend `state/liquidation_operations.rs` |
+| Individual auto-deleverage | needs the obligation marked (`autodeleverage_margin_call_started_timestamp` ≠ 0), the market's `autodeleverage_enabled` and `individual_autodeleverage_margin_call_period_secs` > 0, LTV above `autodeleverage_target_ltv_pct`, and the margin-call period elapsed; the mark is set by `mark_obligation_for_deleveraging` | same file; `lending_market/lending_operations.rs` `mark_obligation_for_deleveraging` |
+| Market-wide auto-deleverage | the market's flag, and the collateral reserve's (or debt reserve's) `autodeleverage_enabled` with its deposit (borrow) limit crossed since `deposit_limit_crossed_timestamp` (`borrow_limit_crossed_timestamp`) longer than its `deleveraging_margin_call_period_secs` | same file |
+| Debt maturity | the debt reserve's `debt_maturity_timestamp` reached and the market's mature-debt liquidation enabled | same file `check_reserve_debt_maturity_reached` |
+| Obligation offsets | `borrowingDisabled` u8 **2,320**, `autodeleverageTargetLtvPct` u8 **2,321**, `numOfObsoleteBorrowReserves` u8 2,323, `autodeleverageMarginCallStartedTimestamp` u64 **2,336** | klend-sdk 12.0.0 `Obligation.layout` |
+| Reserve offsets | `liquidity.depositLimitCrossedTimestamp` / `borrowLimitCrossedTimestamp` u64 **280 / 288**; `config.autodeleverageEnabled` u8 **5,502**; `config.debtMaturityTimestamp` / `debtTermSeconds` u64 **5,776 / 5,784** | klend-sdk 12.0.0 `ReserveLiquidity`, `ReserveConfig` |
+
+Not read: the LendingMarket's `individualAutodeleverageMarginCallPeriodSecs` and mature-debt flag offsets (the keeper's
+snapshot reads no LendingMarket); `autodeleverageEnabled` at 123 is in Addendum 2 (0 at that read).
+

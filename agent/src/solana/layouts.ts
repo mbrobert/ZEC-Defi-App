@@ -213,6 +213,13 @@ export interface ObligationView {
   allowedBorrowValueSf: bigint;
   unhealthyBorrowValueSf: bigint;
   hasDebt: boolean;
+  /**
+   * RT-20261126-39: Kamino's individual auto-deleverage mark — `autodeleverageMarginCallStartedTimestamp` (u64 at 2,336;
+   * 0 = not marked) and `autodeleverageTargetLtvPct` (u8 at 2,321), klend-sdk 12.0.0 offsets (VERIFIED-SOLANA-FACTS
+   * Addendum 15). Optional so fixtures that predate it still type (absent = not marked).
+   */
+  deleverageMarkedAtS?: bigint;
+  deleverageTargetLtvPct?: number;
 }
 export const OBLIGATION_LEN = 3344;
 export function decodeObligation(b: Buffer): ObligationView {
@@ -251,6 +258,8 @@ export function decodeObligation(b: Buffer): ObligationView {
     allowedBorrowValueSf: u128(b, 2240),
     unhealthyBorrowValueSf: u128(b, 2256),
     hasDebt: b[2287] !== 0,
+    deleverageMarkedAtS: u64(b, 2336),
+    deleverageTargetLtvPct: b[2321],
   };
 }
 
@@ -292,6 +301,16 @@ export interface ReserveView {
    * not read (fixtures that predate it).
    */
   depositWithdrawalCap?: WithdrawalCap;
+  /**
+   * RT-20261126-39: klend's deleveraging inputs (klend-sdk 12.0.0 offsets, VERIFIED-SOLANA-FACTS Addendum 15):
+   * `config.debtMaturityTimestamp` (u64 at 5,776; 0 = none), `config.autodeleverageEnabled` (u8 at 5,502),
+   * `liquidity.depositLimitCrossedTimestamp` / `borrowLimitCrossedTimestamp` (u64 at 280 / 288; 0 = not crossed).
+   * Absent = not read (fixtures that predate it).
+   */
+  debtMaturityTimestamp?: bigint;
+  autodeleverageEnabled?: number;
+  depositLimitCrossedAtS?: bigint;
+  borrowLimitCrossedAtS?: bigint;
 }
 export interface WithdrawalCap {
   configCapacity: bigint;
@@ -339,6 +358,10 @@ export function decodeReserve(b: Buffer): ReserveView {
     farmCollateral: pk(b, 64),
     farmDebt: pk(b, 96),
     depositWithdrawalCap: { configCapacity: b.readBigInt64LE(5416), currentTotal: b.readBigInt64LE(5424), lastIntervalStartTimestamp: u64(b, 5432), configIntervalLengthSeconds: u64(b, 5440) },
+    debtMaturityTimestamp: u64(b, 5776),
+    autodeleverageEnabled: b[5502],
+    depositLimitCrossedAtS: u64(b, 280),
+    borrowLimitCrossedAtS: u64(b, 288),
   };
 }
 

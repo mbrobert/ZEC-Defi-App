@@ -106,6 +106,12 @@ export type SolanaValuation =
        * `ObligationInObsoleteReserve` (VERIFIED-SOLANA-FACTS Addendum 13). A repay is unaffected.
        */
       saleRefusal?: string;
+      /**
+       * RT-20261126-39: Kamino states under which klend may liquidate this obligation at ANY health factor — an individual
+       * auto-deleverage mark, the USDC debt's maturity reached or near, a reserve whose limit is crossed with
+       * auto-deleverage on. The ladder still runs on HF; these are told to a person (the monitor), never silent.
+       */
+      deleveraging?: { key: string; text: string }[];
     }
   | { kind: "UNKNOWN"; reasons: string[] };
 
@@ -115,6 +121,31 @@ export type SolanaValuation =
  */
 export function pricesAllowSale(zecReserveStatus: number, obligationStatus: number): boolean {
   return (zecReserveStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS && (obligationStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS;
+}
+
+/** How long before the USDC debt's maturity a person is told (7 days) — a design choice, not a chain fact. */
+export const DEBT_MATURITY_WARN_S = 7n * 86_400n;
+
+/**
+ * RT-20261126-39: klend's liquidation paths that do not need HF < 1 (`get_liquidation_params`, read at klend c3258aa,
+ * VERIFIED-SOLANA-FACTS Addendum 15), as far as the snapshot shows them. The LendingMarket's own `autodeleverageEnabled`
+ * gate is not read, so each is said as what Kamino MAY do.
+ */
+export function deleveragingReasons(s: SolanaSnapshot): { key: string; text: string }[] {
+  const out: { key: string; text: string }[] = [];
+  const ob = s.obligation;
+  if (ob?.deleverageMarkedAtS && ob.deleverageMarkedAtS > 0n) {
+    out.push({ key: `marked:${ob.deleverageMarkedAtS}`, text: `Kamino marked this position for auto-deleveraging at ${ob.deleverageMarkedAtS} (unix), target LTV ${ob.deleverageTargetLtvPct ?? "?"} %: once the market's margin-call period passes it may be liquidated down to that LTV whatever its health factor — repaying to under that LTV avoids it` });
+  }
+  const mat = s.usdcReserve.debtMaturityTimestamp ?? 0n;
+  if (mat > 0n) {
+    if (s.nowS >= mat) out.push({ key: `matured:${mat}`, text: `the USDC debt reached its maturity at ${mat} (unix): Kamino may liquidate it whatever the health factor — repay or close` });
+    else if (mat - s.nowS <= DEBT_MATURITY_WARN_S) out.push({ key: `maturing:${mat}`, text: `the USDC debt matures at ${mat} (unix), in ${(Number(mat - s.nowS) / 3600).toFixed(1)} h: after that Kamino may liquidate it whatever the health factor — repay or close before then` });
+  }
+  for (const [r, name, crossed] of [[s.zecReserve, "ZEC deposit", s.zecReserve.depositLimitCrossedAtS], [s.usdcReserve, "USDC borrow", s.usdcReserve.borrowLimitCrossedAtS]] as const) {
+    if ((r.autodeleverageEnabled ?? 0) !== 0 && crossed && crossed > 0n) out.push({ key: `limit:${name}:${crossed}`, text: `the ${name} limit was crossed at ${crossed} (unix) with auto-deleveraging on for that reserve: after its margin-call period Kamino may deleverage positions whatever their health factor` });
+  }
+  return out;
 }
 
 /** klend's `ReserveStatus` (state/reserve.rs, read at klend c3258aa): 0 Active, 1 Obsolete, 2 Hidden. */
@@ -189,8 +220,10 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
   const ltvBps = ob.depositedValueSf > 0n ? Number((ob.borrowFactorAdjustedDebtValueSf * 10_000n) / ob.depositedValueSf) : 10_000;
 
   if (reasons.length) return { kind: "UNKNOWN", reasons };
+  const deleveraging = deleveragingReasons(s);
   return {
     kind: "OK",
+    ...(deleveraging.length ? { deleveraging } : {}),
     hf: hfKamino,
     debtUsdc,
     collateralZec,
