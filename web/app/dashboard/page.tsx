@@ -597,6 +597,13 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {pendingChanges.removals.length > 0 && (
+        <div className="note note-warn" role="alert" data-testid="pending-venue-removal">
+          <b className="text-oil-ink">The registry owner has announced that a previous lending contract will be dropped:</b>{" "}
+          {pendingChanges.removals.map((r) => `${r.asset}'s ${r.venue.slice(0, 6)}…${r.venue.slice(-4)} on ${new Date(r.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. Once that takes effect, this app and the keeper stop reading that contract: collateral or debt still on it is no longer shown here, counted in your health factor or protected by the keeper, and the router&rsquo;s close no longer reaches it. If you hold anything there, repay and close it before then; you can still reach that contract from your own account afterwards.
+        </div>
+      )}
+
       {pendingVenues.length > 0 && (
         <div className="note note-warn" role="alert" data-testid="pending-venue">
           <b className="text-oil-ink">A lending contract change has been announced:</b>{" "}

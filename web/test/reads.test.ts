@@ -757,11 +757,31 @@ test("RT-20261124-28: a pendingVenue row that cannot be read is reported unread,
     if (c.functionName === "venueOf") return AAVE_VENUE;
     if (c.functionName === "pendingVenue" && String(c.args?.[0] ?? "").toLowerCase() === BASE_TOKENS.WETH.address.toLowerCase()) throw new Error("HTTP 429");
     if (c.functionName === "pendingVenue") return { venue: ZERO, priceFeed: ZERO, eta: 0n };
+    if (c.functionName === "pendingPreviousVenueRemoval") return { venue: ZERO, eta: 0n };
+    if (c.functionName === "previousVenues") return [];
     throw new Error(`unexpected ${c.functionName}`);
   });
   const r = await readPendingRegistryChanges(client, REGISTRY);
   assert.deepEqual(r.venues, []);
   assert.deepEqual(r.unread, ["WETH"]);
+});
+
+test("RT-20261124-29: an announced previous-venue removal is reported while its contract is still a previous venue", async () => {
+  const OLD = "0xdddddddddddddddddddddddddddddddddddddddd";
+  const answer = (listed: boolean) =>
+    chainClient((c) => {
+      const cbBtc = String(c.args?.[0] ?? "").toLowerCase() === BASE_TOKENS.cbBTC.address.toLowerCase();
+      if (c.functionName === "venueOf") return AAVE_VENUE;
+      if (c.functionName === "pendingVenue") return { venue: ZERO, priceFeed: ZERO, eta: 0n };
+      if (c.functionName === "pendingPreviousVenueRemoval") return cbBtc ? { venue: OLD, eta: 1_800_000_000n } : { venue: ZERO, eta: 0n };
+      if (c.functionName === "previousVenues") return cbBtc && listed ? [OLD] : [];
+      throw new Error(`unexpected ${c.functionName}`);
+    });
+  const r = await readPendingRegistryChanges(answer(true), REGISTRY);
+  assert.deepEqual(r.removals, [{ asset: "cbBTC", venue: OLD, eta: 1_800_000_000 }]);
+  assert.deepEqual(r.unread, []);
+  // No longer a previous venue (it became current again): the registry would refuse the removal, so no banner.
+  assert.deepEqual((await readPendingRegistryChanges(answer(false), REGISTRY)).removals, []);
 });
 
 test("readKeeperGrant reads expiry, allowCallback and the period-rolled token budgets", async () => {

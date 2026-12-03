@@ -884,13 +884,26 @@ export interface PendingVenueRead {
  * collaterals whose `pendingVenue` row could not be read. An unread row is reported, never read as "nothing pending":
  * the banner is the only warning RISKS §16 names for a venue swap.
  */
+export interface PendingRemovalRead {
+  asset: CollateralSymbol;
+  /** The previous lending contract whose removal is announced. */
+  venue: Address;
+  /** Unix seconds at which the owner may apply it. */
+  eta: number;
+}
+
 export interface PendingRegistryChanges {
   venues: PendingVenueRead[];
+  /**
+   * RT-20261124-29: announced `proposePreviousVenueRemoval`s whose contract is still a previous venue. Once applied,
+   * this app and the keeper stop reading that contract, so a position still on it is no longer shown or protected.
+   */
+  removals: PendingRemovalRead[];
   /** Collaterals for which this read could not tell whether a change is announced. */
   unread: CollateralSymbol[];
 }
 
-export const NO_PENDING_CHANGES: PendingRegistryChanges = { venues: [], unread: [] };
+export const NO_PENDING_CHANGES: PendingRegistryChanges = { venues: [], removals: [], unread: [] };
 
 export async function readPendingRegistryChanges(client: ReadClient, registry: Address, symbols: readonly CollateralSymbol[] = COLLATERAL_SYMBOLS): Promise<PendingRegistryChanges> {
   const rows = await safeMulticall(
@@ -898,17 +911,24 @@ export async function readPendingRegistryChanges(client: ReadClient, registry: A
     symbols.flatMap((s) => [
       { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "pendingVenue", args: [BASE_TOKENS[s].address] },
       { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [BASE_TOKENS[s].address] },
+      { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "pendingPreviousVenueRemoval", args: [BASE_TOKENS[s].address] },
+      { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "previousVenues", args: [BASE_TOKENS[s].address] },
     ]),
   );
-  const out: PendingRegistryChanges = { venues: [], unread: [] };
+  const out: PendingRegistryChanges = { venues: [], removals: [], unread: [] };
   symbols.forEach((s, i) => {
-    const p = rows[i * 2] as { venue?: string; priceFeed?: string; eta?: bigint } | null;
-    const cur = rows[i * 2 + 1];
-    if (!p || typeof p !== "object" || typeof p.venue !== "string") {
-      out.unread.push(s);
-      return;
+    const p = rows[i * 4] as { venue?: string; priceFeed?: string; eta?: bigint } | null;
+    const cur = rows[i * 4 + 1];
+    const pr = rows[i * 4 + 2] as { venue?: string; eta?: bigint } | null;
+    const prev = rows[i * 4 + 3];
+    const removalRead = !!pr && typeof pr === "object" && typeof pr.venue === "string";
+    if (!p || typeof p !== "object" || typeof p.venue !== "string" || !removalRead) out.unread.push(s);
+    // A removal can only take effect while its contract is still a PREVIOUS one (the registry re-checks at accept);
+    // a list that could not be read keeps the warning rather than drop it.
+    if (removalRead && !isZeroAddress(pr!.venue!) && (!Array.isArray(prev) || (prev as unknown[]).some((v) => typeof v === "string" && v.toLowerCase() === pr!.venue!.toLowerCase()))) {
+      out.removals.push({ asset: s, venue: pr!.venue as Address, eta: Number(pr!.eta ?? 0n) });
     }
-    if (isZeroAddress(p.venue)) return;
+    if (!p || typeof p !== "object" || typeof p.venue !== "string" || isZeroAddress(p.venue)) return;
     out.venues.push({
       asset: s,
       currentVenue: typeof cur === "string" && !isZeroAddress(cur) ? (cur as Address) : null,

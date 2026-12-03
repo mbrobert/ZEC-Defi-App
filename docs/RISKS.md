@@ -1308,6 +1308,17 @@ the new list, which is why the banner says to close before the date.
 * **replace the venue an asset points at** after the delay, and that
   replacement receives every calling account's peripheral rights on every
   subsequent router call.
+* **drop a previous venue** from an asset's list after the same delay
+  (`proposePreviousVenueRemoval` → `TIMELOCK_DELAY` → `acceptPreviousVenueRemoval`,
+  cancellable; `pendingPreviousVenueRemoval(asset)` is the view). Once applied,
+  the router's close, the web and the keeper stop reading that contract
+  (`web/lib/reads.ts`, `agent/src/services/venues.ts`), so collateral or debt
+  still on it is no longer shown, counted in the health factor or protected; the
+  owner of an account can still reach it from their own account. The honest
+  founder pruning a venue believed empty can do this too (RT-20261124-29). Since
+  2026-12-02 the dashboard shows an announced removal in its own banner, with the
+  asset, the contract and the date, and an open of that collateral waits while it
+  is announced.
 * **close new liquidity positions instantly** (D26, MASTER-PLAN Next up 24,
   added 2026-11-29): `CollateralRegistry.setLpEntriesClosed(closed, note)`, one
   owner transaction with no delay in either direction, emitting

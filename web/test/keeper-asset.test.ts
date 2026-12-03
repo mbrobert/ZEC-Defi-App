@@ -173,3 +173,15 @@ test("review of 443edd8: /new waits for the list (and resets it on a collateral 
   assert.doesNotMatch(DASH, /primary && keeperPaused\[primary\.symbol\]/);
   assert.match(DASH, /could not be checked/);
 });
+
+test("RT-20261124-29: the dashboard warns of an announced previous-venue removal before positions on it drop out of view", () => {
+  const DASH = readFileSync(join(__dirname, "..", "app", "dashboard", "page.tsx"), "utf8");
+  const at = DASH.indexOf('data-testid="pending-venue-removal"');
+  assert.ok(at > 0, "a removal banner exists");
+  const banner = DASH.slice(at, DASH.indexOf("</div>", at));
+  assert.match(banner, /pendingChanges\.removals\.map/);
+  assert.match(banner, /no longer shown here, counted in your health factor or protected by the keeper/);
+  assert.match(banner, /repay and close it before then/);
+  assert.deepEqual(bannedWordsIn(banner), []);
+  assert.match(DASH, /data-testid="pending-venue-unread"/, "RT-20261124-28: an unread pending row is said");
+});
