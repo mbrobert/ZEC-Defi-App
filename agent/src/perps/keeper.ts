@@ -59,12 +59,28 @@ export function checkVenueAgainstFacts(p: PerpsVenueParams, chainId: number): st
   if (p.perpAsset !== HYPERLIQUID.zec.index) diffs.push(`PERP_ASSET ${p.perpAsset} ≠ the facts' ZEC index ${HYPERLIQUID.zec.index}`);
   if (p.szDecimals !== HYPERLIQUID.zec.szDecimals) diffs.push(`SZ_DECIMALS ${p.szDecimals} ≠ ${HYPERLIQUID.zec.szDecimals}`);
   if (p.maxLeverage !== HYPERLIQUID.zec.maxLeverage) diffs.push(`MAX_LEVERAGE ${p.maxLeverage} ≠ ${HYPERLIQUID.zec.maxLeverage}`);
-  if (p.marginTableId !== HYPERLIQUID.zec.marginTableId) diffs.push(`margin table ${p.marginTableId} ≠ ${HYPERLIQUID.zec.marginTableId} (perpAssetInfo; the tier-0 maintenance rate is the facts' table's)`);
   if (p.usdcTokenIndex !== HYPERLIQUID.usdc.tokenIndex) diffs.push(`USDC_TOKEN_INDEX ${p.usdcTokenIndex} ≠ ${HYPERLIQUID.usdc.tokenIndex}`);
   if (p.usdcWeiDecimals !== HYPERLIQUID.usdc.weiDecimals) diffs.push(`USDC_WEI_DECIMALS ${p.usdcWeiDecimals} ≠ ${HYPERLIQUID.usdc.weiDecimals}`);
   if (p.usdcEvmDecimals !== HYPERLIQUID.usdc.evmDecimals) diffs.push(`USDC_EVM_DECIMALS ${p.usdcEvmDecimals} ≠ ${HYPERLIQUID.usdc.evmDecimals}`);
   void chainId;
   return diffs;
+}
+
+/**
+ * The market's margin table against the shared facts: said loudly, never a refusal (review of RT-20261127-16). It is
+ * Hyperliquid's to change, not the venue's: a re-tiering does not make `protect` revert, so a keeper that refused to
+ * start over it would leave every short with no rung at all until a release. The valuation names it on every short
+ * instead (`rateMarginTableId`), and the monitor tells a person.
+ */
+export function venueFactsCautions(p: PerpsVenueParams): string[] {
+  return p.marginTableId === HYPERLIQUID.zec.marginTableId
+    ? []
+    : [`margin table ${p.marginTableId} ≠ ${HYPERLIQUID.zec.marginTableId} (perpAssetInfo): the tier-0 maintenance rate ${p.mmrBps} bps is the facts' table's and may no longer apply`];
+}
+
+/** The table the tier-0 rate belongs to: on chain 999 the facts' (where `mmrBps` was verified), elsewhere the one read at startup. */
+export function rateMarginTableId(p: PerpsVenueParams, chainId: number): number {
+  return chainId === HYPERLIQUID.chainId ? HYPERLIQUID.zec.marginTableId : p.marginTableId;
 }
 
 function abandoned(signal: AbortSignal): Promise<PerpsTickReport> {
@@ -109,9 +125,12 @@ export async function runPerpsKeeper(env: NodeJS.ProcessEnv, opts: PerpsRunOptio
   const diffs = checkVenueAgainstFacts(params, chainId);
   if (diffs.length && chainId === HYPERLIQUID.chainId) throw new Error(`PERPS_VENUE_ADDRESS ${config.venueAddress} is not the venue the shared facts describe: ${diffs.join("; ")}`);
   if (diffs.length) log.warn("the venue's immutables differ from the shared (mainnet) facts — allowed on the testnet", { diffs });
+  const tableCautions = venueFactsCautions(params);
+  if (tableCautions.length && chainId !== HYPERLIQUID.chainId) log.warn("the market's margin table differs from the shared (mainnet) facts — the testnet's own; the startup table is the rate's", { cautions: tableCautions });
+  else if (tableCautions.length) log.error("HYPERLIQUID RE-TIERED THE MARKET — the keeper runs and every short's valuation carries a caution; update the shared facts after reading the new table", { cautions: tableCautions });
   log.info("venue", { ...params, maxNotionalE6: params.maxNotionalE6.toString() });
 
-  const valuationParams: PerpsValuationParams = { independentMaxAgeS: config.independentMaxAgeS, oracleDeviationBps: config.oracleDeviationBps, requireIndependent: independent !== null, maxHeadAgeS: config.maxHeadAgeS };
+  const valuationParams: PerpsValuationParams = { independentMaxAgeS: config.independentMaxAgeS, oracleDeviationBps: config.oracleDeviationBps, requireIndependent: independent !== null, maxHeadAgeS: config.maxHeadAgeS, rateMarginTableId: rateMarginTableId(params, chainId) };
   const floorLadder: readonly LadderRung[] = perpLadderRungs(params.minEntryDistanceBps);
 
   const watchdog = new ProgressWatchdog({

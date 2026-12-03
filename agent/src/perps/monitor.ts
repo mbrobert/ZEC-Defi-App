@@ -159,6 +159,12 @@ export class PerpsMonitor {
   private pendingBook = new Map<Address, Partial<Omit<Rec, "account" | "owner">>>();
   /** True while a tick runs: only then is bookkeeping queued; a callback after its tick (a dispatch that outlived its deadline) writes at once. */
   private inTick = false;
+  /**
+   * Per account, the cautions a person was last told about (a re-tiered margin table, valuation P1). Told once per
+   * change, logged every tick while they last, forgotten when they clear so a later move is told again. In memory: a
+   * restart tells it once more.
+   */
+  private readonly toldCautions = new Map<Address, string>();
 
   constructor(private readonly d: PerpsMonitorDeps) {
     validateLadder(d.floorLadder);
@@ -203,6 +209,19 @@ export class PerpsMonitor {
       this.d.log.error("escalation hook threw", { error: errMsg(e) });
     }
     await this.emit({ kind, severity: "critical", account, reasons, detail: { streak } });
+  }
+
+  /** Valuation cautions: the ladder acts on, and a person is told (critical, once per change) that its numbers may be optimistic. */
+  private async tellCautions(account: Address, cautions: string[], l: Logger): Promise<void> {
+    if (!cautions.length) {
+      this.toldCautions.delete(account);
+      return;
+    }
+    l.warn("valuation caution — the ladder still acts on the venue's own numbers", { cautions });
+    const key = cautions.join("\n");
+    if (this.toldCautions.get(account) === key) return;
+    this.toldCautions.set(account, key);
+    await this.escalate(account, cautions, 0);
   }
 
   private fatal(e: unknown): boolean {
@@ -507,6 +526,7 @@ export class PerpsMonitor {
     }
 
     if (valuation.kind === "OK") await this.checkGrant(rec, head, handle, l);
+    if (valuation.kind === "OK") await this.tellCautions(rec.account, valuation.cautions, l);
 
     // A short with no position is "no debt": everything re-arms. The store's kind for that is NO_DEBT.
     const storeKind = valuation.kind === "OK" ? "OK" : "NO_DEBT";

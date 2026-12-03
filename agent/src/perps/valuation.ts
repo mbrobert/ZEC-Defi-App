@@ -17,6 +17,13 @@
  *   P5 the account carries ONE position: `accountMarginSummary.ntlPos` is this short's notional, to the
  *      venue's own tolerance (`OtherPositionsOpen`): another perp would share the account value and make
  *      the distance a fiction, so every rung stops rather than act on it.
+ * One P1 check is a CAUTION, not a rule (review of RT-20261127-16): the market's margin table differing from the table
+ * the tier-0 maintenance rate belongs to. The venue's `protect` recomputes the distance on that same tier-0 rate and
+ * does not read the table, so a rung the keeper fires on it is one the venue accepts, and every rung only reduces the
+ * short or adds margin. Withholding the ladder (the first fix made it UNKNOWN) withheld the last resort too, for an
+ * action that would have gone through. So the verdict stays OK on the venue's own numbers, `cautions` names the move,
+ * and the monitor tells a person (the distance may be overstated: a higher tier would liquidate sooner). With any
+ * other rule failing, the caution joins the UNKNOWN's reasons.
  * A non-positive account value with a short open is NOT unknown: it is a distance of zero (HF 1.00), the
  * venue's engine is already entitled to act, and every rung fires.
  */
@@ -36,6 +43,11 @@ export interface PerpsValuationParams {
    * mark's age was taken as chain time minus host time and came out negative (AUDIT-2026-11-22 fourth batch, PK-6).
    */
   maxHeadAgeS?: number;
+  /**
+   * The margin table the tier-0 rate (`mmrBps`) belongs to. Omitted: the table read at startup. On chain 999 the
+   * keeper passes the shared facts' table (52), so a restart after Hyperliquid re-tiers ZEC keeps naming the move.
+   */
+  rateMarginTableId?: number;
 }
 
 export type PerpsValuation =
@@ -62,6 +74,8 @@ export type PerpsValuation =
       mmrBps: number;
       independent: boolean;
       position: PerpPosition;
+      /** What a person must know about these numbers while the keeper acts on them (the margin table moved); empty when none. */
+      cautions: string[];
     }
   | { kind: "UNKNOWN"; reasons: string[] };
 
@@ -104,8 +118,11 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   if (s.assetInfo.szDecimals !== params.szDecimals || s.assetInfo.maxLeverage !== params.maxLeverage) {
     reasons.push(`P1 venue parameters moved: szDecimals ${s.assetInfo.szDecimals} / maxLeverage ${s.assetInfo.maxLeverage} versus the deployed ${params.szDecimals} / ${params.maxLeverage} (protect would revert VenueParamsChanged)`);
   }
-  if (s.assetInfo.marginTableId !== params.marginTableId) {
-    reasons.push(`P1 the market moved to margin table ${s.assetInfo.marginTableId} from ${params.marginTableId} (read at startup): the maintenance rate ${params.mmrBps} bps is tier 0 of the old table and may no longer apply`);
+  // P1 caution: a re-tiered market (the venue's protect neither reads the table nor refuses on it)
+  const cautions: string[] = [];
+  const rateTable = p.rateMarginTableId ?? params.marginTableId;
+  if (s.assetInfo.marginTableId !== rateTable) {
+    cautions.push(`P1 caution: the market is on margin table ${s.assetInfo.marginTableId}, not ${rateTable}: the maintenance rate ${params.mmrBps} bps is tier 0 of table ${rateTable} and may no longer apply, so the distance may be overstated. The ladder still acts on the venue's own numbers (protect recomputes them and does not read the table)`);
   }
   if (s.assetInfo.onlyIsolated) reasons.push("P1 the venue marks this market isolated-only; the cross-margin rule does not apply");
 
@@ -140,7 +157,7 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   // P4 a short, cross-margined
   if (s.position.szi > 0n) reasons.push(`P4 the position is a LONG of ${s.position.szi} — not this product (design §11); the keeper does not act on it`);
   if (s.position.isIsolated) reasons.push("P4 the position is isolated-margined; the cross-margin distance rule does not apply");
-  if (reasons.length) return { kind: "UNKNOWN", reasons };
+  if (reasons.length) return { kind: "UNKNOWN", reasons: [...reasons, ...cautions] };
 
   // P5 one position
   const ntlE6 = s.markRaw > 0n ? notionalE6(s.position.szi, s.markRaw, params.szDecimals) : 0n;
@@ -148,7 +165,7 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   if (s.summary.ntlPos > ntlE6 + tol || s.summary.ntlPos + tol < ntlE6) {
     reasons.push(`P5 the account's total notional ${s.summary.ntlPos} is not this short's ${ntlE6}: another position shares the account value (protect would revert OtherPositionsOpen)`);
   }
-  if (reasons.length) return { kind: "UNKNOWN", reasons };
+  if (reasons.length) return { kind: "UNKNOWN", reasons: [...reasons, ...cautions] };
 
   const distanceBps = shortDistanceBps({ accountValueE6: s.summary.accountValue, szi: s.position.szi, markRaw: s.markRaw, szDecimals: params.szDecimals, mmrBps: params.mmrBps });
   const hfBps = equivalentHfBps(Math.min(distanceBps, MAX_SHORT_DISTANCE_BPS));
@@ -170,5 +187,6 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
     mmrBps: params.mmrBps,
     independent: s.independent !== null,
     position: s.position,
+    cautions,
   };
 }

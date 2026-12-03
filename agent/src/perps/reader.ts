@@ -51,8 +51,9 @@ export interface PerpsVenueParams {
   mmrBps: number;
   /**
    * The market's margin table at startup (`perpAssetInfo`; ZEC: 52, "tiered 10x (2)"). `mmrBps` is tier 0 of THIS
-   * table: a different id later means Hyperliquid re-tiered the market and that rate may no longer apply, so P1 refuses
-   * to value the position (RT-20261127-16). Not a venue immutable — read from the precompile, not the venue.
+   * table: a different id later means Hyperliquid re-tiered the market and that rate may no longer apply, so P1 names it
+   * as a caution on every short while the ladder still acts (RT-20261127-16 and its review; the venue's protect does not
+   * read the table). Not a venue immutable — read from the precompile, not the venue.
    */
   marginTableId: number;
   usdcTokenIndex: number;
