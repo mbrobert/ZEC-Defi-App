@@ -13,10 +13,10 @@ import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
 ///         pool with a fee can pay, and a keeper key could close a DEEP pool's position and keep its leg on
 ///         purpose. Now a leg is kept only when the keeper asked for the router's full KEEPER_MAX_SLIPPAGE_BPS
 ///         (200). Any other price refusal re-raises and the unwind reverts, which leaves the account as an idle
-///         keeper would. Residual (RISKS §13): a quote at the +100 bps skew edge puts the floor at 1.01 × 0.98 ≈
-///         0.99 of spot, so a keeper key can still keep a leg whose sale costs between ~1 % and 2 %. Holding the
-///         quote at or below spot as well was tried (a86f948) and reverted: in the falling market that fires a rung
-///         the honest keeper's quote is above spot when it lands, and a thin pool's protective unwind reverted.
+///         keeper would. The skew-edge residual (a quote at +100 bps put the floor at ~0.99 of spot, so a keeper key
+///         could keep a leg costing ~1-2 %) is closed by RT-20261127-21: a seller-favourable quote is clamped to spot.
+///         REFUSING a quote above spot was tried (a86f948) and reverted: in the falling market that fires a rung the
+///         honest keeper's quote is above spot when it lands, and a thin pool's protective unwind reverted.
 contract KeeperKeepNeedsFullSlippageTest is RedTeamBase {
     uint256 constant Q96 = 2 ** 96;
     uint256 constant WETH_FEE = 5e18;
@@ -136,17 +136,18 @@ contract KeeperKeepNeedsFullSlippageTest is RedTeamBase {
         assertLt(aaveVenue.debt(address(acct), address(usdc)), debtBefore, "and the debt is repaid with the rest");
     }
 
-    /// RESIDUAL, pinned on purpose (RISKS §13): a quote at the +KEEPER_QUOTE_MAX_SKEW_BPS edge at the full 200 bps,
-    /// on a pool whose fill is 150 bps under spot, keeps a leg the honest keeper would sell. The leg stays in the
-    /// user's account. Change this test only together with a founder decision on a tighter rule.
-    function test_residual_quoteAtSkewEdge_fullSlippage_150bpsLeg_isKept() public {
+    /// The former residual, closed by RT-20261127-21 (2026-12-02, Next up 80 in the founder's triage batch): a quote at
+    /// the +KEEPER_QUOTE_MAX_SKEW_BPS edge at the full 200 bps is clamped to spot before the floor is computed, so a pool
+    /// whose fill is 150 bps under spot is SOLD to, as the honest keeper's own quote would be; the keeper key no longer
+    /// keeps that leg.
+    function test_quoteAtSkewEdge_fullSlippage_150bpsLeg_isSold() public {
         uint256 id = _wethPosition();
         _thinPool(150);
         uint256 wethBefore = weth.balanceOf(address(acct));
         uint256 skew = router.KEEPER_QUOTE_MAX_SKEW_BPS();
         (bool ok,) = _keeper(_u(id, (_spot() * (10_000 + skew)) / 10_000, router.KEEPER_MAX_SLIPPAGE_BPS()));
         assertTrue(ok, "the unwind lands");
-        assertGt(weth.balanceOf(address(acct)), wethBefore, "the residual: the leg is kept, in the account");
+        assertEq(weth.balanceOf(address(acct)), wethBefore, "the skew-edge quote was clamped: the leg is sold, not kept");
     }
 
     /// The protective case itself: the price FELL between the honest keeper's quote and its unwind landing (the

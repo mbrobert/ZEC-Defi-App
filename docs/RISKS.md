@@ -1098,12 +1098,17 @@ the keeper asked for the router's full `KEEPER_MAX_SLIPPAGE_BPS` (200 bps = basi
 points); any narrower slippage that refuses on price reverts the unwind (as an idle
 keeper would leave it), so 0 bps no longer strands a deep pool's leg. The cost:
 every honest protective sale accepts up to 2 % under its quote (it was 1 %).
-Residual: the quote may sit up to 1 % above spot, so a keeper key quoting at that
-edge sets a floor of about 0.99 of spot (1.01 × 0.98) and can keep, unsold in the
-user's account, a leg whose sale costs between ~1 % and 2 %. Holding the quote at
-or below spot as well closes that window but was reverted the same day: in the
-falling market that fires a rung the honest keeper's quote is above spot when it
-lands, and a thin pool's protective unwind reverted (Next up 9's lock). Residual: an engine pool on
+Since RT-20261127-21 (2026-12-02) a keeper's quote that is better for the seller
+than the live spot is CLAMPED to the spot-implied quote before the adapter's floor
+is computed, so the floor is at most 0.98 of the live price: a leg the pool can
+absorb within 2 % of spot is sold, whether the quote was taken at an earlier,
+higher price (an honest keeper in a falling market: a 0.3 % move used to keep a
+leg the pool would have bought at 1.8 % under spot) or set at the +1 % skew edge
+by a keeper key (which used to keep a leg costing ~1-2 %). A quote above spot is
+clamped, not refused: refusing it was tried and reverted the same day, because in
+the falling market that fires a rung the honest keeper's quote is above spot when
+it lands, and a thin pool's protective unwind reverted (Next up 9's lock). Only a
+pool that cannot absorb the leg within 2 % of the live price now keeps it. Residual: an engine pool on
 another factory later could let the spacing name a twin pool; the price bound
 still holds the sale to about 97 % of that pool's live price. Since Next up 11
 (2026-11-26) the deploy refuses a SwapRouter or an engine USDC pool whose

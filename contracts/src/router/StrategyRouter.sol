@@ -964,20 +964,24 @@ contract StrategyRouter is Peripheral {
         // is then bound to the LP pool for every caller, and a keeper's price to its live one (RT-20261124-6).
         _requireQuoteInBand(tokenIsToken0, swap, band);
         _requireRouteIsLpPool(pool, token, tokenIsToken0, swap);
-        bool keepable = keeper && _requireKeeperQuoteBound(pool, tokenIsToken0, swap);
+        // A keeper's quote above spot is clamped down to it (RT-20261127-21), so the floor below is at most
+        // KEEPER_MAX_SLIPPAGE_BPS under the LIVE price and a leg the pool absorbs inside that is sold, not kept.
+        uint256 quotedOut = swap.quotedOut;
+        bool keepable;
+        if (keeper) (keepable, quotedOut) = _requireKeeperQuoteBound(pool, tokenIsToken0, swap);
         // The adapter's own floor for THIS leg, computed by the code that enforces it. A quote with
         // no numbers is still the adapter's `ZeroQuote` (it reverts here, as it did inside `swap`);
         // a real quote whose floor for a tiny leg rounds to zero USDC means the swap could not be
         // protected — the adapter would refuse it by name and the whole unwind, the keeper's
         // protective one included, would revert for a fee worth less than one USDC unit. The leg
         // is left in the account instead, reported, and the unwind carries on (NI-HIGH-1).
-        if (adapter.minOutFor(amount, swap.quotedIn, swap.quotedOut, swap.maxSlippageBps) == 0) {
+        if (adapter.minOutFor(amount, swap.quotedIn, quotedOut, swap.maxSlippageBps) == 0) {
             emit DustLegKept(msg.sender, token, amount);
             return 0;
         }
         bytes memory data = abi.encodeCall(
             ISwapAdapter.swap,
-            (token, USDC, amount, swap.quotedIn, swap.quotedOut, swap.maxSlippageBps, deadline, swap.routeData)
+            (token, USDC, amount, swap.quotedIn, quotedOut, swap.maxSlippageBps, deadline, swap.routeData)
         );
         if (!keeper) return abi.decode(_nested(address(adapter), data), (uint256));
         // Keeper path (Next up 9): a swap that fails — a leg a thin pool cannot absorb inside the keeper's
@@ -1082,18 +1086,21 @@ contract StrategyRouter is Peripheral {
     ///      KEEPER_MAX_SLIPPAGE_BPS. Rounding favours the seller (against the caller). The route is
     ///      already the LP pool (`_requireRouteIsLpPool`).
     /// @return keepable Whether a price refusal of this sale may keep the leg (RT-20261126-40): only at the full
-    ///         KEEPER_MAX_SLIPPAGE_BPS. The floor is then at most 0.98 of the quote and, with the quote held within
-    ///         KEEPER_QUOTE_MAX_SKEW_BPS of spot, at most ~0.99 of spot (1.01 x 0.98). The quote is NOT also held at
-    ///         or below spot: in the falling market that fires a rung the honest keeper's quote is above spot by
-    ///         the time it lands, and that would revert a thin pool's protective unwind (Next up 9's lock).
-    ///         Residual, stated in RISKS §13: a keeper key quoting at the +skew edge can keep a leg whose sale
-    ///         costs between ~1 % and 2 %, in the user's account, unsold.
+    ///         KEEPER_MAX_SLIPPAGE_BPS.
+    /// @return quotedOut The quote the swap's floor is computed from: the keeper's own, or — when it is better for
+    ///         the seller than the live spot — the spot-implied quote for the same `quotedIn` (RT-20261127-21). The
+    ///         quote is not REFUSED above spot: in the falling market that fires a rung the honest keeper's quote is
+    ///         above spot by the time it lands, and refusing would revert a thin pool's protective unwind (Next up 9's
+    ///         lock). Clamped instead, the floor is at most 0.98 of the live spot, so a leg the pool absorbs inside
+    ///         the keeper's 2 % is sold (before, a quote 0.3 % stale, or a keeper key at the +skew edge, kept a leg
+    ///         whose sale cost ~1-2 %), and only a pool that truly cannot absorb it keeps the leg.
     function _requireKeeperQuoteBound(address pool, bool tokenIsToken0, SwapQuote calldata q)
         internal
         view
-        returns (bool keepable)
+        returns (bool keepable, uint256 quotedOut)
     {
-        if (q.quotedIn == 0 || q.quotedOut == 0) return false;
+        quotedOut = q.quotedOut;
+        if (q.quotedIn == 0 || quotedOut == 0) return (false, quotedOut);
         (uint160 sqrtP,,,,,) = IAerodromeCLPool(pool).slot0();
         uint256 spotX96 = Math.mulDiv(sqrtP, sqrtP, Q96);
         if (spotX96 == 0) revert KeeperQuoteOffSpot(0, 0, KEEPER_QUOTE_MAX_SKEW_BPS);
@@ -1112,6 +1119,13 @@ contract StrategyRouter is Peripheral {
             revert KeeperSlippageAboveCap(q.maxSlippageBps, KEEPER_MAX_SLIPPAGE_BPS);
         }
         keepable = q.maxSlippageBps == KEEPER_MAX_SLIPPAGE_BPS;
+        // Clamp a seller-favourable quote to spot. Selling token0 the seller gains from a HIGH implied price, selling
+        // token1 from a LOW one; rounding up keeps the floor on the seller's side.
+        if (tokenIsToken0 ? implied > spotX96 : implied < spotX96) {
+            quotedOut = tokenIsToken0
+                ? Math.mulDiv(q.quotedIn, spotX96, Q96, Math.Rounding.Ceil)
+                : Math.mulDiv(q.quotedIn, Q96, spotX96, Math.Rounding.Ceil);
+        }
     }
 
     /// @dev The LP venue serving `poolId` and the pool's tokens: the engine venue first, then the
@@ -1207,12 +1221,9 @@ contract StrategyRouter is Peripheral {
         }
     }
 
-    function _collateralOf(address venue, address asset, address account) internal view returns (uint256) {
-        try ICollateralVenue(venue).collateral(account, asset) returns (uint256 held) {
-            return held;
-        } catch {
-            return 0;
-        }
+    /// @dev 0 when the view fails (a revert, no code, or a short answer: `_viewWord`).
+    function _collateralOf(address venue, address asset, address account) internal view returns (uint256 held) {
+        (, held) = _viewWord(venue, abi.encodeCall(ICollateralVenue.collateral, (account, asset)));
     }
 
     /// @dev True when `account` is running a keeper's call right now. A caller that is not an Oilskin account
@@ -1374,9 +1385,8 @@ contract StrategyRouter is Peripheral {
     {
         worst = type(uint256).max;
         for (uint256 i = 0; i < venues.length; i++) {
-            try ICollateralVenue(venues[i]).healthFactor(account) returns (uint256 hf) {
-                if (hf < worst) worst = hf;
-            } catch {}
+            (bool ok, uint256 hf) = _viewWord(venues[i], abi.encodeCall(ICollateralVenue.healthFactor, (account)));
+            if (ok && hf < worst) worst = hf;
         }
     }
 
@@ -1387,10 +1397,10 @@ contract StrategyRouter is Peripheral {
     function _gateHealthFactor(address[] memory venues, address account) internal view returns (uint256 worst) {
         worst = type(uint256).max;
         for (uint256 i = 0; i < venues.length; i++) {
-            try ICollateralVenue(venues[i]).healthFactor(account) returns (uint256 hf) {
-                if (hf == 0 || LoanDust.isDust(_debtOf(venues[i], account))) continue;
-                if (hf < worst) worst = hf;
-            } catch {}
+            // A failed read is 0 (`_healthFactorOf`), skipped with the venue that reads 0.
+            uint256 hf = _healthFactorOf(venues[i], account);
+            if (hf == 0 || LoanDust.isDust(_debtOf(venues[i], account))) continue;
+            if (hf < worst) worst = hf;
         }
     }
 
@@ -1468,20 +1478,14 @@ contract StrategyRouter is Peripheral {
         }
     }
 
-    function _debtOf(address venue, address account) internal view returns (uint256) {
-        try ICollateralVenue(venue).debt(account, USDC) returns (uint256 owed) {
-            return owed;
-        } catch {
-            return 0;
-        }
+    /// @dev 0 when the view fails (a revert, no code, or a short answer: `_viewWord`).
+    function _debtOf(address venue, address account) internal view returns (uint256 owed) {
+        (, owed) = _viewWord(venue, abi.encodeCall(ICollateralVenue.debt, (account, USDC)));
     }
 
-    function _healthFactorOf(address venue, address account) internal view returns (uint256) {
-        try ICollateralVenue(venue).healthFactor(account) returns (uint256 hf) {
-            return hf;
-        } catch {
-            return 0;
-        }
+    /// @dev 0 when the view fails, as `_debtOf`.
+    function _healthFactorOf(address venue, address account) internal view returns (uint256 hf) {
+        (, hf) = _viewWord(venue, abi.encodeCall(ICollateralVenue.healthFactor, (account)));
     }
 
     /// @dev Whether `venue` holds anything of `account`'s for `asset`. A venue whose views revert
@@ -1492,13 +1496,8 @@ contract StrategyRouter is Peripheral {
     ///      account would be sent to the venue with nothing to withdraw. The REPAY leg still visits
     ///      it (`_owingWorstFirst`), so the residual is cleared whenever USDC is available.
     function _holdsPosition(address venue, address asset, address account) internal view returns (bool) {
-        try ICollateralVenue(venue).debt(account, USDC) returns (uint256 owed) {
-            if (!LoanDust.isDust(owed)) return true;
-        } catch {}
-        try ICollateralVenue(venue).collateral(account, asset) returns (uint256 held) {
-            if (held != 0) return true;
-        } catch {}
-        return false;
+        // A failed read is 0 (`_viewWord`): no debt beyond dust, no collateral.
+        return !LoanDust.isDust(_debtOf(venue, account)) || _collateralOf(venue, asset, account) != 0;
     }
 
     function _requireVenueEnabled(address venue) internal view returns (ICollateralVenue v) {
