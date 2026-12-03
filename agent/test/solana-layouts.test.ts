@@ -62,6 +62,17 @@ test("the ZEC reserve decodes to LTV 40 / LT 65 / 8 decimals / Scope 430, and th
   // exchange rate: nothing is lent from the ZEC reserve, so cTokens redeem ≈ 1:1
   const one = ctokensToLiquidity(100_000_000n, zec);
   assert.ok(one >= 99_990_000n && one <= 100_010_000n, one.toString());
+  // RT-20261127-14: the capture's fee totals decode (offsets 344 / 360 / 376 after the 48-byte borrow-rate field)
+  assert.equal(typeof zec.liquidityFeesSf, "bigint");
+});
+
+test("RT-20261127-14: the cToken rate takes klend's accumulated fees off the liquidity (klend total_supply)", () => {
+  const SF = 1n << 60n;
+  // 1,000 available + 200 borrowed − 30 of fees = 1,170 against 1,000 cTokens
+  const r = { liquidityAvailable: 1_000n, liquidityBorrowedSf: 200n * SF, liquidityFeesSf: 30n * SF, collateralTotalSupply: 1_000n };
+  assert.equal(ctokensToLiquidity(1_000n, r), 1_170n);
+  assert.equal(ctokensToLiquidity(1_000n, { ...r, liquidityFeesSf: undefined }), 1_200n, "no fees named: the old rate");
+  assert.equal(ctokensToLiquidity(7n, { ...r, liquidityFeesSf: 1_300n * SF }), 7n, "fees above the liquidity: 1:1, never negative");
 });
 
 test("Scope entries 430 and 13 decode to a ZEC price in the reserve's $400–$2,000 band and a USDC price near $1", () => {

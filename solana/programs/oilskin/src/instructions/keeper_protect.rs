@@ -177,14 +177,30 @@ fn protection_effective(
     hf_after >= disarm_hf_bps || repay_exhausted || (sell_zec > 0 && sell_exhausted) || (sell_zec == 0 && repay_usdc > 0 && idle_left == 0)
 }
 
-/// cToken units to withdraw for `sell_zec` ZEC base units at the reserve's exchange rate (liquidity_total ÷
-/// collateral supply), rounded DOWN. klend pays floor(ctokens × L ÷ S) for them, and
-/// floor(floor(x × S ÷ L) × L ÷ S) ≤ x, so the ZEC released can never exceed the `sell_zec` the grant was
-/// charged for. Rounding up did the opposite once a cToken was worth more than one base unit — it always is
-/// after interest accrues — and the handler's own `sold_zec <= sell_zec` check then refused a sale the grant
-/// allowed (AUDIT-2026-11-22 RS-2). Pure, so it can be tested.
-fn ctokens_for(sell_zec: u64, liquidity_available: u64, liquidity_borrowed_sf: u128, collateral_total_supply: u64) -> Result<u64> {
-    let liquidity_total = (liquidity_available as u128) + liquidity_borrowed_sf / health::SF_ONE;
+/// klend's total liquidity supply of a reserve, × 2^60: available + borrowed − accumulated protocol fees − accumulated
+/// referrer fees − pending referrer fees (klend `ReserveLiquidity::total_supply`, read at klend c3258aa; klend-sdk 12.0.0
+/// `getTotalSupplySf`). The fees belong to the protocol and referrers, not to cToken holders, so the exchange rate
+/// leaves them out (RT-20261127-14). A reserve whose fees exceed its liquidity is refused by name.
+fn reserve_total_supply_sf(available: u64, borrowed_sf: u128, protocol_fees_sf: u128, referrer_fees_sf: u128, pending_referrer_fees_sf: u128) -> Result<u128> {
+    (available as u128)
+        .checked_mul(health::SF_ONE)
+        .and_then(|x| x.checked_add(borrowed_sf))
+        .and_then(|x| x.checked_sub(protocol_fees_sf))
+        .and_then(|x| x.checked_sub(referrer_fees_sf))
+        .and_then(|x| x.checked_sub(pending_referrer_fees_sf))
+        .ok_or(OilskinError::HealthOverflow.into())
+}
+
+/// cToken units to withdraw for `sell_zec` ZEC base units at the reserve's exchange rate (klend's total supply ÷
+/// collateral supply), rounded DOWN. klend pays floor(ctokens × L ÷ S) for them, and with L' = floor(L) ≤ L,
+/// floor(floor(x × S ÷ L') × L ÷ S) ≤ x whenever x < L' (a sale is never larger than the reserve), so the ZEC released
+/// can never exceed the `sell_zec` the grant was charged for. Rounding up did the opposite once a cToken was worth more
+/// than one base unit — it always is after interest accrues — and the handler's own `sold_zec <= sell_zec` check then
+/// refused a sale the grant allowed (AUDIT-2026-11-22 RS-2). Until RT-20261127-14 the liquidity left klend's
+/// accumulated fees in, so once they were non-zero a sale released fewer ZEC than the grant was charged and the keeper
+/// paid for. Pure, so it can be tested.
+fn ctokens_for(sell_zec: u64, total_supply_sf: u128, collateral_total_supply: u64) -> Result<u64> {
+    let liquidity_total = total_supply_sf / health::SF_ONE;
     if liquidity_total == 0 || collateral_total_supply == 0 {
         return Ok(sell_zec);
     }
@@ -325,7 +341,14 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
         // ZEC released — and the keeper's transfer, sized by what actually arrived — never exceeds the
         // budget it was charged (RS-2). A sale too small to redeem one cToken is refused by name here rather
         // than sent to klend as a withdrawal of nothing.
-        let ctokens = ctokens_for(sell_zec, zec_reserve.liquidity_available, zec_reserve.liquidity_borrowed_sf, zec_reserve.collateral_total_supply)?;
+        let total_sf = reserve_total_supply_sf(
+            zec_reserve.liquidity_available,
+            zec_reserve.liquidity_borrowed_sf,
+            zec_reserve.accumulated_protocol_fees_sf,
+            zec_reserve.accumulated_referrer_fees_sf,
+            zec_reserve.pending_referrer_fees_sf,
+        )?;
+        let ctokens = ctokens_for(sell_zec, total_sf, zec_reserve.collateral_total_supply)?;
         require!(ctokens > 0, OilskinError::ZeroAmount);
         let zec_before = ctx.accounts.account_zec.amount;
         kamino::withdraw(k, &ctx.accounts.zec_farm, zec_farm, &account_info, &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), ctokens, seeds)?;
@@ -553,15 +576,47 @@ mod tests {
         assert_eq!(unused_repay(1_000, 1_200), 0, "never a refund larger than the charge");
     }
 
+    /// The total supply with no fees, × 2^60 (the shape every test before RT-20261127-14 used).
+    fn tsf(available: u64, borrowed_sf: u128) -> u128 {
+        reserve_total_supply_sf(available, borrowed_sf, 0, 0, 0).unwrap()
+    }
+
     #[test]
     fn ctokens_for_converts_at_the_reserve_rate_rounding_down() {
-        assert_eq!(ctokens_for(100_000_000, 0, 0, 0).unwrap(), 100_000_000); // empty reserve: 1:1
-        assert_eq!(ctokens_for(100, 1_000, 0, 1_000).unwrap(), 100); // rate 1
-        assert_eq!(ctokens_for(100, 1_050, 0, 1_000).unwrap(), 95); // floor(95.24)
+        assert_eq!(ctokens_for(100_000_000, tsf(0, 0), 0).unwrap(), 100_000_000); // empty reserve: 1:1
+        assert_eq!(ctokens_for(100, tsf(1_000, 0), 1_000).unwrap(), 100); // rate 1
+        assert_eq!(ctokens_for(100, tsf(1_050, 0), 1_000).unwrap(), 95); // floor(95.24)
         // borrowed liquidity counts, scaled down from 2^60
-        assert_eq!(ctokens_for(100, 1_000, 50u128 << 60, 1_000).unwrap(), 95);
+        assert_eq!(ctokens_for(100, tsf(1_000, 50u128 << 60), 1_000).unwrap(), 95);
         // a sale smaller than one cToken converts to nothing (the handler refuses it as ZeroAmount)
-        assert_eq!(ctokens_for(1, 1_050, 0, 1_000).unwrap(), 0);
+        assert_eq!(ctokens_for(1, tsf(1_050, 0), 1_000).unwrap(), 0);
+    }
+
+    /// klend's redeem (state/reserve.rs `total_supply`, `collateral_to_liquidity`, read at klend c3258aa): the liquidity
+    /// is available + borrowed − accumulated protocol fees − accumulated referrer fees − pending referrer fees, all ×
+    /// 2^60, and the release is floor(ctokens × total ÷ cToken supply).
+    fn klend_release(ctokens: u64, available: u64, borrowed_sf: u128, fees_sf: u128, supply: u64) -> u64 {
+        let total_sf = (available as u128) * crate::health::SF_ONE + borrowed_sf - fees_sf;
+        ((ctokens as u128) * total_sf / ((supply as u128) * crate::health::SF_ONE)) as u64
+    }
+
+    #[test]
+    fn rt_20261127_14_the_ctoken_rate_takes_klends_accumulated_fees_off_the_liquidity() {
+        // A ZEC reserve with 1,000 ZEC available, 200 borrowed, 30 of accumulated protocol and referrer fees: klend's
+        // liquidity is 1,170 ZEC against 1,000 cTokens. A sale of 10 ZEC must release (nearly) 10 ZEC, never more.
+        let one = 100_000_000u64;
+        let (available, borrowed_sf, fees_sf, supply) = (1_000 * one, (200 * one) as u128 * crate::health::SF_ONE, (30 * one) as u128 * crate::health::SF_ONE, 1_000 * one);
+        let total_sf = reserve_total_supply_sf(available, borrowed_sf, fees_sf / 3, fees_sf / 3, fees_sf - 2 * (fees_sf / 3)).unwrap();
+        let sell = 10 * one;
+        let c = ctokens_for(sell, total_sf, supply).unwrap();
+        let released = klend_release(c, available, borrowed_sf, fees_sf, supply);
+        assert!(released <= sell, "never more than the grant was charged: {released} > {sell}");
+        // Short by less than one cToken's worth (1.17 units here) — not by the fees' share (30 / 1,200 = 2.5 %).
+        assert!(sell - released <= 2, "released {released} of {sell}: short by {}", sell - released);
+        // Fees larger than the liquidity cannot price anything: refused by name, not a wrapped rate.
+        assert!(reserve_total_supply_sf(1, 0, crate::health::SF_ONE * 2, 0, 0).is_err());
+        // No fees: the same rate as before.
+        assert_eq!(reserve_total_supply_sf(1_000, 50u128 << 60, 0, 0, 0).unwrap(), 1_050u128 << 60);
     }
 
     #[test]
@@ -571,13 +626,13 @@ mod tests {
         let (l, s) = (1_050u128, 1_000u64);
         let up = (20u128 * (s as u128) + l - 1) / l;
         assert_eq!(liquidity_for(up as u64, l, s), 21, "the old rounding over-delivered by one unit");
-        let c = ctokens_for(20, 1_050, 0, s).unwrap();
+        let c = ctokens_for(20, tsf(1_050, 0), s).unwrap();
         assert_eq!(c, 19);
         assert!(liquidity_for(c, l, s) <= 20);
         // Over a sweep of amounts and exchange rates: never more than asked, and short by less than one cToken's worth.
         for (liq, supply) in [(1_050u64, 1_000u64), (1_000, 1_000), (1_337_000, 1_000_000), (3, 2), (10_000_019, 9_999_991)] {
             for sell in 1u64..5_000 {
-                let c = ctokens_for(sell, liq, 0, supply).unwrap();
+                let c = ctokens_for(sell, tsf(liq, 0), supply).unwrap();
                 let out = liquidity_for(c, liq as u128, supply);
                 assert!(out <= sell, "sell {sell} at {liq}/{supply}: released {out}");
                 assert!(sell - out <= liq / supply + 1, "sell {sell} at {liq}/{supply}: short by {}", sell - out);

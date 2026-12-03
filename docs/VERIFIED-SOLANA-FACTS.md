@@ -820,3 +820,22 @@ program's exact build.
 
 **Not established:** a farm's `is_harvesting_permissionless` value (no farm exists to read); whether any other kfarms
 instruction lets the farm's delegate authority redirect or harvest rewards; the deployed farms program's exact build.
+
+## Addendum 12 (2026-12-02) · klend's cToken exchange rate and its withdrawal cap, read from source (RT-20261127-14, RT-20261127-3)
+
+Read 2026-12-02 from klend's Rust source, `github.com/Kamino-Finance/klend` at commit **c3258aa** (`master` at
+2026-12-02 11:49 UTC; raw files fetched, read-only), and from `@kamino-finance/klend-sdk` 12.0.0 (installed under
+`solana/readers/node_modules`). The commit is the public `master`, not a build hash matched to the deployed program
+`KLend2g3…`; the rows hold for that source.
+
+| Subject | What was read | Source |
+|---|---|---|
+| A reserve's total liquidity supply | `available + borrowed_sf − accumulated_protocol_fees_sf − accumulated_referrer_fees_sf − pending_referrer_fees_sf` (all × 2^60 as `Fraction`) | klend `state/reserve.rs` `ReserveLiquidity::total_supply`; klend-sdk `classes/reserve.js` `getTotalSupplySf` (same terms) |
+| The cToken exchange rate | `mint_total_supply ÷ total_supply` (1:1 when either is zero); a redeem pays `floor(ctokens × total_supply ÷ mint_total_supply)` | klend `state/reserve.rs` `exchange_rate`, `collateral_to_liquidity`; klend-sdk `getCollateralExchangeRate` |
+| Where the three fee totals sit in a `Reserve` | `accumulatedProtocolFeesSf` **344**, `accumulatedReferrerFeesSf` **360**, `pendingReferrerFeesSf` **376** (u128 each): the liquidity block starts at 128, and `cumulativeBorrowRateBsf` (48 bytes: `[u64; 4]` + `[u64; 2]` padding) sits at 296–343 | klend-sdk 12.0.0 codegen `types/ReserveLiquidity.js` and `types/BigFractionBytes.js` field order, from the offsets already verified above (224 / 232 / 248 / 272 / 296) |
+
+**What it settles for the build (RT-20261127-14).** `keeper_protect`'s `ctokens_for` priced cTokens at
+available + borrowed, without the fees, so once a reserve has accrued them a sale released fewer ZEC than the grant was
+charged for and the keeper paid for. The program (`reserve_total_supply_sf`), the keeper's `ctokensToLiquidity` and the
+web's now subtract all three. The ZEC reserve cannot be borrowed today (borrow limit 0, above), so its fees are zero and
+nothing changed in practice yet.

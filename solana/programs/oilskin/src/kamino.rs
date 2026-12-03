@@ -93,6 +93,10 @@ const RS_LIQ_AVAILABLE: usize = 224;
 const RS_LIQ_BORROWED_SF: usize = 232;
 const RS_LIQ_MARKET_PRICE_SF: usize = 248;
 const RS_LIQ_DECIMALS: usize = 272;
+// klend-sdk 12.0.0 ReserveLiquidity: after cumulativeBorrowRateBsf (296, 48 bytes) — RT-20261127-14.
+const RS_LIQ_ACC_PROTOCOL_FEES_SF: usize = 344;
+const RS_LIQ_ACC_REFERRER_FEES_SF: usize = 360;
+const RS_LIQ_PENDING_REFERRER_FEES_SF: usize = 376;
 const RS_COLL_MINT: usize = 2560;
 const RS_COLL_TOTAL_SUPPLY: usize = 2592;
 const RS_COLL_SUPPLY_VAULT: usize = 2600;
@@ -254,6 +258,10 @@ pub struct ReserveView {
     pub liquidity_fee_vault: Pubkey,
     pub liquidity_available: u64,
     pub liquidity_borrowed_sf: u128,
+    /// klend's accumulated protocol / referrer and pending referrer fees, × 2^60: not the cToken holders' (RT-20261127-14).
+    pub accumulated_protocol_fees_sf: u128,
+    pub accumulated_referrer_fees_sf: u128,
+    pub pending_referrer_fees_sf: u128,
     pub market_price_sf: u128,
     pub mint_decimals: u8,
     pub collateral_mint: Pubkey,
@@ -289,6 +297,9 @@ pub fn read_reserve(info: &AccountInfo) -> Result<ReserveView> {
         liquidity_fee_vault: pubkey_at(&d, RS_LIQ_FEE_VAULT),
         liquidity_available: u64_at(&d, RS_LIQ_AVAILABLE),
         liquidity_borrowed_sf: u128_at(&d, RS_LIQ_BORROWED_SF),
+        accumulated_protocol_fees_sf: u128_at(&d, RS_LIQ_ACC_PROTOCOL_FEES_SF),
+        accumulated_referrer_fees_sf: u128_at(&d, RS_LIQ_ACC_REFERRER_FEES_SF),
+        pending_referrer_fees_sf: u128_at(&d, RS_LIQ_PENDING_REFERRER_FEES_SF),
         market_price_sf: u128_at(&d, RS_LIQ_MARKET_PRICE_SF),
         mint_decimals: u64_at(&d, RS_LIQ_DECIMALS) as u8,
         collateral_mint: pubkey_at(&d, RS_COLL_MINT),

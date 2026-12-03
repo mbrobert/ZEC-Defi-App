@@ -27,6 +27,9 @@ test("the capture's top borrower decodes: a ZEC deposit, a USDC debt, a cached h
   assert.equal(r.collateralTotalSupply, r.availableUnits, "1:1 while nothing is lent");
   assert.equal(ctokensToLiquidity(ob.zecDepositedCtokens, r), ob.zecDepositedCtokens);
   assert.equal(ctokensToLiquidity(100n, { availableUnits: 200n, borrowedUnits: 0n, collateralTotalSupply: 100n }), 200n, "a 2:1 exchange rate doubles");
+  // RT-20261127-14: klend's accumulated fees are not the cToken holders' (klend `total_supply`)
+  assert.equal(typeof r.feeUnits, "bigint");
+  assert.equal(ctokensToLiquidity(1_000n, { availableUnits: 1_000n, borrowedUnits: 200n, feeUnits: 30n, collateralTotalSupply: 1_000n }), 1_170n);
 });
 
 test("UserAccount and Grant round-trip through the program's layouts (built here from the field order, decoded by the web)", () => {

@@ -158,15 +158,20 @@ export function decodeObligation(b: Uint8Array): ObligationView {
   };
 }
 
-/** The ZEC reserve's cToken exchange rate inputs (offsets: available 224, borrowedSf 232, cToken supply 2592). */
+/**
+ * The ZEC reserve's cToken exchange rate inputs (offsets: available 224, borrowedSf 232, cToken supply 2592, and klend's
+ * accumulated protocol / referrer and pending referrer fees at 344 / 360 / 376, × 2^60 — RT-20261127-14).
+ */
 export interface ReserveExchange {
   availableUnits: bigint;
   borrowedUnits: bigint;
   collateralTotalSupply: bigint;
+  /** The three fee totals, in base units (not the cToken holders'); absent = 0. */
+  feeUnits?: bigint;
 }
 export function decodeReserveExchange(b: Uint8Array): ReserveExchange {
   if (b.length !== RESERVE_LEN) throw new SolanaDecodeError("Reserve", `${b.length} bytes`);
-  return { availableUnits: u64(b, 224), borrowedUnits: u128(b, 232) / SF_ONE, collateralTotalSupply: u64(b, 2592) };
+  return { availableUnits: u64(b, 224), borrowedUnits: u128(b, 232) / SF_ONE, collateralTotalSupply: u64(b, 2592), feeUnits: (u128(b, 344) + u128(b, 360) + u128(b, 376)) / SF_ONE };
 }
 /** klend `Reserve.liquidity.cumulative_borrow_rate_bsf` at 296 (four u64 limbs, 2^60): read 2026-11-22, facts Addendum 7. */
 export function decodeReserveBorrowRate(b: Uint8Array): bigint {
@@ -187,9 +192,10 @@ export function accruedDebtUnits(borrowedSf: bigint, obligationRateSf: bigint, r
   return (grown + SF_ONE - 1n) / SF_ONE;
 }
 
+/** klend's rate: (available + borrowed − accumulated fees) ÷ cToken supply (klend `total_supply`; RT-20261127-14). */
 export function ctokensToLiquidity(ctokens: bigint, r: ReserveExchange): bigint {
-  const total = r.availableUnits + r.borrowedUnits;
-  if (total === 0n || r.collateralTotalSupply === 0n) return ctokens;
+  const total = r.availableUnits + r.borrowedUnits - (r.feeUnits ?? 0n);
+  if (total <= 0n || r.collateralTotalSupply === 0n) return ctokens;
   return (ctokens * total) / r.collateralTotalSupply;
 }
 

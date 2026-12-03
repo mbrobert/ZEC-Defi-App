@@ -262,6 +262,11 @@ export interface ReserveView {
   liquidityMint: PublicKey;
   liquidityAvailable: bigint;
   liquidityBorrowedSf: bigint;
+  /**
+   * klend's accumulated protocol + accumulated referrer + pending referrer fees, × 2^60 (offsets 344 / 360 / 376) — not
+   * the cToken holders', so the exchange rate leaves them out (RT-20261127-14). Absent = 0 (fixtures that predate it).
+   */
+  liquidityFeesSf?: bigint;
   marketPriceSf: bigint;
   mintDecimals: number;
   collateralTotalSupply: bigint;
@@ -292,6 +297,7 @@ export function decodeReserve(b: Buffer): ReserveView {
     liquidityMint: pk(b, 128),
     liquidityAvailable: u64(b, 224),
     liquidityBorrowedSf: u128(b, 232),
+    liquidityFeesSf: u128(b, 344) + u128(b, 360) + u128(b, 376),
     marketPriceSf: u128(b, 248),
     mintDecimals: Number(u64(b, 272)),
     collateralTotalSupply: u64(b, 2592),
@@ -307,11 +313,15 @@ export function decodeReserve(b: Buffer): ReserveView {
   };
 }
 
-/** ZEC liquidity (base units) that `ctokens` of the ZEC reserve redeem for, at the reserve's exchange rate. */
-export function ctokensToLiquidity(ctokens: bigint, r: ReserveView): bigint {
-  const total = r.liquidityAvailable + r.liquidityBorrowedSf / SF_ONE;
-  if (total === 0n || r.collateralTotalSupply === 0n) return ctokens;
-  return (ctokens * total) / r.collateralTotalSupply;
+/**
+ * ZEC liquidity (base units) that `ctokens` of the ZEC reserve redeem for, at the reserve's exchange rate: klend's
+ * total supply (available + borrowed − accumulated fees, klend `total_supply`) ÷ cToken supply, rounded down as klend
+ * redeems. Until RT-20261127-14 the fees were left in, overstating the collateral once they were non-zero.
+ */
+export function ctokensToLiquidity(ctokens: bigint, r: Pick<ReserveView, "liquidityAvailable" | "liquidityBorrowedSf" | "liquidityFeesSf" | "collateralTotalSupply">): bigint {
+  const totalSf = r.liquidityAvailable * SF_ONE + r.liquidityBorrowedSf - (r.liquidityFeesSf ?? 0n);
+  if (totalSf <= 0n || r.collateralTotalSupply === 0n) return ctokens;
+  return (ctokens * totalSf) / (r.collateralTotalSupply * SF_ONE);
 }
 
 export interface ScopeEntry {
