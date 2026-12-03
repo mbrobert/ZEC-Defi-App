@@ -295,7 +295,13 @@ describe("KeeperBaseBurner.confirm", () => {
   });
 });
 
-describe("the Base burner adapter: review of RT-20261126-35", () => {
+describe("the Base burner adapter: review of RT-20261127-6 and RT-20261126-35", () => {
+  it("forwards the monitor's attempt deadline (sendByMs) to the Base dispatcher", async () => {
+    const r = rig({ fees: null });
+    await r.burner.dispatch(input({ sendByMs: 1_234_567 }));
+    assert.equal(r.base.intents[0]!.sendByMs, 1_234_567);
+  });
+
   it("searchLost asks the Base dispatcher about the Base-account record; a landed burn comes back as the crossing to adopt", async () => {
     const asked: DispatchRecord[] = [];
     const f = fakeBase();

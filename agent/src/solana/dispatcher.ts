@@ -93,6 +93,11 @@ export interface SolanaDispatchIntent {
   /** A re-priced version of the Base burn, on disk before its broadcast (review of 129002f, RT-20261126-34). */
   persistBaseVersions?: PersistSentVersions;
   /**
+   * Review of RT-20261127-6: wall-clock ms after which this attempt's Base burn is not broadcast (the monitor's dispatch
+   * deadline) — forwarded to the Base dispatcher, which checks it before and after its pre-send write.
+   */
+  sendByMs?: number;
+  /**
    * Review of RT-20261126-35 (H): the search proved that no burn of this record left Base under its persisted nonce
    * (mined at the safe head without one) — the monitor clears the record's lost-burn state, so it stops counting as a
    * burn in flight and the cap applies to it as to any record.
@@ -140,6 +145,8 @@ export interface BaseBurner {
       persistBeforeSend?: (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
       /** Forwarded to the Base dispatcher: a re-priced version of the burn, persisted before its broadcast. */
       persistVersions?: PersistSentVersions;
+      /** Review of RT-20261127-6: no broadcast after this wall-clock ms (the monitor's attempt deadline). */
+      sendByMs?: number;
     },
     signal?: AbortSignal
   ): Promise<BurnResult>;
@@ -442,7 +449,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       // The smaller of the two sources' needs: the irreversible leg never burns more than either one sees.
       const usdcNeeded = crossChecked && "needed" in crossChecked && crossChecked.needed < needed ? crossChecked.needed : needed;
       const r = await this.d.baseBurner!.dispatch(
-        { record, baseAccount: pair.baseAccount, expectedRecipient: pair.expectedRecipient, usdcNeeded, action: record.action === "emergency-unwind" ? "burn-emergency" : "burn-derisk", persistBeforeSend: intent.persistBeforeBurn, persistVersions: intent.persistBaseVersions },
+        { record, baseAccount: pair.baseAccount, expectedRecipient: pair.expectedRecipient, usdcNeeded, action: record.action === "emergency-unwind" ? "burn-emergency" : "burn-derisk", persistBeforeSend: intent.persistBeforeBurn, persistVersions: intent.persistBaseVersions, ...(intent.sendByMs !== undefined ? { sendByMs: intent.sendByMs } : {}) },
         signal
       );
       if (r.status !== "REFUSED") return this.mapBurn(r);

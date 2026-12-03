@@ -1286,11 +1286,12 @@ describe("Next up 145 (L1) — a resume that always times out counts an attempt"
 });
 
 /**
- * Review of RT-20261126-35 (3433d80, Medium) on the monitor: a record whose Base burn answer was lost (`sentNonce`, no
- * `bridge`) is never abandoned or ended, inside the hold window, before its search has resolved it, and it counts as a
- * burn in flight whatever its status.
+ * Review of RT-20261126-35 (3433d80, Medium) and RT-20261127-6 (61fda43, Medium) on the monitor: a record whose Base burn
+ * answer was lost (`sentNonce`, no `bridge`) is never abandoned or ended, inside the hold window, before its search has
+ * resolved it, and it counts as a burn in flight whatever its status; and a dispatch the deadline gave up on can no longer
+ * persist a nonce or a signature onto a record that was quarantined meanwhile, nor broadcast past its deadline.
  */
-describe("review of RT-20261126-35: a lost burn is tracked", () => {
+describe("review of RT-20261126-35 / RT-20261127-6: a lost burn is tracked, and an orphaned dispatch cannot send", () => {
   /** A derisk record whose burn answer was lost, at nonce 9; the clock is the test's. */
   async function lostDerisk(clock: { ms: number }) {
     const r = await rig(undefined, {}, { now: () => new Date(clock.ms) });
@@ -1384,9 +1385,62 @@ describe("review of RT-20261126-35: a lost burn is tracked", () => {
     assert.ok(r.fake.calls.some((c) => c.intent.record.key === lost.key && c.intent.record.attempts === lost.attempts), "resumed and dispatched");
     await r.close();
   });
+
+  it("RT-20261127-6 review: a dispatch still running when its deadline retired it cannot persist its Base nonce or send; the quarantined record carries none, and the intent carries the deadline", async () => {
+    const r = await rig(undefined, { dispatchDeadlineMs: 40 });
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    const hang = (ms: number) => new Promise((res) => setTimeout(res, ms));
+    let orphanSent = false;
+    let orphanRefused = "";
+    let sendByMs: number | undefined;
+    const t0 = Date.now();
+    r.fake.script.push(async () => (await hang(80), { status: "FAILED", error: "late" }));
+    r.fake.script.push(async () => (await hang(80), { status: "FAILED", error: "late" }));
+    r.fake.script.push(async (intent) => {
+      sendByMs = intent.sendByMs;
+      await hang(80);
+      try {
+        await intent.persistBeforeBurn?.({ nonce: 7, closeIds: [1n] });
+      } catch (e) {
+        orphanRefused = e instanceof Error ? e.message : String(e);
+        return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${orphanRefused}` };
+      }
+      orphanSent = true;
+      return { status: "SENT", signature: "0x" + "ab".repeat(32), bridge: { chain: "base", stage: "burn-sent", burnTxHash: "0x" + "ab".repeat(32), amountUsdc: "0", baseAccount: "0x1646587E543bC2f63137bAa86F8598E1274aED78" } };
+    });
+    await r.tick();
+    await r.tick();
+    await r.tick();
+    await hang(150);
+    assert.equal(orphanSent, false, "the orphaned attempt did not get past its pre-send write");
+    assert.match(orphanRefused, /attempt retired|ABANDONED/);
+    assert.ok(sendByMs !== undefined && sendByMs >= t0 && sendByMs <= Date.now() + 40, `sendByMs ${sendByMs}`);
+    const first = r.store.listDispatches({ account: id }).find((d) => d.rung === "derisk")!;
+    assert.equal(first.status, "ABANDONED");
+    assert.equal(first.sentNonce, undefined, "no nonce written onto the quarantined record");
+    await r.close();
+  });
+
+  it("RT-20261127-6 review: a Solana signature from an attempt a newer one replaced is refused too", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.repay, R.derisk));
+    let stale: SolanaDispatchIntent | undefined;
+    r.fake.script.push((intent) => ((stale = intent), { status: "FAILED", error: "transient" }));
+    await r.tick();
+    r.fake.script.push(() => ({ status: "FAILED", error: "transient again" }));
+    await r.tick();
+    await assert.rejects(stale!.persistBeforeSend!({ signature: SIG(3), plan: {} as never }), /attempt retired/);
+    const rec = r.store.listDispatches({ account: id })[0]!;
+    assert.notEqual(rec.status, "SENT");
+    await r.close();
+  });
 });
 
-describe("fresh-eyes review of the lost-burn hold (H2, M2)", () => {
+describe("fresh-eyes review of the lost-burn hold (H2, M1, M2)", () => {
   async function lostDerisk(clock: { ms: number }) {
     const r = await rig(undefined, {}, { now: () => new Date(clock.ms) });
     const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
@@ -1433,6 +1487,23 @@ describe("fresh-eyes review of the lost-burn hold (H2, M2)", () => {
     await r.tick();
     await r.tick();
     assert.equal(r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!.status, "ABANDONED");
+    await r.close();
+  });
+
+  it("M1: a timed-out attempt's late 'not sent' answer cannot clear the nonce a newer attempt persisted", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const { r, id, lost } = await lostDerisk(clock);
+    let stale: SolanaDispatchIntent | undefined;
+    r.fake.script.push((intent) => ((stale = intent), { status: "FAILED", error: "transient" }));
+    clock.ms += 10_000;
+    await r.tick();
+    r.fake.script.push(async (intent) => (await intent.persistBeforeBurn?.({ nonce: 11, closeIds: [2n] }), { status: "FAILED", error: "the send's answer was lost again" }));
+    clock.ms += 10_000;
+    await r.tick();
+    await assert.rejects(stale!.onLostBurnResolved!("nonce 9 mined without a burn"), /attempt retired/);
+    const after = r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!;
+    assert.equal(after.sentNonce, 11, "the newer burn's nonce is kept");
+    assert.deepEqual(after.closeIds, ["2"]);
     await r.close();
   });
 

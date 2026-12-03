@@ -104,6 +104,8 @@ export class KeeperBaseBurner implements BaseBurner {
       minFinalityThreshold: choice.minFinalityThreshold,
       persistBeforeSend: input.persistBeforeSend,
       persistVersions: input.persistVersions,
+      // Review of RT-20261127-6: the monitor's attempt deadline — a burn still queued or not yet broadcast past it never leaves.
+      ...(input.sendByMs !== undefined ? { sendByMs: input.sendByMs } : {}),
     };
     const r = await this.d.base.dispatchBurn(intent, signal);
     // Whatever came back with a bridge record carries the account and the finality it was sent with.

@@ -183,6 +183,13 @@ export class SolanaMonitor {
   private readonly confirmedThisTick = new Set<string>();
   /** Records an observe-only process left for a keeper, already told (review of Next up 54: once, not every tick). */
   private readonly leftForKeeperTold = new Set<string>();
+  /**
+   * Review of RT-20261127-6 (perps' rule ported): the one attempt per record whose pre-send writes may still land. A
+   * dispatch the monitor's deadline gave up on keeps running; its persist — a Base nonce, a Solana signature — is refused
+   * once its deadline retired it or a newer attempt began, and when the stored record is no longer one a send may be made
+   * for, so it never writes onto, or broadcasts for, a record that was quarantined (ABANDONED) and re-armed meanwhile.
+   */
+  private readonly liveAttempt = new Map<string, symbol>();
   /** The reserves' farm pair last announced (RT-20261124-27): a change to a non-default pair is said once, by name. */
   private farmsAnnounced = `${PublicKey.default.toBase58()}|${PublicKey.default.toBase58()}`;
   /** RT-20261127-2: the reserves' oracle configuration last announced; starts at shared's dated snapshot. */
@@ -457,6 +464,7 @@ export class SolanaMonitor {
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         if (e instanceof DeadlineError) {
+          this.liveAttempt.delete(rec.key); // retired: nothing it left running may persist or send for it now
           this.waitedLast.delete(rec.key); // its last result was not a wait
           l.error("resumed dispatch exceeded its deadline — moving on", { error: errMsg(e) });
           // Next up 145 (L1): a dispatch that always times out is an attempt — uncounted, a PENDING record sat at the
@@ -648,6 +656,7 @@ export class SolanaMonitor {
     } catch (e) {
       if (e instanceof AbortedError || handle.signal.aborted) throw e;
       if (e instanceof DeadlineError) {
+        this.liveAttempt.delete(record.key); // retired: nothing it left running may persist or send for it now
         l.error("dispatch exceeded its deadline — left for the resume path", { error: errMsg(e) });
         await this.stallOrQuarantine(record, e, l);
         handle.bump();
@@ -841,15 +850,21 @@ export class SolanaMonitor {
    * (AUDIT-2026-09-25 CC-2). The record is the dispatch record; the account is its `account`.
    */
   private dispatchIntent(record: Disp, l: Logger): SolanaDispatchIntent {
+    const attempt = Symbol(record.key);
+    this.liveAttempt.set(record.key, attempt);
     return {
       record,
       owner: this.d.store.getAccount(record.account)?.owner,
-      persistBeforeSend: this.preSend(record),
-      persistBeforeBurn: this.preSendBurn(record),
-      persistBaseVersions: this.preVersionBurn(record),
+      persistBeforeSend: this.preSend(record, attempt),
+      persistBeforeBurn: this.preSendBurn(record, attempt),
+      persistBaseVersions: this.preVersionBurn(record, attempt),
+      // Review of RT-20261127-6: a Base burn still queued, or not broadcast, by the attempt's deadline never leaves.
+      sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs,
       onLostBurnResolved: async (why) => {
         await this.d.store.mutate((s) => {
-          // Only the nonce it searched for: a newer burn's nonce is never cleared by an older answer.
+          // Only the live attempt, and only the nonce it searched for (fresh-eyes review, M1): a timed-out attempt's late
+          // answer must never clear the nonce a newer attempt persisted for its own burn.
+          if (this.liveAttempt.get(record.key) !== attempt) throw new Error(`attempt retired — the lost-burn state of ${record.key} is left as it is`);
           const d = s.dispatches.find((x) => x.key === record.key);
           if (!d || d.bridge || d.sentNonce !== record.sentNonce) return;
           delete d.sentNonce;
@@ -883,11 +898,24 @@ export class SolanaMonitor {
     return !!d && this.lostHeld(d);
   }
 
+  /**
+   * Inside the store's write, so the check and the write are one step in its queue (perps' rule): the attempt must be the
+   * live one, and the record one a send may still be made for.
+   */
+  private assertLive(s: { dispatches: Disp[] }, key: string, attempt: symbol): Disp {
+    if (this.liveAttempt.get(key) !== attempt) throw new Error(`attempt retired (its deadline passed or a newer attempt of ${key} began) — not sent`);
+    const d = s.dispatches.find((x) => x.key === key);
+    if (!d) throw new Error(`dispatch ${key} vanished`);
+    if (d.status === "SENT" || !RESUMABLE.has(d.status)) throw new Error(`dispatch ${key} is ${d.status} — not sent`);
+    return d;
+  }
+
   /** Review of 129002f (RT-20261126-34): a re-priced version of the record's Base burn, on disk before its broadcast. */
-  private preVersionBurn(rec: Disp): PersistSentVersions {
+  // On the dispatch path the attempt's token is checked (review of RT-20261127-6); a confirm re-prices a send already out.
+  private preVersionBurn(rec: Disp, attempt?: symbol): PersistSentVersions {
     return async (info) => {
       await this.d.store.mutate((s) => {
-        const d = s.dispatches.find((x) => x.key === rec.key);
+        const d = attempt ? this.assertLive(s, rec.key, attempt) : s.dispatches.find((x) => x.key === rec.key);
         if (!d) throw new Error(`dispatch ${rec.key} vanished`);
         // A re-priced version is the same nonce: its time stays the first broadcast's (review of RT-20261126-35).
         if (info.nonce !== undefined && (d.sentNonce !== info.nonce || d.sentNonceAt === undefined)) d.sentNonceAt = this.now().toISOString();
@@ -900,11 +928,10 @@ export class SolanaMonitor {
   }
 
   /** The Base twin of `preSend`: the Base keeper's nonce and the ids the burn closes, on disk before the broadcast. */
-  private preSendBurn(rec: Disp): (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
+  private preSendBurn(rec: Disp, attempt: symbol): (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
     return async (info) => {
       await this.d.store.mutate((s) => {
-        const d = s.dispatches.find((x) => x.key === rec.key);
-        if (!d) throw new Error(`dispatch ${rec.key} vanished`);
+        const d = this.assertLive(s, rec.key, attempt);
         const nowIso = this.now().toISOString();
         d.sentNonce = info.nonce;
         // Review of RT-20261126-35: when the nonce went on disk — the Solana side's hold on a lost answer is timed from it.
@@ -918,11 +945,10 @@ export class SolanaMonitor {
     };
   }
 
-  private preSend(rec: Disp): (info: { signature: string }) => Promise<void> {
+  private preSend(rec: Disp, attempt: symbol): (info: { signature: string }) => Promise<void> {
     return async ({ signature }) => {
       await this.d.store.mutate((s) => {
-        const d = s.dispatches.find((x) => x.key === rec.key);
-        if (!d) throw new Error(`dispatch ${rec.key} vanished`);
+        const d = this.assertLive(s, rec.key, attempt);
         d.txHash = signature;
         d.status = "SENT";
         d.updatedAt = this.now().toISOString();
@@ -995,6 +1021,7 @@ export class SolanaMonitor {
 
   private async recordResult(rec: Disp, result: SolanaDispatchResult, l: Logger, signal: AbortSignal): Promise<void> {
     void signal;
+    this.liveAttempt.delete(rec.key); // this attempt is over: nothing it left running may persist or send for it now
     // K-8 (Next up 54): an observe-only process's answer about a keeper's work changes nothing on the record — its
     // status, error and attempts stay as the keeper left them (an undelivered crossing keeps its marker); only the
     // time it was looked at moves.
