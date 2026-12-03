@@ -73,6 +73,11 @@ export interface PoolInfo {
   swap: SwapQuote;
   /** True when the pool has a non-USDC leg that will need swapping. */
   needsSwap: boolean;
+  /**
+   * RT-20261128-15: why no quote the router accepts exists at this pool's live price (`QuoteUnpriceableError`), when
+   * that is why `swap` is empty. A plan that needs this pool is then a held refusal (a wait), not a counted one.
+   */
+  quoteHeld?: string;
 }
 
 export interface PlanInput {
@@ -134,7 +139,8 @@ export type Plan =
       leftOver: number;
     }
   | { kind: "NOTHING"; reason: string }
-  | { kind: "REFUSE"; reason: string };
+  /** `held` (RT-20261128-15): only the pool's price moving clears it — the dispatcher answers a wait, told at once. */
+  | { kind: "REFUSE"; reason: string; held?: boolean };
 
 const BPS = 10_000n;
 
@@ -485,6 +491,7 @@ export function planBurn(input: BurnPlanInput): Plan {
       return { kind: "REFUSE", reason: `cannot build price band for ${poolId}: ${(e as Error).message}` };
     }
     if (info.needsSwap && (info.swap.quotedIn === 0n || info.swap.quotedOut === 0n)) {
+      if (info.quoteHeld) return { kind: "REFUSE", held: true, reason: `pool ${poolId} trades at a price the router cannot accept any keeper quote at (${info.quoteHeld})` };
       return { kind: "REFUSE", reason: `pool ${poolId} needs a swap quote and none could be built — refusing to swap unpriced` };
     }
     const ids = byPool.get(poolId)!;
@@ -587,6 +594,7 @@ export function planAction(input: PlanInput): Plan {
       // The router will swap this pool's non-USDC leg to USDC and the adapter
       // reverts ZeroQuote on an unpriced quote. Refuse rather than send a
       // transaction that cannot succeed, or (worse) an unbounded swap.
+      if (info.quoteHeld) return { kind: "REFUSE", held: true, reason: `pool ${poolId} trades at a price the router cannot accept any keeper quote at (${info.quoteHeld})` };
       return { kind: "REFUSE", reason: `pool ${poolId} needs a swap quote and none could be built — refusing to swap unpriced` };
     }
     const ids = byPool.get(poolId)!;

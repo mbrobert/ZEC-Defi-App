@@ -72,6 +72,19 @@ export class QuoteError extends Error {
   }
 }
 
+/**
+ * RT-20261128-15: the pool's live price is one the router cannot accept ANY keeper quote at — its band arithmetic
+ * overflows (a quote ratio of 2^64 or more) or its spot is too coarse for an honest quote to land in its skew band. No
+ * quote clears it; only the pool's price moving does, as with the venue's TWAP guard, so the dispatcher answers a wait
+ * a person hears at once, never a counted refusal that abandons the rung.
+ */
+export class QuoteUnpriceableError extends QuoteError {
+  constructor(msg: string) {
+    super(msg);
+    this.name = "QuoteUnpriceableError";
+  }
+}
+
 /** `abi.encode(int24 tickSpacing)` — the adapter's Slipstream route. */
 export function routeDataFor(tickSpacing: number): Hex {
   if (!Number.isInteger(tickSpacing) || tickSpacing === 0) throw new QuoteError(`tickSpacing must be a non-zero integer, got ${tickSpacing}`);
@@ -125,8 +138,9 @@ export function routerAcceptsQuote(sqrtPriceX96: bigint, nonUsdcIsToken0: boolea
 /**
  * A quote for one whole unit of the pool's non-USDC token, scaled up (×10, never the price) until the quoted
  * output is at least QUOTE_MIN_OUT, so a cheap token's rate is not lost to rounding (Next up 12). A quote the
- * router's own skew test would refuse is never returned: it throws, the dispatcher leaves the pool unquoted, and
- * the planner refuses it by name — a counted refusal, never a send the chain will bounce.
+ * router's own skew test would refuse is never returned: it throws `QuoteUnpriceableError`, the dispatcher leaves the
+ * pool unquoted and marks it held, and the planner refuses it by name as a wait (RT-20261128-15) — never a send the
+ * chain will bounce.
  */
 export function quoteForPool(input: QuoteInput): { quote: SwapQuote; nonUsdcToken: Address } {
   const usdc = input.usdc.toLowerCase();
@@ -155,7 +169,7 @@ export function quoteForPool(input: QuoteInput): { quote: SwapQuote; nonUsdcToke
     throw new QuoteError(`pool price quotes ${quotedOut} USDC base units out for the largest reference size — refusing to swap`);
   }
   if (!routerAcceptsQuote(input.sqrtPriceX96, nonUsdcIsToken0, { quotedIn, quotedOut })) {
-    throw new QuoteError(`the router would refuse this quote as off its own spot (in ${quotedIn}, out ${quotedOut}) — refusing to send it`);
+    throw new QuoteUnpriceableError(`the router would refuse this quote as off its own spot (in ${quotedIn}, out ${quotedOut}) — refusing to send it`);
   }
 
   return {

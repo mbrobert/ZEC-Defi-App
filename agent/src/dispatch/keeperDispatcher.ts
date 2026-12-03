@@ -43,7 +43,7 @@ import type { VenueReader } from "../services/venues.js";
 import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import { planAction, planBurn, type KeeperCall, type PlannedPosition, type PoolInfo } from "./policy.js";
-import { quoteForPool, NO_SWAP, type SwapQuote } from "./quote.js";
+import { quoteForPool, NO_SWAP, QuoteUnpriceableError, type SwapQuote } from "./quote.js";
 import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation, type StandingGrant } from "./types.js";
 
 /**
@@ -143,6 +143,21 @@ const GRANT_ERRORS = new Set(["NotGranted", "TokenNotBudgeted", "TokenBudgetExce
  * it is a waiting refusal told at once, so no rung is abandoned and protection resumes when the owner allows again.)
  */
 const CONFIG_ERRORS = new Set(["NotActivePeripheral", "CallbackNotPermitted", "UnbudgetableSelector"]);
+
+/**
+ * RT-20261128-15: a plan held by a pool priced where the router accepts no keeper quote. Before a0516f4 the venue's TWAP
+ * guard held such a push as an uncounted wait (`SpotFarFromTwap`); the keeper's own quote check reached it first and
+ * counted it, so a rung other than the last resort was ABANDONED after the attempt cap. A wait now, told at once.
+ */
+export function quoteHold(reason: string): DispatchResult {
+  return {
+    status: "REFUSED",
+    waiting: true,
+    escalateNow: true,
+    heldBy: "until the LP pool's price is one the router can quote",
+    reason: `${reason} — the keeper cannot close this pool's LP until its price moves back; it tries again every tick. The owner can close or repay now`,
+  };
+}
 
 /** Next up 44: the owner has not allowed this collateral for the keeper, or its lending contracts changed since. */
 export function keeperAssetHold(rv: { name: string; args: readonly unknown[] } | null): DispatchResult | null {
@@ -945,7 +960,7 @@ export class KeeperDispatcher implements Dispatcher {
       txDeadlineS: this.d.config.txDeadlineS,
     });
     if (plan.kind === "NOTHING") return { status: "REFUSED", reason: plan.reason };
-    if (plan.kind === "REFUSE") return { status: "REFUSED", reason: plan.reason };
+    if (plan.kind === "REFUSE") return plan.held ? quoteHold(plan.reason) : { status: "REFUSED", reason: plan.reason };
     // RT-20261124-23: one transaction closes at most MAX_CLOSE_IDS_PER_TX ids, most valuable first; the rest wait for a
     // later tick. Many ids beyond the bound are most likely a stranger's dust minted to the account.
     if (plan.leftOver > 0) log.warn("close capped for one transaction: ids left for a later tick", { leftOver: plan.leftOver, closing: plan.closeIds.length });
@@ -1157,7 +1172,7 @@ export class KeeperDispatcher implements Dispatcher {
       txDeadlineS: this.d.config.txDeadlineS,
     });
     if (plan.kind === "NOTHING") return { status: "REFUSED", reason: plan.reason };
-    if (plan.kind === "REFUSE") return { status: "REFUSED", reason: plan.reason };
+    if (plan.kind === "REFUSE") return plan.held ? quoteHold(plan.reason) : { status: "REFUSED", reason: plan.reason };
     // RT-20261124-23: one transaction closes at most MAX_CLOSE_IDS_PER_TX ids, most valuable first; the rest wait for a
     // later tick. Many ids beyond the bound are most likely a stranger's dust minted to the account.
     if (plan.leftOver > 0) log.warn("close capped for one transaction: ids left for a later tick", { leftOver: plan.leftOver, closing: plan.closeIds.length });
@@ -1703,6 +1718,7 @@ export class KeeperDispatcher implements Dispatcher {
       const usdc = this.d.usdc.toLowerCase();
       const needsSwap = token0.toLowerCase() !== usdc || token1.toLowerCase() !== usdc;
       let swap: SwapQuote = NO_SWAP;
+      let quoteHeld: string | undefined;
       if (needsSwap && sqrtPriceX96 > 0n) {
         try {
           const nonUsdc = (token0.toLowerCase() === usdc ? token1 : token0) as Address;
@@ -1720,13 +1736,14 @@ export class KeeperDispatcher implements Dispatcher {
         } catch (e) {
           // Leave the quote empty: the planner refuses this pool by name rather
           // than the keeper guessing a floor. Never a swap without a price.
+          if (e instanceof QuoteUnpriceableError) quoteHeld = e.message;
           this.d.log.warn("could not build a swap quote for a pool — it will be refused, not guessed", {
             poolId,
             error: errMsg(e),
           });
         }
       }
-      pools.set(poolId, { sqrtPriceX96, swap, needsSwap });
+      pools.set(poolId, { sqrtPriceX96, swap, needsSwap, ...(quoteHeld ? { quoteHeld } : {}) });
     }
     const idleUsdc = await this.call("usdc.balanceOf", signal, () =>
       this.d.client.readContract({ address: this.d.usdc, abi: erc20BalanceAbi, functionName: "balanceOf", args: [account] })
