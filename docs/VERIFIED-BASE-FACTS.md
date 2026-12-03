@@ -658,6 +658,9 @@ base fee 5,000,000 wei (0.005 gwei); Chainlink ETH/USD `latestRoundData` = 2,437
 1789082053); cbBTC/USD = 76,623.97. The L1 data fee Base charges per transaction is not in these
 figures and was not read.
 
+The keeper gate's per-venue reads (`healthFactor` and `debt`, cold and warm, on the deploy's three Morpho markets and
+on Aave with one and two collaterals) were measured on 2026-12-02 at block 62,668,608: Addendum 37 §3.
+
 ## Addendum 8 — slice E, 2026-09-10: the cbZEC path, probed read-only
 
 Purpose: the numbers behind `docs/CBZEC-PATH-2026-09.md` and the B20 probe (`RISKS.md` §4).
@@ -2211,3 +2214,33 @@ cbZEC pool cannot be traded in a fork EVM, Addendum 18). Gas limits are those of
 So an open's own gas use (1.32 M) sat inside the window in which the stake was skipped: a wallet's estimate of it could
 mine the position unstaked for its life. After the fix the smallest limit that succeeds is the smallest that stakes, and
 the read of the cap costs about 900 gas.
+
+### 3 · What the keeper gate's health reads cost (Next up 79, item 10's plan)
+
+`StrategyRouter.unwind` on the keeper path reads every exit venue's `healthFactor` and `debt(account, USDC)` before an
+LP close (`_gateHealthFactor`), and `_walkAccount` does the same over every venue any asset names. Measured on a fork
+pinned at block **62,668,608** (`contracts/test/fork/VenueHealthGas.t.sol`): the deploy's wiring — an `AaveV3Venue` and a
+`MorphoBlueVenue` over the deploy's three markets (cbBTC `0x9103…1836`, WETH `0x8793…1bda`, cbZEC `0xe458…1327`,
+`Deploy.s.sol` `defaultMorphoMarketIds`) on a test registry (floor 1.13), books built through `OilskinAccount`
+(0.5 cbBTC + 5,000 USDC, 2 WETH + 1,000 USDC on each venue in turn, the Morpho one after `proposeVenue` → 2 days →
+`acceptVenue`). Each view is metered twice inside ONE call (a `ViewMeter` contract): **cold** is the first read in a
+transaction (EIP-2929 account and slot access), which is what the gate pays; **warm** is the second.
+
+| Read (gas, cold / warm) | `healthFactor(account)` | `debt(account, USDC)` |
+|---|---|---|
+| Aave, no position | 29,647 / 7,144 | 79,228 / 22,722 |
+| Aave, cbBTC collateral, USDC debt | 131,854 / 26,351 | 78,145 / 21,639 |
+| Aave, cbBTC + WETH collateral, USDC debt | **175,893** / 34,890 | 78,145 / 21,639 |
+| Morpho (three markets), no position | 39,173 / 8,170 | 39,377 / 8,371 |
+| Morpho (three markets), owing in the WETH market | 108,620 / 27,117 | 60,246 / 13,240 |
+| Morpho (three markets), owing in the WETH and cbBTC markets | **168,594** / 47,091 | 90,441 / 22,935 |
+
+| Oracle read (gas, cold / warm) | `price()` |
+|---|---|
+| the cbZEC market's oracle `0xa3CB2d7204F47a468B82C6fAb1CA9675e9F7A272` | 25,567 / 6,067 |
+| the WETH market's oracle | 44,347 / 9,847 |
+
+Not measured: a Morpho account owing in all three markets — a cbZEC position cannot be built in a fork EVM (cbZEC is a
+B20 precompile, Addendum 18) — so the cbZEC market's share of that read is known here only as its oracle's `price()`
+above. The figures are the views alone, called directly; the router reaches them through its own `try` / `_viewWord`
+calls and the account's exit path, which this does not meter.
