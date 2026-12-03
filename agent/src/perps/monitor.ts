@@ -68,6 +68,11 @@ export interface PerpsMonitorConfig {
   grantCheckEveryS?: number;
   /** A live grant this close to its expiry is told to a person, once per expiry. Default 72 h — a design choice. */
   grantExpiryWarnS?: number;
+  /**
+   * RT-20261127-6 (Next up 67): stalls on a deadline before a record is quarantined and its rung re-armed — the Base
+   * keeper's `maxRecordStalls` (audit C-HIGH-3), same default 3.
+   */
+  maxRecordStalls?: number;
 }
 
 export interface PerpsMonitorDeps {
@@ -448,6 +453,7 @@ export class PerpsMonitor {
               await this.escalate(rec.account, [`emergency dispatch ${rec.key} failed ${attempts === 1 ? "" : `${attempts} times `}— still retrying: ${error}`], attempts);
             }
           }
+          await this.stallOrQuarantine(rec, e, sentThisAttempt, l);
           handle.bump();
           continue;
         }
@@ -501,6 +507,57 @@ export class PerpsMonitor {
   }
 
   // ---- 4/5. evaluate one account -------------------------------------------
+
+  /**
+   * RT-20261127-6 (Next up 67), the Base keeper's `quarantineOrCount` (audit C-HIGH-3) ported, as on Solana: a stall on a
+   * deadline is counted on the record (`stalls`) and said at warn, naming it; at `maxRecordStalls` the record is
+   * quarantined (ABANDONED) and its rung re-armed for a fresh record, and a person is told (critical). A record whose send
+   * may be out — SENT, a persisted nonce, or this very attempt's persist — is kept (its nonce and replay guard decide) and
+   * a person is told at the cap and every `maxRecordStalls` after; a last resort that always persists then hangs is no
+   * longer silent (Next up 145's note).
+   */
+  private async stallOrQuarantine(rec: Disp, e: DeadlineError, sentThisAttempt: boolean, l: Logger): Promise<void> {
+    this.waitedLast.delete(rec.key);
+    const cap = this.d.config.maxRecordStalls ?? 3; // the Base keeper's default (`agent/src/config.ts`)
+    const stored = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key === rec.key) ?? rec;
+    const stalls = (stored.stalls ?? 0) + 1;
+    const what = `dispatch ${rec.key} (rung ${rec.rung}) stalled — ${e.message}`;
+    const write = async (patch: Partial<Disp>) => {
+      try {
+        await this.d.store.updateDispatch(rec.key, patch, this.now());
+      } catch (we) {
+        if (this.fatal(we)) throw we;
+        l.error("bookkeeping write failed", { error: errMsg(we) });
+      }
+    };
+    if (stalls < cap) {
+      await write({ stalls });
+      await this.emit({ kind: "escalation", severity: "warn", account: rec.account, key: rec.key, rung: rec.rung, reasons: [`${what} (${stalls}/${cap})`] });
+      return;
+    }
+    if (sendMayBeOut(stored) || sentThisAttempt || stored.sentNonce !== undefined) {
+      await write({ stalls });
+      if (stalls % cap === 0) await this.escalate(rec.account, [`${what} — ${stalls} times, with a send that may be out (nonce ${stored.sentNonce ?? "this attempt's"}); kept until it settles`], stalls);
+      return;
+    }
+    try {
+      await this.d.store.mutate((s) => {
+        const d = s.dispatches.find((x) => x.key === rec.key);
+        if (d) {
+          d.status = "ABANDONED";
+          d.stalls = stalls;
+          d.error = `quarantined after ${stalls} stalls: ${e.message}`;
+          d.updatedAt = this.now().toISOString();
+        }
+        const a = s.accounts.find((x) => x.account === rec.account);
+        if (a) a.ladder = { fired: a.ladder.fired.filter((id) => id !== rec.rung) };
+      });
+    } catch (we) {
+      if (this.fatal(we)) throw we;
+      l.error("quarantine write failed", { error: errMsg(we) });
+    }
+    await this.escalate(rec.account, [`${what} — quarantined after ${stalls} stalls; rung ${rec.rung} re-armed for a fresh record`], stalls);
+  }
 
   private async evaluateOne(rec: Rec, head: { number: bigint; timestamp: bigint; hostAtReadS: number }, handle: TickHandle, log: Logger): Promise<PerpsAccountOutcome> {
     const l = log.child({ account: rec.account });
@@ -625,8 +682,9 @@ export class PerpsMonitor {
         this.liveAttempt.delete(record.key);
         // This attempt is over: its mark (if it persisted) must not be read as the resume attempt's. The stored nonce
         // keeps the record in flight (`sendMayBeOut`) from here.
-        this.persistedThisAttempt.delete(record.key);
+        const sentThisAttempt = this.persistedThisAttempt.delete(record.key);
         l.error("dispatch exceeded its deadline — left for the resume path", { error: errMsg(e) });
+        await this.stallOrQuarantine(record, e, sentThisAttempt, l);
         handle.bump();
         return { account: rec.account, valuation: "OK", hf: valuation.hf, distanceBps, fired: fire.id, dispatch: null, error: errMsg(e) };
       }

@@ -296,8 +296,13 @@ describe("Next up 145 (L1) — a perps resume that always times out counts an at
         const d = r.store.getDispatch(key)!;
         seen.push(d.attempts);
       }
-      assert.deepEqual(seen.slice(0, 3), [1, 2, 3], "each timed-out resume is an attempt");
-      assert.equal(r.store.getDispatch(key)!.status, "ABANDONED", "no send out: at the cap it is given up, and told");
+      // Since RT-20261127-6 (Next up 67) every stall — the fire's included — is also counted, and at maxRecordStalls (3)
+      // the record is quarantined and its rung re-armed: it leaves the resume order sooner than the attempt cap.
+      assert.deepEqual(seen.slice(0, 2), [1, 2], "each timed-out resume is an attempt");
+      const d = r.store.getDispatch(key)!;
+      assert.equal(d.status, "ABANDONED", "no send out: the wedged record is given up, and told");
+      assert.equal(d.stalls, 3);
+      assert.match(d.error ?? "", /quarantined after 3 stalls/);
     } finally {
       await r.close();
     }

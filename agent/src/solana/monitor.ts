@@ -46,7 +46,15 @@ export interface SolanaMonitorConfig {
   grantCheckEveryS?: number;
   /** A live grant this close to its expiry is told to a person, once per expiry. Default 7 days (the web's warning). */
   grantExpiryWarnS?: number;
+  /**
+   * RT-20261127-6 (Next up 67): how many times one record's dispatch may stall on a deadline before it is quarantined
+   * and its rung re-armed for a fresh record — the Base keeper's `maxRecordStalls` (audit C-HIGH-3), same default 3.
+   */
+  maxRecordStalls?: number;
 }
+
+/** The Base keeper's `maxRecordStalls` default (`agent/src/config.ts`), used when the Solana config names none. */
+const DEFAULT_MAX_RECORD_STALLS = 3;
 
 export interface SolanaMonitorDeps {
   reader: SolanaReader;
@@ -448,6 +456,7 @@ export class SolanaMonitor {
               l.error("bookkeeping write failed", { error: errMsg(we) });
             }
           }
+          await this.stallOrQuarantine(rec, e, l);
           handle.bump();
           continue;
         }
@@ -614,6 +623,7 @@ export class SolanaMonitor {
       if (e instanceof AbortedError || handle.signal.aborted) throw e;
       if (e instanceof DeadlineError) {
         l.error("dispatch exceeded its deadline — left for the resume path", { error: errMsg(e) });
+        await this.stallOrQuarantine(record, e, l);
         handle.bump();
         return { account: rec.account, valuation: "OK", hf: valuation.hf, fired: fire.id, dispatch: null, error: errMsg(e) };
       }
@@ -631,6 +641,62 @@ export class SolanaMonitor {
       return { account: rec.account, valuation: "OK", hf: valuation.hf, fired: fire.id, dispatch: result, error: errMsg(e) };
     }
     return { account: rec.account, valuation: "OK", hf: valuation.hf, fired: fire.id, dispatch: result };
+  }
+
+  /**
+   * RT-20261127-6 (Next up 67), the Base keeper's audit C-HIGH-3 `quarantineOrCount` ported: a dispatch, resume or
+   * confirm that did not answer inside a deadline — the monitor's own (`dispatchDeadlineMs`) or one of the dispatcher's
+   * reads, whose label the reason carries — is counted on the record (`stalls`) and said at warn, naming the record.
+   * At `maxRecordStalls` the record is QUARANTINED (ABANDONED) and its rung re-armed, so the account is protected under
+   * a fresh record rather than held by a wedged one, and a person is told (critical). A record whose send may be out —
+   * a signature persisted (SENT), a crossing open, Base ids or a Base nonce persisted — is never quarantined: it is
+   * kept, still confirmed each tick, and a person is told at the cap and every `maxRecordStalls` after.
+   */
+  private async stallOrQuarantine(rec: Disp, e: DeadlineError, l: Logger): Promise<void> {
+    this.waitedLast.delete(rec.key); // a stall is not a wait (Next up 145)
+    const cap = this.d.config.maxRecordStalls ?? DEFAULT_MAX_RECORD_STALLS;
+    const stored = this.d.store.listDispatches({ account: rec.account }).find((d) => d.key === rec.key) ?? rec;
+    const stalls = (stored.stalls ?? 0) + 1;
+    const what = `dispatch ${rec.key} (rung ${rec.rung}) stalled — ${e.message}`;
+    const sendMayBeOut = stored.status === "SENT" || stored.txHash !== undefined || openBridge(stored) || stored.closeIds !== undefined || stored.sentNonce !== undefined;
+    const write = async (patch: Partial<Disp>) => {
+      try {
+        await this.d.store.updateDispatch(rec.key, patch, this.now());
+      } catch (we) {
+        if (isFatalStoreError(we)) throw we;
+        l.error("bookkeeping write failed", { error: errMsg(we) });
+      }
+    };
+    if (stalls < cap) {
+      l.error("dispatch stalled — counted", { stalls, cap, error: e.message });
+      await write({ stalls });
+      await this.emit({ kind: "escalation", severity: "warn", account: rec.account, owner: this.d.store.getAccount(rec.account)?.owner, key: rec.key, rung: rec.rung, reasons: [`${what} (${stalls}/${cap})`] });
+      return;
+    }
+    if (sendMayBeOut) {
+      l.error("dispatch stalled repeatedly but a send of it may be out — kept, not quarantined", { stalls });
+      await write({ stalls });
+      if (stalls % cap === 0) await this.escalate(rec.account, [`${what} — ${stalls} times, with a send that may be out; kept and confirmed again each tick`], stalls);
+      return;
+    }
+    l.error("QUARANTINING a dispatch that has stalled repeatedly — its rung is re-armed for a fresh record", { stalls });
+    try {
+      await this.d.store.mutate((s) => {
+        const d = s.dispatches.find((x) => x.key === rec.key);
+        if (d) {
+          d.status = "ABANDONED";
+          d.stalls = stalls;
+          d.error = `quarantined after ${stalls} stalls: ${e.message}`;
+          d.updatedAt = this.now().toISOString();
+        }
+        const a = s.accounts.find((x) => x.account === rec.account);
+        if (a) a.ladder = { fired: a.ladder.fired.filter((id) => id !== rec.rung) };
+      });
+    } catch (we) {
+      if (isFatalStoreError(we)) throw we;
+      l.error("quarantine write failed", { error: errMsg(we) });
+    }
+    await this.escalate(rec.account, [`${what} — quarantined after ${stalls} stalls; rung ${rec.rung} re-armed for a fresh record`], stalls);
   }
 
   /** A rung whose action CONFIRMED but did not clear it re-arms, bounded per rung (Base audit C-MED-2). */
