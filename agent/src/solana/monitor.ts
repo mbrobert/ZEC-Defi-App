@@ -24,7 +24,7 @@ import { AbortedError, DeadlineError, withDeadline } from "../services/deadline.
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord, type SentVersionRecord } from "../store/keeperStore.js";
 import type { PersistSentVersions } from "../dispatch/types.js";
 import type { TickHandle } from "../watchdog.js";
-import type { SolanaDispatcher, SolanaDispatchIntent, SolanaDispatchResult } from "./dispatcher.js";
+import { lostBurnAgeS, lostBurnOf, type SolanaDispatcher, type SolanaDispatchIntent, type SolanaDispatchResult } from "./dispatcher.js";
 import type { PairView } from "./pair.js";
 import { NULL_ORACLE, grantRemaining, reserveOracleFields, type ReserveView } from "./layouts.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
@@ -51,6 +51,12 @@ export interface SolanaMonitorConfig {
    * and its rung re-armed for a fresh record — the Base keeper's `maxRecordStalls` (audit C-HIGH-3), same default 3.
    */
   maxRecordStalls?: number;
+  /**
+   * Review of RT-20261126-35: how long a record whose Base burn answer was lost (`sentNonce`, no `bridge`) is kept from
+   * being abandoned or ended while its search is unresolved — the dispatcher's own hold, the stall window
+   * (`bridgeStallS`, default 1800 s). Past it, the record is an ordinary one again.
+   */
+  lostBurnHoldS?: number;
 }
 
 /** The Base keeper's `maxRecordStalls` default (`agent/src/config.ts`), used when the Solana config names none. */
@@ -413,7 +419,10 @@ export class SolanaMonitor {
       // USDC is already burned on Base and is delivered whether or not the account still needs it (M-3).
       const acct = this.d.store.getAccount(rec.account);
       const crossing = openBridge(rec);
-      if (acct && acct.episode !== rec.episode && !crossing) {
+      // Review of RT-20261126-35: a record whose Base burn answer was lost is searched for before it is ended or
+      // abandoned — inside the hold window it is kept like a crossing; past it, it is an ordinary record again.
+      const lostHeld = this.lostHeld(rec);
+      if (acct && acct.episode !== rec.episode && !crossing && !lostHeld) {
         await this.setStatus(rec, "SUPERSEDED", "episode ended before this record was resumed", l);
         continue;
       }
@@ -422,7 +431,9 @@ export class SolanaMonitor {
         // delivered, a refusal from configuration (observe-only, no lookup table) clears once it is fixed, and ending
         // it could let a second burn through. It is confirmed again; recordResult tells a person (found beside
         // RT-20261126-32).
-        if (rec.error?.includes("permanent:") && !crossing) {
+        // Not a record still tracking a lost-answer burn inside its hold (fresh-eyes review, M2): abandoned, it would never be
+        // searched again, and a burn landing after would be burned USDC no record names. The owner was told already.
+        if (rec.error?.includes("permanent:") && !crossing && !lostHeld) {
           // A refusal only the owner can clear (grant not live, rung excluded): retrying is noise — Base's rule.
           await this.setStatus(rec, "ABANDONED", rec.error, l);
           await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
@@ -431,7 +442,7 @@ export class SolanaMonitor {
         // A crossing is never abandoned for its attempt count: what is left is reading a receipt, asking Circle and
         // delivering — idempotent, spending nothing of the user's — and abandoning it loses the burned USDC.
         // `recordResult` escalates it once at the cap instead (H-1).
-        if (rec.attempts >= this.d.config.maxDispatchAttempts && rec.rung !== this.lastResortRung.id && !crossing) {
+        if (rec.attempts >= this.d.config.maxDispatchAttempts && rec.rung !== this.lastResortRung.id && !crossing && !lostHeld) {
           await this.setStatus(rec, "ABANDONED", `gave up after ${rec.attempts} attempts: ${rec.error ?? "?"}`, l);
           l.error("dispatch ABANDONED — human intervention required", { attempts: rec.attempts, lastError: rec.error });
           await this.escalate(rec.account, [`dispatch ${rec.key} abandoned: ${rec.error ?? "?"}`], rec.attempts);
@@ -809,9 +820,14 @@ export class SolanaMonitor {
     for (const d of this.d.store.listDispatches({ account })) {
       // RT-20261126-35 (triage bypass): ANOTHER record whose Base burn may be out (nonce persisted, answer lost, no bridge)
       // is in flight too — its own resume searches for that burn; this record must not route a second one meanwhile.
-      const lostBurn = d.key !== own && RESUMABLE.has(d.status) && d.sentNonce !== undefined && !d.bridge;
+      // Review: one ABANDONED at the cap stopped counting, and the next rung burned again. Now it counts until its search
+      // clears the nonce (proven not sent) or adopts the burn (an open crossing then) — aged from when its nonce was
+      // persisted (fresh-eyes review, L2), whatever its status inside the hold, and past it only while it is still resumed
+      // and searched (H2): a terminal record nobody searches any more would otherwise switch the bridge off for good.
+      const lostAge = d.key !== own && lostBurnOf(d) ? lostBurnAgeS(d, nowMs) : null;
+      const lostBurn = lostAge !== null && (lostAge < (this.d.config.lostBurnHoldS ?? 1800) || RESUMABLE.has(d.status));
       if (!openBridge(d) && !unrecordedBurn(d) && !lostBurn) continue;
-      const age = Math.max(0, Math.floor((nowMs - Date.parse(d.createdAt)) / 1000));
+      const age = lostBurn && !openBridge(d) && !unrecordedBurn(d) ? lostAge! : Math.max(0, Math.floor((nowMs - Date.parse(d.createdAt)) / 1000));
       if (youngest === null || age < youngest) youngest = age;
     }
     return youngest;
@@ -854,6 +870,17 @@ export class SolanaMonitor {
       },
       inFlightAgeS: this.bridgeInFlightAgeS(record.account, record.key),
     };
+  }
+
+  /** Review of RT-20261126-35: a record whose Base burn answer was lost, still inside the hold window. */
+  private lostHeld(rec: Disp): boolean {
+    return lostBurnOf(rec) && lostBurnAgeS(rec, this.now().getTime()) < (this.d.config.lostBurnHoldS ?? 1800);
+  }
+
+  /** `lostHeld` on the record as stored NOW — an attempt may have persisted a nonce, or its search cleared one. */
+  private lostHeldNow(key: string): boolean {
+    const d = this.d.store.listDispatches().find((x) => x.key === key);
+    return !!d && this.lostHeld(d);
   }
 
   /** Review of 129002f (RT-20261126-34): a re-priced version of the record's Base burn, on disk before its broadcast. */
@@ -1014,7 +1041,13 @@ export class SolanaMonitor {
     // Solana record's txHash, which the store's base58 codec refuses.
     const bridged = reported ?? (crossing ? rec.bridge : undefined);
     const patch: Partial<Disp> = { attempts, updatedAt: nowIso, txHash: bridged ? rec.txHash : (sig ?? rec.txHash) };
-    if (endCrossing) patch.bridge = undefined; // closed: no longer in flight, nothing undelivered
+    // closed: no longer in flight, nothing undelivered — and its nonce is no burn that may be out (fresh-eyes review, H2:
+    // left set, the record read as a lost-answer burn the moment its bridge was cleared)
+    const closeLost = () => Object.assign(patch, { sentNonce: undefined, sentNonceAt: undefined, sentTxHash: undefined, sentVersions: undefined, closeIds: undefined, closeLeftOver: undefined });
+    if (endCrossing) {
+      patch.bridge = undefined;
+      closeLost();
+    }
     let escalation: string | null = null;
     if (bridged && crossing && bridged.burnTxHash !== rec.bridge!.burnTxHash) {
       // A different burn reported for a record already tracking one: the record keeps the FIRST (it is the one
@@ -1045,7 +1078,9 @@ export class SolanaMonitor {
         } else if (result.status === "REFUSED" && result.permanent) {
           patch.status = "REFUSED";
           patch.error = `permanent: ${msg}`;
-          escalation = `keeper refused permanently: ${msg}`;
+          // A held lost-answer record stays resumable (the resume path skips its abandon) and the person hears the nonce.
+          const held = this.lostHeldNow(rec.key);
+          escalation = `keeper refused permanently: ${msg}${held ? ` — kept, not abandoned, while a Base burn of ${rec.key} may be out under the keeper's Base nonce (its search is unresolved)` : ""}`;
         } else if (result.status === "FAILED" && result.permanent && crossing && rec.bridge!.stage === "burn-sent" && msg.startsWith("Base burn:")) {
           // Next up 50 (founder, 2026-11-30): the Base receipt says the burn burned nothing (reverted, or no router
           // BurnedToSolana) — nothing left the account, so there is nothing to deliver. The record ends AND its bridge
@@ -1053,9 +1088,10 @@ export class SolanaMonitor {
           // lose the Base leg for good. The burn hash stays in the error, where a person reads it.
           patch.status = "ABANDONED";
           patch.bridge = undefined;
+          closeLost();
           patch.error = `permanent: the Base transaction ${rec.bridge!.burnTxHash} burned nothing (${msg}); there is nothing to deliver`;
           escalation = `dispatch abandoned — ${patch.error}`;
-        } else if (result.status === "FAILED" && result.permanent) {
+        } else if (result.status === "FAILED" && result.permanent && !this.lostHeldNow(rec.key)) {
           // A failure re-trying cannot fix — today only Circle returning a message that is not our burn
           // (AUDIT-2026-09-13.md O-5). Abandoned on the spot rather than re-run until the attempt cap:
           // the error is the same every tick, and burying the one line a person must read under N copies
@@ -1069,7 +1105,7 @@ export class SolanaMonitor {
           patch.status = result.status;
           patch.error = msg;
           if (attempts === this.d.config.maxDispatchAttempts) escalation = `crossing ${rec.key} (burn ${rec.bridge!.burnTxHash}, stage ${rec.bridge!.stage}) has failed ${attempts} times and stays open — the burned USDC is not delivered yet: ${msg}`;
-        } else if (attempts >= this.d.config.maxDispatchAttempts && rec.rung === this.lastResortRung.id) {
+        } else if (attempts >= this.d.config.maxDispatchAttempts && (rec.rung === this.lastResortRung.id || this.lostHeldNow(rec.key))) {
           // Next up 38 (PK-1, RT-20261126-1): the last resort is never abandoned for its attempt count while the account
           // is below it — the resume path keeps retrying it — and a person hears it once per maxDispatchAttempts
           // counted attempts, never on a wait.
@@ -1077,7 +1113,7 @@ export class SolanaMonitor {
           patch.error = msg;
           if (lastResortEscalationDue(this.lastResortEscalatedAt.get(rec.key), attempts, this.d.config.maxDispatchAttempts)) {
             this.lastResortEscalatedAt.set(rec.key, attempts);
-            escalation = `emergency dispatch ${rec.key} has failed ${attempts} times: ${msg} — still retrying`;
+            escalation = rec.rung === this.lastResortRung.id ? `emergency dispatch ${rec.key} has failed ${attempts} times: ${msg} — still retrying` : `dispatch ${rec.key} has failed ${attempts} times and is kept while a Base burn of it may be out (its search is unresolved): ${msg} — still retrying`;
           }
         } else if (attempts >= this.d.config.maxDispatchAttempts) {
           patch.status = "ABANDONED";

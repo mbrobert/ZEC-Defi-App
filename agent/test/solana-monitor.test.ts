@@ -1285,7 +1285,11 @@ describe("Next up 145 (L1) — a resume that always times out counts an attempt"
   });
 });
 
-/** Review of RT-20261126-35 (3433d80, High) on the monitor: the lost-answer burn's nonce time, and its clearing. */
+/**
+ * Review of RT-20261126-35 (3433d80, Medium) on the monitor: a record whose Base burn answer was lost (`sentNonce`, no
+ * `bridge`) is never abandoned or ended, inside the hold window, before its search has resolved it, and it counts as a
+ * burn in flight whatever its status.
+ */
 describe("review of RT-20261126-35: a lost burn is tracked", () => {
   /** A derisk record whose burn answer was lost, at nonce 9; the clock is the test's. */
   async function lostDerisk(clock: { ms: number }) {
@@ -1304,6 +1308,54 @@ describe("review of RT-20261126-35: a lost burn is tracked", () => {
     return { r, id, lost };
   }
 
+  it("the reviewer's case: fail-closed failures to the attempt cap do not ABANDON it inside the hold window, and the next rung sees a burn in flight", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const { r, id, lost } = await lostDerisk(clock);
+    for (let i = 0; i < 4; i++) {
+      r.fake.script.push(() => ({ status: "FAILED", error: "valuation UNKNOWN before send: an RPC read timed out" }));
+      clock.ms += 10_000;
+      await r.tick();
+    }
+    const after = r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!;
+    assert.notEqual(after.status, "ABANDONED", `kept while its burn may be out (attempts ${after.attempts}, ${after.error})`);
+    assert.ok(after.attempts >= CONFIG.maxDispatchAttempts);
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.01);
+    const seen: (number | null | undefined)[] = [];
+    for (let i = 0; i < 2; i++) r.fake.script.push((intent) => (intent.record.key !== lost.key && seen.push(intent.inFlightAgeS), { status: "REFUSED", waiting: true, reason: "a Base burn is in flight — waiting" }));
+    clock.ms += 10_000;
+    await r.tick();
+    assert.ok(seen.length > 0 && typeof seen[0] === "number", `the emergency firing saw no burn in flight (${JSON.stringify(seen)})`);
+    await r.close();
+  });
+
+  it("a hold is a wait, not an attempt; past the window the cap applies again, and an ABANDONED lost record past it no longer switches the account's bridge off", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const { r, id, lost } = await lostDerisk(clock);
+    const attempts0 = lost.attempts;
+    for (let i = 0; i < 3; i++) {
+      r.fake.script.push(() => ({ status: "REFUSED", waiting: true, reason: "a Base burn of this record may be out under nonce 9 … held" }));
+      clock.ms += 10_000;
+      await r.tick();
+    }
+    assert.equal(r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!.attempts, attempts0, "waits are not counted");
+    clock.ms += 1_801_000; // past the window
+    for (let i = 0; i < 6 && r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!.status !== "ABANDONED"; i++) {
+      r.fake.script.push(() => ({ status: "FAILED", error: "valuation UNKNOWN before send" }));
+      clock.ms += 10_000;
+      await r.tick();
+    }
+    const after = r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!;
+    assert.equal(after.status, "ABANDONED", "an ordinary record again past the window");
+    assert.equal(after.sentNonce, 9, "its nonce is kept: the search never resolved it");
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.01);
+    const seen: (number | null | undefined)[] = [];
+    for (let i = 0; i < 3; i++) r.fake.script.push((intent) => (intent.record.key !== lost.key && seen.push(intent.inFlightAgeS), { status: "REFUSED", waiting: true, reason: "x" }));
+    clock.ms += 10_000;
+    await r.tick();
+    assert.ok(seen.length > 0 && seen.every((a) => a === null), `a terminal lost record past its window, searched by nobody, does not hold the next rung (${JSON.stringify(seen)})`);
+    await r.close();
+  });
+
   it("a search that proves the burn was not sent clears the record's nonce, ids and time — it stops counting as a burn in flight", async () => {
     const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
     const { r, id, lost } = await lostDerisk(clock);
@@ -1316,6 +1368,91 @@ describe("review of RT-20261126-35: a lost burn is tracked", () => {
     const after = r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!;
     assert.equal(after.sentNonce, undefined);
     assert.equal(after.sentNonceAt, undefined);
+    assert.equal(after.closeIds, undefined);
+    await r.close();
+  });
+
+  it("an episode that ended does not SUPERSEDE a lost record inside the window — it is resumed so its burn is searched for", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const { r, id, lost } = await lostDerisk(clock);
+    r.world.zecUsd = 1000; // healthy again: the episode ends
+    r.fake.script.push(() => ({ status: "REFUSED", waiting: true, reason: "held: the burn may yet be found" }));
+    clock.ms += 10_000;
+    await r.tick();
+    const after = r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!;
+    assert.notEqual(after.status, "SUPERSEDED", after.error);
+    assert.ok(r.fake.calls.some((c) => c.intent.record.key === lost.key && c.intent.record.attempts === lost.attempts), "resumed and dispatched");
+    await r.close();
+  });
+});
+
+describe("fresh-eyes review of the lost-burn hold (H2, M2)", () => {
+  async function lostDerisk(clock: { ms: number }) {
+    const r = await rig(undefined, {}, { now: () => new Date(clock.ms) });
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    r.fake.script.push(async (intent) => (await intent.persistBeforeBurn?.({ nonce: 9, closeIds: [1n] }), { status: "FAILED", error: "the send's answer was lost" }));
+    await r.tick();
+    const lost = r.store.listDispatches({ account: id })[0]!;
+    return { r, id, lost };
+  }
+
+  it("an ABANDONED lost record inside its window counts as a burn in flight (whatever its status)", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const { r, id, lost } = await lostDerisk(clock);
+    await r.store.mutate((s) => {
+      const d = s.dispatches.find((x) => x.key === lost.key)!;
+      d.status = "ABANDONED";
+    });
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.01);
+    const seen: (number | null | undefined)[] = [];
+    for (let i = 0; i < 2; i++) r.fake.script.push((intent) => (seen.push(intent.inFlightAgeS), { status: "REFUSED", waiting: true, reason: "x" }));
+    clock.ms += 10_000;
+    await r.tick();
+    assert.ok(seen.length > 0 && seen.every((a) => typeof a === "number"), JSON.stringify(seen));
+    void id;
+    await r.close();
+  });
+
+  it("M2: a permanent refusal does not ABANDON a lost record inside its window; a person hears it with the burn named", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const { r, id, lost } = await lostDerisk(clock);
+    r.fake.script.push(() => ({ status: "REFUSED", permanent: true, reason: "grant is not live (expired, revoked, or an older epoch)" }));
+    clock.ms += 10_000;
+    await r.tick();
+    r.fake.script.push(() => ({ status: "REFUSED", waiting: true, reason: "held" }));
+    clock.ms += 10_000;
+    await r.tick();
+    const after = r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!;
+    assert.notEqual(after.status, "ABANDONED", after.error);
+    assert.ok(r.escalations.some((e) => e.reasons.some((x) => /may be out under the keeper's Base nonce/.test(x))), JSON.stringify(r.escalations));
+    // past the window it is an ordinary permanent refusal again
+    clock.ms += 1_801_000;
+    r.fake.script.push(() => ({ status: "REFUSED", permanent: true, reason: "grant is not live" }));
+    await r.tick();
+    await r.tick();
+    assert.equal(r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!.status, "ABANDONED");
+    await r.close();
+  });
+
+  it("H2: a crossing closed because its burn never left Base clears the record's nonce — it is no lost burn afterwards", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const r = await rig(undefined, {}, { now: () => new Date(clock.ms) });
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    const HASH = "0x" + "ab".repeat(32);
+    r.fake.script.push(async (intent) => (await intent.persistBeforeBurn?.({ nonce: 9, closeIds: [1n] }), { status: "SENT", signature: HASH, bridge: { chain: "base", stage: "burn-sent", burnTxHash: HASH, amountUsdc: "0", baseAccount: "0x1646587E543bC2f63137bAa86F8598E1274aED78" } }));
+    clock.ms += 10_000;
+    await r.tick();
+    const key = r.store.listDispatches({ account: id }).find((d) => d.bridge)!.key;
+    r.fake.confirmScript.push(() => ({ status: "FAILED", endCrossing: true, error: "Base burn: dropped — the node holds nothing under the keeper's nonce 9" }));
+    clock.ms += 10_000;
+    await r.tick();
+    const after = r.store.listDispatches({ account: id }).find((d) => d.key === key)!;
+    assert.equal(after.bridge, undefined);
+    assert.equal(after.sentNonce, undefined, "the closed crossing's nonce is not a lost burn");
     assert.equal(after.closeIds, undefined);
     await r.close();
   });

@@ -229,6 +229,8 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
       maxResumePerTick: SOLANA_KEEPER_DEFAULTS.maxResumePerTick,
       dispatchDeadlineMs: config.dispatchDeadlineMs,
       maxRungRefires: SOLANA_KEEPER_DEFAULTS.maxRungRefires,
+      // Review of RT-20261126-35: the dispatcher's hold on a lost-answer burn, kept on the monitor's side too.
+      lostBurnHoldS: config.bridgeStallS,
     },
     valuationParams,
     simPayer,
