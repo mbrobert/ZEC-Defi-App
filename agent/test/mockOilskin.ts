@@ -556,6 +556,7 @@ export class MockOilskin {
       const from = (await recoverTransactionAddress({ serializedTransaction: raw as never })) as Address;
       this.txFrom.push(from);
       const hash = keccak256(raw);
+      this.chain.minedTxs.set(hash.toLowerCase(), { raw, from, blockNumber: this.chain.blockNumber });
       const to = (tx.to ?? "0x").toLowerCase();
       if (!accounts.some((a) => a.toLowerCase() === to)) {
         this.chain.receipts.set(hash.toLowerCase(), { status: "0x0", blockNumber: this.chain.blockNumber });

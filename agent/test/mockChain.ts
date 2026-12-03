@@ -9,6 +9,7 @@ import {
   keccak256,
   numberToHex,
   padHex,
+  parseTransaction,
   toHex,
   type AbiEvent,
   type Hex,
@@ -97,6 +98,8 @@ export class MockChain {
   /** Raw transaction hook: receives the raw tx hex, returns the hash. */
   onSendRawTransaction: ((raw: Hex) => Promise<Hex> | Hex) | null = null;
   receipts = new Map<string, { status: "0x1" | "0x0"; blockNumber: bigint; logs?: MockLog[] }>();
+  /** Mined transactions `eth_getTransactionByHash` answers, by lower-cased hash (set by the Oilskin mock as it executes one). */
+  minedTxs = new Map<string, { raw: Hex; from: Address; blockNumber: bigint }>();
   txCount = new Map<string, number>();
   gasPrice = 1_000_000n;
   /**
@@ -288,6 +291,33 @@ export class MockChain {
         const raw = p[0] as Hex;
         const hash = this.onSendRawTransaction ? await this.onSendRawTransaction(raw) : keccak256(raw);
         return hash;
+      }
+      case "eth_getTransactionByHash": {
+        const h = String(p[0]).toLowerCase();
+        const m = this.minedTxs.get(h);
+        if (!m) return null;
+        const tx = parseTransaction(m.raw);
+        return {
+          hash: h,
+          from: m.from,
+          to: tx.to ?? null,
+          nonce: numberToHex(tx.nonce ?? 0),
+          input: tx.data ?? "0x",
+          value: numberToHex(tx.value ?? 0n),
+          gas: numberToHex(tx.gas ?? 0n),
+          maxFeePerGas: numberToHex(tx.maxFeePerGas ?? 0n),
+          maxPriorityFeePerGas: numberToHex(tx.maxPriorityFeePerGas ?? 0n),
+          type: "0x2",
+          chainId: numberToHex(this.chainId),
+          blockNumber: numberToHex(m.blockNumber),
+          blockHash: padHex("0x1", { size: 32 }),
+          transactionIndex: "0x0",
+          accessList: [],
+          v: "0x0",
+          yParity: "0x0",
+          r: padHex("0x1", { size: 32 }),
+          s: padHex("0x1", { size: 32 }),
+        };
       }
       case "eth_getTransactionReceipt": {
         const h = String(p[0]).toLowerCase();

@@ -109,3 +109,47 @@ describe("RT-20261126-35: a burn is not judged 'never left Base' while one for t
     assert.equal(res.notSent, true);
   });
 });
+
+/**
+ * Review of e3611bc: the search window reaches back before the record (head less the seconds since it was made, on
+ * two-second blocks), so an EARLIER crossing of the same account — a de-risk burn already out — lies inside it. Only the
+ * burn the keeper sent at the record's own persisted nonce is that record's; an earlier one is never adopted.
+ */
+async function deriskLandedThenEmergency() {
+  const r = baseRig(RECIPIENT);
+  const pre: { nonce?: number }[] = [];
+  const derisk = await r.dispatcher.dispatchBurn({ record: baseRecord("burn-derisk"), usdcNeeded: 3_000_000_000n, expectedRecipient: RECIPIENT, collateralAssetForProbe: CBBTC, maxFeeBps: 2, minFinalityThreshold: 1000, persistBeforeSend: async (i) => void pre.push(i) });
+  assert.equal(derisk.status, "SENT", JSON.stringify(derisk));
+  await r.mine();
+  assert.equal(r.landed(), 1, "setup: the de-risk burn landed (two of the four positions closed)");
+  const deriskHash = (derisk as { txHash: Hex }).txHash;
+  const createdAt = new Date(Number(r.chain.nowS) * 1000).toISOString();
+  const emergency = baseRecord("burn-emergency", { key: `${ACCOUNT_A.toLowerCase()}:1:2:burn-emergency`, seq: 2, createdAt, updatedAt: createdAt });
+  return { r, deriskHash, deriskNonce: pre[0]!.nonce!, emergency };
+}
+
+describe("review of e3611bc: an earlier crossing of the account is never adopted as a later record's burn", () => {
+  it("an emergency record whose persisted nonce never sent plans its own burn — the de-risk burn in the window is not its", async () => {
+    const { r, deriskHash, deriskNonce, emergency } = await deriskLandedThenEmergency();
+    // The emergency attempt persisted the next nonce, then sent nothing (a deadline, a throw after persistBeforeSend).
+    const rec: DispatchRecord = { ...emergency, status: "FAILED", attempts: 1, sentNonce: deriskNonce + 1 };
+    const res = await r.dispatcher.dispatchBurn({ record: rec, usdcNeeded: 3_000_000_000n, expectedRecipient: RECIPIENT, collateralAssetForProbe: CBBTC, maxFeeBps: 2, minFinalityThreshold: 1000 });
+    assert.equal(res.status, "SENT", JSON.stringify(res));
+    assert.notEqual((res as { txHash: Hex }).txHash, deriskHash, "the earlier de-risk burn was adopted as the emergency burn — the emergency burn is never sent");
+    assert.notEqual(res.bridge?.burnTxHash, deriskHash);
+    await r.mine();
+    assert.equal(r.landed(), 2, "the emergency burn is its own transaction");
+  });
+
+  it("an emergency burn whose nonce another transaction took is closed as never sent — the de-risk burn in the window is not its", async () => {
+    const { r, deriskHash, deriskNonce, emergency } = await deriskLandedThenEmergency();
+    const lost = ("0x" + "9b".repeat(32)) as Hex;
+    // Something else of the keeper's mined under the emergency's nonce; its own version never did.
+    r.chain.txCount.set(KEEPER.toLowerCase(), deriskNonce + 2);
+    const rec: DispatchRecord = { ...emergency, status: "SENT", attempts: 1, sentNonce: deriskNonce + 1, txHash: lost, bridge: { chain: "base", stage: "burn-sent", burnTxHash: lost, amountUsdc: "0", recipient: RECIPIENT } };
+    const res = await r.dispatcher.confirmBurn(rec);
+    assert.notEqual(res.bridge?.burnTxHash, deriskHash, `the earlier de-risk burn was confirmed as the emergency burn: ${JSON.stringify(res)}`);
+    assert.equal(res.status, "FAILED", JSON.stringify(res));
+    assert.equal(res.notSent, true);
+  });
+});

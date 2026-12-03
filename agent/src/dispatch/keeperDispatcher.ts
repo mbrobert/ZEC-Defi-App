@@ -1125,13 +1125,13 @@ export class KeeperDispatcher implements Dispatcher {
     if (inFlight) return inFlight;
 
     // 2c. RT-20261126-35 (Next up 61): a burn whose send answer was lost (the nonce was persisted, no bridge was
-    // recorded) may have mined. Before anything is re-planned, the router's BurnedToSolana for this account since the
-    // record was created is looked for and adopted as the crossing — never a second burn for the same need, and never
+    // recorded) may have mined. Before anything is re-planned, the router's BurnedToSolana for this account emitted by
+    // the keeper's transaction at the record's persisted nonce is looked for and adopted as the crossing — never a second burn for the same need, and never
     // a REFUSED that lets the Solana side answer that need again while the first burn's USDC is untracked.
     if (record.sentNonce !== undefined && !record.bridge) {
       let landed: { hash: Hex } | null;
       try {
-        landed = await this.landedBurnSince(account, record.createdAt, signal);
+        landed = await this.landedBurnSince(account, record.createdAt, record.sentNonce, signal);
       } catch (e) {
         return { status: "FAILED", error: `a burn may already be out under nonce ${record.sentNonce} and the router's burns since the record was made cannot be read (fail closed): ${errMsg(e)}` };
       }
@@ -1248,13 +1248,15 @@ export class KeeperDispatcher implements Dispatcher {
   }
 
   /**
-   * RT-20261126-35: the latest router `BurnedToSolana` for `account` in a block at or after `createdAt` (ISO), or null.
-   * The first block searched is the head less the seconds since then — every block is at least a second after its
-   * parent, so that block is at or before the record's (two seconds a block on Base: twice the range). Any such burn
-   * is adopted: its USDC goes to the account's own Solana recipient whoever sent it, and delivering it answers the
-   * need. Throws when the head or the logs cannot be read.
+   * RT-20261126-35: the router `BurnedToSolana` for `account` that the keeper's own transaction under `nonce` emitted,
+   * in a block at or after `createdAt` (ISO), or null. The first block searched is the head less the seconds since
+   * then — every block is at least a second after its parent, so that block is at or before the record's. Review of
+   * e3611bc: only the burn sent from the keeper at the record's persisted nonce is this record's — one transaction can
+   * ever mine under it, whichever re-priced version — so an earlier crossing for the same account (a de-risk burn
+   * already delivered, the window reaching before the record) is never adopted as this record's burn. Throws when the
+   * head, the logs or a candidate's transaction cannot be read.
    */
-  private async landedBurnSince(account: Address, createdAt: string, signal?: AbortSignal): Promise<{ hash: Hex } | null> {
+  private async landedBurnSince(account: Address, createdAt: string, nonce: number, signal?: AbortSignal): Promise<{ hash: Hex } | null> {
     const createdMs = Date.parse(createdAt);
     if (!Number.isFinite(createdMs)) throw new Error(`the record's creation time ${createdAt} is unreadable`);
     const head = await this.d.reader.head(signal);
@@ -1267,14 +1269,21 @@ export class KeeperDispatcher implements Dispatcher {
       logIndex?: number | null;
       transactionHash?: Hex | null;
     }[];
-    let best: { hash: Hex; block: bigint; index: number } | null = null;
-    for (const l of logs) {
-      if (!l.transactionHash || l.args?.account?.toLowerCase() !== account.toLowerCase()) continue;
-      const block = l.blockNumber ?? 0n;
-      const index = l.logIndex ?? 0;
-      if (!best || block > best.block || (block === best.block && index > best.index)) best = { hash: l.transactionHash, block, index };
+    const candidates = logs
+      .filter((l) => !!l.transactionHash && l.args?.account?.toLowerCase() === account.toLowerCase())
+      .map((l) => ({ hash: l.transactionHash!, block: l.blockNumber ?? 0n, index: l.logIndex ?? 0 }))
+      .sort((a, b) => (a.block !== b.block ? (a.block > b.block ? -1 : 1) : b.index - a.index));
+    const known = new Set((this.sentUnder.get(nonce) ?? []).map((v) => v.hash.toLowerCase()));
+    const seen = new Set<string>();
+    for (const c of candidates) {
+      const h = c.hash.toLowerCase();
+      if (seen.has(h)) continue;
+      seen.add(h);
+      if (known.has(h)) return { hash: c.hash };
+      const tx = await this.call("getTransaction(landed burn)", signal, () => this.d.client.getTransaction({ hash: c.hash }));
+      if (tx.from.toLowerCase() === this.d.keeper.toLowerCase() && tx.nonce === nonce) return { hash: c.hash };
     }
-    return best ? { hash: best.hash } : null;
+    return null;
   }
 
   /** Next up 50: is `account` one the Oilskin factory made? `true`, or the refusal to return. */
@@ -1324,10 +1333,11 @@ export class KeeperDispatcher implements Dispatcher {
       if (v.kind === "dead" && v.final) {
         // RT-20261126-35: "never left Base" is final only when no burn of this record landed under ANOTHER hash — an
         // earlier version this process no longer remembers (a re-price, then a restart) or a send whose answer was
-        // lost. A router BurnedToSolana for the account since the record was made is that burn: it is judged instead.
+        // lost. A router BurnedToSolana for the account from the keeper's transaction at the record's nonce is that burn
+        // (never an earlier crossing of the account's): it is judged instead.
         let landed: { hash: Hex } | null;
         try {
-          landed = await this.landedBurnSince(record.account, record.createdAt, signal);
+          landed = await this.landedBurnSince(record.account, record.createdAt, record.sentNonce!, signal);
         } catch (e) {
           return { status: "FAILED", waiting: true, error: `${v.why}; the router's burns since the record was made cannot be read, so it is not judged final yet: ${errMsg(e)}` };
         }
