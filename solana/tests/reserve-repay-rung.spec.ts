@@ -230,7 +230,9 @@ describe("RT-20261127-5: the reserve answers the repay rung (localnet)", () => {
     expect(await errCode(protect(RUNG.repay, reserve, 0n))).to.equal("OK");
     expect(await usdcHeld(), "the whole reserve went to the debt").to.equal(0n);
     const after = await readObligation();
-    expect(before - after.usdcDebt >= reserve - 1n, "the debt fell by the reserve").to.equal(true);
+    // `before` is the obligation as last refreshed (at the borrow); the protect refreshed it, so interest accrued since
+    // then offsets part of the fall — bounded, as keeper.spec.ts bounds it, by a small part of the debt.
+    expect(Number(before - after.usdcDebt), "the debt fell by the reserve, less interest accrued since the borrow").to.be.closeTo(Number(reserve), Math.max(10, Number(before) * 1e-6));
     expect(after.hf, "HF rose").to.be.greaterThan(hf);
     expect(after.hf, "short of the disarm level, as the arithmetic says").to.be.lessThan(RUNGS.repay.disarmHf);
     const g = await program.account.grant.fetch(grantPda);
