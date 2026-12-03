@@ -62,7 +62,7 @@ export interface RunOptions {
  * Floors under a feed's staleness bound, per collateral symbol (Next up 2 review, founder's choice
  * 2026-11-26): ZEC/USD gets the 90,000 s D21 approved for the cbZEC guard — Chainlink's declared 86,400 s
  * heartbeat plus an hour. The feed publishes only on a 0.5 % move, so a price that old has stayed within
- * 0.5 %; past it the feed has missed a publication it promised. `PRICE_MAX_AGE_S_CBZEC` still overrides.
+ * 0.5 %; past it the feed has missed a publication it promised. `PRICE_MAX_AGE_S_CBZEC` (any case) still overrides.
  */
 export const FEED_AGE_FLOORS_S: Readonly<Record<string, number>> = { cbZEC: 90_000 };
 

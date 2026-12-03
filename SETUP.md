@@ -84,7 +84,9 @@ or width knob: the ladder comes from `packages/shared/src/health.ts`.
 **New since the fix round** (all validated, all defaulted): `PRICE_MAX_AGE_S` is
 now only the fallback for a feed whose cadence cannot be measured — the keeper
 walks each Chainlink feed's own `getRoundData` history and enforces a per-feed
-bound. `PRICE_MAX_AGE_S_<SYMBOL>` overrides one feed deliberately;
+bound. `PRICE_MAX_AGE_S_<SYMBOL>` overrides one feed deliberately (the symbol in
+any case, e.g. `PRICE_MAX_AGE_S_CBZEC`; a symbol that names no wired feed, or
+two spellings of one, stops startup);
 `FEED_HEARTBEAT_SLACK` (2), `FEED_HEARTBEAT_ROUNDS` (6), `FEED_MIN_MAX_AGE_S`
 (300) shape the measurement; **`FEED_SELFCHECK` (`fatal` by default) makes a
 staleness policy that would leave every account UNKNOWN a startup failure

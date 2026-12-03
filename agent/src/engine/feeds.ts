@@ -1,6 +1,7 @@
 import type { ReserveSpec } from "../services/chain.js";
 import type { AaveReader, RoundRead } from "../services/chain.js";
 import type { Logger } from "../log.js";
+import { ConfigError } from "../config.js";
 
 /**
  * Per-feed staleness policy, and the startup self-check that refuses to run a
@@ -76,7 +77,10 @@ export interface FeedPolicyOptions {
    * not the round cap, is what makes the sample contain a heartbeat gap.
    */
   minWindowS: number;
-  /** Per-symbol operator overrides (PRICE_MAX_AGE_S_<SYMBOL>). */
+  /**
+   * Per-symbol operator overrides (PRICE_MAX_AGE_S_<SYMBOL>), matched to a spec's symbol without regard to case. A key
+   * that names no spec is refused, by its variable name (RT-20261126-31).
+   */
   overrides?: Readonly<Record<string, number>>;
   /**
    * Per-symbol floors under a probed or fallback bound, for a feed whose cadence a probe cannot measure:
@@ -123,9 +127,19 @@ export async function buildFeedPolicies(
   opts: FeedPolicyOptions,
   signal?: AbortSignal
 ): Promise<FeedPolicy[]> {
+  const overrides = new Map<string, number>();
+  const known = new Set(specs.map((spec) => spec.symbol.toLowerCase()));
+  for (const [key, value] of Object.entries(opts.overrides ?? {})) {
+    // An override the keeper cannot apply is refused at startup: an operator tightening the bound in a suspected
+    // feed stall, or widening it through a quiet stretch, must not believe it applied when it did not.
+    if (!known.has(key.toLowerCase())) {
+      throw new ConfigError(`PRICE_MAX_AGE_S_${key}`, `names no wired feed (the feeds are ${specs.map((spec) => spec.symbol).join(", ")}; the symbol is matched without regard to case)`);
+    }
+    overrides.set(key.toLowerCase(), value);
+  }
   const out: FeedPolicy[] = [];
   for (const spec of specs) {
-    const override = opts.overrides?.[spec.symbol];
+    const override = overrides.get(spec.symbol.toLowerCase());
     if (!spec.feed) {
       out.push({
         symbol: spec.symbol,

@@ -250,12 +250,22 @@ export const CONFIG_DEFAULTS = {
   txDeadlineS: 180,
 } as const;
 
-/** `PRICE_MAX_AGE_S_<SYMBOL>` — a deliberate per-feed override by an operator. */
+/**
+ * `PRICE_MAX_AGE_S_<SYMBOL>` — a deliberate per-feed override by an operator. The symbol is matched to a wired feed
+ * without regard to case (`buildFeedPolicies`), so `PRICE_MAX_AGE_S_CBZEC` and `PRICE_MAX_AGE_S_cbZEC` both bound cbZEC
+ * (RT-20261126-31: the upper-case spelling was kept as `CBZEC` and silently missed the `cbZEC` feed). Two keys that
+ * differ only in case are refused: which one would win is not something an operator should have to guess.
+ */
 export function readPriceMaxAgeOverrides(env: NodeJS.ProcessEnv): Record<string, number> {
   const out: Record<string, number> = {};
+  const seen = new Map<string, string>();
   for (const key of Object.keys(env)) {
     const m = /^PRICE_MAX_AGE_S_([A-Za-z0-9]+)$/.exec(key);
     if (!m) continue;
+    const folded = m[1].toLowerCase();
+    const other = seen.get(folded);
+    if (other !== undefined) throw new ConfigError(key, `names the same feed as ${other}; set only one`);
+    seen.set(folded, key);
     out[m[1]] = num(env, key, 0, { min: 1, integer: true });
   }
   return out;
