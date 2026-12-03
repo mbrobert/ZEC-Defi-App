@@ -93,7 +93,12 @@ export default function PositionCard({
                     ? "This pool’s Aerodrome gauge was switched off on 2026-10-22: while staked there it earns neither AERO nor trading fees. The engine keeps 15% of anything it harvests."
                     : "Held through the engine: it earns trading fees and no AERO. The engine keeps 15% of anything it harvests."}
               </div>
-              {p.earlyPenalty && p.earlyPenalty.bps > 0 && (
+              {p.earlyPenalty === "unread" && (
+                <div className="mt-1.5 text-oil-ink3" data-testid="early-penalty">
+                  Aero&rsquo;s early-unstake penalty could not be read just now: unstaking may forfeit some or all of the AERO earned so far.
+                </div>
+              )}
+              {p.earlyPenalty && p.earlyPenalty !== "unread" && p.earlyPenalty.bps > 0 && (
                 <div className="mt-1.5 text-oil-ink3" data-testid="early-penalty">
                   Unstaking {earlyPenaltyWhen(p.earlyPenalty)} forfeits {p.earlyPenalty.bps >= 10_000 ? "all" : `${(p.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO earned so far.
                 </div>

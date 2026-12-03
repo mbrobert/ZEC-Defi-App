@@ -8,7 +8,7 @@
 import { CURATED_POOLS, type CuratedPool, presetForParams, type RangePreset } from "@zyo/shared";
 import type { DemoPosition } from "./demo";
 import type { IndexedAccount } from "./indexer";
-import type { AccountRead, EarlyPenalty, LpPositionRead } from "./reads";
+import type { AccountRead, EarlyPenaltyRead, LpPositionRead } from "./reads";
 
 export interface PositionView {
   id: string;
@@ -20,8 +20,8 @@ export interface PositionView {
   venue?: "engine" | "direct";
   /** Direct venue: staked in the pool's gauge (earning AERO) or held unstaked in the account. */
   staked?: boolean;
-  /** Direct venue: the gauge's early-withdraw penalty window, while one is open (W3-LOW-5). */
-  earlyPenalty?: EarlyPenalty | null;
+  /** Direct venue: the gauge's early-withdraw penalty window, while one is open (W3-LOW-5); `"unread"` when it could not be read (RT-20261127-1). */
+  earlyPenalty?: EarlyPenaltyRead;
   preset: RangePreset | "UNKNOWN";
   rangeWidthBps?: number;
   tickLower?: number;

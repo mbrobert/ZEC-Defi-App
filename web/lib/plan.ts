@@ -32,7 +32,7 @@ import { ERC20_ABI } from "./abi/aave";
 import { ABI_STATUS, ACCOUNT_ABI, FACTORY_ABI, LP_VENUE_ABI, ROUTER_ABI, SELECTORS } from "./abi/oilskin";
 import { toAtomic } from "./math";
 import type { PriceBand } from "./tickmath";
-import type { EarlyPenalty } from "./reads";
+import type { EarlyPenalty, EarlyPenaltyRead } from "./reads";
 import type { SizingBasis } from "./keeper";
 
 export const DEADLINE_MINUTES = 20;
@@ -604,9 +604,10 @@ export interface UnwindPlanInput {
   /**
    * Direct venue (W3-LOW-5): Aero's early-withdraw penalty if the position is unstaked now — `bps` of
    * the AERO earned so far is forfeited until a Base block. The plan states it before the button; it
-   * does not block the Close (the principal is unaffected).
+   * does not block the Close (the principal is unaffected). `"unread"` (RT-20261127-1): the penalty could not be
+   * read, and the plan says so rather than leave the sentence out.
    */
-  earlyPenalty?: EarlyPenalty | null;
+  earlyPenalty?: EarlyPenaltyRead;
   /**
    * FS-2 (2026-11-23): whether this Close takes the collateral back (`withdrawAmount = max`) or leaves it
    * where it is (`0`). Decided by `decideUnwindWithdraw` (execute.ts) from the chain, never from what the
@@ -632,6 +633,13 @@ export function earlyPenaltyWhen(p: EarlyPenalty): string {
   return `within about ${about} (before Base block ${p.untilBlock.toLocaleString("en-US")})`;
 }
 
+/**
+ * RT-20261127-1: Aero's early-withdraw penalty could not be read (the venue refuses to report "none" when it cannot
+ * tell), so the review says that instead of leaving the forfeit sentence out.
+ */
+export const EARLY_PENALTY_UNREAD_SENTENCE =
+  "Aero's early-unstake penalty for this position could not be read just now, so closing it may forfeit some or ALL of the AERO it has earned so far to Aero if it was staked recently — Aero's rule, not Oilskin's; your USDC and cbZEC come back in full either way. Wait a minute and reopen this review to see it.";
+
 /** The gap from ZEC/USD over which a cbZEC leg's quote is flagged — item 14's existing 3 % bound (`MAX_QUOTE_DIVERGENCE`), as a warning. */
 export const MAX_ZEC_USD_WARN = 0.03;
 
@@ -647,10 +655,12 @@ export function buildUnwindPlan(i: UnwindPlanInput): PlannedCall[] {
     places > 1
       ? ` Your ${asset.symbol} sits in ${places} places, because Oilskin changed the lending contract while your position was open; this same transaction returns it from every one of them — nothing is left behind for a second signature.`
       : "";
-  const penalty = i.earlyPenalty && i.earlyPenalty.bps > 0
-    // Seconds matter here: the live window is 70 blocks, about fourteen seconds.
-    ? ` Closing ${earlyPenaltyWhen(i.earlyPenalty)} forfeits ${i.earlyPenalty.bps >= 10_000 ? "ALL" : `${(i.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO this position has earned so far to Aero — Aero's early-unstake rule, not Oilskin's; your USDC and cbZEC come back in full either way.`
-    : "";
+  const penalty = i.earlyPenalty === "unread"
+    ? ` ${EARLY_PENALTY_UNREAD_SENTENCE}`
+    : i.earlyPenalty && i.earlyPenalty.bps > 0
+      // Seconds matter here: the live window is 70 blocks, about fourteen seconds.
+      ? ` Closing ${earlyPenaltyWhen(i.earlyPenalty)} forfeits ${i.earlyPenalty.bps >= 10_000 ? "ALL" : `${(i.earlyPenalty.bps / 100).toFixed(2)}%`} of the AERO this position has earned so far to Aero — Aero's early-unstake rule, not Oilskin's; your USDC and cbZEC come back in full either way.`
+      : "";
   const abiOk = ABI_STATUS === "verified" && !!d && !d.demo && !refused;
   const noLoan = i.repayNothing ? " This position backs no loan on Base, so its proceeds stay in your Oilskin account; nothing is repaid or withdrawn." : "";
   const ambiguous = i.collateralRefused ? ` This close cannot be signed here: ${i.collateralRefused}.` : "";

@@ -46,6 +46,12 @@ export type ReadSource = "live" | "snapshot";
  * about `secondsLeft` from the read.
  */
 export type EarlyPenalty = { bps: number; untilBlock: number; secondsLeft: number };
+/**
+ * RT-20261127-1: what the dashboard knows of Aero's early-withdraw penalty — a read penalty, `null` for none (no
+ * window open, or not staked), or `"unread"` when the venue could not say (its own `PenaltyUnreadable`, or a dropped
+ * multicall row) for a position that may be staked. Never folded into `null`: "unknown" is not "none".
+ */
+export type EarlyPenaltyRead = EarlyPenalty | "unread" | null;
 
 /** Base makes a block every 0.2 s (`VERIFIED-BASE-FACTS.md` Addendum 24 §1, read 2026-11-23). */
 export const BASE_SECONDS_PER_BLOCK = 0.2;
@@ -229,9 +235,10 @@ export interface LpPositionRead {
   /**
    * Direct venue only (W3-LOW-5): Aero's early-withdraw penalty if the position is unstaked now —
    * `bps` of the AERO earned so far is forfeited until Base block `untilBlock`, about `secondsLeft`
-   * from the read. Null when no window is open. Read live from `earlyWithdrawPenalty(id, account)`.
+   * from the read. Null when no window is open; `"unread"` when the read failed for a position not known to be
+   * unstaked (RT-20261127-1). Read live from `earlyWithdrawPenalty(id, account)`.
    */
-  earlyPenalty?: EarlyPenalty | null;
+  earlyPenalty?: EarlyPenaltyRead;
   rangeWidthBps: number;
   tickLower: number;
   tickUpper: number;
@@ -1025,10 +1032,16 @@ export async function readDirectPositions(client: ReadClient, venue: Address, ac
     const lower = Number(r[0]);
     const upper = Number(r[1]);
     const pen = penalties[idx];
-    const earlyPenalty: EarlyPenalty | null =
-      Array.isArray(pen) && typeof pen[0] === "bigint" && typeof pen[1] === "bigint" && typeof pen[2] === "bigint" && (pen[0] as bigint) > 0n
+    const penRead = Array.isArray(pen) && typeof pen[0] === "bigint" && typeof pen[1] === "bigint" && typeof pen[2] === "bigint";
+    // RT-20261127-1: the venue reverts PenaltyUnreadable rather than report "none" when it cannot read Aero's window;
+    // a failed row stays "unread" unless the same read says the position is not staked (the venue's own early return).
+    const earlyPenalty: EarlyPenaltyRead = penRead
+      ? (pen[0] as bigint) > 0n
         ? { bps: Number(pen[0]), untilBlock: Number(pen[1]), secondsLeft: Math.ceil(Number(pen[2]) * BASE_SECONDS_PER_BLOCK) }
-        : null;
+        : null
+      : r[3] === false
+        ? null
+        : "unread";
     out.push({
       positionId: ids[idx],
       enginePoolId: poolId,
