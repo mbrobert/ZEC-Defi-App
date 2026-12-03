@@ -6,13 +6,18 @@
  * independent mark once per account per tick, so N empty accounts minted through the public factory (gas only)
  * made N+1 info-API calls a tick; past the API's quota P3 (`valuation.ts`, `requireIndependent`) failed closed
  * and every real short read UNKNOWN. `7473cb3` (Next up 110, 2026-11-29, after the row was filed) fixed it in
- * the reader: an account with no position never asks for the mark, and the mark is fetched once per block and
+ * the reader: an account with no position never asks for the mark, and the mark was fetched once per block and
  * shared by every account valued at it (`PerpsReader.independentAt`). Run unchanged on main, the proof's
  * SAFE OUTCOME holds (the victim is valued OK and its repay rung dispatched, one call a tick); two of its
  * harness assertions fail instead, because they measured the old behaviour: control 2 pins 21 calls a tick
  * (now 1) and both pin `evaluated === 21` on every tick (the hot/cold schedule of `7473cb3` now leaves cold
  * empty accounts out of most ticks). This file keeps the proof's rig, setup and safe-outcome assertion and
  * pins the fixed behaviour, including the row's bypass case: a quota smaller than the number of REAL positions.
+ *
+ * Reopened by the triage verifier (local `redteam/RT-20261127-7-bypass-triage` @ d02c2bf, imported as
+ * test/redteam-rt7-bypass-probe.test.ts): per BLOCK was still too narrow, because the dispatcher's re-checks snapshot at
+ * a fresh head and evicted the tick head's entry. The mark is now shared per time window (`INDEPENDENT_MARK_REUSE_MS`);
+ * the last describe block below pins that window.
  *
  * The quota is scripted (K calls per tick, then `info API HTTP 429`): the real Hyperliquid limit is not recorded
  * in docs/VERIFIED-*. No network, no filesystem: the store is the real KeeperStore with its disk I/O stubbed out.
@@ -25,7 +30,7 @@ import { Logger, memorySink } from "../src/log.js";
 import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import type { PerpsDispatchIntent, PerpsDispatchRecord, PerpsDispatchResult, PerpsDispatcher } from "../src/perps/dispatcher.js";
 import { PerpsMonitor, perpLadderRungs, type PerpsMonitorConfig } from "../src/perps/monitor.js";
-import { PerpsReader, type PerpsIndependentMark, type PerpsIndependentPriceSource } from "../src/perps/reader.js";
+import { INDEPENDENT_MARK_REUSE_MS, PerpsReader, type PerpsIndependentMark, type PerpsIndependentPriceSource } from "../src/perps/reader.js";
 import type { PerpsValuationParams } from "../src/perps/valuation.js";
 import { AccountDiscovery } from "../src/services/discovery.js";
 import { KeeperStore, emptyState } from "../src/store/keeperStore.js";
@@ -159,7 +164,7 @@ async function rig(opts: { sybils: number; quota: number; secondShort?: boolean 
   return { evm, store, dispatcher, notifier, escalations, independent, monitor, tick, victim, close: () => store.close() };
 }
 
-describe("RT-20261127-7: the independent mark is shared per block and skipped for empty accounts", () => {
+describe("RT-20261127-7: the independent mark is shared, not fetched per account, and skipped for empty accounts", () => {
   it("control: the victim alone, under the same quota and requireIndependent, is valued OK and its repay rung is dispatched", async () => {
     const r = await rig({ sybils: 0, quota: QUOTA_PER_TICK });
     try {
@@ -227,5 +232,70 @@ describe("RT-20261127-7: the independent mark is shared per block and skipped fo
     } finally {
       await r.close();
     }
+  });
+});
+
+describe("RT-20261127-7 (reopened): one independent mark per time window, whatever block is valued", () => {
+  function windowRig() {
+    const evm = new FakeHyperEvm();
+    evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+    evm.scene(PERP_ACCOUNT_A, 10);
+    let calls = 0;
+    let fail = false;
+    const src: PerpsIndependentPriceSource = {
+      name: "counting",
+      mark: async () => {
+        calls += 1;
+        if (fail) throw new Error("info API HTTP 429");
+        return { markRaw: evm.mark, atS: Number(evm.nowS), source: "counting" };
+      },
+    };
+    const clock = { ms: 1_000_000 };
+    const reader = new PerpsReader(evm.chain.publicClient(), VENUE, { deadlineMs: 5_000, independent: src, nowMs: () => clock.ms });
+    const at = () => ({ number: evm.chain.blockNumber, timestamp: evm.nowS });
+    return { evm, reader, clock, at, calls: () => calls, setFail: (f: boolean) => (fail = f) };
+  }
+
+  it("valuations at twenty different blocks inside the window share one fetch (the dispatcher's fresh heads included)", async () => {
+    const r = windowRig();
+    for (let i = 0; i < 20; i++) {
+      r.evm.advance();
+      r.clock.ms += Math.floor(INDEPENDENT_MARK_REUSE_MS / 40);
+      const s = await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+      assert.ok(s.independent, `block ${s.blockNumber}: the mark is there`);
+    }
+    assert.equal(r.calls(), 1, "one fetch for the whole window, not one per block");
+  });
+
+  it("past the window the next valuation fetches again, and the reused mark keeps its own age", async () => {
+    const r = windowRig();
+    const first = await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+    r.evm.advance(1n, 3n);
+    r.clock.ms += INDEPENDENT_MARK_REUSE_MS - 1;
+    const reused = await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+    assert.equal(r.calls(), 1);
+    assert.equal(reused.independent!.atS, first.independent!.atS, "a reused mark carries the time it was fetched, so P3 judges its true age");
+    r.clock.ms += 1;
+    await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+    assert.equal(r.calls(), 2, "the window is over: fetched again");
+  });
+
+  it("a host clock that stepped back fetches again rather than treating the old mark as fresh", async () => {
+    const r = windowRig();
+    await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+    r.clock.ms -= 1;
+    await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+    assert.equal(r.calls(), 2);
+  });
+
+  it("a failed fetch is not reused inside the window: the next valuation asks again (second review of Next up 110)", async () => {
+    const r = windowRig();
+    r.setFail(true);
+    const failed = await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+    assert.equal(failed.independent, null);
+    r.setFail(false);
+    const ok = await r.reader.snapshot(PERP_ACCOUNT_A, r.at());
+    assert.ok(ok.independent);
+    assert.equal(r.calls(), 2);
   });
 });

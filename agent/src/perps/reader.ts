@@ -169,7 +169,23 @@ export interface PerpsReaderOptions {
   deadlineMs: number;
   onProgress?: () => void;
   independent: PerpsIndependentPriceSource | null;
+  /** How long one fetched independent mark serves every valuation, ms (default `INDEPENDENT_MARK_REUSE_MS`). */
+  independentReuseMs?: number;
+  /** Host clock for that window, ms (tests). */
+  nowMs?: () => number;
 }
+
+/**
+ * RT-20261127-7, reopened by the triage verifier (d02c2bf): the independent mark was shared per BLOCK, and every
+ * dispatch and confirm re-check snapshots at a fresh head, so each firing account evicted the tick head's entry and the
+ * next account fetched again — calls grew with the accounts in their band, and 20 attacker shorts blinded the victim
+ * under a 5-a-tick quota. The mark is the market's, not the block's (`metaAndAssetCtxs` answers "now" whatever block
+ * is being valued), so it is shared by TIME: one fetch serves every valuation, monitor and dispatcher alike, for this
+ * long. At most 12 fetches a minute however many accounts there are; a reused mark is at most about five HyperEVM
+ * blocks (0.98 s each, VERIFIED-PERPS-FACTS) older than a fresh one, against P3's 120 s age bound, and it carries its
+ * own `atS`, so P3 still judges its true age.
+ */
+export const INDEPENDENT_MARK_REUSE_MS = 5_000;
 
 function errMsg(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e);
@@ -288,12 +304,13 @@ export class PerpsReader {
     ]);
 
     // The independent mark prices a position: an account holding none does not need it (its valuation is NO_POSITION
-    // before any pricing rule), and it is fetched once per block, not once per account (review of Next up 110: a flood
-    // of minted accounts turned one info-API call per account into a rate limit that blinded the real shorts).
+    // before any pricing rule), and it is fetched once per time window, not once per account or per block (review of
+    // Next up 110: a flood of minted accounts turned one info-API call per account into a rate limit that blinded the
+    // real shorts; RT-20261127-7: per block, the dispatcher's re-checks at fresh heads did the same).
     let independent: PerpsIndependentMark | null = null;
     if (this.opts.independent && position !== null && position.szi !== 0n) {
       try {
-        independent = await this.independentAt(bn, perpPxDecimals(params.szDecimals), signal);
+        independent = await this.independentAt(perpPxDecimals(params.szDecimals), signal);
       } catch (e) {
         failures.push({ what: `independent mark (${this.opts.independent.name})`, reason: errMsg(e) });
         independent = null; // P3 names it
@@ -302,14 +319,20 @@ export class PerpsReader {
     return { blockNumber: bn, nowS: at.timestamp, params, position, spot, withdrawableE6, markRaw, oracleRaw, assetInfo, summary, entry, independent, readFailures: failures };
   }
 
-  private independentCache: { bn: bigint; mark: Promise<PerpsIndependentMark> } | null = null;
+  private independentCache: { startedMs: number; pxDecimals: number; mark: Promise<PerpsIndependentMark> } | null = null;
 
-  /** The independent mark, fetched once per block number and shared by every account valued at it. */
-  private independentAt(bn: bigint, pxDecimals: number, signal?: AbortSignal): Promise<PerpsIndependentMark> {
-    if (this.independentCache?.bn === bn) return this.independentCache.mark;
+  /**
+   * The independent mark, fetched at most once per `INDEPENDENT_MARK_REUSE_MS` and shared by every valuation in that
+   * window, whatever block it is at (RT-20261127-7): the monitor's accounts and the dispatcher's re-checks alike.
+   */
+  private independentAt(pxDecimals: number, signal?: AbortSignal): Promise<PerpsIndependentMark> {
+    const now = (this.opts.nowMs ?? Date.now)();
+    const c = this.independentCache;
+    // a clock that stepped back is not "still fresh": fetch again
+    if (c && c.pxDecimals === pxDecimals && now >= c.startedMs && now - c.startedMs < (this.opts.independentReuseMs ?? INDEPENDENT_MARK_REUSE_MS)) return c.mark;
     const src = this.opts.independent!;
     const mark = this.dl(`independent mark (${src.name})`, () => src.mark(pxDecimals, signal), signal);
-    this.independentCache = { bn, mark };
+    this.independentCache = { startedMs: now, pxDecimals, mark };
     // a failed fetch (a 429, a timeout, an aborted tick) is not kept: the next account, or the next tick at the same
     // head, asks again rather than every short reading UNKNOWN on one transient error (second review of Next up 110)
     mark.catch(() => {

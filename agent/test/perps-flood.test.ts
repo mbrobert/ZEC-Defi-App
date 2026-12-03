@@ -206,7 +206,7 @@ describe("Next up 110: a flood of minted accounts does not grow the perps keeper
     }
   });
 
-  it("review, High: the independent mark is fetched once per block, and only for accounts holding a short", async () => {
+  it("review, High: the independent mark is fetched once per window (not per account), and only for accounts holding a short", async () => {
     let calls = 0;
     const src: PerpsIndependentPriceSource = { name: "counting", mark: async () => ((calls += 1), { markRaw: 1n, atS: 0, source: "counting" }) };
     const r = await rig(50, {}, src, true);
@@ -214,7 +214,7 @@ describe("Next up 110: a flood of minted accounts does not grow the perps keeper
       r.evm.addAccount(getAddress("0x5eac000000000000000000000000000000000002") as Address, PERP_OWNER_A, KEEPER);
       r.evm.addAccount(getAddress("0x5eac000000000000000000000000000000000003") as Address, PERP_OWNER_A, KEEPER);
       await r.tick(); // 53 accounts valued, two of them with a short
-      assert.equal(calls, 1, "one fetch for the block, none for the 51 accounts with no short");
+      assert.equal(calls, 1, "one fetch for the tick, none for the 51 accounts with no short");
     } finally {
       await r.close();
     }
