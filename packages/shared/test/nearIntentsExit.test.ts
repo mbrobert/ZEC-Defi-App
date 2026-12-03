@@ -354,3 +354,25 @@ test("87(a), D39: a USDC → ZEC quote's price is measured against Kamino's Scop
   assert.equal(gapOf!({ ...honest, origin: "zecSolana" }, 746.004), null, "ZEC → ZEC needs no price");
   assert.equal(gapOf!(honest, 0), null, "no price, no gap");
 });
+
+test("RT-20261129-5: what a USDC → ZEC quote delivers is measured with the fee taken off, not added back", async () => {
+  const shared = (await import("../dist/index.js")) as Record<string, unknown>;
+  const delivered = shared.exitQuoteDeliveredGapBps as ((q: { origin: string; amountIn: string; zatoshiOut: string }, zecUsd: number) => number | null) | undefined;
+  assert.equal(typeof delivered, "function", "nothing measures what arrives");
+  const gapOf = shared.exitQuotePriceGapBps as (q: { origin: string; amountIn: string; zatoshiOut: string; withdrawFee: string | null }, zecUsd: number) => number | null;
+  // the red team's scene: the bridge's price 0.999 % worse than Scope, then a fee of exactly 1 % of the ZEC bought
+  const P = 746.004;
+  const fair = (800 / P) * 1e8;
+  const bought = Math.ceil(fair / 1.00999);
+  const fee = Math.floor(bought / 100);
+  const q = { origin: "usdcBase", amountIn: "800000000", zatoshiOut: String(bought - fee), withdrawFee: String(fee) };
+  assert.ok(gapOf(q, P)! <= 100, "inside the band before the fee");
+  const d = delivered!(q, P)!;
+  assert.ok(d > 195 && d < 205, `about 2 % less arrives: ${d} bps`);
+  // the recorded honest row: 0.53 % before the fee, about 0.56 % after it (fee 32,000 zatoshi)
+  const honest = delivered!({ origin: "usdcBase", amountIn: "800000000", zatoshiOut: "106640435" }, P)!;
+  assert.ok(honest > 50 && honest < 60, `honest ${honest} bps`);
+  assert.equal(delivered!({ ...q, origin: "zecSolana" }, P), null);
+  assert.equal(delivered!(q, NaN), null);
+  assert.equal(delivered!({ ...q, zatoshiOut: "0" }, P), null);
+});

@@ -311,6 +311,20 @@ export function exitQuotePriceGapBps(q: { origin: string; amountIn: string; zato
 }
 
 /**
+ * How much less ZEC a USDC → ZEC quote DELIVERS than `zecUsd` would buy, in basis points: USDC in ÷ ZEC out (the
+ * stated withdraw fee NOT added back) ÷ `zecUsd` − 1. `exitQuotePriceGapBps` measures the bridge's price before its
+ * fee; this measures what arrives, so a spread just inside the band and a fee just under the 1 % line cannot add up
+ * to about 2 % with nobody asked (RT-20261129-5). USDC counted at $1. Null for a Solana ZEC exit or an unmeasurable input.
+ */
+export function exitQuoteDeliveredGapBps(q: { origin: string; amountIn: string; zatoshiOut: string }, zecUsd: number): number | null {
+  if ((q.origin !== "usdcSolana" && q.origin !== "usdcBase") || !(Number.isFinite(zecUsd) && zecUsd > 0)) return null;
+  if (!digits(q.amountIn) || !digits(q.zatoshiOut)) return null;
+  const zec = Number(q.zatoshiOut) / 1e8;
+  if (!(zec > 0)) return null;
+  return (Number(q.amountIn) / 1e6 / zec / zecUsd - 1) * 10_000;
+}
+
+/**
  * A quote's withdraw fee above `EXIT_ZEC_FEE_ACCEPT_BPS` (D39), or null at or under it. A Solana ZEC → ZEC fee is
  * measured against what is sent (both zatoshi). A USDC → ZEC fee (in ZEC) is measured against the ZEC the USDC buys
  * (`zatoshiOut + fee`): 87(a)'s price check measures before the stated fee, so without this line a quote could hide a

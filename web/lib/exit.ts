@@ -26,6 +26,7 @@ import {
   EXIT_PRICE_BAND_BPS,
   EXIT_PRICE_MAX_AGE_S,
   buildExitQuoteRequest,
+  exitQuoteDeliveredGapBps,
   exitQuotePriceGapBps,
   exitFeeAboveLine,
   formatZatoshi,
@@ -155,7 +156,8 @@ export async function requestExitQuote(input: ExitQuoteInput, deps: Deps = {}): 
   } catch {
     price = null;
   }
-  const refused = exitPriceRefusal(read.quote, price, (deps.now ?? Date.now)());
+  // Only the bridge's price is refused here; what arrives after its fee is the holder's to accept at Send (RT-20261129-5).
+  const refused = exitPriceRefusal(read.quote, price, (deps.now ?? Date.now)(), true);
   return refused ? { kind: "refused", reason: refused } : read;
 }
 
@@ -192,20 +194,50 @@ export function exitReferenceUsd(price: ZecPriceRead, clockMs: number): { usd: n
 }
 
 /**
- * Why a USDC → ZEC quote is not shown on price (Next up 87(a), D39), or null: more than `EXIT_PRICE_BAND_BPS` worse
- * than ZEC's reference price (`exitReferenceUsd`) before the stated fee, or no reference to check it against (fail
- * closed). A Solana ZEC exit is not priced.
+ * Why a USDC → ZEC quote is not shown or not sent on price (Next up 87(a), D39), or null:
+ * - more than `EXIT_PRICE_BAND_BPS` worse than ZEC's reference price (`exitReferenceUsd`) before the stated fee — the
+ *   bridge's own price, never sent; or no reference to check it against (fail closed);
+ * - RT-20261129-5: what ARRIVES, after the fee, more than `EXIT_PRICE_BAND_BPS` under the reference, unless the holder
+ *   has accepted it (`feeAccepted`, D39: a holder may pay a larger fee if they say so). The quote is shown with
+ *   `feeAccepted` true, so the holder can read it and tick; Send asks again with the tick as it stands.
+ * A Solana ZEC exit is not priced.
  */
-export function exitPriceRefusal(q: ExitQuote, price: ZecPriceRead, nowMs: number): string | null {
+export function exitPriceRefusal(q: ExitQuote, price: ZecPriceRead, nowMs: number, feeAccepted = false): string | null {
   if (q.origin === "zecSolana") return null;
   const ref = exitReferenceUsd(price, oneClickBridgeNowMs(q, nowMs));
   if ("refused" in ref) return ref.refused;
   const gap = exitQuotePriceGapBps(q, ref.usd);
-  if (gap === null) return "ZEC's market price (Scope, the price Kamino uses) could not be read just now, so the bridge's quote cannot be checked against it. Nothing has been sent. Try again in a minute.";
+  const delivered = exitQuoteDeliveredGapBps(q, ref.usd);
+  if (gap === null || delivered === null) return "ZEC's market price (Scope, the price Kamino uses) could not be read just now, so the bridge's quote cannot be checked against it. Nothing has been sent. Try again in a minute.";
   if (gap > EXIT_PRICE_BAND_BPS) {
     return `The bridge quotes ${(gap / 100).toFixed(2)} % worse than ZEC's market price (Scope's price or its recent average, whichever is lower: the prices Kamino uses); this page refuses a quote more than ${EXIT_PRICE_BAND_BPS / 100} % worse. Nothing has been sent. Ask again in a minute.`;
   }
+  if (delivered > EXIT_PRICE_BAND_BPS && feeAccepted !== true) return `${exitShortfallSentence(q.withdrawFee, delivered)} Tick the box below if you accept it.`;
   return null;
+}
+
+/** Basis points as a percentage rounded UP to one decimal place, so the page never shows a cost as smaller than it is. */
+function bpsUpText(bps: number): string {
+  const tenths = Math.ceil(bps / 10 - 1e-9);
+  return `${Math.floor(tenths / 10)}.${tenths % 10}`;
+}
+
+function exitShortfallSentence(feeZatoshi: string | null, deliveredBps: number): string {
+  const fee = feeZatoshi && feeZatoshi !== "0" ? `With the bridge's fee of ${formatZatoshi(feeZatoshi)} ZEC, the` : "The";
+  return `${fee} ZEC that arrives is ${bpsUpText(deliveredBps)} % less than your USDC buys at ZEC's market price, above Oilskin's ${EXIT_PRICE_BAND_BPS / 100} % line.`;
+}
+
+/**
+ * For the screen: what arrives after the bridge's fee, when it is more than `EXIT_PRICE_BAND_BPS` under ZEC's
+ * reference price (RT-20261129-5), or null. Measured on the price as last read, on that price's own clock — an estimate
+ * for showing the tick; Send decides on a fresh read (`exitPriceRefusal`).
+ */
+export function exitShortfallAboveLine(q: ExitQuote, price: ZecPriceRead): { sentence: string } | null {
+  if (q.origin === "zecSolana" || !price) return null;
+  const ref = exitReferenceUsd(price, Math.max(price.unixTimestamp, price.twapUnixTimestamp) * 1000);
+  if ("refused" in ref) return null;
+  const delivered = exitQuoteDeliveredGapBps(q, ref.usd);
+  return delivered !== null && delivered > EXIT_PRICE_BAND_BPS ? { sentence: exitShortfallSentence(q.withdrawFee, delivered) } : null;
 }
 
 /** Ask the bridge where an issued exit stands. Reading only; behind the flag but not the service (see `lib/entry.ts`). */

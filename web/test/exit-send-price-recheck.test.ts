@@ -15,7 +15,7 @@ const recheck = src.slice(src.indexOf("const recheckNow"), src.indexOf("const ga
 test("the click's re-check reads the price fresh and refuses on it, after the status gate, for USDC only", () => {
   assert.ok(recheck.length > 0, "recheckNow is where it was");
   const read = recheck.indexOf("readZecScopeCheckedPrice(connection)");
-  const priced = recheck.indexOf("exitPriceRefusal(issued, fresh, Date.now())");
+  const priced = recheck.indexOf("exitPriceRefusal(issued, fresh, Date.now()");
   assert.ok(read > 0 && priced > read, "a fresh read, then the price check on it");
   assert.ok(recheck.indexOf("exitSendRefusal(") < read, "the status gate comes first: a disowned address never waits on a price read");
   assert.match(recheck, /issued\.origin === "zecSolana"\) return gate/, "a Solana ZEC exit is not priced");

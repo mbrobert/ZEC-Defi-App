@@ -37,7 +37,7 @@ import {
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
 import { readZecScopeCheckedPrice } from "@/lib/solana/reads";
-import { exitPriceRefusal, exitSendMayHaveGone, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered, type ZecPriceRead } from "@/lib/exit";
+import { exitPriceRefusal, exitSendMayHaveGone, exitShortfallAboveLine, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered, type ZecPriceRead } from "@/lib/exit";
 
 const POLL_FIRST_MS = 5_000;
 const POLL_MS = 30_000;
@@ -124,6 +124,9 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const [maybeSent, setMaybeSent] = useState<string | null>(null);
   // D39 (Next up 87(d)): the holder's tick that they accept a withdrawal fee above the 1 % line; any new quote unticks it.
   const [feeAccepted, setFeeAccepted] = useState(false);
+  // ZEC's checked price as last read (at the quote, then at each Send re-check): only to show the tick when what
+  // arrives after the bridge's fee is more than the line under it (RT-20261129-5); Send always reads it fresh.
+  const [lastPrice, setLastPrice] = useState<ZecPriceRead>(null);
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
   // Set once a transfer has been broadcast for this deposit address; Send never comes back after it (review H1).
@@ -162,6 +165,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setDisowned(null);
     disownedRef.current = null;
     setFeeAccepted(false);
+    setLastPrice(null);
     setMaybeSent(null);
     setSendError(null);
     setSubmitted(null);
@@ -239,7 +243,13 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setAcknowledgedReal(false);
     setFeeAccepted(false);
     setBusy(true);
-    const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry }, { zecPrice: () => readZecScopeCheckedPrice(connection) });
+    const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry }, {
+      zecPrice: async () => {
+        const p = await readZecScopeCheckedPrice(connection);
+        if (latestInputs.current === asked) setLastPrice(p);
+        return p;
+      },
+    });
     setBusy(false);
     askLatch.current = false;
     if (latestInputs.current !== asked) return;
@@ -252,6 +262,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   // The LATEST status decides; lastGood is for display only (review M1).
   const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, disowned, feeAccepted, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
   const feeAbove = issued ? exitFeeAboveLine(issued) : null;
+  const shortfall = issued ? exitShortfallAboveLine(issued, lastPrice) : null;
   // The whole gate on a status read NOW, with the latch as it stands now (a ref, not this render's state): asked at the
   // click and, by a run with a wait inside it, right before the transfer (RT-20261128-3, round two).
   const recheckNow = async (): Promise<string | null> => {
@@ -273,7 +284,8 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     } catch {
       fresh = null;
     }
-    return exitPriceRefusal(issued, fresh, Date.now());
+    setLastPrice(fresh);
+    return exitPriceRefusal(issued, fresh, Date.now(), feeAccepted);
   };
   const gate = submitted ? "A transfer to this address has been sent. Do not send again." : maybeSent ? maybeSent : gateAt(now);
   const doSend = async () => {
@@ -469,7 +481,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                   {gate}
                 </p>
               )}
-              {feeAbove && !sent && !submitted && (
+              {(feeAbove || shortfall) && !sent && !submitted && (
                 // D39 (Next up 87(d)): above the 1 % line the holder may still send, if they accept the fee in so many words
                 <label className="flex cursor-pointer items-start gap-2 text-[13.5px]" data-testid="zec-exit-fee-line">
                   <input
@@ -481,7 +493,14 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                     data-testid="zec-exit-fee-accept"
                   />
                   <span>
-                    I accept a fee of {formatZatoshi(feeAbove.feeZatoshi)} ZEC ({feeAbove.percentText} % {feeAbove.of === "of what you send" ? "of what I send" : "of the ZEC my USDC buys"}), above Oilskin&rsquo;s 1 % line.
+                    {feeAbove ? (
+                      <>
+                        I accept a fee of {formatZatoshi(feeAbove.feeZatoshi)} ZEC ({feeAbove.percentText} % {feeAbove.of === "of what you send" ? "of what I send" : "of the ZEC my USDC buys"}), above Oilskin&rsquo;s 1 % line.
+                      </>
+                    ) : (
+                      "I accept the bridge's fee."
+                    )}
+                    {shortfall && <> {shortfall.sentence}</>}
                   </span>
                 </label>
               )}
