@@ -104,7 +104,8 @@ running: `bridge.stage`, `burnTxHash`, `nonce`, `messageHex`, `attestationHex`, 
 1. **An address lookup table on Solana, created once at deploy.** Both the burn and the delivery are over the
    legacy transaction size — the delivery measured **1,264 bytes against the 1,232 limit** — so both ride v0
    transactions. `node solana/scripts/lookup-table.mjs` prints the 31 static addresses and the `create` /
-   `extend` commands (2026-09-25); `--verify <table> --rpc <url>` reads a table back and names what is missing.
+   `extend` / `freeze` commands (2026-09-25; the freeze since 2026-12-03, RT-20261126-17); `--verify <table> --rpc <url>`
+   reads a table back, names what is missing, and passes only once the table is frozen, so no key can deactivate it.
    `docs/SOLANA-DEPLOY.md` §2b carries the step; the keeper reads the address as `CCTP_LOOKUP_TABLE` and refuses
    a delivery by name without it.
 2. **The second keeper grant** on any account that will use the loop (`closeLpAndBurn`, its own USDC budget).

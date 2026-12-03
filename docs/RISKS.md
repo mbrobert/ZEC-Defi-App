@@ -1643,7 +1643,7 @@ besides Scope, or a multi-link Scope chain, or no Scope feed, the keeper's ZEC *
 reads one Scope entry and cannot reproduce another oracle's price); a multi-link chain or a reserve without a
 Scope feed also makes the keeper value accounts UNKNOWN (it alerts, takes no action). Repays from idle USDC and
 every owner exit keep working. A new feed outside the cross-chain lookup table makes `deposit_for_burn` 32 bytes
-larger until the table is extended (SOLANA-DEPLOY §2b).
+larger until a new table replaces it (the deploy-time table is frozen; SOLANA-DEPLOY §2b).
 
 **Residual — Kamino's per-day ZEC withdrawal cap holds the keeper and the owner, not liquidators (RT-20261127-3,
 read 2026-12-02).** The ZCASH market caps how much ZEC every redeeming withdraw together may take out of the ZEC

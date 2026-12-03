@@ -1,6 +1,6 @@
 // The lookup-table script (solana/scripts/lookup-table.mjs): the address list is shared's, whole, with nothing
 // per-user in it; the commands chunk the way the CLI and a legacy transaction need; the on-chain layout decodes;
-// and --verify tells complete, short, absent and deactivated apart with the right exit code. Nothing here
+// and --verify tells complete (and frozen), unfrozen, short, absent and deactivated apart with the right exit code. Nothing here
 // touches a network: the RPC is a fake that serves a synthetic table.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,6 +15,7 @@ import {
   createCommand,
   decodeLookupTable,
   extendCommands,
+  freezeCommand,
   lendingMarketAuthority,
   main,
   requiredAddresses,
@@ -115,14 +116,14 @@ function fakeRpc(account) {
 const served = (data, owner = LOOKUP_TABLE_PROGRAM) => ({ owner, executable: false, lamports: 1, data: [data.toString("base64"), "base64"] });
 const TABLE = "AddressLookupTab1e1111111111111111111111111";
 
-test("--verify: COMPLETE (exit 0) when every required address is held, extras listed; SHORT (exit 1) names the missing and prints the extends for them", async () => {
+test("--verify: COMPLETE (exit 0) when every required address is held and the table is frozen, extras listed; SHORT (exit 1) names the missing and prints the extends for them", async () => {
   const all = addressesOf(required);
-  const complete = await verify("http://rpc", TABLE, fakeRpc(served(tableAccount([...all, SYSTEM_PROGRAM === all[0] ? all[1] : KAMINO_ZCASH_MARKET.lendingMarketOwner]))));
+  const complete = await verify("http://rpc", TABLE, fakeRpc(served(tableAccount([...all, SYSTEM_PROGRAM === all[0] ? all[1] : KAMINO_ZCASH_MARKET.lendingMarketOwner], { authority: null }))));
   assert.equal(complete.status, "complete");
   assert.deepEqual(complete.missing, []);
   assert.deepEqual(complete.extra, [KAMINO_ZCASH_MARKET.lendingMarketOwner]);
   const lines = [];
-  assert.equal(await main(["--verify", TABLE, "--rpc", "http://rpc"], fakeRpc(served(tableAccount(all))), (l) => lines.push(l)), 0);
+  assert.equal(await main(["--verify", TABLE, "--rpc", "http://rpc"], fakeRpc(served(tableAccount(all, { authority: null }))), (l) => lines.push(l)), 0);
   assert.ok(lines.some((l) => /^COMPLETE:/.test(l)), lines.join("\n"));
 
   const short = await verify("http://rpc", TABLE, fakeRpc(served(tableAccount(all.slice(0, all.length - 3)))));
@@ -133,6 +134,23 @@ test("--verify: COMPLETE (exit 0) when every required address is held, extras li
   assert.ok(out.some((l) => /^SHORT:/.test(l)));
   const extend = out.find((l) => /address-lookup-table extend/.test(l));
   assert.ok(extend && extend.includes(all.slice(-3).join(",")), extend);
+});
+
+test("RT-20261126-17: a complete table that still has an authority is UNFROZEN (exit 3), with the freeze command; a frozen short table says to build a new one", async () => {
+  const all = addressesOf(required);
+  const deployer = KAMINO_ZCASH_MARKET.lendingMarketOwner;
+  const v = await verify("http://rpc", TABLE, fakeRpc(served(tableAccount(all, { authority: deployer }))));
+  assert.equal(v.status, "unfrozen");
+  const out = [];
+  assert.equal(await main(["--verify", TABLE, "--rpc", "http://rpc"], fakeRpc(served(tableAccount(all, { authority: deployer }))), (l) => out.push(l)), 3);
+  assert.ok(out.some((l) => /^UNFROZEN:/.test(l) && l.includes(deployer)), out.join("\n"));
+  assert.ok(!out.some((l) => /^COMPLETE:/.test(l)));
+  assert.ok(out.some((l) => l.trim() === freezeCommand(TABLE, "http://rpc")));
+  assert.equal(freezeCommand(TABLE, "http://rpc"), `solana address-lookup-table freeze ${TABLE} --authority <AUTHORITY_KEYPAIR> --url http://rpc`);
+  const frozenShort = [];
+  assert.equal(await main(["--verify", TABLE, "--rpc", "http://rpc"], fakeRpc(served(tableAccount(all.slice(1), { authority: null }))), (l) => frozenShort.push(l)), 1);
+  assert.ok(frozenShort.some((l) => /cannot be extended: build a new one/.test(l)));
+  assert.ok(!frozenShort.some((l) => /address-lookup-table extend/.test(l)));
 });
 
 test("--verify: ABSENT (exit 2) for no account, another owner, a deactivated table, or bytes that are not a table", async () => {
@@ -164,6 +182,7 @@ test("with no arguments the script prints the list and the commands, never touch
   for (const x of required) assert.ok(text.includes(x.address), x.what);
   assert.ok(/address-lookup-table create/.test(text));
   assert.equal((text.match(/address-lookup-table extend <TABLE>/g) ?? []).length, Math.ceil(required.length / EXTEND_CHUNK));
+  assert.ok(text.includes(freezeCommand("<TABLE>", "https://api.mainnet-beta.solana.com")), "the freeze step is part of the procedure");
   assert.ok(/nothing in this repository signs them/.test(text));
   const json = [];
   assert.equal(await main(["--json"], undefined, (l) => json.push(l)), 0);

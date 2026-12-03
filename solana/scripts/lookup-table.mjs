@@ -10,9 +10,17 @@
 //   node solana/scripts/lookup-table.mjs                          → the list, what each address is, the commands
 //   node solana/scripts/lookup-table.mjs --json                   → the list as JSON
 //   node solana/scripts/lookup-table.mjs --verify <table> [--rpc <url>]
-//       → reads the table; exit 0 when it holds every required address (extras are listed, not refused),
-//         exit 1 when it is short (the missing addresses are printed, and the extend commands for them),
-//         exit 2 when the account is absent, deactivated, or not a lookup table.
+//       → reads the table; exit 0 when it holds every required address (extras are listed, not refused) AND is
+//         frozen (no authority), exit 1 when it is short (the missing addresses are printed, and the extend
+//         commands for them — or, if it is already frozen, the instruction to build a new one), exit 2 when the
+//         account is absent, deactivated, or not a lookup table, exit 3 when it is complete but still has an
+//         authority (the freeze command is printed).
+//
+// Why frozen (RT-20261126-17): whoever holds a table's authority can DEACTIVATE it, and a deactivated table kills
+// every cross-chain transaction and every over-size `keeper_protect` that rides it. The lookup-table program has
+// no instruction to hand the authority to anyone else; FreezeLookupTable clears it for good, and a frozen table
+// can be neither extended nor deactivated (solana-program/address-lookup-table `processor.rs`, read 2026-12-03).
+// If a table must change later (Kamino moves a reserve's feed), a new one is built, verified, frozen and swapped in.
 //
 // What a deploy-time table cannot hold, and so rides as static keys in each transaction: the user's Account
 // PDA, its Kamino obligation, its USDC token account and Circle's per-account denylist PDA (the burn); the
@@ -96,6 +104,11 @@ export function createCommand(url) {
   return `solana address-lookup-table create --authority <AUTHORITY_KEYPAIR> --payer <PAYER_KEYPAIR> --url ${url}`;
 }
 
+/** The last step: clear the authority for good, so no key can ever deactivate the table (RT-20261126-17). */
+export function freezeCommand(table, url) {
+  return `solana address-lookup-table freeze ${table} --authority <AUTHORITY_KEYPAIR> --url ${url}`;
+}
+
 /** One `extend` per chunk of `EXTEND_CHUNK` addresses, comma-separated as the CLI takes them. */
 export function extendCommands(table, addresses, url, chunk = EXTEND_CHUNK) {
   const cmds = [];
@@ -142,7 +155,8 @@ export async function verify(url, table, fetchImpl = fetch) {
   const required = requiredAddresses();
   const missing = required.filter((x) => !present.has(x.address));
   const extra = meta.addresses.filter((a) => !required.some((x) => x.address === a));
-  return { status: missing.length ? "short" : "complete", meta, required, missing, extra, readSlot: r.context?.slot ?? null };
+  const status = missing.length ? "short" : meta.authority !== null ? "unfrozen" : "complete";
+  return { status, meta, required, missing, extra, readSlot: r.context?.slot ?? null };
 }
 
 export async function main(argv, fetchImpl = fetch, out = console.log) {
@@ -168,11 +182,13 @@ export async function main(argv, fetchImpl = fetch, out = console.log) {
     out("");
     out("The founder runs these in his terminal, with a funded key; nothing in this repository signs them. The");
     out("`create` command prints the table's address — put it in place of <TABLE> below, then extend, wait a slot");
-    out("or two after the last extend, verify with --verify, and record the address in docs/DEPLOYMENTS.md and the");
-    out("keeper's CCTP_LOOKUP_TABLE:");
+    out("or two after the last extend, verify with --verify, FREEZE it (whoever holds the authority could otherwise");
+    out("deactivate it and stop every cross-chain transaction), verify again (exit 0 only once frozen), and record the");
+    out("address in docs/DEPLOYMENTS.md and the keeper's CCTP_LOOKUP_TABLE:");
     out("");
     out(`  ${createCommand(url)}`);
     for (const c of extendCommands("<TABLE>", required.map((x) => x.address), url)) out(`  ${c}`);
+    out(`  ${freezeCommand("<TABLE>", url)}`);
     return 0;
   }
 
@@ -182,7 +198,7 @@ export async function main(argv, fetchImpl = fetch, out = console.log) {
     return 2;
   }
   out(`table              ${table}`);
-  out(`authority          ${v.meta.authority ?? "NONE — frozen"}`);
+  out(`authority          ${v.meta.authority ?? "NONE — frozen (no key can extend or deactivate it)"}`);
   out(`addresses          ${v.meta.addresses.length} held, ${v.required.length} required, ${v.missing.length} missing, ${v.extra.length} extra`);
   out(`last extended      slot ${v.meta.lastExtendedSlot}`);
   out(`read at slot       ${v.readSlot ?? "?"} (${url})`);
@@ -193,13 +209,26 @@ export async function main(argv, fetchImpl = fetch, out = console.log) {
   }
   if (v.status === "complete") {
     out("");
-    out("COMPLETE: every address the burn and the delivery need is in the table.");
+    out("COMPLETE: every address the burn and the delivery need is in the table, and it is frozen.");
     return 0;
+  }
+  if (v.status === "unfrozen") {
+    out("");
+    out(`UNFROZEN: every address is in the table, but ${v.meta.authority} can still deactivate it, which would stop`);
+    out("every cross-chain transaction. Freeze it (the founder, in his terminal, with that key; irreversible), then");
+    out("re-run --verify:");
+    out(`  ${freezeCommand(table, url)}`);
+    return 3;
   }
   out("");
   out("SHORT: these are missing —");
   for (const x of v.missing) out(`  ${x.side.padEnd(8)} ${x.what}  ${x.address}`);
   out("");
+  if (v.meta.authority === null) {
+    out("The table is frozen and cannot be extended: build a new one (create, extend, freeze, verify) and point");
+    out("CCTP_LOOKUP_TABLE at it.");
+    return 1;
+  }
   out("Extend with (the founder, in his terminal), then wait a slot or two and re-run --verify:");
   for (const c of extendCommands(table, v.missing.map((x) => x.address), url)) out(`  ${c}`);
   return 1;

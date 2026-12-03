@@ -97,8 +97,9 @@ header) — so both ride v0 transactions with an
 address lookup table. One table, created once, covering Kamino's context and Circle's accounts.
 
 **If Kamino moves a reserve's price feed** (RT-20261127-2: the program follows each reserve's own oracle config,
-so nothing locks), the new feed is not in the table: extend it with the new key, or `deposit_for_burn` carries it
-as an extra 32-byte account. The owner's instructions are legacy transactions and carry it directly (1 byte when
+so nothing locks), the new feed is not in the table: `deposit_for_burn` carries it as an extra 32-byte account, and,
+because the table is frozen (below), the lasting fix is a new table — create, extend, freeze, verify, then point
+`CCTP_LOOKUP_TABLE` at it. The owner's instructions are legacy transactions and carry it directly (1 byte when
 it repeats a key already present, 33 when new). `keeper_protect` is legacy while it fits (1,135 bytes today with
 both farms on) and, once the oracles the reserves name push it past 1,232 bytes, the keeper sends it as v0 over
 THIS table (RT-20261127-51, Next up 77): so `CCTP_LOOKUP_TABLE` is also what keeps keeper protection sendable
@@ -108,12 +109,22 @@ when Kamino adds a Pyth or Switchboard feed. Without a usable table an over-size
 ```bash
 # read-only: the exact 31 addresses and the commands below, filled in (--rpc sets the --url they carry)
 node solana/scripts/lookup-table.mjs --rpc <url>
-# the authority may be the deployer key; the table is public data and holds no funds
+# the authority may be the deployer key while the table is built; the table holds no funds
 solana address-lookup-table create --authority <AUTHORITY_KEYPAIR> --payer <PAYER_KEYPAIR> --url <url>
 solana address-lookup-table extend <TABLE> --addresses <twelve per call, three calls — the script prints them> --url <url>
-# then, a slot or two later
-node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <url>     # exit 0 = complete, 1 = short (says which), 2 = absent or deactivated
+# then, a slot or two later: exit 3 = complete but not frozen (it prints the freeze command)
+node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <url>
+# freeze it — irreversible: no key can extend or deactivate it afterwards
+solana address-lookup-table freeze <TABLE> --authority <AUTHORITY_KEYPAIR> --url <url>
+node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <url>     # exit 0 = complete AND frozen, 1 = short, 2 = absent or deactivated, 3 = not frozen
 ```
+
+**Freeze the table (RT-20261126-17).** Whoever holds a table's authority can deactivate it, and a deactivated
+table stops every cross-chain transaction and every over-size `keeper_protect` that rides it. The lookup-table
+program has no instruction to hand an authority to someone else; `freeze` clears it for good, and a frozen table
+can be neither extended nor deactivated (solana-program/address-lookup-table `processor.rs`, read 2026-12-03). So the
+deployer key keeps no power over the table, and `--verify` passes only once it is frozen. A table that later needs
+another address is replaced, not extended.
 
 The addresses are every static account of the burn and the delivery — the ones `docs/VERIFIED-SOLANA-FACTS.md`
 Addenda 3 and 4 record (the two CCTP programs, the token messenger, minter, local token, the domain-6 remote
@@ -148,7 +159,7 @@ cluster the deploy went to.
 | 2 | `node solana/scripts/authority.mjs --program <program id> --rpc <rpc>` | the ProgramData address, the deploy slot, and the deployer as upgrade authority |
 | 3 | `cd solana && node scripts/sync-idl.mjs --check` on the deployed commit | "matches the build"; that commit is `idlCommit` |
 | 4 | `anchor idl fetch <program id> --provider.cluster <cluster>` (after `anchor idl init`) | the same instructions as `solana/idl/oilskin.json` |
-| 5 | `node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <rpc>` | exit 0 (all 31 addresses present) |
+| 5 | `node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <rpc>` | exit 0 (all 31 addresses present, authority NONE — frozen) |
 | 6 | the keeper, observe-only (§4b), against `<rpc>` | its `cluster` log line with the hash from read 1, no refusal; the program id it names |
 | 7 | `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig> --rpc <rpc>` | PENDING before the hand-over; DONE after it (§4) |
 
