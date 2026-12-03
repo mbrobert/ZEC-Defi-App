@@ -158,6 +158,17 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal(r.burnerCalls.length, 1, "the rung was answered as with a working scan");
   });
 
+  it("RT-20261126-33 (Solana twin): a Base burn that only WAITS (the replay guard: a send under the persisted nonce still unmined) is a wait on the Solana record — never counted, never answered on Solana meanwhile", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "FAILED", waiting: true, error: "a transaction under the persisted nonce 7 is still unmined — waiting" }));
+    const out = await r.d.dispatch({ record: record(w.account, { attempts: 1 }), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(out.status, "REFUSED", JSON.stringify(out));
+    assert.equal((out as { waiting?: boolean }).waiting, true, "the Base leg's wait reaches the monitor as a wait");
+    assert.equal((out as { permanent?: boolean }).permanent, undefined);
+    assert.match((out as { reason: string }).reason, /^Base burn: .*still unmined/);
+    assert.equal(w.sent.length, 0, "nothing sent on Solana while a Base send may be out");
+  });
+
   it("Next up 54: with no CCTP_LOOKUP_TABLE set, a linked pair below the de-risk rung is answered on Solana — no burn that could never be delivered", async () => {
     const w = world();
     const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });

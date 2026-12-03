@@ -533,6 +533,11 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       case "REFUSED":
         return { status: "REFUSED", reason: `Base burn: ${r.reason}`, permanent: r.permanent };
       case "FAILED":
+        // RT-20261126-33 (Solana twin): a Base failure only time clears (`waiting`: the replay guard's send still unmined
+        // under the persisted nonce, a dropped or replaced send) is a WAIT on the Solana record — REFUSED waiting, which the
+        // monitor neither counts nor answers on Solana meanwhile. Not FAILED waiting: on the Solana monitor that is the
+        // observe-only "left for a keeper" marker.
+        if (r.waiting && !r.permanent) return { status: "REFUSED", waiting: true, reason: `Base burn: ${r.error}` };
         return { status: "FAILED", error: `Base burn: ${r.error}`, permanent: r.permanent }; // Next up 50: a burn that burned nothing is final
       case "SUPERSEDED":
         return { status: "SUPERSEDED", reason: `Base burn: ${r.reason}` };
