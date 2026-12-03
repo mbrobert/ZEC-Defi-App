@@ -76,7 +76,8 @@ export default function DashboardPage() {
   // Bumped by "Quote again" and by runUnwind when the chain's answer changed at sign time.
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const { grant, refetch: refetchGrant } = useKeeperGrant(s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null), deployment);
-  const pendingVenues = usePendingVenues(deployment);
+  const pendingChanges = usePendingVenues(deployment);
+  const pendingVenues = pendingChanges.venues;
   const [keeperAssetError, setKeeperAssetError] = useState<string | null>(null);
   /** Review of Next up 44: per held collateral, whether the router would refuse the keeper there (null = unknown). */
   const [keeperPaused, setKeeperPaused] = useState<Record<string, boolean | null>>({});
@@ -586,6 +587,13 @@ export default function DashboardPage() {
       {unsupportedVenues.length > 0 && (
         <div className="note note-crit" role="alert" data-testid="unsupported-venue">
           <b className="text-oil-ink">This app cannot see positions on the current lending contract for {unsupportedVenues.join(", ")}.</b> A position there does not appear here, no rung fires for it, and no keeper permission protects it. Do not open a new one against {unsupportedVenues.join(" or ")} from this app; you can still repay or close from your own account.
+        </div>
+      )}
+
+      {pendingChanges.unread.length > 0 && (
+        <div className="note note-warn" role="alert" data-testid="pending-venue-unread">
+          <b className="text-oil-ink">Whether a lending contract change is announced for {pendingChanges.unread.join(", ")} could not be read just now.</b>{" "}
+          This page cannot say that none is. The registry owner can replace the lending contract behind a collateral after a public delay; this warning is how you hear of it here. Try again in a minute.
         </div>
       )}
 

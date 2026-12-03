@@ -879,7 +879,20 @@ export interface PendingVenueRead {
   eta: number;
 }
 
-export async function readPendingVenues(client: ReadClient, registry: Address, symbols: readonly CollateralSymbol[] = COLLATERAL_SYMBOLS): Promise<PendingVenueRead[]> {
+/**
+ * Every announced registry change the dashboard warns about (RT-20261124-28): the venue replacements, and the
+ * collaterals whose `pendingVenue` row could not be read. An unread row is reported, never read as "nothing pending":
+ * the banner is the only warning RISKS §16 names for a venue swap.
+ */
+export interface PendingRegistryChanges {
+  venues: PendingVenueRead[];
+  /** Collaterals for which this read could not tell whether a change is announced. */
+  unread: CollateralSymbol[];
+}
+
+export const NO_PENDING_CHANGES: PendingRegistryChanges = { venues: [], unread: [] };
+
+export async function readPendingRegistryChanges(client: ReadClient, registry: Address, symbols: readonly CollateralSymbol[] = COLLATERAL_SYMBOLS): Promise<PendingRegistryChanges> {
   const rows = await safeMulticall(
     client,
     symbols.flatMap((s) => [
@@ -887,12 +900,16 @@ export async function readPendingVenues(client: ReadClient, registry: Address, s
       { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [BASE_TOKENS[s].address] },
     ]),
   );
-  const out: PendingVenueRead[] = [];
+  const out: PendingRegistryChanges = { venues: [], unread: [] };
   symbols.forEach((s, i) => {
     const p = rows[i * 2] as { venue?: string; priceFeed?: string; eta?: bigint } | null;
     const cur = rows[i * 2 + 1];
-    if (!p || typeof p !== "object" || typeof p.venue !== "string" || isZeroAddress(p.venue)) return;
-    out.push({
+    if (!p || typeof p !== "object" || typeof p.venue !== "string") {
+      out.unread.push(s);
+      return;
+    }
+    if (isZeroAddress(p.venue)) return;
+    out.venues.push({
       asset: s,
       currentVenue: typeof cur === "string" && !isZeroAddress(cur) ? (cur as Address) : null,
       proposedVenue: p.venue as Address,
@@ -901,6 +918,11 @@ export async function readPendingVenues(client: ReadClient, registry: Address, s
     });
   });
   return out;
+}
+
+/** The venue replacements alone (`readPendingRegistryChanges(...).venues`). */
+export async function readPendingVenues(client: ReadClient, registry: Address, symbols: readonly CollateralSymbol[] = COLLATERAL_SYMBOLS): Promise<PendingVenueRead[]> {
+  return (await readPendingRegistryChanges(client, registry, symbols)).venues;
 }
 
 /**

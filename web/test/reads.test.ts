@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AAVE_V3, BASE_TOKENS, CURATED_POOLS, MORPHO_BLUE, PERMIT2 } from "@zyo/shared";
-import { debtSumUnproven, decodeReserve, readAccount, readDeployment, readHoldCloseNeeds, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
+import { debtSumUnproven, decodeReserve, readAccount, readDeployment, readHoldCloseNeeds, readKeeperGrant, readMarket, readPendingRegistryChanges, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
 import { accountHf, collateralTotals, hfBand } from "../lib/math";
 import { grantDebtUsd } from "../lib/keeper";
 import { DEMO_MARKET } from "../lib/demo";
@@ -750,6 +750,18 @@ test("readPendingVenues surfaces a proposed venue replacement and ignores the em
 
   const quiet = chainClient((c) => (c.functionName === "venueOf" ? AAVE_VENUE : { venue: ZERO, priceFeed: ZERO, eta: 0n }));
   assert.deepEqual(await readPendingVenues(quiet, REGISTRY), []);
+});
+
+test("RT-20261124-28: a pendingVenue row that cannot be read is reported unread, never as nothing pending", async () => {
+  const client = chainClient((c) => {
+    if (c.functionName === "venueOf") return AAVE_VENUE;
+    if (c.functionName === "pendingVenue" && String(c.args?.[0] ?? "").toLowerCase() === BASE_TOKENS.WETH.address.toLowerCase()) throw new Error("HTTP 429");
+    if (c.functionName === "pendingVenue") return { venue: ZERO, priceFeed: ZERO, eta: 0n };
+    throw new Error(`unexpected ${c.functionName}`);
+  });
+  const r = await readPendingRegistryChanges(client, REGISTRY);
+  assert.deepEqual(r.venues, []);
+  assert.deepEqual(r.unread, ["WETH"]);
 });
 
 test("readKeeperGrant reads expiry, allowCallback and the period-rolled token budgets", async () => {

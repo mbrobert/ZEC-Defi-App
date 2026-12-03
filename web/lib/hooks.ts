@@ -11,14 +11,14 @@ import type { Address } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { BASE_TOKENS, CHAIN_ID } from "./chain";
 import { readEntryCheck, type EntryCheck } from "./entryGuard";
-import type { CollateralSymbol } from "@zyo/shared";
+import { COLLATERAL_SYMBOLS, type CollateralSymbol } from "@zyo/shared";
 import { DEMO_KEEPER_GRANT, DEMO_MARKET, DEMO_OWNER, DEMO_PENDING_VENUES, demoForecast, demoGate } from "./demo";
 import { ENV, cbzecPins, contractsConfigured } from "./env";
 import { CBZEC_PRICE_MAX_AGE_S, readCbZecLane, readZecUsd, type CbZecLane } from "./cbzec";
 import { fetchForecast, type ForecastQuery, type ForecastView } from "./forecast";
 import { fetchGate, type GateView } from "./gate";
 import { fetchIndexedAccount, type IndexedAccount } from "./indexer";
-import { readAccount, readDeployment, verifyAccountAddress, readKeeperGrant, readMarket, readPendingVenues, type AccountRead, type MarketRead, type PendingVenueRead } from "./reads";
+import { readAccount, readDeployment, verifyAccountAddress, readKeeperGrant, readMarket, readPendingRegistryChanges, NO_PENDING_CHANGES, type AccountRead, type MarketRead, type PendingRegistryChanges } from "./reads";
 import type { KeeperGrantRead } from "./keeper";
 import { DEMO_DEPLOYMENT, type Deployment } from "./plan";
 import { signingOffReason, type SigningOff } from "./signingOff";
@@ -239,26 +239,27 @@ export function useKeeperGrant(account: Address | null, deployment: Deployment |
  * Venue replacements the registry owner has PROPOSED but not yet applied. A
  * non-empty list is a pending redirection of the contract your collateral sits
  * in — the delay is the only warning users get, so the UI must show it.
+ * RT-20261124-28: a read that fails is reported as unread (every collateral), never as "nothing pending".
  */
-export function usePendingVenues(deployment: Deployment | null): PendingVenueRead[] {
+export function usePendingVenues(deployment: Deployment | null): PendingRegistryChanges {
   const s = useSession();
   const client = usePublicClient({ chainId: CHAIN_ID });
   const enabled = s.mode === "live" && !!client && !!deployment && !deployment.demo;
-  const q = useQuery<PendingVenueRead[]>({
+  const q = useQuery<PendingRegistryChanges>({
     queryKey: ["pending-venues", deployment?.registry ?? "none"],
     enabled,
     refetchInterval: 5 * 60_000,
     queryFn: async () => {
-      if (!client || !deployment) return [];
+      if (!client || !deployment) return NO_PENDING_CHANGES;
       try {
-        return await readPendingVenues(client as never, deployment.registry);
+        return await readPendingRegistryChanges(client as never, deployment.registry);
       } catch {
-        return [];
+        return { ...NO_PENDING_CHANGES, unread: [...COLLATERAL_SYMBOLS] };
       }
     },
   });
   if (s.mode === "demo") return DEMO_PENDING_VENUES;
-  return q.data ?? [];
+  return q.data ?? NO_PENDING_CHANGES;
 }
 
 /**

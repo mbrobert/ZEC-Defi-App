@@ -59,6 +59,9 @@ function ctx(failReceipts: number) {
       // The first run's approve set an unlimited Permit2 allowance, so the retry asks for no approve.
       if (c.functionName === "allowance") return 2n ** 256n - 1n;
       if (c.functionName === "venueOf") return "0x00000000000000000000000000000000000a4e01";
+      // RT-20261124-28 (setup): runOpen re-reads the registry's pending changes at sign time — none announced.
+      if (c.functionName === "pendingVenue") return { venue: "0x0000000000000000000000000000000000000000", priceFeed: "0x0000000000000000000000000000000000000000", eta: 0n };
+      if (c.functionName === "pendingPreviousVenueRemoval") return { venue: "0x0000000000000000000000000000000000000000", eta: 0n };
       throw new Error(`unexpected ${c.functionName}`);
     },
     async getCode() {

@@ -1269,7 +1269,12 @@ and the `eta` (`VenueChangeProposed` / `Accepted` / `Cancelled`), with
 `pendingVenue(asset)` as the view. `register` is first-registration only. Every
 path that follows the registry now asserts the venue's own `enabled()`, entry
 and exit. The web renders a live pending-venue banner from `pendingVenue`,
-naming the asset, the proposed contract and the date, and a standing
+naming the asset, the proposed contract and the date (since 2026-12-02,
+RT-20261124-28, a `pendingVenue` read that fails is said as "could not be read",
+never as nothing pending, and an open of cbBTC or WETH re-reads the registry
+before any wallet prompt and waits while a change of that collateral's contract
+list is announced, as the cbZEC lane already does; an unreadable registry
+refuses the open), and a standing
 `operator-powers` disclosure states the powers plainly. The registry is handed
 over with `Ownable2Step` and the deploy script requires `REGISTRY_OWNER` on
 mainnet. Since 2026-12-02 (Next up 44, RT-20261124-7) the keeper is bound to

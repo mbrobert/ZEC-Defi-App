@@ -68,6 +68,8 @@ function fakeCtx(
     grant: { active: boolean; expiry: number; lines: Record<string, bigint> };
     /** D26: the registry's switch over new liquidity positions; unset = open, "down" = unreadable. */
     lpEntries: { closed: boolean; note: string } | "down";
+    /** RT-20261124-28: a registry change announced for the collateral; unset = none, "down" = unreadable. */
+    pending: "venue" | "removal" | "down";
     /** Next up 45: the predicted account's code at sign time ("0x" by default: new); "throw" = the read fails. */
     accountCode: `0x${string}`;
     accountCodeThrows: boolean;
@@ -136,10 +138,13 @@ function fakeCtx(
           if (over.entry === "down") throw new Error("HTTP request failed: fetch failed");
           return "0x00000000000000000000000000000000000a4e01";
         case "previousVenues":
-          return over.previousVenues ?? [];
+          return over.previousVenues ?? (over.pending === "removal" ? ["0x00000000000000000000000000000000000c4e03"] : []);
         case "pendingVenue":
+          if (over.pending === "down") throw new Error("HTTP request failed: fetch failed");
+          if (over.pending === "venue") return { venue: "0x00000000000000000000000000000000000b4e02", priceFeed: "0x0000000000000000000000000000000000000000", eta: 1_800_000_000 };
           return { venue: "0x0000000000000000000000000000000000000000", priceFeed: "0x0000000000000000000000000000000000000000", eta: 0 };
         case "pendingPreviousVenueRemoval":
+          if (over.pending === "removal") return { venue: "0x00000000000000000000000000000000000c4e03", eta: 1_800_000_000 };
           return { venue: "0x0000000000000000000000000000000000000000", eta: 0 };
         case "entryGuardOf":
           return "0x000000000000000000000000000000000000c0de";
@@ -237,6 +242,17 @@ test("runOpen (D26): new liquidity positions closed by the registry owner stops 
   const reason = (events[0] as { type: string; reason: string }).reason;
   assert.equal((events[0] as { type: string }).type, "blocked");
   assert.match(reason, /closed by the registry owner: Aero's gauge stopped paying\. Holding, spot, closing and every exit are unaffected\. Nothing was signed\./);
+});
+
+test("RT-20261124-28: an open re-reads the registry's announced changes before any prompt; one announced, or an unreadable registry, signs nothing", async () => {
+  for (const [pending, why] of [["venue", /change of this collateral's lending contract is announced for 2027-01-15/], ["removal", /removal of one of this collateral's previous lending contracts is announced/], ["down", /could not be read just now/]] as const) {
+    const f = fakeCtx({ pending });
+    const { events, emit } = collect();
+    assert.equal(await runOpen(f.ctx, openInput, buildOpenPlan(openInput), emit), null, pending);
+    assert.equal(f.writes.length + f.signed.length, 0, `${pending}: no wallet prompt`);
+    assert.match((events[0] as { reason: string }).reason, why);
+    assert.match((events[0] as { reason: string }).reason, /Nothing was signed/);
+  }
 });
 
 test("runOpen (D26): an unreadable switch fails closed for an LP open; a hold open never reads it", async () => {
