@@ -109,7 +109,12 @@ cd agent && npm run build && node dist/src/index.js      # or: npm run dev
 
 The keeper address is `privateKeyToAccount(KEEPER_PRIVATE_KEY).address`, logged
 at startup as `keeper`. The web needs it as `NEXT_PUBLIC_OILSKIN_KEEPER` to
-offer the protection grant. The web/keeper grant seam that used to leave LP
+offer the protection grant. **Rotating the keeper key:** a grant to the old key
+stays live on every account until it expires or the owner revokes it, and the
+chain keeps no list of grantees; add the old address to
+`NEXT_PUBLIC_OILSKIN_RETIRED_KEEPERS` (comma-separated) in the same web build
+that changes `NEXT_PUBLIC_OILSKIN_KEEPER`, so the dashboard shows each account's
+grant to a retired key and offers to revoke all permissions (RT-20261126-14). The web/keeper grant seam that used to leave LP
 positions unprotected is closed: the keeper now plans **one** root
 `StrategyRouter.unwind` per pool, which is exactly the single `Permission` the
 web asks users to sign, and `agent/scripts/verify-abi.mjs` fails the build if

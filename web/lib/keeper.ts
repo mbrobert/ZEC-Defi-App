@@ -379,3 +379,24 @@ export function mergeGrantLines(
   }
   return out;
 }
+
+/**
+ * RT-20261126-14: the retired keeper addresses from `NEXT_PUBLIC_OILSKIN_RETIRED_KEEPERS` — well-formed addresses only,
+ * de-duplicated (case-insensitive), never the current keeper. A malformed entry is dropped and named in `malformed`, so
+ * the page can say the list is incomplete rather than read fewer keys than the operator meant.
+ */
+export function parseRetiredKeepers(raw: string, current: Address | null): { keepers: Address[]; malformed: string[] } {
+  const keepers: Address[] = [];
+  const malformed: string[] = [];
+  const seen = new Set<string>(current ? [current.toLowerCase()] : []);
+  for (const part of raw.split(",").map((x) => x.trim()).filter((x) => x !== "")) {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(part)) {
+      malformed.push(part);
+      continue;
+    }
+    if (seen.has(part.toLowerCase())) continue;
+    seen.add(part.toLowerCase());
+    keepers.push(part as Address);
+  }
+  return { keepers, malformed };
+}

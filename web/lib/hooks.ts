@@ -18,8 +18,8 @@ import { CBZEC_PRICE_MAX_AGE_S, readCbZecLane, readZecUsd, type CbZecLane } from
 import { fetchForecast, type ForecastQuery, type ForecastView } from "./forecast";
 import { fetchGate, type GateView } from "./gate";
 import { fetchIndexedAccount, type IndexedAccount } from "./indexer";
-import { readAccount, readDeployment, verifyAccountAddress, readKeeperGrant, readMarket, readPendingRegistryChanges, NO_PENDING_CHANGES, type AccountRead, type MarketRead, type PendingRegistryChanges } from "./reads";
-import type { KeeperGrantRead } from "./keeper";
+import { readAccount, readDeployment, verifyAccountAddress, readKeeperGrant, readMarket, readPendingRegistryChanges, readRetiredKeeperGrants, NO_PENDING_CHANGES, type AccountRead, type MarketRead, type PendingRegistryChanges } from "./reads";
+import { parseRetiredKeepers, type KeeperGrantRead } from "./keeper";
 import { DEMO_DEPLOYMENT, type Deployment } from "./plan";
 import { signingOffReason, type SigningOff } from "./signingOff";
 
@@ -233,6 +233,33 @@ export function useKeeperGrant(account: Address | null, deployment: Deployment |
   });
   if (s.mode === "demo") return { grant: DEMO_KEEPER_GRANT, loading: false, refetch: () => {} };
   return { grant: q.data ?? null, loading: q.isFetching, refetch: () => void q.refetch() };
+}
+
+/**
+ * RT-20261126-14: grants this account still gives keeper keys the deployment has retired
+ * (`NEXT_PUBLIC_OILSKIN_RETIRED_KEEPERS`). Rotating the keeper key leaves them live until they expire; the dashboard
+ * shows each and offers `revokeAll`. A read that fails is reported unread (every retired key), never as "none live".
+ */
+export function useRetiredKeeperGrants(account: Address | null, deployment: Deployment | null): { live: { keeper: Address; expiry: number }[]; unread: Address[]; malformed: string[]; refetch: () => void } {
+  const s = useSession();
+  const client = usePublicClient({ chainId: CHAIN_ID });
+  const { keepers, malformed } = parseRetiredKeepers(ENV.oilskinRetiredKeepers, deployment?.keeper ?? null);
+  const enabled = s.mode === "live" && !!client && !!account && !!deployment && !deployment.demo && keepers.length > 0;
+  const q = useQuery<{ live: { keeper: Address; expiry: number }[]; unread: Address[] }>({
+    queryKey: ["retired-keeper-grants", account ?? "none", deployment?.router ?? "none", keepers.join(",")],
+    enabled,
+    refetchInterval: 5 * 60_000,
+    queryFn: async () => {
+      if (!client || !account || !deployment) return { live: [], unread: [] };
+      try {
+        return await readRetiredKeeperGrants(client as never, account, deployment.router, keepers, Math.floor(Date.now() / 1000));
+      } catch {
+        return { live: [], unread: keepers };
+      }
+    },
+  });
+  if (s.mode === "demo") return { live: [], unread: [], malformed: [], refetch: () => {} };
+  return { ...(q.data ?? { live: [], unread: [] }), malformed, refetch: () => void q.refetch() };
 }
 
 /**

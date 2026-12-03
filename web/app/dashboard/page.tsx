@@ -6,7 +6,7 @@ import type { Address } from "viem";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { feeBreakdown, shortAddress, type CollateralSymbol, ladderForRecorded } from "@zyo/shared";
 import { BASE_CHAIN, BASE_TOKENS, CHAIN_ID } from "@/lib/chain";
-import { useAccountRead, useDeployment, useIndexed, useKeeperGrant, useMarket, usePendingVenues, useSession, useSigningOff } from "@/lib/hooks";
+import { useAccountRead, useDeployment, useIndexed, useKeeperGrant, useMarket, usePendingVenues, useRetiredKeeperGrants, useSession, useSigningOff } from "@/lib/hooks";
 import { useMode } from "@/lib/mode";
 import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
 import { accountHf, collateralTotals, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
@@ -77,6 +77,7 @@ export default function DashboardPage() {
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const { grant, refetch: refetchGrant } = useKeeperGrant(s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null), deployment);
   const pendingChanges = usePendingVenues(deployment);
+  const retired = useRetiredKeeperGrants(s.mode === "live" && account?.deployed ? account.account : null, deployment);
   const pendingVenues = pendingChanges.venues;
   const [keeperAssetError, setKeeperAssetError] = useState<string | null>(null);
   /** Review of Next up 44: per held collateral, whether the router would refuse the keeper there (null = unknown). */
@@ -403,7 +404,10 @@ export default function DashboardPage() {
     }
     if (action.kind === "revoke") {
       const hash = await runRevokeAll(c, view.accountAddr, emit);
-      if (hash) refetchGrant();
+      if (hash) {
+        refetchGrant();
+        retired.refetch();
+      }
       return hash ? { account: view.accountAddr } : null;
     }
     if (action.kind === "grant") {
@@ -587,6 +591,27 @@ export default function DashboardPage() {
       {unsupportedVenues.length > 0 && (
         <div className="note note-crit" role="alert" data-testid="unsupported-venue">
           <b className="text-oil-ink">This app cannot see positions on the current lending contract for {unsupportedVenues.join(", ")}.</b> A position there does not appear here, no rung fires for it, and no keeper permission protects it. Do not open a new one against {unsupportedVenues.join(" or ")} from this app; you can still repay or close from your own account.
+        </div>
+      )}
+
+      {(retired.live.length > 0 || retired.unread.length > 0 || retired.malformed.length > 0) && (
+        <div className="note note-crit" role="alert" data-testid="retired-keeper-grant">
+          {retired.live.length > 0 ? (
+            <>
+              <b className="text-oil-ink">Your account still gives a keeper permission to a key Oilskin has retired:</b>{" "}
+              {retired.live.map((r) => `${r.keeper.slice(0, 6)}…${r.keeper.slice(-4)} until ${new Date(r.expiry * 1000).toISOString().slice(0, 10)}`).join("; ")}. Whoever holds that key can still act on your positions within its daily limits until then.
+              The way to end it is to revoke all keeper permissions (one transaction), then give the current keeper permission again.
+            </>
+          ) : (
+            <b className="text-oil-ink">Whether your account still gives a keeper permission to a key Oilskin has retired could not be fully read just now.</b>
+          )}{" "}
+          {retired.unread.length > 0 ? `Not read: ${retired.unread.map((k) => `${k.slice(0, 6)}…${k.slice(-4)}`).join(", ")}. ` : ""}
+          {retired.malformed.length > 0 ? "This site's list of retired keeper keys has an entry it could not read, so the list may be incomplete. " : ""}
+          {s.mode === "live" && (
+            <button className="btn btn-ghost mt-2" data-testid="retired-keeper-revoke" onClick={() => setAction({ kind: "revoke" })}>
+              Revoke all keeper permissions
+            </button>
+          )}
         </div>
       )}
 

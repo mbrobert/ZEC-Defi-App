@@ -108,6 +108,12 @@ export const ENV = {
   /** Oilskin keeper address (optional): enables the revocable protection grant step. */
   oilskinKeeper: process.env.NEXT_PUBLIC_OILSKIN_KEEPER ?? "",
   /**
+   * RT-20261126-14: keeper addresses this deployment has RETIRED (comma-separated), set by the operator when the
+   * keeper key is rotated. A grant to a retired key stays live on chain until it expires or the owner revokes it;
+   * the dashboard reads each one and offers the revoke. The chain keeps no list of grantees, so this pin is the source.
+   */
+  oilskinRetiredKeepers: process.env.NEXT_PUBLIC_OILSKIN_RETIRED_KEEPERS ?? "",
+  /**
    * Door 1 — the bridge-out (MASTER-PLAN Next up 20): Solana ZEC or USDC after the Solana close, or
    * USDC on Base after the unwind, out as native ZEC to a t1/t3. OFF, and shipped that way deliberately:
    * the route's out-direction questions are not answered (ZEC_EXIT_OPEN_QUESTIONS). Exactly "1" turns it
