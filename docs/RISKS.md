@@ -1493,7 +1493,17 @@ the target, and an Aave `withdraw` or Morpho `withdrawCollateral` / `withdraw`
 is let through only when it pays the account. Before, such a grant let a keeper
 borrow against the account to itself (Morpho's `receiver`, Aave's flash-loan
 receiver with a debt mode), hand its borrowing power to another key, or pay its
-collateral out — none of which moves a token the budget reads. Residual: another
+collateral out — none of which moves a token the budget reads. Since 2026-12-03
+the batching entry points are refused too, whatever the target:
+`multicall(bytes[])` (`0xac9650d8`, on the implementation behind Base's Aave pool,
+read 2026-12-03, where it runs each inner call with the account still the caller,
+so a grant on it carried the refused flash loan and a withdraw to the keeper past
+the outer-selector check), `multicall(uint256,bytes[])` and
+`multicall(bytes32,bytes[])`; so is Aave's `approvePositionManager(address,bool)`
+(`0xb8caa7c5`, same implementation), which would leave another key able to change
+the account's collateral flags and efficiency mode after the grant ends. Morpho
+Blue on Base has no batching entry point (its selectors read 2026-12-03). No
+Oilskin flow grants a keeper any of these. Residual: another
 lending protocol's selectors are not on the list, nor are the L2Pool's other
 compact calls (none adds debt; its compact `withdraw` pays the caller, the
 account, and its compact `setUserUseReserveAsCollateral`, like the plain one,

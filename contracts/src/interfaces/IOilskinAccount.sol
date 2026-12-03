@@ -66,7 +66,8 @@ struct Permission {
 ///      passing free, as are the lending calls that would put debt on the account or its borrowing
 ///      authority in another key's hands (Aave `borrow` / `flashLoan` / `approveDelegation` and the
 ///      L2Pool's compact `borrow(bytes32)`, Morpho
-///      `borrow` / `setAuthorization`) and an Aave / Morpho withdrawal paid to anyone but the account
+///      `borrow` / `setAuthorization`, Aave `approvePositionManager`), an Aave / Morpho withdrawal paid to anyone but
+///      the account, and the `multicall` batches that would carry any of them with the account still the caller
 ///      (RT-20261129-60). What is NOT bounded is value moved by a protocol the call tree talks to
 ///      (an Aave `withdraw` into the account, an engine withdrawal): the grant's target, and any peripheral it nests
 ///      into, are trusted code — which is why `allowCallback` exists and defaults to false.

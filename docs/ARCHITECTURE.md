@@ -126,8 +126,13 @@ The doors:
   `flashLoan` / debt-token `approveDelegation`, the compact `borrow(bytes32)`
   of Aave's L2Pool (Base's pool is one), Morpho Blue `borrow` /
   `setAuthorization`, and an Aave `withdraw` or Morpho `withdrawCollateral` /
-  `withdraw` that pays anyone but the account. The owner path may still use
-  all of them.
+  `withdraw` that pays anyone but the account. So are the batching entry points
+  that run calls with the account still the caller, whose inner calls the
+  check could not see (bypass of RT-20261129-60): `multicall(bytes[])` (Base's
+  Aave pool carries it) and its `multicall(uint256,bytes[])` /
+  `multicall(bytes32,bytes[])` variants, and Aave's `approvePositionManager`,
+  which hands another key standing power over the account's collateral flags
+  and efficiency mode. The owner path may still use all of them.
 - `execFromPeripheral(calls)` / `execNestedPeripheral(peripheral, value, data)`
   — only the active peripheral, only while a callback-enabled call is in
   flight (`NotActivePeripheral`); a call handed to `execFromPeripheral` that

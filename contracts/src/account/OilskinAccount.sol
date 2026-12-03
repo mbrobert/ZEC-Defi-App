@@ -19,8 +19,9 @@ import {Call, IOilskinAccount, Permission, TokenLimit} from "../interfaces/IOils
 ///     approve), never from balance snapshots — a rebasing token (cbZEC B20) cannot fool them, and
 ///     the account never reads a balance across an external call. The parser reads six selectors;
 ///     token movers it cannot read, and the lending calls that would put debt on the account or
-///     borrowing authority in another key's hands (RT-20261129-60), are REFUSED on the keeper path
-///     (`UnbudgetableSelector`) rather than passing free; a lending withdrawal must pay the account.
+///     borrowing authority in another key's hands (RT-20261129-60), and the batching entry points that would carry
+///     them inside one call, are REFUSED on the keeper path (`UnbudgetableSelector`) rather than passing free; a
+///     lending withdrawal must pay the account.
 ///   • Peripheral rights are OPT-IN per call (`Call.callback`, and `Permission.allowCallback` on the
 ///     keeper path). A plain call — a token transfer, a pool call — grants the callee nothing.
 contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
@@ -125,6 +126,15 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     bytes4 private constant SEL_MORPHO_BORROW =
         bytes4(keccak256("borrow((address,address,address,address,uint256),uint256,uint256,address,address)"));
     bytes4 private constant SEL_MORPHO_SET_AUTHORIZATION = bytes4(keccak256("setAuthorization(address,bool)"));
+    // Aave v3's position manager (Base's pool implementation carries it, read 2026-12-03): an approved key may change the
+    // account's collateral flags and efficiency mode for good, after any grant ends.
+    bytes4 private constant SEL_AAVE_APPROVE_POSITION_MANAGER = bytes4(keccak256("approvePositionManager(address,bool)"));
+    // Batching entry points that run each inner call with the account still the caller (Base's Aave pool carries
+    // `multicall(bytes[])`, a delegatecall to itself): the check above reads only the OUTER selector, so a grant on one
+    // carried every refused call inside it (bypass of RT-20261129-60). No Oilskin flow grants a keeper a batch.
+    bytes4 private constant SEL_MULTICALL = bytes4(keccak256("multicall(bytes[])"));
+    bytes4 private constant SEL_MULTICALL_DEADLINE = bytes4(keccak256("multicall(uint256,bytes[])"));
+    bytes4 private constant SEL_MULTICALL_BLOCKHASH = bytes4(keccak256("multicall(bytes32,bytes[])"));
     // Withdrawals allowed on the keeper path only TO the account: Aave v3 `withdraw(asset, amount, to)` (`to` is word 2),
     // Morpho Blue `withdrawCollateral(params, assets, onBehalf, receiver)` (word 7: the params are five words) and
     // `withdraw(params, assets, shares, onBehalf, receiver)` (word 8).
@@ -614,6 +624,8 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
                 || sel == SEL_AAVE_BORROW || sel == SEL_AAVE_L2_BORROW || sel == SEL_AAVE_FLASH_LOAN
                 || sel == SEL_APPROVE_DELEGATION
                 || sel == SEL_MORPHO_BORROW || sel == SEL_MORPHO_SET_AUTHORIZATION
+                || sel == SEL_AAVE_APPROVE_POSITION_MANAGER
+                || sel == SEL_MULTICALL || sel == SEL_MULTICALL_DEADLINE || sel == SEL_MULTICALL_BLOCKHASH
         ) revert UnbudgetableSelector(target, sel);
         // A lending withdrawal pays out to the account or not at all (RT-20261129-60). A short or dirty receiver word
         // reverts in abi.decode: fail closed.

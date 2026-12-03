@@ -25,6 +25,19 @@ contract MockL2PoolBorrow {
     }
 }
 
+/// Stand-in for the pool's `multicall(bytes[])` (on Base's Aave pool implementation 0xf248dd0adb01e78043e8a423b8504c8129f11918,
+/// read 2026-12-03): each inner call is a delegatecall to the pool itself, so msg.sender stays the account.
+contract MockL2PoolMulticall is MockL2PoolBorrow {
+    function multicall(bytes[] calldata data) external returns (bytes[] memory results) {
+        results = new bytes[](data.length);
+        for (uint256 i = 0; i < data.length; i++) {
+            (bool ok, bytes memory r) = address(this).delegatecall(data[i]);
+            require(ok, "inner call failed");
+            results[i] = r;
+        }
+    }
+}
+
 contract KeeperLendingGrantTest is RedTeamBase {
     MarketParams mp;
 
@@ -159,6 +172,28 @@ contract KeeperLendingGrantTest is RedTeamBase {
         bytes memory short_ = abi.encodePacked(bytes4(keccak256("withdraw(address,uint256,address)")), bytes32(uint256(uint160(address(cbbtc)))), uint256(1e6));
         (ok,) = _keeperTry(keeper, acct, _one(_call(address(aave), short_)));
         assertFalse(ok, "a withdrawal with no receiver word is refused");
+    }
+
+    /// Bypass of the first fix (triage 2026-12-02, proven on a Base fork by `test/fork/RedTeamRT60AaveMulticallBypass.t.sol`):
+    /// the pool's `multicall(bytes[])` runs the refused borrow with the account still the caller, under another outer
+    /// selector. Every batching shape is refused on the keeper path; the owner's own multicall still works.
+    function test_RT60_keeperCannotWrapARefusedCallInAPoolMulticall() public {
+        MockL2PoolMulticall pool = new MockL2PoolMulticall();
+        bytes[] memory inner = new bytes[](1);
+        inner[0] = abi.encodeWithSignature("borrow(bytes32)", bytes32(uint256(10_000e6) << 16));
+        _refused(address(pool), abi.encodeWithSignature("multicall(bytes[])", inner), "multicall(bytes[])");
+        _refused(address(pool), abi.encodeWithSignature("multicall(uint256,bytes[])", block.timestamp, inner), "multicall(uint256,bytes[])");
+        _refused(address(pool), abi.encodeWithSignature("multicall(bytes32,bytes[])", bytes32(0), inner), "multicall(bytes32,bytes[])");
+        assertEq(pool.debtOf(address(acct)), 0, "the account took on no debt through the batch");
+        // Control: the batch is a real path to the debt (the owner's own call goes through).
+        _ownerExecPlain(address(pool), abi.encodeWithSignature("multicall(bytes[])", inner));
+        assertEq(pool.debtOf(address(acct)), 10_000e6, "control: the owner's multicall borrowed for the account");
+    }
+
+    /// Aave's position manager: an approved key may change the account's collateral flags and efficiency mode after any
+    /// grant ends.
+    function test_RT60_keeperCannotApproveAnAavePositionManager() public {
+        _refused(address(aave), abi.encodeWithSignature("approvePositionManager(address,bool)", keeper, true), "Aave approvePositionManager");
     }
 
     /// The owner path is untouched: the owner may still borrow on Aave directly.
