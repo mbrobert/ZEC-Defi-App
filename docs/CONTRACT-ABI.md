@@ -301,7 +301,10 @@ its oracle and a market with debt whose oracle reverts reads **0** (wave-2 M-MED
 `borrowRateRay(LOAN_TOKEN)` = the highest market rate, per-second WAD × 365 days × 1e9. Extras:
 `marketId((address,address,address,address,uint256)) → bytes32` `0xdf3fb657`, `MORPHO()` `0x3acb5624`,
 `REGISTRY()`, `LOAN_TOKEN()`, `marketIdOf(address) → bytes32`, `marketParamsOf(address) → MarketParams`,
-`collaterals() → address[]`, `oraclePrice(address) → uint256` (1e36-scaled loan per collateral).
+`collaterals() → address[]`, `oraclePrice(address) → uint256` (1e36-scaled loan per collateral),
+`marketHealthFactor(address account,address asset) → uint256` (that one market's HF, WAD; max when it owes
+nothing; `NoMarket` for an asset with no market here — the router's signed-minimum check reads it,
+RT-20261126-23 review).
 Construction errors: `MarketNotCreated(bytes32)`, `MarketIdMismatch(bytes32,bytes32)`,
 `WrongLoanToken(bytes32,address)`, `DuplicateCollateral(address)`. Selectors for all of these are in
 `contracts/abi/oilskin-abi.json` (regenerated).
@@ -481,6 +484,8 @@ BorrowOnlyParams { address collateralAsset; uint256 collateralAmount; Permit2Pul
                    uint256 borrowAmount; uint256 minHealthFactor; uint256 deadline }
 // minHealthFactor (WAD, RT-20261126-23, 2026-12-02): the open reverts EntryHfTooLow(hf, required) below
 // max(registry floor, min(minHealthFactor, the venue's HF for the account BEFORE this borrow)); 0 = floor only.
+// "The venue's HF" is the book the loan goes into: on a Morpho venue the supplied collateral's own market
+// (marketHealthFactor), read before and after; the venue's worst market is still held to the registry floor.
 UnwindParams     { address collateralAsset; uint256[] positionIds; PriceBand band; SwapQuote swap;
                    uint256 repayAmount; uint256 withdrawAmount; uint256 deadline }
 LpOnlyParams     { uint256 usdcAmount; bytes32 poolId; uint24 rangeWidthBps; uint64 rebalanceDelay;

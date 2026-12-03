@@ -320,6 +320,14 @@ contract MorphoBlueVenue is ICollateralVenue, Peripheral {
         return _params(_marketIdOf(asset));
     }
 
+    /// @notice The health factor of the ONE market `account` holds `asset` in as collateral, WAD: the HF an open that
+    ///         borrows against `asset` lands at, which `healthFactor` (the worst market) does not show when another
+    ///         market owes lower (RT-20261126-23, review). Max when that market owes nothing; reverts `NoMarket` for an
+    ///         asset with no market here.
+    function marketHealthFactor(address account, address asset) external view returns (uint256 hf) {
+        (hf,,) = _marketHealth(_marketIdOf(asset), account);
+    }
+
     /// @notice Every collateral token this venue has a market for.
     function collaterals() external view returns (address[] memory) {
         return _collaterals;

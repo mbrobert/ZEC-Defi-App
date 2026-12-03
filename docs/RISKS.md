@@ -1423,9 +1423,16 @@ read RPC (24 % high on cbBTC) or a fall between Review and the block used to
 open a "Sheltered 1.55" choice near the floor, with no acknowledgement asked.
 Both opens now carry `minHealthFactor`, the HF Review showed less the founder's
 feed-move cushion (1 % cbBTC / WETH, 1.3 % cbZEC; Next up 89), and the router
-refuses `EntryHfTooLow` below it. It is capped at the account's HF on the venue
-before the borrow (a loan added to a book lands between the two), so a top-up of
-a book that already owes lower is held only to that book. `runOpen` re-reads the
+refuses `EntryHfTooLow` below it. It is held to the book the loan goes into and
+capped at that book's HF before the borrow (a loan added to a book lands between
+the two), so a top-up of a book that already owes lower is held only to that
+book. On Aave the book is the account's one position; on Morpho Blue, where each
+collateral has its own isolated market, it is the market of the collateral being
+supplied (`MorphoBlueVenue.marketHealthFactor`), so another market owing lower
+neither caps the minimum nor stands in for the new market's HF (review of
+bd2b43c). The venue-wide worst market is still held to the registry floor. A
+borrow with no new collateral, where the Morpho venue picks the market, is held
+to the venue's worst market as before. `runOpen` re-reads the
 price first and says so before any prompt. Residual: a fall of up to the cushion
 between Review and the block still lands that much under the HF shown; a fall
 beyond it reverts the open (no funds move; the network fee is spent).

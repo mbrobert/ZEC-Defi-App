@@ -8,6 +8,8 @@ import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
 ///         at — the borrow is a fixed USDC amount sized from the page's price read, and the router checked only the
 ///         registry floor. Both opens now carry `minHealthFactor` (WAD, signed by the owner): the router refuses
 ///         `EntryHfTooLow(hf, required)` below max(floor, min(minHealthFactor, the venue's HF before the borrow)).
+///         Review of bd2b43c: "the venue's HF" is the book the loan goes into. On Morpho Blue that is the supplied
+///         collateral's own isolated market (`marketHealthFactor`), not the venue's worst market.
 contract EntryMinHealthFactorTest is RedTeamBase {
     function _p(uint256 nonce, uint256 borrow, uint256 minHf) internal view returns (StrategyRouter.BorrowOnlyParams memory p) {
         p.collateralAsset = address(cbbtc);
@@ -76,5 +78,60 @@ contract EntryMinHealthFactorTest is RedTeamBase {
         // ...but never below the book it joins: a third loan that drags the book under where it was is refused.
         (ok,) = _open(_p(3, BORROW * 2, 100e18));
         assertFalse(ok, "a top-up that drags the book under its HF before the borrow is refused");
+    }
+
+    function _pa(address asset, uint256 amount, uint256 nonce, uint256 borrow, uint256 minHf)
+        internal
+        view
+        returns (StrategyRouter.BorrowOnlyParams memory p)
+    {
+        p = _p(nonce, borrow, minHf);
+        p.collateralAsset = asset;
+        p.collateralAmount = amount;
+        p.permit.signature = _signPermit(asset, amount, nonce, block.timestamp + 10 minutes, address(acct));
+    }
+
+    /// Review of bd2b43c: on an isolated-market venue (Morpho Blue) the venue's `healthFactor` is its WORST market. An
+    /// open of a second collateral there goes into its OWN market, so another market owing lower must neither cap the
+    /// signed minimum nor stand in for the new market's HF: the shown 1.55 may not land at 1.46 because the cbBTC market
+    /// already sits at 1.37.
+    function _twoMorphoMarkets() internal {
+        _switchToMorpho(address(cbbtc));
+        _switchToMorpho(address(weth));
+        weth.mint(alice, 100e18);
+        vm.prank(alice);
+        weth.approve(address(permit2), type(uint256).max);
+        // 1 cbBTC (about 68,450 USDC of borrowing at the 86 % LLTV) against 50,000 USDC: that market at about 1.37.
+        (bool ok,) = _open(_pa(address(cbbtc), COLLATERAL, 1, 50_000e6, 0));
+        assertTrue(ok, "setup: the cbBTC market opens");
+    }
+
+    function test_RT23_isolatedMarket_otherMarketLower_doesNotCapTheMinimum() public {
+        _twoMorphoMarkets();
+        uint256 cbbtcHf = morphoVenue.healthFactor(address(acct));
+        // 10 WETH (about 21,100 USDC of borrowing) against 14,500 USDC: the WETH market lands at about 1.455, under the
+        // 1.55 the owner signed, while above the cbBTC market's 1.37.
+        (bool ok, bytes memory ret) = _open(_pa(address(weth), 10e18, 2, 14_500e6, 1.55e18));
+        assertFalse(ok, "RT-20261126-23: the WETH market landed under the HF the owner signed");
+        assertEq(bytes4(ret), StrategyRouter.EntryHfTooLow.selector);
+        (uint256 landed, uint256 required) = abi.decode(_args(ret), (uint256, uint256));
+        assertEq(required, 1.55e18, "held to the signed minimum, not capped at the other market's HF");
+        assertGt(landed, cbbtcHf, "the HF reported is the WETH market's own");
+        assertLt(landed, 1.55e18);
+    }
+
+    function test_isolatedMarket_otherMarketLower_openAtItsOwnMinimumLands() public {
+        _twoMorphoMarkets();
+        uint256 cbbtcHf = morphoVenue.healthFactor(address(acct));
+        // The same WETH open signed at 1.45: its own market lands at about 1.455, so it goes through although the
+        // venue's worst market (cbBTC, about 1.37) is under that minimum.
+        (bool ok,) = _open(_pa(address(weth), 10e18, 2, 14_500e6, 1.45e18));
+        assertTrue(ok, "the new market's own HF decides, not the venue's worst");
+        assertEq(morphoVenue.healthFactor(address(acct)), cbbtcHf, "the venue's worst is still the cbBTC market");
+    }
+
+    function _args(bytes memory ret) internal pure returns (bytes memory a) {
+        a = new bytes(ret.length - 4);
+        for (uint256 i = 0; i < a.length; i++) a[i] = ret[i + 4];
     }
 }

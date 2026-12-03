@@ -868,10 +868,12 @@ contract StrategyRouter is Peripheral {
         uint256 minHf
     ) internal returns (uint256 healthFactor) {
         // RT-20261126-23: the owner's signed minimum, so the HF Review showed is the HF the open lands at (within the
-        // cushion the site signs) whatever the page's price read said or the price did since. Capped at the book's HF
-        // BEFORE this borrow: a loan added to a book that already owes lands between the two, so a top-up of a lower
-        // book is not refused for being lower than the new loan alone.
-        uint256 hfBefore = _healthFactorOf(address(venue), account);
+        // cushion the site signs) whatever the page's price read said or the price did since. Held to the BOOK the
+        // loan goes into (`_bookHf`), and capped at that book's HF BEFORE this borrow: a loan added to a book that
+        // already owes lands between the two, so a top-up of a lower book is not refused for being lower than the new
+        // loan alone. On an isolated-market venue another market owing lower neither caps nor trips it (review).
+        address bookAsset = collateralAmount != 0 ? collateralAsset : address(0);
+        uint256 hfBefore = _bookHf(address(venue), account, bookAsset);
         if (hfBefore < minHf) minHf = hfBefore;
         if (collateralAmount != 0) {
             if (permit.signature.length != 0) _pull(account, collateralAsset, collateralAmount, permit);
@@ -890,8 +892,9 @@ contract StrategyRouter is Peripheral {
         // own named error is what a caller sees when the router is the one composing the call.
         healthFactor = venue.healthFactor(account);
         uint256 floor = REGISTRY.entryHfFloorWad();
-        if (minHf > floor) floor = minHf;
         if (healthFactor < floor) revert EntryHfTooLow(healthFactor, floor);
+        uint256 bookHf = _bookHf(address(venue), account, bookAsset);
+        if (bookHf < minHf) revert EntryHfTooLow(bookHf, minHf);
         // The one record the per-position ladder derives from. A keeper never gets here
         // (the opens refuse it first); this backstop reverts rather than borrowing for it, should a future path forget
         // (RT-20261129-1, review of da93088).
@@ -1033,6 +1036,7 @@ contract StrategyRouter is Peripheral {
     }
 
     /// @dev `InsufficientOutput(uint256,uint256)` — the same signature in both swap adapters.
+    bytes4 private constant MARKET_HEALTH_FACTOR = bytes4(keccak256("marketHealthFactor(address,address)"));
     bytes4 private constant INSUFFICIENT_OUTPUT = bytes4(keccak256("InsufficientOutput(uint256,uint256)"));
     /// @dev `SlipstreamPoolSwapAdapter.PartialFill(uint256,uint256)`.
     bytes4 private constant PARTIAL_FILL = bytes4(keccak256("PartialFill(uint256,uint256)"));
@@ -1499,6 +1503,15 @@ contract StrategyRouter is Peripheral {
     /// @dev 0 when the view fails, as `_debtOf`.
     function _healthFactorOf(address venue, address account) internal view returns (uint256 hf) {
         (, hf) = _viewWord(venue, abi.encodeCall(ICollateralVenue.healthFactor, (account)));
+    }
+
+    /// @dev The HF of the book a borrow against `asset` goes into: a Morpho-style venue's one market for `asset`
+    ///      (`marketHealthFactor`), else (Aave's single book, `asset` 0 when the venue picks the market, a venue
+    ///      without that view) the venue's own `healthFactor`. 0 when that read fails too, as `_healthFactorOf`.
+    function _bookHf(address venue, address account, address asset) internal view returns (uint256 hf) {
+        bool ok;
+        (ok, hf) = _viewWord(venue, abi.encodeWithSelector(MARKET_HEALTH_FACTOR, account, asset));
+        if (!ok) hf = _healthFactorOf(venue, account);
     }
 
     /// @dev Whether `venue` holds anything of `account`'s for `asset`. A venue whose views revert

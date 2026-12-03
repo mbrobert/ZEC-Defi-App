@@ -2111,6 +2111,11 @@
           "stateMutability": "view",
           "outputs": "uint256"
         },
+        "marketHealthFactor(address,address)": {
+          "selector": "0xe98649f4",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
         "marketId((address,address,address,address,uint256))": {
           "selector": "0xdf3fb657",
           "stateMutability": "pure",
@@ -2435,6 +2440,30 @@
           "outputs": [
             {
               "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "marketHealthFactor",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "hf",
               "type": "uint256",
               "internalType": "uint256"
             }
@@ -2908,6 +2937,11 @@
           "stateMutability": "view",
           "outputs": "uint256"
         },
+        "marketHealthFactor(address,address)": {
+          "selector": "0xe98649f4",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
         "marketId((address,address,address,address,uint256))": {
           "selector": "0xdf3fb657",
           "stateMutability": "pure",
@@ -3307,6 +3341,30 @@
           "outputs": [
             {
               "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "marketHealthFactor",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "asset",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "hf",
               "type": "uint256",
               "internalType": "uint256"
             }
