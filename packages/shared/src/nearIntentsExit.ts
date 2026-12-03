@@ -25,6 +25,7 @@ import {
   oneClickEchoExtrasOk,
   oneClickMonoNowMs,
   oneClickRecordIsOurs,
+  oneClickSendByMs,
   type EntryQuoteRequest,
 } from "./nearIntents.js";
 import { atomic, base58Bytes, digits, isObj, isoTime, isSignature } from "./oneClickRead.js";
@@ -234,7 +235,9 @@ export function readExitQuote(httpStatus: number, body: unknown, sent: EntryQuot
     if (q.depositMemo !== undefined) return { kind: "unreadable", reason: `The bridge asked for a deposit memo, which this page does not support. ${NOTHING}` };
     const dl = isoTime(q.deadline);
     if (dl === null) return { kind: "unreadable", reason: `The bridge returned no usable deposit deadline. ${NOTHING}` };
-    if (dl - nowMs < EXIT_MIN_DEPOSIT_WINDOW_MS || dl - stamped < EXIT_MIN_DEPOSIT_WINDOW_MS) {
+    // RT-20261129-7: the least window plus the bridge's own time estimate, as at the click (`exitSendWindowMs`).
+    const window = exitSendWindowMs({ timeEstimateS: q.timeEstimate as number });
+    if (!(dl - nowMs >= window) || !(dl - stamped >= window)) {
       return { kind: "unreadable", reason: `The bridge returned a deposit address that would stop being watched too soon for a transfer to reach it. It is not shown. ${NOTHING}` };
     }
     if (q.timeWhenInactive !== undefined) {
@@ -286,6 +289,24 @@ export const EXIT_ZEC_FEE_ACCEPT_BPS = 100;
  * seconds, while the bridge-in keeps `ENTRY_MIN_DEPOSIT_WINDOW_MS` (30 min) for a Zcash transfer to confirm.
  */
 export const EXIT_MIN_DEPOSIT_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * RT-20261129-7: how much time must be left before the earlier of the deposit and refund deadlines for a send to be
+ * offered — the least window (`EXIT_MIN_DEPOSIT_WINDOW_MS`) plus the bridge's own time estimate for the swap
+ * (`timeEstimateS`; 100 to 152 s in the 2026-11-29 reads). NaN when the estimate is not a finite, non-negative number.
+ */
+export function exitSendWindowMs(q: { timeEstimateS: number }): number {
+  return typeof q.timeEstimateS === "number" && Number.isFinite(q.timeEstimateS) && q.timeEstimateS >= 0 ? EXIT_MIN_DEPOSIT_WINDOW_MS + q.timeEstimateS * 1000 : NaN;
+}
+
+/**
+ * The latest moment the holder's wallet may approve the transfer (RT-20261129-7): the send-by time
+ * (`oneClickSendByMs`) less `exitSendWindowMs`. Send is not offered after it, and the page names it beside the
+ * button, because a wallet prompt has no time limit and a plain token transfer has no deadline of its own.
+ */
+export function exitApproveByMs(q: { depositDeadline: string | null; requestDeadline: string; timeEstimateS: number }): number {
+  return oneClickSendByMs(q) - exitSendWindowMs(q);
+}
 
 /**
  * D39 (Next up 87(a)): a USDC → ZEC quote may be at most this much worse than Kamino's Scope ZEC price, before the

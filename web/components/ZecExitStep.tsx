@@ -23,6 +23,7 @@ import {
   ZCASH_ADDRESS_MAX_INPUT,
   ZEC_EXIT_TRANSPARENT_ONLY,
   checkZecExitDestination,
+  exitApproveByMs,
   exitFeeAboveLine,
   exitQuoteWorseThan,
   formatUnitsExact,
@@ -263,6 +264,9 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
   const gateAt = (t: number) => (issued ? exitSendRefusal({ quote: issued, status, disowned, feeAccepted, worseUnacknowledged: worse && !acknowledgedReal, nowMs: t }) : "no quote");
   const feeAbove = issued ? exitFeeAboveLine(issued) : null;
   const shortfall = issued ? exitShortfallAboveLine(issued, lastPrice) : null;
+  // RT-20261129-7: a wallet prompt has no time limit and a token transfer no deadline, so the page names the latest
+  // moment to approve: the send-by time less the least window and the bridge's own time estimate.
+  const approveBy = issued ? exitApproveByMs(issued) : NaN;
   // The whole gate on a status read NOW, with the latch as it stands now (a ref, not this render's state): asked at the
   // click and, by a run with a wait inside it, right before the transfer (RT-20261128-3, round two).
   const recheckNow = async (): Promise<string | null> => {
@@ -476,6 +480,12 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
                 )} Oilskin has not read how many
                 confirmations the bridge waits for. Compare the address with what your wallet shows before you approve.
               </p>
+              {Number.isFinite(approveBy) && !sent && !submitted && (
+                <p className="note text-[13px]" data-testid="zec-exit-approve-by">
+                  Approve the transfer in your wallet before <b>{when(new Date(approveBy).toISOString())}</b>. If your wallet asks you after that, decline it and ask for a new
+                  quote: a transfer that reaches the address late may be lost.
+                </p>
+              )}
               {gate !== null && !sent && !submitted && (
                 <p className="note note-warn text-[13.5px]" data-testid="zec-exit-do-not-send">
                   {gate}
@@ -506,7 +516,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
               )}
               {!sent && !submitted && (
                 <button className="btn-brass" disabled={gate !== null || sending} onClick={doSend} data-testid="zec-exit-send">
-                  {sending ? "Follow the prompt in your wallet…" : `Send ${formatUnitsExact(issued.amountIn, coin.decimals)} ${coin.label}`}
+                  {sending ? (Number.isFinite(approveBy) ? `Approve in your wallet before ${new Date(approveBy).toLocaleTimeString(undefined, { timeStyle: "short" })}, or decline…` : "Follow the prompt in your wallet…") : `Send ${formatUnitsExact(issued.amountIn, coin.decimals)} ${coin.label}`}
                 </button>
               )}
               {sendError && (

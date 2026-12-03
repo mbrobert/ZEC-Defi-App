@@ -22,7 +22,7 @@
  */
 import {
   BASE_TOKENS,
-  EXIT_MIN_DEPOSIT_WINDOW_MS,
+  exitSendWindowMs,
   EXIT_PRICE_BAND_BPS,
   EXIT_PRICE_MAX_AGE_S,
   buildExitQuoteRequest,
@@ -284,8 +284,10 @@ export type SendGate = {
 };
 
 /**
- * Too close to the deposit deadline to send: the same least window the quote had to leave when it was read
- * (`EXIT_MIN_DEPOSIT_WINDOW_MS`, 10 minutes: D39), measured again at the click.
+ * Too close to the deposit deadline to send: the same window the quote had to leave when it was read
+ * (`exitSendWindowMs`: the least window of 10 minutes, D39, plus the bridge's own time estimate, RT-20261129-7),
+ * measured again at the click and right before each wallet prompt. The prompt itself has no time limit, so the page
+ * names the approve-by time (`exitApproveByMs`) beside the button.
  */
 export function exitDeadlineRefusal(q: ExitQuote, nowMs: number, monoNowMs?: number): string | null {
   if (!q.depositDeadline) return "This is a preview; it has no deposit address. Ask for the real quote first.";
@@ -294,7 +296,7 @@ export function exitDeadlineRefusal(q: ExitQuote, nowMs: number, monoNowMs?: num
   // hold Send open past the bridge's deadline. A bridge clock ahead of the page's can only shut Send early.
   const left = oneClickSendByMs(q) - (monoNowMs === undefined ? oneClickBridgeNowMs(q, nowMs) : oneClickBridgeNowMs(q, nowMs, monoNowMs));
   if (!(left > 0)) return "This quote is past the bridge's deadline: a transfer now could be refunded instead of swapped, or lost. Ask for a new quote. Nothing has been sent.";
-  if (left < EXIT_MIN_DEPOSIT_WINDOW_MS) return "This deposit address is too close to its deadline for a transfer to be sure to reach it. Ask for a new quote. Nothing has been sent.";
+  if (!(left >= exitSendWindowMs(q))) return "This deposit address is too close to its deadline for a transfer to be sure to reach it. Ask for a new quote. Nothing has been sent.";
   return null;
 }
 
