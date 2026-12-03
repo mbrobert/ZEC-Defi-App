@@ -273,7 +273,7 @@ export const CURATED_POOLS: CuratedPool[] = [
     tickSpacing: AERO_DEX.pools.USDC_cbZEC.tickSpacing,
     offMenu: true,
     note:
-      "A staked position earns Aero's AERO, not swap fees (those go to Aero's voters), and only while the price is inside its range. The range never moves after the open: out of range it earns nothing until you close it and open a new one. Closing within Aero's early-exit window forfeits that position's unclaimed AERO, never the deposit. One Aero multisig, with no timelock, can change that window, take a share of the AERO, change or stop the emissions and set the pool's swap fee up to 10 %. cbZEC is a Coinbase B20 token the issuer can pause or block.",
+      "A staked position earns Aero's AERO, not swap fees (those go to Aero's voters), and only while the price is inside its range. The range never moves after the open: out of range it earns nothing until you close it and open a new one. Closing within Aero's early-exit window forfeits that position's unclaimed AERO, never the deposit. One Aero multisig, with no timelock, can change that window, take a share of the AERO, change or stop the emissions and set the pool's swap fee up to 10 %. A second Aero multisig and one automated single-key account, also with no timelock, can each raise or cut the pool's AERO emission rate within a set range (its cap read three different values on 2026-11-26). cbZEC is a Coinbase B20 token the issuer can pause or block.",
   },
 ];
 
