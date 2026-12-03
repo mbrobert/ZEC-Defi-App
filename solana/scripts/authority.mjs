@@ -1,23 +1,39 @@
 #!/usr/bin/env node
 // Read-only: who holds a Solana program's upgrade authority, and the exact hand-over command for the founder.
-// Never signs, never sends. Zero dependencies (fetch + Buffer).
+// Never signs, never sends. Reads with fetch; derives the Squads vault with @solana/web3.js.
 //
 //   node solana/scripts/authority.mjs --program <id> [--rpc <url>]                 → the current authority
-//   node solana/scripts/authority.mjs --program <id> --expect <squads-vault> [--rpc <url>]
-//       → verifies the vault exists and is owned by Squads Protocol v4, then prints the `solana program
-//         set-upgrade-authority` command; exit 0 when the hand-over is DONE (authority already the vault),
-//         exit 2 when it is PENDING (command printed), exit 1 on any refusal.
+//   node solana/scripts/authority.mjs --program <id> --expect <squads vault> --multisig <squads multisig>
+//                                     [--vault-index <n>] [--rpc <url>]
+//       → proves the vault IS vault <n> (default 0) of that Squads v4 multisig, by deriving it from the multisig's
+//         address with the program's own seeds, and that the multisig is a real, autonomous, at-least-2-of-n
+//         Squads v4 multisig; only then reports. Exit 0 when the hand-over is DONE (authority already the vault),
+//         exit 2 when it is PENDING (command printed), exit 1 on any refusal. DONE is never reported before the
+//         vault check has passed (RT-20261126-16).
 //
 // The BPF upgradeable loader's account layouts (solana-sdk `bpf_loader_upgradeable::UpgradeableLoaderState`):
 //   Program     = u32 enum tag 2 + programdata_address (32)                          → 36 bytes
 //   ProgramData = u32 enum tag 3 + slot u64 + Option<Pubkey> (1 + 32) + the ELF     → authority at 13..45
-// Squads Protocol v4 program `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu` — executable and IMMUTABLE (no
-// upgrade authority), read live 2026-09-13 02:42 UTC (VERIFIED-SOLANA-FACTS.md Addendum 2).
+// Squads Protocol v4 program `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf` — executable and IMMUTABLE (no upgrade
+// authority), read live 2026-12-03 (VERIFIED-SOLANA-FACTS.md Addendum 13, which also records its seeds and the
+// Multisig account layout from Squads' source). `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu`, which this file
+// named as v4 until 2026-12-03, is Squads v3 (squads-mpl): an account it owns is refused by name.
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { PublicKey } from "@solana/web3.js";
 
 export const BPF_UPGRADEABLE_LOADER = "BPFLoaderUpgradeab1e11111111111111111111111";
-export const SQUADS_V4_PROGRAM = "SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu";
+export const SQUADS_V4_PROGRAM = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
+export const SQUADS_V3_PROGRAM = "SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu";
+export const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 export const DEFAULT_RPC = "https://api.mainnet-beta.solana.com";
+/** Squads v4 `state/seeds.rs`: SEED_PREFIX = SEED_MULTISIG = b"multisig", SEED_VAULT = b"vault". */
+export const SQUADS_SEED_PREFIX = "multisig";
+export const SQUADS_SEED_VAULT = "vault";
+/** Anchor's account discriminator for Squads v4 `Multisig`: sha256("account:Multisig")[0..8]. */
+export const MULTISIG_DISCRIMINATOR = createHash("sha256").update("account:Multisig").digest().subarray(0, 8);
+/** Squads v4 `Permission::Vote` (1 << 1). */
+export const PERMISSION_VOTE = 2;
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 export function base58(bytes) {
@@ -72,16 +88,72 @@ export async function readUpgradeAuthority(url, programId, fetchImpl = fetch) {
   return { programId, programData, lastDeploySlot: Number(pd.data.readBigUInt64LE(4)), upgradeAuthority: hasAuthority ? base58(pd.data.subarray(13, 45)) : null, readSlot: pd.slot };
 }
 
-/** A Squads v4 vault is a PDA the Squads program owns — checked on chain, not by re-deriving seeds. */
-export async function checkSquadsVault(url, vault, fetchImpl = fetch) {
+/** Vault `index` of a Squads v4 multisig: PDA [b"multisig", multisig, b"vault", index as u8] under Squads v4. */
+export function squadsVaultPda(multisig, index = 0) {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from(SQUADS_SEED_PREFIX), new PublicKey(multisig).toBuffer(), Buffer.from(SQUADS_SEED_VAULT), Buffer.from([index])],
+    new PublicKey(SQUADS_V4_PROGRAM)
+  )[0].toBase58();
+}
+
+/**
+ * Squads v4 `Multisig` (Anchor/Borsh): discriminator 8 · create_key 32 · config_authority 32 · threshold u16 ·
+ * time_lock u32 · transaction_index u64 · stale_transaction_index u64 · rent_collector Option<Pubkey> (1, or
+ * 1 + 32) · bump u8 · members Vec<{ key 32, permissions u8 }> (u32 length, then 33 bytes each).
+ */
+export function decodeMultisig(data) {
+  const b = Buffer.from(data);
+  if (b.length < 8 || !b.subarray(0, 8).equals(MULTISIG_DISCRIMINATOR)) throw new Error("not a Squads v4 Multisig account (discriminator)");
+  if (b.length < 99) throw new Error(`Multisig account is ${b.length} bytes, too short`);
+  const createKey = base58(b.subarray(8, 40));
+  const configAuthority = base58(b.subarray(40, 72));
+  const threshold = b.readUInt16LE(72);
+  const timeLock = b.readUInt32LE(74);
+  let o = 94;
+  const hasRentCollector = b[o] === 1;
+  o += 1;
+  const rentCollector = hasRentCollector ? base58(b.subarray(o, o + 32)) : null;
+  if (hasRentCollector) o += 32;
+  o += 1; // bump
+  if (b.length < o + 4) throw new Error("Multisig account truncated before its members");
+  const n = b.readUInt32LE(o);
+  o += 4;
+  if (b.length < o + 33 * n) throw new Error(`Multisig account truncated: ${n} members do not fit`);
+  const members = [];
+  for (let i = 0; i < n; i++, o += 33) members.push({ key: base58(b.subarray(o, o + 32)), permissions: b[o + 32] });
+  return { createKey, configAuthority, threshold, timeLock, rentCollector, members };
+}
+
+/**
+ * The hand-over target must be PROVEN to be a Squads v4 vault (RT-20261126-16): the vault is derived from the
+ * multisig's address with Squads' own seeds, and the multisig is read on chain — owned by Squads v4, decoded,
+ * autonomous (no config authority that alone could change members or threshold), threshold at least 2, and at
+ * least that many members able to vote. A funded system account, a typo, the multisig's own address, or a v3
+ * account all fail here.
+ */
+export async function checkSquadsVault(url, vault, multisig, vaultIndex = 0, fetchImpl = fetch) {
   if (!isBase58Key(vault)) return { ok: false, reason: `${vault} is not a base58 key` };
-  const a = await account(url, vault, fetchImpl);
-  // Squads v4 vaults are system-owned PDAs with no data by default; the MULTISIG account is owned by the program.
-  // Accept either: a vault that already holds lamports (system-owned, off-curve) or an account the Squads program owns.
-  if (!a) return { ok: false, reason: `${vault}: account absent on this cluster — fund the vault (or create the multisig) first, so a typo cannot become the authority` };
-  if (a.owner === SQUADS_V4_PROGRAM) return { ok: true, kind: "squads-program-owned account (a multisig account, not a vault — the vault is what should sign upgrades)", warn: true };
-  if (a.owner === "11111111111111111111111111111111") return { ok: true, kind: "system-owned account (a Squads vault PDA holding lamports)" };
-  return { ok: false, reason: `${vault}: owned by ${a.owner}, neither the system program (a vault) nor Squads v4 ${SQUADS_V4_PROGRAM}` };
+  if (!isBase58Key(multisig)) return { ok: false, reason: `--multisig ${multisig} is not a base58 key (the vault is proven by deriving it from the multisig)` };
+  if (!Number.isInteger(vaultIndex) || vaultIndex < 0 || vaultIndex > 255) return { ok: false, reason: `--vault-index ${vaultIndex} is not 0..255` };
+  const derived = squadsVaultPda(multisig, vaultIndex);
+  if (derived !== vault) return { ok: false, reason: `${vault} is not vault ${vaultIndex} of multisig ${multisig} (that vault is ${derived})` };
+  const m = await account(url, multisig, fetchImpl);
+  if (!m) return { ok: false, reason: `multisig ${multisig}: account absent on this cluster` };
+  if (m.owner === SQUADS_V3_PROGRAM) return { ok: false, reason: `multisig ${multisig}: owned by Squads v3 (${SQUADS_V3_PROGRAM}), not Squads v4 ${SQUADS_V4_PROGRAM}` };
+  if (m.owner !== SQUADS_V4_PROGRAM) return { ok: false, reason: `multisig ${multisig}: owned by ${m.owner}, not Squads v4 ${SQUADS_V4_PROGRAM}` };
+  let ms;
+  try {
+    ms = decodeMultisig(m.data);
+  } catch (e) {
+    return { ok: false, reason: `multisig ${multisig}: ${e.message}` };
+  }
+  if (ms.configAuthority !== SYSTEM_PROGRAM) return { ok: false, reason: `multisig ${multisig} is a controlled multisig: ${ms.configAuthority} alone can change its members and threshold` };
+  if (ms.threshold < 2) return { ok: false, reason: `multisig ${multisig}: threshold ${ms.threshold} — one key would hold the upgrade authority` };
+  const voters = ms.members.filter((x) => (x.permissions & PERMISSION_VOTE) !== 0).length;
+  if (voters < ms.threshold) return { ok: false, reason: `multisig ${multisig}: ${voters} voting members cannot reach threshold ${ms.threshold}` };
+  const v = await account(url, vault, fetchImpl);
+  if (v && v.owner !== SYSTEM_PROGRAM) return { ok: false, reason: `${vault}: owned by ${v.owner}; a Squads vault is a system-owned PDA` };
+  return { ok: true, kind: `vault ${vaultIndex} of Squads v4 multisig ${multisig}`, multisig: ms, voters };
 }
 
 export function handoverCommand(programId, vault, url) {
@@ -96,8 +168,10 @@ export async function main(argv, fetchImpl = fetch, out = console.log) {
   const programId = arg("--program");
   const url = arg("--rpc") ?? DEFAULT_RPC;
   const expect = arg("--expect");
+  const multisig = arg("--multisig");
+  const vaultIndex = arg("--vault-index") === undefined ? 0 : Number(arg("--vault-index"));
   if (!programId) {
-    out("usage: node solana/scripts/authority.mjs --program <id> [--expect <squads-vault>] [--rpc <url>]");
+    out("usage: node solana/scripts/authority.mjs --program <id> [--expect <squads vault> --multisig <squads multisig> [--vault-index <n>]] [--rpc <url>]");
     return 1;
   }
   const a = await readUpgradeAuthority(url, programId, fetchImpl);
@@ -107,23 +181,29 @@ export async function main(argv, fetchImpl = fetch, out = console.log) {
   out(`upgrade authority  ${a.upgradeAuthority ?? "NONE — the program is immutable"}`);
   out(`read at slot       ${a.readSlot ?? "?"} (${url})`);
   if (!expect) return 0;
+  if (!multisig) {
+    out("REFUSED: --expect needs --multisig <the Squads multisig account>, so the vault can be proven by derivation");
+    return 1;
+  }
+  // The vault check runs FIRST, whatever the authority is now: DONE is a claim about a Squads vault (RT-20261126-16).
+  const v = await checkSquadsVault(url, expect, multisig, vaultIndex, fetchImpl);
+  if (!v.ok) {
+    out(`REFUSED: ${v.reason}`);
+    return 1;
+  }
+  out(`target             ${expect} — ${v.kind}`);
+  out(`multisig           threshold ${v.multisig.threshold} of ${v.voters} voting members (${v.multisig.members.length} members), time lock ${v.multisig.timeLock} s`);
   if (a.upgradeAuthority === null) {
     out("REFUSED: an immutable program has no authority to hand over");
     return 1;
   }
   if (a.upgradeAuthority === expect) {
-    out(`DONE: the upgrade authority is already ${expect}`);
+    out(`DONE: the upgrade authority is ${expect}, vault ${vaultIndex} of the Squads v4 multisig ${multisig}`);
     return 0;
   }
-  const v = await checkSquadsVault(url, expect, fetchImpl);
-  if (!v.ok) {
-    out(`REFUSED: ${v.reason}`);
-    return 1;
-  }
-  out(`target             ${expect} — ${v.kind}${v.warn ? " (WARNING: check this is the vault, not the multisig config account)" : ""}`);
   out("");
   out("PENDING. The founder runs this, in his terminal, with the CURRENT authority's key as the default signer;");
-  out("nothing in this repository signs it. Then re-run this script with the same --expect to confirm DONE:");
+  out("nothing in this repository signs it. Then re-run this script with the same --expect and --multisig to confirm DONE:");
   out("");
   out(`  ${handoverCommand(programId, expect, url)}`);
   return 2;

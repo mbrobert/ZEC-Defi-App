@@ -14,10 +14,11 @@ only for the keeper's protection: a frozen or maliciously upgraded program freez
 Decision 2 (2026-09-12): the authority goes to a **Squads Protocol v4 multisig** at deploy; until that hand-over
 a single deployer key holds it, and the copy says so (`RISKS.md` §22).
 
-Squads Protocol v4's own program (`SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu`) is executable and
-**immutable** — its ProgramData carries no upgrade authority (read 2026-09-13 02:42 UTC, slot 446,591,426;
-`VERIFIED-SOLANA-FACTS.md` Addendum 2). The multisig program cannot be changed under the vault that will hold
-our authority.
+Squads Protocol v4's own program (`SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf`) is executable and
+**immutable** on mainnet-beta — its ProgramData carries no upgrade authority (read 2026-12-03, slot 476,935,611;
+`VERIFIED-SOLANA-FACTS.md` Addendum 13, which corrects Addendum 2: `SMPLecH5…ekMu` is Squads v3). The multisig
+program cannot be changed under the vault that will hold our authority. On devnet the same id is still
+upgradeable by Squads, which matters only for the rehearsal.
 
 ## 0b. Devnet: what a rehearsal there proves, and what it cannot (pre-flight, 2026-11-26)
 
@@ -57,10 +58,12 @@ after the audit.
 ## 1. Before anything is deployed
 
 1. **The multisig exists first.** Create it in the Squads app (v4), with the members and threshold the founder
-   decides (his call, not this page's). Write down the **vault** address (the PDA that signs as the multisig)
-   and the multisig config account address — they are different accounts; the vault is the one that becomes the
-   authority. Fund the vault with a little SOL so it exists on chain: the check below refuses an absent account,
-   so that a typo cannot become the authority.
+   decides (his call, not this page's) — the hand-over check refuses a threshold under 2 and a "controlled"
+   multisig (one whose config authority alone can change members and threshold). Write down the **multisig**
+   account address and the **vault** address (vault 0 unless the app says otherwise): they are different accounts,
+   and the vault is the one that becomes the authority. The check below derives the vault from the multisig with
+   Squads' own seeds, so a typo, a funded system account or the multisig's own address cannot pass for the vault
+   (RT-20261126-16).
 2. **The build is the committed one.** `cd solana && anchor build && node scripts/sync-idl.mjs --check` must
    print "matches the build" for both IDLs; CI's `solana-program` job proves the same on every push.
 3. **The program id.** `anchor keys sync` binds `declare_id!` and `Anchor.toml` to `target/deploy/oilskin-keypair.json`
@@ -147,7 +150,7 @@ cluster the deploy went to.
 | 4 | `anchor idl fetch <program id> --provider.cluster <cluster>` (after `anchor idl init`) | the same instructions as `solana/idl/oilskin.json` |
 | 5 | `node solana/scripts/lookup-table.mjs --verify <TABLE> --rpc <rpc>` | exit 0 (all 31 addresses present) |
 | 6 | the keeper, observe-only (§4b), against `<rpc>` | its `cluster` log line with the hash from read 1, no refusal; the program id it names |
-| 7 | `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --rpc <rpc>` | PENDING before the hand-over; DONE after it (§4) |
+| 7 | `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig> --rpc <rpc>` | PENDING before the hand-over; DONE after it (§4) |
 
 On mainnet, before reads 5 and 6 mean anything, the generated constants must still match the chain:
 `node solana/scripts/gen-addresses.mjs --check` proves the file matches `@zyo/shared`, not that the market and
@@ -156,22 +159,26 @@ reserves are unchanged on chain, so re-read them first as `VERIFIED-SOLANA-FACTS
 ## 4. The hand-over
 
 ```bash
-node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --rpc <rpc>
+node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig> [--vault-index <n>] --rpc <rpc>
 ```
 
-- Exit **2 (PENDING)**: the vault exists on this cluster and is a system-owned PDA (or, with a warning, a
-  Squads-owned account — check you gave the vault, not the multisig config); the script prints the exact
-  command, which only the founder runs:
+The script first proves the target: `--expect` must equal vault `n` (default 0) derived from `--multisig` with
+Squads v4's seeds, and the multisig must be an account the Squads v4 program owns, autonomous, with a threshold of
+at least 2 and at least that many voting members. Only then does it report — DONE included.
+
+- Exit **2 (PENDING)**: the vault is proven; the script prints the threshold, the members and the time lock, and
+  the exact command, which only the founder runs:
 
   ```bash
   solana program set-upgrade-authority <program id> --new-upgrade-authority <squads vault> --skip-new-upgrade-authority-signer-check --url <rpc>
   ```
 
   `--skip-new-upgrade-authority-signer-check` is required because a PDA cannot co-sign; that is exactly why the
-  script refuses an absent account first.
-- Exit **0 (DONE)**: the authority already is the vault. Run it once more after the transaction to see DONE.
-- Exit **1**: a refusal by name (program not found, not upgradeable, immutable, the vault absent or owned by
-  something else). Nothing to run.
+  script proves the vault by derivation first.
+- Exit **0 (DONE)**: the authority already is the proven vault. Run it once more after the transaction to see DONE.
+- Exit **1**: a refusal by name (program not found, not upgradeable, immutable, no `--multisig`, the vault not
+  derived from it, the multisig absent, owned by Squads v3 or anything else, controlled, or under 2-of-n).
+  Nothing to run.
 
 Record in `DEPLOYMENTS.md` (Solana table): program id, ProgramData, deploy slot, the hand-over signature, the
 vault, the multisig config, the threshold, the number of members. Then the copy may say "upgrade authority: a
@@ -204,8 +211,8 @@ Squads multisig (threshold m of n)" — and must still say that this multisig ca
 3. Hand the buffer to the vault: `solana program set-buffer-authority <buffer> --new-buffer-authority <squads vault>`.
 4. In Squads, propose a transaction with the BPF Upgradeable Loader **Upgrade** instruction (program, buffer,
    spill account, authority = the vault); members approve to threshold; execute.
-5. `node solana/scripts/authority.mjs --program <program id> --expect <squads vault>` must still say DONE (the
-   authority did not move) and show the new deploy slot.
+5. `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig>`
+   must still say DONE (the authority did not move) and show the new deploy slot.
 
 What this page does not cover: making the program immutable (`--final`) — it would remove the ability to fix a
 bug that traps users' positions, so it is not the plan; and the Squads member/threshold policy, which is the

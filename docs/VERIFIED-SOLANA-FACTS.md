@@ -424,6 +424,9 @@ alone; borrows by `borrowLimit` and the 1,000,000 USDC / 86,400 s cap; withdrawa
 cap. The earlier reading of the 3,000 ZEC cap as a deposit cap (SOLANA-ARCHITECTURE.md §7, first draft) was
 wrong and is corrected there.
 
+**Corrected 2026-12-03 (Addendum 13): the program below is Squads v3 (squads-mpl), not v4.** Squads v4 is
+`SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf`, also immutable on mainnet-beta. The read below stays as it was.
+
 **Squads Protocol v4 (the multisig the program's upgrade authority goes to, §12 (2)).** Program
 `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu`: `executable`, owner the BPF upgradeable loader; its
 `ProgramData` `Q1xCTDDfdfB4jk2Wicw1HdutFVdRik5LMKYMcZdT2rU`, last deploy slot 178,977,035, **upgrade authority
@@ -736,7 +739,7 @@ is the one `programs/oilskin/src/generated/addresses.rs` and `solana/scripts/loo
 | token pair (domain 6) | `3udrkuozTYGBVMyMdxmXWVTUrnpmSh7kEZiq67A8jTws` | **absent** |
 | custody token account | `6xTBTqJMBr5m7BKqVxmW2x11DfqUwtD3TJsqpxELx72L` | **absent** |
 | Circle's fee recipient token account | `6zNSMmZGMhNyqZMHkx2L63DLuqh5qoqBhaQJPJD7Fvt3` | **absent** |
-| Squads Protocol v4 program | `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu` | executable, upgradeable loader |
+| Squads Protocol ~~v4~~ **v3** program (corrected 2026-12-03, Addendum 13; v4 is `SQDS4ep6…pCf`, on devnet too) | `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu` | executable, upgradeable loader |
 
 Five more table addresses — klend's `["lma", market]` authority `DHb8…PaSn`, the sender authority `45hz…6BFE`,
 `6TCC…xHNd`, the message transmitter authority `DsAd…S2up` and its event authority `2PcX…CWoV` — are absent
@@ -849,3 +852,33 @@ nothing changed in practice yet.
 **What it settles (RT-20261127-3).** Once a window is full, every keeper sale and the owner's `withdraw` /
 `close_position` fail while a stranger's liquidation does not. The keeper now decodes the cap (`layouts.ts`, offset
 5,416) and plans no sale above the room left (`withdrawalCapRoom`, the rule above); `RISKS.md` §22 states the residual.
+
+## Addendum 13 (2026-12-03 10:21–10:25 UTC) · Squads v4: the real program id, the vault seeds, the Multisig layout (RT-20261126-16)
+
+Addendum 2 named `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu` as Squads v4. It is Squads **v3**: the v3 source
+(`Squads-Protocol/squads-mpl`, `programs/squads-mpl/src/lib.rs`) declares that id, and the v4 source and README
+(`Squads-Protocol/v4` `main`, commit `3a39735d0c56249bf2ce4b16b3229d7be87ad55f`, read 2026-12-03) declare
+`SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf` for mainnet-beta and devnet. `solana/readers/read-authorities.mjs` already
+labelled the two correctly. On chain, read with `node solana/scripts/authority.mjs --program <id>` (two
+`getAccountInfo` reads each):
+
+| Program | Cluster, slot | ProgramData | Last deploy slot | Upgrade authority |
+|---|---|---|---|---|
+| `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf` (v4) | mainnet-beta, 476,935,611 | `Fy3YMJCvwbAXUgUM5b91ucUVA3jYzwWLHL3MwBqKsh8n` | 302,582,236 | **NONE — immutable** |
+| `SMPLecH534NA9acpos4G6x7uf3LWbCAwZQE9e8ZekMu` (v3) | mainnet-beta, 476,935,620 | `Q1xCTDDfdfB4jk2Wicw1HdutFVdRik5LMKYMcZdT2rU` | 178,977,035 | NONE — immutable |
+| `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf` (v4) | devnet, 528,993,236 | `Fy3YMJCvwbAXUgUM5b91ucUVA3jYzwWLHL3MwBqKsh8n` | 446,638,068 | `HM5y4mz3Bt9JY9mr1hkyhnvqxSH4H2u2451j7Hc2dtvK` (upgradeable on devnet) |
+
+From the v4 source at that commit (`programs/squads_multisig_program/src/`):
+
+| Subject | What was read | Source file |
+|---|---|---|
+| Seeds | `SEED_PREFIX` = `SEED_MULTISIG` = `b"multisig"`, `SEED_VAULT` = `b"vault"` | `state/seeds.rs` |
+| Multisig PDA | `[SEED_PREFIX, SEED_MULTISIG, create_key]` | `instructions/multisig_create.rs` |
+| Vault PDA | `[SEED_PREFIX, multisig, SEED_VAULT, vault_index as u8]` under the v4 program | `instructions/vault_transaction_create.rs` |
+| `Multisig` account | Anchor discriminator (8) · `create_key` 32 · `config_authority` 32 (default key = autonomous: config changes go through member votes) · `threshold` u16 · `time_lock` u32 (seconds between approval and execution; `MAX_TIME_LOCK` 3 × 30 days) · `transaction_index` u64 · `stale_transaction_index` u64 · `rent_collector` Option<Pubkey> · `bump` u8 · `members` Vec<{ key, permissions u8 }> | `state/multisig.rs` |
+| Permissions | `Initiate` 1, `Vote` 2, `Execute` 4 (bit mask) | `state/multisig.rs` |
+
+**What it settles for the build.** `authority.mjs` now proves a hand-over target by deriving vault *i* from the
+multisig's address with these seeds, reading the multisig under the v4 id, and refusing a controlled or 1-of-n
+multisig; an account owned by the v3 program is refused by name. Borsh writes `rent_collector` = None as one byte, so
+the decoder reads the bump at offset 95 or 127 (the account's allocated size reserves 32 bytes either way).
