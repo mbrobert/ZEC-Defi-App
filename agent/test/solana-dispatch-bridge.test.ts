@@ -182,6 +182,21 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal(rungDisarmHf(16_000n, 2, floor), ladderBpsFor(16_000)[2]!.disarmHfBps / 10_000, "a recorded entry: its own ladder, by the program's integer rule");
   });
 
+  it("RT-20261126-35 (triage bypass): a record whose Base burn may be out (nonce persisted, no bridge) is never answered on Solana by a path that skips the Base leg's search — FAILED, nothing sent", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });
+    const out = await r.d.dispatch({ record: record(w.account, { status: "FAILED", attempts: 1, sentNonce: 4 }), inFlightAgeS: null });
+    assert.equal(out.status, "FAILED", JSON.stringify(out));
+    assert.match((out as { error: string }).error, /may be out under nonce 4/);
+    assert.equal(r.burnerCalls.length, 0);
+    assert.equal(w.sent.length, 0, "nothing sent on Solana");
+    // control: the same record with the Base leg consulted, which REFUSED after its search, may be answered on Solana
+    const r2 = rig(w, () => ({ status: "REFUSED", reason: "no LP left to close" }));
+    const out2 = await r2.d.dispatch({ record: record(w.account, { status: "FAILED", attempts: 1, sentNonce: 4 }), inFlightAgeS: null });
+    assert.equal(r2.burnerCalls.length, 1);
+    assert.notEqual(out2.status, "FAILED", JSON.stringify(out2));
+  });
+
   it("Next up 54: with no CCTP_LOOKUP_TABLE set, a linked pair below the de-risk rung is answered on Solana — no burn that could never be delivered", async () => {
     const w = world();
     const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });

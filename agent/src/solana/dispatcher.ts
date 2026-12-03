@@ -316,6 +316,11 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       baseRefusal = "the Base leg waits while a klend price check on the ZEC reserve is clear (its TWAP lags spot)";
       log.warn("bridge held: a klend price check is clear on the ZEC reserve", { route: decision.route });
     }
+    // RT-20261126-35 (triage bypass): a record whose Base burn may be out (the nonce persisted, the send's answer lost, no
+    // bridge) is answered on Solana only after the Base leg has looked for that burn — the Base dispatcher refuses only
+    // after its search (step 2c). Every path below that skips the burner fails closed instead.
+    const burnMayBeOut = record.sentNonce !== undefined && !record.bridge;
+    let burnerSearched = false;
     // RT-20261126-6 (Next up 43): the route and the need above came from ONE Solana RPC. Before the irreversible Base leg,
     // a second, independently operated source must value the account the same way; otherwise the Solana path answers
     // (the program judges that against the chain itself).
@@ -339,6 +344,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
         signal
       );
       if (r.status !== "REFUSED") return this.mapBurn(r);
+      burnerSearched = true;
       // The Base leg cannot act (no grant, a half-link, unreadable LP state, Circle's schedule outside the
       // policy…): the reserve and the keeper-funded sale are what stand in for it, THIS tick, inside the Solana
       // grant — not a record that retries the same refusal until the attempt cap while the position sits
@@ -354,6 +360,10 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
           ?.deliver(eventNow({ kind: "grant-misconfigured", severity: "critical", account: record.account, owner: intent.owner, rung: record.rung, action: record.action, hf: record.hf, key: record.key, reasons: [baseRefusal], detail: { chain: "base", leg: "cross-chain" } }, this.now))
           .catch((e: unknown) => log.warn("could not tell the owner about the Base refusal", { error: e instanceof Error ? e.message : String(e) }));
       }
+    }
+
+    if (burnMayBeOut && !burnerSearched) {
+      return { status: "FAILED", error: `a Base burn of this record may be out under nonce ${record.sentNonce} (its send answer was lost) and the Base leg has not searched for it this tick${baseRefusal ? ` (${baseRefusal})` : ""} — not answered on Solana until it has (fail closed, RT-20261126-35)` };
     }
 
     // RT-20261127-2: the oracle accounts each reserve's own config names, read fresh before planning: the program

@@ -598,7 +598,10 @@ export class SolanaMonitor {
           // A crossing in flight is not superseded by a more severe rung: its burn is out and still to deliver (H-1).
           // Nor, in an observe-only process, a keeper's record whose send may be out (review of Next up 54, as Base).
           const keepersSend = this.d.dispatcher.mode === "observe-only" && (d.sentNonce !== undefined || d.txHash !== undefined);
-          if (d.account === rec.account && RESUMABLE.has(d.status) && d.status !== "SENT" && !openBridge(d) && !keepersSend) {
+          // RT-20261126-35 (triage bypass): nor a record whose Base burn may be out (nonce persisted, answer lost, no
+          // bridge) — superseded, its burn would never be searched for or tracked; it is the in-flight burn this firing waits on.
+          const lostBurn = d.sentNonce !== undefined && !d.bridge;
+          if (d.account === rec.account && RESUMABLE.has(d.status) && d.status !== "SENT" && !openBridge(d) && !keepersSend && !lostBurn) {
             d.status = "SUPERSEDED";
             d.error = `superseded by ${key}`;
             d.updatedAt = nowIso;
@@ -800,11 +803,14 @@ export class SolanaMonitor {
    * window never expired, and a bridge stuck behind an outage at Circle would have kept the account waiting
    * for ever instead of falling back to the keeper-funded sale — the one thing the window exists to do.
    */
-  private bridgeInFlightAgeS(account: string): number | null {
+  private bridgeInFlightAgeS(account: string, own?: string): number | null {
     const nowMs = this.now().getTime();
     let youngest: number | null = null;
     for (const d of this.d.store.listDispatches({ account })) {
-      if (!openBridge(d) && !unrecordedBurn(d)) continue;
+      // RT-20261126-35 (triage bypass): ANOTHER record whose Base burn may be out (nonce persisted, answer lost, no bridge)
+      // is in flight too — its own resume searches for that burn; this record must not route a second one meanwhile.
+      const lostBurn = d.key !== own && RESUMABLE.has(d.status) && d.sentNonce !== undefined && !d.bridge;
+      if (!openBridge(d) && !unrecordedBurn(d) && !lostBurn) continue;
       const age = Math.max(0, Math.floor((nowMs - Date.parse(d.createdAt)) / 1000));
       if (youngest === null || age < youngest) youngest = age;
     }
@@ -831,7 +837,7 @@ export class SolanaMonitor {
       onPairRead: (p) => {
         void this.bookkeep(record.account, { crossChain: this.pairRecord(p) }, l);
       },
-      inFlightAgeS: this.bridgeInFlightAgeS(record.account),
+      inFlightAgeS: this.bridgeInFlightAgeS(record.account, record.key),
     };
   }
 

@@ -88,6 +88,9 @@ export class KeeperBaseBurner implements BaseBurner {
     const choice = chooseCctpFinality({ amountUsdc: input.usdcNeeded, fees: inputs.fees, allowance: inputs.allowance, policy: this.d.policy });
     if (choice.kind === "refuse") {
       // Not permanent: the schedule or the ceiling can change, and the next tick asks again.
+      // RT-20261126-35 (triage bypass): a record whose earlier burn may be out is never REFUSED before the Base dispatcher
+      // has searched for that burn — a REFUSED lets the Solana side answer the same need again. FAILED, fail closed.
+      if (record.sentNonce !== undefined && !record.bridge) return { status: "FAILED", error: `a burn of this record may be out under nonce ${record.sentNonce} and Circle's schedule refuses a new one (${choice.reason}) — not answered elsewhere until that burn is searched for (fail closed)` };
       return { status: "REFUSED", reason: `finality: ${choice.reason}` };
     }
     log.info("finality chosen", { path: choice.path, minFinalityThreshold: choice.minFinalityThreshold, maxFeeBps: choice.maxFeeBps, reason: choice.reason, notes: inputs.notes });

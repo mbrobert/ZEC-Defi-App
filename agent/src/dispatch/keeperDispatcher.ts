@@ -1253,12 +1253,19 @@ export class KeeperDispatcher implements Dispatcher {
     const log = this.d.log.child({ account: record.account, key: record.key, action: record.action });
     const account = record.account;
     const selector = GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"];
+    // RT-20261126-35 (triage bypass): a record whose send answer was lost (nonce persisted, no bridge) never answers
+    // REFUSED before step 2c has searched for its landed burn: the Solana side takes a REFUSED as "answer the need on
+    // Solana" (CC-2), and would act a second time while the first burn's USDC is untracked. Until the search has run, a
+    // refusal is a FAILED (fail closed), counted and retried. (The replay guard, 2b, answers FAILED only.)
+    const lost = record.sentNonce !== undefined && !record.bridge;
+    const beforeSearch = (r: BurnResult): BurnResult =>
+      lost && r.status === "REFUSED" ? { status: "FAILED", error: `a burn of this record may be out under nonce ${record.sentNonce} (its send answer was lost), and before it could be searched for: ${r.reason} — not answered elsewhere (fail closed)` } : r;
 
     // 0. RT-20261124-15 (Next up 50): only an account the factory made — anyone can set a recipient on the router and
     // answer grantOf, and an estimateGas over a stranger's code is the stranger's to choose. Nothing is simulated,
     // estimated or sent before this holds.
     const made = await this.madeByFactory(account, signal);
-    if (made !== true) return made;
+    if (made !== true) return beforeSearch(made);
 
     // 1. The destination is the router's record, and it must be the Solana Account's token account.
     let recipient: `0x${string}`;
@@ -1267,14 +1274,14 @@ export class KeeperDispatcher implements Dispatcher {
         this.d.client.readContract({ address: this.d.router, abi: strategyRouterAbi, functionName: "solanaRecipient", args: [account] })
       )) as `0x${string}`;
     } catch (e) {
-      return { status: "REFUSED", reason: `cannot read the account's Solana recipient: ${errMsg(e)}` };
+      return beforeSearch({ status: "REFUSED", reason: `cannot read the account's Solana recipient: ${errMsg(e)}` });
     }
     if (recipient.toLowerCase() !== intent.expectedRecipient.toLowerCase()) {
-      return {
+      return beforeSearch({
         status: "REFUSED",
         permanent: true,
         reason: `the router records ${recipient} as this account's Solana recipient, the Solana Account expects ${intent.expectedRecipient} — not a linked pair; the owner must set the recipient`,
-      };
+      });
     }
 
     // 2. The grant for the burn selector.
@@ -1282,11 +1289,11 @@ export class KeeperDispatcher implements Dispatcher {
     try {
       grant = await this.readGrant(account, this.d.router, selector, signal);
     } catch (e) {
-      return { status: "REFUSED", reason: `cannot read grant for ${this.d.router} ${selector}: ${errMsg(e)}` };
+      return beforeSearch({ status: "REFUSED", reason: `cannot read grant for ${this.d.router} ${selector}: ${errMsg(e)}` });
     }
     intent.onGrantRead?.({ target: this.d.router, selector, active: grant.active, allowCallback: grant.allowCallback, expiry: grant.expiry });
-    if (!grant.active) return { status: "REFUSED", permanent: true, reason: `no active grant for keeper on ${this.d.router} selector ${selector} (closeLpAndBurn) — the owner must grant the cross-chain protection` };
-    if (!grant.allowCallback) return { status: "REFUSED", permanent: true, reason: `grant for ${this.d.router} ${selector} has allowCallback=false — a mis-issued grant` };
+    if (!grant.active) return beforeSearch({ status: "REFUSED", permanent: true, reason: `no active grant for keeper on ${this.d.router} selector ${selector} (closeLpAndBurn) — the owner must grant the cross-chain protection` });
+    if (!grant.allowCallback) return beforeSearch({ status: "REFUSED", permanent: true, reason: `grant for ${this.d.router} ${selector} has allowCallback=false — a mis-issued grant` });
     const nowS = await this.chainNowS(signal);
 
     // 2b. A replay of a burn that may already be out (M-2) — before the LP state is read.

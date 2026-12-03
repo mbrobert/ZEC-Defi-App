@@ -680,6 +680,35 @@ describe("the cross-chain pair on the Solana monitor (D6 / A5.2)", () => {
     await r.close();
   });
 
+  it("RT-20261126-35 (triage bypass): another record whose Base burn may be out (nonce persisted, no bridge) counts as a burn in flight for the next firing", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    r.fake.script.push(async (intent) => {
+      await intent.persistBeforeBurn?.({ nonce: 9, closeIds: [1n] });
+      return { status: "FAILED", error: "the send's answer was lost" };
+    });
+    await r.tick();
+    const lost = r.store.listDispatches({ account: id })[0]!;
+    assert.equal(lost.sentNonce, 9);
+    assert.equal(lost.bridge, undefined);
+    // a more severe rung fires: the lost record is still resumable, so the new one must see a burn in flight
+    r.world.zecUsd = priceAt(R.emergency.hf - 0.01);
+    let seen: number | null | undefined;
+    r.fake.script.push((intent) => {
+      if (intent.record.key !== lost.key) seen = intent.inFlightAgeS;
+      return { status: "REFUSED", waiting: true, reason: "a Base burn is in flight — waiting" };
+    });
+    r.fake.script.push((intent) => {
+      if (intent.record.key !== lost.key) seen = intent.inFlightAgeS;
+      return { status: "REFUSED", waiting: true, reason: "a Base burn is in flight — waiting" };
+    });
+    await r.tick();
+    assert.equal(typeof seen, "number", `the new firing saw no burn in flight (${String(seen)})`);
+    await r.close();
+  });
+
   it("AUDIT-2026-09-25 CC-2: a rung refused while a burn is in flight is RESUMED with the in-flight age, the pair hook and the pre-burn write — the resume path builds the same intent the fire path does", async () => {
     const r = await rig();
     const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
