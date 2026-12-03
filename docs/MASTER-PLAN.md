@@ -831,7 +831,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    54, 2026-11-30): Solana leaves a record with `attempts > 0` (a wait, or a failure before any send) for a keeper;
    perps leaves only one with a nonce or a hash, so a keeper's waiting rung is still refused permanently and abandoned
    when the key returns. Port the same rule. Money path, plan mode. touches: `agent/src/perps`, `agent/test`.
-147. [ ] **Solana: a rung an observe-only process refused is not re-armed, and an interrupted PENDING record is
+147. [~ 2026-12-02 builder] **Solana: a rung an observe-only process refused is not re-armed, and an interrupted PENDING record is
    abandoned** (review of `3467117`, Medium, older than it): Base re-arms, uncounted, a rung an observe-only process
    refused (Next up 49, `refusedByObserveOnly`); Solana does not, so a rung first crossed in a keyless window stays
    latched once the key returns. And a keeper's PENDING record with no attempts and no signature (the process died
