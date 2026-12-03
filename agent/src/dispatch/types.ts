@@ -159,7 +159,11 @@ export interface BurnIntent {
   sendByMs?: number;
 }
 
-export type BurnResult = DispatchResult & { bridge?: BridgeInfo };
+/**
+ * `notSent` (Next up 42): the burn never left Base — it reverted in a final block, burned nothing, or was dropped or
+ * replaced before it mined. The Solana side then closes the crossing instead of holding it as undelivered USDC.
+ */
+export type BurnResult = DispatchResult & { bridge?: BridgeInfo; notSent?: boolean };
 
 export interface Dispatcher {
   /**

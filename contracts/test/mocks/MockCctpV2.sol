@@ -159,7 +159,9 @@ contract MockMessageTransmitterV2 is IMessageTransmitterV2 {
             version,
             localDomain,
             destinationDomain,
-            bytes32(nonceCounter),
+            // RT-20261124-14 (Next up 42): Circle's MessageTransmitterV2 writes EMPTY_NONCE (bytes32(0)) at source — Iris
+            // assigns the nonce at attestation. The mock does the same, so no rig can hide the keeper's handling of it.
+            bytes32(0),
             CctpMessageV2.toBytes32(msg.sender),
             recipient,
             destinationCaller,

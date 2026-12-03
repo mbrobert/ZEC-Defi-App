@@ -267,6 +267,13 @@ export function repaidNothingError(txHash: string, moved: Pick<UnwindSummary, "c
   return base + "a repay rung that moves no debt is not protection; no venue the registry names for this asset owed anything the account could pay";
 }
 
+/** RT-20261126-30: the burn path's words for a kept leg — nothing was repaid on Base; only the USDC crossed. */
+export function legsKeptBurnNote(s: Pick<UnwindSummary, "legsKept">): string | null {
+  if (s.legsKept.size === 0) return null;
+  const parts = [...s.legsKept.entries()].map(([token, amount]) => `${amount} base units of ${token}`);
+  return `the keeper could not sell ${parts.join("; ")} without moving the pool's price more than its 2 % limit, so it is in your Base account, unsold; only the USDC crossed`;
+}
+
 /** Every note about legs left in the account (dust and unsellable), joined, or null. */
 function keptNotes(s: Pick<UnwindSummary, "dustKept" | "legsKept">): string | null {
   return [legsKeptNote(s), dustKeptNote(s)].filter((n): n is string => !!n).join(" · ") || null;
@@ -446,6 +453,8 @@ export interface BurnSummary {
   cctp: { amount: bigint; mintRecipient: `0x${string}`; destinationDomain: number } | null;
   /** The V2 message the transmitter emitted (hex) and its header nonce (bytes32 hex), decoded with shared's codec. */
   message: { hex: `0x${string}`; nonce: `0x${string}`; amount: bigint; mintRecipient: `0x${string}` } | null;
+  /** RT-20261126-30: legs the router's keeper path kept unsold (`KeeperLegKept`, the router's own logs), by token. */
+  legsKept: Map<string, bigint>;
 }
 
 /**
@@ -464,7 +473,21 @@ export function summarizeBurns(
   const from = (addr: Address) => logs.filter((l) => l.address.toLowerCase() === addr.toLowerCase());
   // The router's own word is only the router's (red team 2026-11-21): a `BurnedToSolana` from any other emitter is ignored.
   const routerLogs = router ? logs.filter((l) => l.address.toLowerCase() === router.toLowerCase()) : logs;
-  const out: BurnSummary = { events: 0, burned: 0n, closed: 0n, failed: 0n, usdcFromLp: 0n, recipient: null, cctp: null, message: null };
+  const out: BurnSummary = { events: 0, burned: 0n, closed: 0n, failed: 0n, usdcFromLp: 0n, recipient: null, cctp: null, message: null, legsKept: new Map() };
+  // RT-20261126-30: a leg the keeper path could not sell is named on the burn path too, as on the unwind path.
+  type Kept = { account?: string; token?: string; amount?: bigint };
+  let kept: { args: Kept }[] = [];
+  try {
+    kept = parseEventLogs({ abi: strategyRouterAbi, logs: routerLogs as never, eventName: "KeeperLegKept" }) as unknown as { args: Kept }[];
+  } catch {
+    kept = [];
+  }
+  for (const log of kept) {
+    const a = log.args;
+    if (!a.account || a.account.toLowerCase() !== account.toLowerCase() || !a.token) continue;
+    const k = a.token.toLowerCase();
+    out.legsKept.set(k, (out.legsKept.get(k) ?? 0n) + (a.amount ?? 0n));
+  }
   type Burned = { account?: string; amount?: bigint; recipient?: `0x${string}`; closed?: bigint; failedCount?: bigint; usdcFromLp?: bigint };
   let ours: { args: Burned }[] = [];
   try {
@@ -606,7 +629,7 @@ export class KeeperDispatcher implements Dispatcher {
    * the nonce mined without it (checked against a second receipt read first, for a node that lags the one that answered
    * the count); `receipt` — that second read found it.
    */
-  private async unminedVerdict(record: DispatchRecord, hash: Hex, signal?: AbortSignal): Promise<{ kind: "out" } | { kind: "dead"; why: string } | { kind: "receipt"; receipt: TransactionReceipt }> {
+  private async unminedVerdict(record: DispatchRecord, hash: Hex, signal?: AbortSignal): Promise<{ kind: "out" } | { kind: "dead"; why: string; final: boolean } | { kind: "receipt"; receipt: TransactionReceipt }> {
     const sent = record.sentNonce;
     if (sent === undefined) return { kind: "out" };
     let latest: number;
@@ -630,9 +653,18 @@ export class KeeperDispatcher implements Dispatcher {
         return { kind: "out" };
       }
       if (again) return { kind: "receipt", receipt: again };
-      return { kind: "dead", why: `replaced: the keeper's nonce ${sent} mined (latest ${latest}) without transaction ${hash}, which can never mine now — re-planning` };
+      // Final only by the SAFE head (review of Next up 42, H1): load-balanced nodes disagree, and a burn judged replaced
+      // on a lagging receipt read — then mined — would leave its crossing closed and its USDC undelivered.
+      let safe = -1;
+      try {
+        safe = await this.call("getTransactionCount(safe)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "safe" }));
+      } catch {
+        safe = -1;
+      }
+      return { kind: "dead", final: safe > sent, why: `replaced: the keeper's nonce ${sent} mined (latest ${latest}${safe > sent ? `, safe ${safe}` : ""}) without transaction ${hash}, which can never mine now — re-planning` };
     }
-    if (pending <= sent) return { kind: "dead", why: `dropped: the node holds nothing under the keeper's nonce ${sent} (pending ${pending}), so transaction ${hash} will not mine — re-planning` };
+    // Never final: Base nodes forward to the sequencer and often keep nothing in their own pool.
+    if (pending <= sent) return { kind: "dead", final: false, why: `dropped: the node holds nothing under the keeper's nonce ${sent} (pending ${pending}), so transaction ${hash} will not mine — re-planning` };
     return { kind: "out" };
   }
 
@@ -1090,7 +1122,7 @@ export class KeeperDispatcher implements Dispatcher {
       // RT-20261124-11 (Next up 40): a send the node forgot, or whose nonce another transaction took, never mines —
       // answering SENT for ever left the burn silently gone.
       const v = await this.unminedVerdict(record, hash, signal);
-      if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
+      if (v.kind === "dead") return { status: "FAILED", waiting: true, ...(v.final ? { notSent: true } : {}), error: v.why };
       if (v.kind === "out") return { status: "SENT", txHash: hash };
       receipt = v.receipt;
     }
@@ -1099,7 +1131,7 @@ export class KeeperDispatcher implements Dispatcher {
     // unsafe head can be reorged into a burn that succeeded). Until then it is an ordinary, retried failure.
     if (receipt.status !== "success") {
       return (await this.receiptIsFinal(receipt, signal))
-        ? { status: "FAILED", permanent: true, error: "burn transaction reverted on chain — nothing left the account" }
+        ? { status: "FAILED", permanent: true, notSent: true, error: "burn transaction reverted on chain — nothing left the account" }
         : { status: "FAILED", error: "burn transaction reverted in a block not yet safe — read again until it is" };
     }
     const s = summarizeBurns(receipt.logs, record.account, this.d.router);
@@ -1109,15 +1141,20 @@ export class KeeperDispatcher implements Dispatcher {
       if (s.cctp !== null || s.message !== null) {
         return { status: "FAILED", error: "the receipt carries Circle's burn events for this account but no BurnedToSolana from this keeper's router — check the router address; the crossing stays open" };
       }
+      const keptLeg = legsKeptBurnNote(s);
       return (await this.receiptIsFinal(receipt, signal))
-        ? { status: "FAILED", permanent: true, error: "receipt succeeded but carries no BurnedToSolana for this account with a positive amount — not a burn" }
-        : { status: "FAILED", error: "receipt carries no BurnedToSolana, in a block not yet safe — read again until it is" };
+        ? { status: "FAILED", permanent: true, notSent: true, error: `receipt succeeded but carries no BurnedToSolana for this account with a positive amount — not a burn${keptLeg ? `: ${keptLeg}, and no USDC crossed; the owner must act` : ""}` }
+        : { status: "FAILED", error: `receipt carries no BurnedToSolana, in a block not yet safe — read again until it is${keptLeg ? ` (${keptLeg})` : ""}` };
     }
     if (!s.cctp || s.cctp.amount !== s.burned) return { status: "FAILED", error: `Circle's DepositForBurn (${s.cctp?.amount ?? "none"}) does not match the router's burn (${s.burned})` };
     if (!s.recipient || s.cctp.mintRecipient.toLowerCase() !== s.recipient.toLowerCase()) return { status: "FAILED", error: "the messenger's mint recipient is not the router's recorded recipient" };
     if (!s.message || s.message.amount !== s.burned) return { status: "FAILED", error: "no MessageSent carrying this burn's amount to the recorded recipient" };
-    const bridge: BridgeInfo = { chain: "base", stage: "burn-confirmed", burnTxHash: hash, amountUsdc: s.burned.toString(), nonce: s.message.nonce, messageHex: s.message.hex, recipient: s.recipient };
-    const note = `burned ${s.burned} USDC to Solana (${s.closed} ids closed, ${s.failed} skipped, ${s.usdcFromLp} from the LP); Circle nonce ${s.message.nonce} — delivery on Solana is the next leg`;
+    // RT-20261124-14: Circle's V2 transmitter leaves the source message's nonce empty — Iris assigns it at attestation.
+    // An all-zero nonce is not recorded: the crossing then finds the attestation by this transaction and adopts it.
+    const emptyNonce = /^0x0+$/.test(s.message.nonce);
+    const bridge: BridgeInfo = { chain: "base", stage: "burn-confirmed", burnTxHash: hash, amountUsdc: s.burned.toString(), ...(emptyNonce ? {} : { nonce: s.message.nonce }), messageHex: s.message.hex, recipient: s.recipient };
+    const keptLeg = legsKeptBurnNote(s);
+    const note = `burned ${s.burned} USDC to Solana (${s.closed} ids closed, ${s.failed} skipped, ${s.usdcFromLp} from the LP); ${emptyNonce ? "Circle assigns the nonce at attestation" : `Circle nonce ${s.message.nonce}`} — delivery on Solana is the next leg${keptLeg ? ` · ${keptLeg}` : ""}`;
     return { status: "CONFIRMED", txHash: hash, note, bridge };
   }
 

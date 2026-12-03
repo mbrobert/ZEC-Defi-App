@@ -812,7 +812,9 @@ export class SolanaMonitor {
     }
     if (result.status === "CONFIRMED") this.confirmedThisTick.add(rec.key);
     const nowIso = this.now().toISOString();
-    const crossing = openBridge(rec);
+    // Next up 42: a crossing whose burn never left Base is closed by this result — handled as an ordinary record below.
+    const endCrossing = result.status === "FAILED" && result.endCrossing === true;
+    const crossing = openBridge(rec) && !endCrossing;
     // A crossing that is still waiting (on the receipt, on Circle, on a delivery's confirmation) is not an attempt:
     // charging every poll ran a long Circle wait plus one transient failure into ABANDONED (H-1).
     // Next up 38 (PK-1, RT-20261126-1): a refusal only time clears is not an attempt either — the dispatcher's wait on a
@@ -838,6 +840,7 @@ export class SolanaMonitor {
     // Solana record's txHash, which the store's base58 codec refuses.
     const bridged = reported ?? (crossing ? rec.bridge : undefined);
     const patch: Partial<Disp> = { attempts, updatedAt: nowIso, txHash: bridged ? rec.txHash : (sig ?? rec.txHash) };
+    if (endCrossing) patch.bridge = undefined; // closed: no longer in flight, nothing undelivered
     let escalation: string | null = null;
     if (bridged && crossing && bridged.burnTxHash !== rec.bridge!.burnTxHash) {
       // A different burn reported for a record already tracking one: the record keeps the FIRST (it is the one

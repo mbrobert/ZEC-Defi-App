@@ -389,3 +389,25 @@ test("SY-4 (AUDIT-2026-11-22): the allowance is tested against what ONE message 
   const s = chooseCctpFinality({ amountUsdc: 20_000_000_000_000n, fees, allowance: { allowanceUsdc: 5_000_000, ageS: 3 }, policy: CCTP_FINALITY_POLICY_DEFAULTS });
   assert.equal(s.kind === "send" && s.path, "standard");
 });
+
+// ---- RT-20261124-14 (Next up 42): a V2 burn's source nonce is empty; the attested message is matched by its source ----
+
+const sourceOf = (m: typeof recordedDecoded) =>
+  toHex(encodeCctpBurnMessageV2({ ...m, nonce: new Uint8Array(32), finalityThresholdExecuted: 0, body: { ...m.body, feeExecuted: 0n, expirationBlock: 0n } }));
+const bySource = { sourceMessageHex: sourceOf(recordedDecoded), mintRecipient: recordedExpectation.mintRecipient, amount: recordedExpectation.amount, destinationDomain: recordedExpectation.destinationDomain };
+
+test("RT-20261124-14: without a nonce, the attested message that equals our source on every field we set is adopted, with Circle's nonce", () => {
+  const out = parseAttestationResponse(recorded, bySource);
+  assert.equal(out.kind, "complete");
+  if (out.kind === "complete") assert.equal(toHex(out.message.nonce).toLowerCase(), recordedMsg.eventNonce.toLowerCase());
+});
+
+test("RT-20261124-14: a neighbour's message is not ours; two that match are refused as ambiguous; an attested empty nonce is refused", () => {
+  const other = sourceOf({ ...recordedDecoded, body: { ...recordedDecoded.body, amount: recordedDecoded.body.amount + 1n } });
+  assert.equal(parseAttestationResponse(recorded, { ...bySource, sourceMessageHex: other }).kind, "not-found", "a different amount is a different burn");
+  const twice = { messages: [recordedMsg, { ...recordedMsg, eventNonce: "0x" + "ee".repeat(32) }] };
+  assert.equal(parseAttestationResponse(twice, bySource).kind, "mismatch");
+  const emptyNonce = toHex(encodeCctpBurnMessageV2({ ...recordedDecoded, nonce: new Uint8Array(32) }));
+  assert.equal(parseAttestationResponse({ messages: [{ ...recordedMsg, message: emptyNonce }] }, bySource).kind, "mismatch");
+  assert.equal(parseAttestationResponse(recorded, { ...bySource, sourceMessageHex: undefined }).kind, "mismatch", "neither a nonce nor a source: nothing to match");
+});

@@ -93,14 +93,15 @@ describe("the burn planner (pure)", () => {
     assert.equal(planBurn({ ...base, action: "derisk", positions }).kind, "REFUSE", "the burn has its own action names");
   });
 
-  it("emergency: one closeLpAndBurn per pool, most valuable pool first, every id, burnAmount = max, maxFee from the expected proceeds plus one, the burn selector as the only grant", () => {
+  it("emergency: ONE closeLpAndBurn, the most valuable pool's ids, the other pools left over (RT-20261126-27: one CCTP message per transaction), burnAmount = max, maxFee from that call's expected proceeds plus one, the burn selector as the only grant", () => {
     const plan = planBurn({ ...base, action: "burn-emergency", positions });
     assert.equal(plan.kind, "CALLS");
     if (plan.kind !== "CALLS") return;
-    assert.equal(plan.calls.length, 2);
-    assert.deepEqual(new Set(plan.closeIds), new Set([1n, 2n, 3n]));
+    assert.equal(plan.calls.length, 1, "one pool per burn transaction");
+    assert.deepEqual(new Set(plan.closeIds), new Set([1n, 3n]), "POOL_A's ids");
+    assert.equal(plan.leftOver, MAX_CLOSE_IDS_PER_TX, "POOL_B waits for the next tick, counted as a whole transaction's worth of ids (one free re-arm per pool)");
     assert.deepEqual(plan.grantsNeeded, [{ target: ROUTER, selector: GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"] }]);
-    assert.equal(plan.expectedProceedsUsdc, 4_500_000_000n);
+    assert.equal(plan.expectedProceedsUsdc, 4_000_000_000n, "what this transaction is expected to raise");
     const MAX = (1n << 256n) - 1n;
     for (const c of plan.calls) {
       assert.equal(c.target, ROUTER);
@@ -114,8 +115,6 @@ describe("the burn planner (pure)", () => {
     assert.equal(p.burnAmount, MAX);
     // KB-1 (2026-11-22): each call's bound is for what THAT call burns — POOL_A's 4,000, not the batch's 4,500
     assert.equal(p.maxFee, (4_000_000_000n * 2n + 9_999n) / 10_000n + 1n, "2 bp of this call's expected 4,000 USDC, rounded up, plus one unit");
-    const second = (decodeFunctionData({ abi: strategyRouterAbi, data: plan.calls[1].data }).args as unknown as [{ maxFee: bigint }])[0];
-    assert.equal(second.maxFee, (500_000_000n * 2n + 9_999n) / 10_000n + 1n, "and POOL_B's call, its own 500");
     assert.equal(p.minFinalityThreshold, 1000);
     assert.equal(p.deadline, 1_800_000_120n);
   });

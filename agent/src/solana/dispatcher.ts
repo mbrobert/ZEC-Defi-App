@@ -57,7 +57,12 @@ export type SolanaDispatchResult =
    * both arms the same treatment. Default false: a failure is transient unless something has
    * established that it is not, which is the direction that costs an outage nothing.
    */
-  | { status: "FAILED"; error: string; permanent?: boolean; waiting?: boolean };
+  /**
+   * `endCrossing` (Next up 42, RT-20261126-28): the Base burn this crossing tracked never left Base — it reverted in a
+   * final block, burned nothing, or was dropped or replaced before it mined. The monitor closes the crossing (clears
+   * the record's bridge) and treats the record as an ordinary failure, so the rung may be answered again.
+   */
+  | { status: "FAILED"; error: string; permanent?: boolean; waiting?: boolean; endCrossing?: boolean };
 
 export interface SolanaGrantSnapshot {
   live: boolean;
@@ -503,6 +508,18 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     if (b.stage === "burn-sent") {
       if (!this.d.baseBurner) return { status: "FAILED", error: "a Base burn record with no Base burner to confirm it" };
       const r = await this.d.baseBurner.confirm(record, signal);
+      if (r.status === "FAILED" && r.notSent) {
+        // RT-20261126-28 / a burn replaced by the safe head: nothing left Base, so nothing is undelivered. The crossing is
+        // closed; a final revert stays permanent (Next up 50's rule: the rung ends), anything else an ordinary failure.
+        return { status: "FAILED", error: `the Base burn ${b.burnTxHash} never left Base (${r.error}) — the crossing is closed; the rung may be answered again`, endCrossing: true, ...(r.permanent ? { permanent: true } : {}) };
+      }
+      if (r.status === "FAILED" && r.waiting) {
+        // A burn the node does not hold, not yet proven gone by the safe head (review of Next up 42, H1): it may still
+        // mine. The crossing stays open and waits — not an attempt — and past the stall window the rung takes the
+        // single-chain path (bridgeDecision), never a second burn while this one might land.
+        log.warn("the Base burn is not in the node's pool and not proven gone — the crossing waits", { error: r.error });
+        return { status: "SENT", signature: b.burnTxHash, bridge: b };
+      }
       if (r.status !== "CONFIRMED" || !r.bridge) return this.mapBurn(r);
       // The burn landed; the message still has to be attested and delivered, so the record stays open.
       log.info("burn confirmed on Base — waiting on Circle", { nonce: r.bridge.nonce, amount: r.bridge.amountUsdc });
@@ -511,9 +528,12 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
 
     if (b.stage === "burn-confirmed") {
       if (!this.d.attestation) return { status: "SENT", signature: b.burnTxHash, bridge: b };
-      if (!b.nonce || !b.recipient) return { status: "FAILED", error: "a confirmed burn with no nonce or recipient on the record — cannot ask Circle for it" };
-      const expect = { nonce: b.nonce as `0x${string}`, mintRecipient: b.recipient as `0x${string}`, amount: BigInt(b.amountUsdc), destinationDomain: CCTP_DOMAINS.solana };
-      const att = await this.d.attestation.byNonce(CCTP_DOMAINS.base, b.nonce, expect, signal);
+      if (!b.recipient) return { status: "FAILED", error: "a confirmed burn with no recipient on the record — cannot ask Circle for it" };
+      // RT-20261124-14: a V2 burn's source nonce is empty (Iris assigns it at attestation), so a record with no nonce is
+      // looked up by its burn transaction and matched on every field the burn itself set; the attested nonce is adopted.
+      if (!b.nonce && !b.messageHex) return { status: "FAILED", error: "a confirmed burn with neither a nonce nor its source message on the record — cannot ask Circle for it" };
+      const expect = { ...(b.nonce ? { nonce: b.nonce as `0x${string}` } : { sourceMessageHex: b.messageHex as `0x${string}` }), mintRecipient: b.recipient as `0x${string}`, amount: BigInt(b.amountUsdc), destinationDomain: CCTP_DOMAINS.solana };
+      const att = b.nonce ? await this.d.attestation.byNonce(CCTP_DOMAINS.base, b.nonce, expect, signal) : await this.d.attestation.byTx(CCTP_DOMAINS.base, b.burnTxHash, expect, signal);
       if (att.kind === "mismatch") {
         // PERMANENT — but not on one answer (AUDIT-2026-11-22, hardening). Circle's service is deterministic
         // about a nonce, so a message that really is not our burn will be the answer every time, and re-asking
@@ -537,7 +557,9 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
         return { status: "SENT", signature: b.burnTxHash, bridge: cleared };
       }
       log.info("attested — delivering", { deliveredAmount: att.deliveredAmount.toString(), feeExecuted: att.feeExecuted.toString() });
-      const attested = { ...cleared, stage: "attested" as const, messageHex: att.messageHex, attestationHex: att.attestationHex, deliveredAmountUsdc: att.deliveredAmount.toString() };
+      // RT-20261124-14: a burn found by its transaction adopts the nonce Circle assigned (the one it is delivered under).
+      const nonce = cleared.nonce ?? (("0x" + Buffer.from(att.message.nonce).toString("hex")) as `0x${string}`);
+      const attested = { ...cleared, stage: "attested" as const, nonce, messageHex: att.messageHex, attestationHex: att.attestationHex, deliveredAmountUsdc: att.deliveredAmount.toString() };
       return this.deliver(record, attested, signal);
     }
 

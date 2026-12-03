@@ -506,8 +506,17 @@ export function attestationPathByNonce(sourceDomain: number, nonce: string): str
 
 /** What the keeper burned, and therefore what it will accept back from Circle. */
 export interface CctpBurnExpectation {
-  /** The nonce the burn's own `MessageSent` carried (bytes32 hex). */
-  nonce: `0x${string}`;
+  /**
+   * The nonce the burn's own `MessageSent` carried (bytes32 hex). Absent for a V2 burn: Circle's transmitter leaves the
+   * source nonce empty and Iris assigns it at attestation (RT-20261124-14) — the message is then matched by
+   * `sourceMessageHex` instead, and its attested nonce adopted.
+   */
+  nonce?: `0x${string}`;
+  /**
+   * The source message the burn's `MessageSent` emitted (hex). Without `nonce`, the attested message must equal it on
+   * every field Circle does not fill (all but the nonce, the finality executed, the fee executed and the expiry).
+   */
+  sourceMessageHex?: `0x${string}`;
   /** The recipient the router burned to (bytes32 hex) — the user's Solana USDC token account. */
   mintRecipient: `0x${string}`;
   amount: bigint;
@@ -550,13 +559,68 @@ function bytesToHex(b: Uint8Array): `0x${string}` {
  * agree, and the attestation must be the right number of whole signatures, or the outcome is `mismatch` and
  * nothing is delivered.
  */
+/**
+ * RT-20261124-14: is `attested` the burn whose source message was `source`? Every field the burn itself set must be
+ * equal; only what Circle fills after the send may differ — the nonce, the finality executed, the fee executed and the
+ * expiration block.
+ */
+export function sameBurnAsSource(attested: CctpBurnMessageV2, source: CctpBurnMessageV2): boolean {
+  const eq = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const A = attested;
+  const S = source;
+  return (
+    A.version === S.version &&
+    A.sourceDomain === S.sourceDomain &&
+    A.destinationDomain === S.destinationDomain &&
+    eq(A.sender, S.sender) &&
+    eq(A.recipient, S.recipient) &&
+    eq(A.destinationCaller, S.destinationCaller) &&
+    A.minFinalityThreshold === S.minFinalityThreshold &&
+    A.body.version === S.body.version &&
+    eq(A.body.burnToken, S.body.burnToken) &&
+    eq(A.body.mintRecipient, S.body.mintRecipient) &&
+    A.body.amount === S.body.amount &&
+    eq(A.body.messageSender, S.body.messageSender) &&
+    A.body.maxFee === S.body.maxFee &&
+    eq(A.body.hookData, S.body.hookData)
+  );
+}
+
 export function parseAttestationResponse(body: unknown, expect: CctpBurnExpectation): CctpAttestationOutcome {
   const root = body as { messages?: unknown } | null;
   const list = root && Array.isArray(root.messages) ? (root.messages as Record<string, unknown>[]) : null;
   if (!list || list.length === 0) return { kind: "not-found" };
 
-  // Circle returns every message the transaction produced; ours is the one carrying our nonce.
-  const mine = list.find((m) => typeof m.eventNonce === "string" && m.eventNonce.toLowerCase() === expect.nonce.toLowerCase());
+  // Circle returns every message the transaction produced; ours is the one carrying our nonce — or, for a V2 burn whose
+  // source nonce is empty, the one whose attested bytes equal our source message on every field Circle does not fill.
+  let mine: Record<string, unknown> | undefined;
+  if (expect.nonce) {
+    const want = expect.nonce.toLowerCase();
+    mine = list.find((m) => typeof m.eventNonce === "string" && m.eventNonce.toLowerCase() === want);
+  } else {
+    if (!isHex(expect.sourceMessageHex)) return { kind: "mismatch", why: "no nonce and no source message to match the attestation against" };
+    let source: CctpBurnMessageV2;
+    try {
+      source = decodeCctpBurnMessageV2(hexToBytes(expect.sourceMessageHex));
+    } catch (e) {
+      return { kind: "mismatch", why: `the source message is not a CCTP V2 burn message: ${(e as Error).message}` };
+    }
+    const matches = list.filter((m) => {
+      if (!isHex(m.message)) return false;
+      try {
+        return sameBurnAsSource(decodeCctpBurnMessageV2(hexToBytes(m.message)), source);
+      } catch {
+        return false;
+      }
+    });
+    if (matches.length > 1) return { kind: "mismatch", why: `${matches.length} attested messages match this burn's source message — ambiguous, nothing delivered` };
+    mine = matches[0];
+    // Not yet attested (no message bytes): pending if Circle lists anything for this transaction at all.
+    if (!mine) {
+      const unattested = list.filter((m) => !isHex(m.message));
+      if (unattested.length > 0) return { kind: "pending", status: typeof unattested[0].status === "string" ? unattested[0].status : "unknown", delayReason: typeof unattested[0].delayReason === "string" ? unattested[0].delayReason : null };
+    }
+  }
   if (!mine) return { kind: "not-found" };
 
   const status = typeof mine.status === "string" ? mine.status : "unknown";
@@ -573,7 +637,7 @@ export function parseAttestationResponse(body: unknown, expect: CctpBurnExpectat
 
   // The burn we made, checked field by field against the bytes Circle will have attested.
   const nonceHex = bytesToHex(decoded.nonce);
-  if (nonceHex.toLowerCase() !== expect.nonce.toLowerCase()) return { kind: "mismatch", why: `nonce ${nonceHex} is not the burn's ${expect.nonce}` };
+  if (expect.nonce && nonceHex.toLowerCase() !== expect.nonce.toLowerCase()) return { kind: "mismatch", why: `nonce ${nonceHex} is not the burn's ${expect.nonce}` };
   const recipientHex = bytesToHex(decoded.body.mintRecipient);
   if (recipientHex.toLowerCase() !== expect.mintRecipient.toLowerCase()) {
     return { kind: "mismatch", why: `mint recipient ${recipientHex} is not the account's ${expect.mintRecipient}` };
@@ -597,6 +661,9 @@ export function parseAttestationResponse(body: unknown, expect: CctpBurnExpectat
     return { kind: "mismatch", why: `the attestation carries ${sigBytes / CCTP_ATTESTATION_SIGNATURE_BYTES} signature(s); the transmitter requires ${CCTP_SIGNATURE_THRESHOLD}` };
   }
   if (status !== "complete") return { kind: "pending", status, delayReason: typeof mine.delayReason === "string" ? mine.delayReason : null };
+  // RT-20261124-14: a message matched by its source (no nonce asked) must carry the nonce Circle assigned — checked
+  // after the pending answers, so a still-pending message with its source bytes is a wait, not a mismatch.
+  if (!expect.nonce && /^0x0+$/.test(nonceHex)) return { kind: "mismatch", why: "the attested message still carries the empty nonce — Circle has not assigned it" };
 
   return {
     kind: "complete",

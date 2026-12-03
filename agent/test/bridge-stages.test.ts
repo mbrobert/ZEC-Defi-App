@@ -194,11 +194,15 @@ describe("the bridge stage machine", () => {
     assert.equal(down.status, "SENT");
   });
 
-  it("burn-confirmed: a record with no nonce cannot be asked about, and says so instead of guessing", async () => {
+  it("burn-confirmed: a record with neither a nonce nor its source message cannot be asked about, and says so instead of guessing", async () => {
     const r = rig({ attest: { kind: "not-found" } });
-    const out = await r.d.confirm(record("burn-confirmed", { nonce: undefined }));
+    const out = await r.d.confirm(record("burn-confirmed", { nonce: undefined, messageHex: undefined }));
     assert.equal(out.status, "FAILED");
-    if (out.status === "FAILED") assert.match(out.error, /no nonce or recipient/);
+    if (out.status === "FAILED") assert.match(out.error, /neither a nonce nor its source message/);
+    // RT-20261124-14 (Next up 42): a V2 burn's record has no nonce (Circle's source nonce is empty) but carries its source
+    // message — it is asked about by its transaction and waits for Circle like any other.
+    const v2 = await r.d.confirm(record("burn-confirmed", { nonce: undefined, messageHex: MESSAGE_HEX }));
+    assert.equal(v2.status, "SENT", JSON.stringify(v2));
   });
 
   it("attested: a nonce Circle has already recorded means someone else delivered it — a success, not a race lost, and nothing is sent", async () => {

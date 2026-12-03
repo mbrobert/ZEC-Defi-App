@@ -414,8 +414,9 @@ export function grossForFee(needed: bigint, maxFeeBps: number): bigint {
 /**
  * The cross-chain rung action for a paired account (SOLANA-ARCHITECTURE §14.6–14.7): close enough LP VALUE
  * on Base to deliver `usdcNeeded` to the Solana debt after Circle's fee — capped at the rung's fraction — and
- * burn everything the close produced plus the idle balance through `StrategyRouter.closeLpAndBurn`, one call
- * per pool. The destination is never a parameter: the router burns only to the recipient the OWNER recorded.
+ * burn everything the close produced plus the idle balance through `StrategyRouter.closeLpAndBurn` — ONE pool per
+ * transaction (RT-20261126-27: each call sends its own CCTP message, and a receipt carrying two was never delivered);
+ * the other pools are left over for later ticks. The destination is never a parameter: the router burns only to the recipient the OWNER recorded.
  * `maxFee` is a bound on Circle's fee sized from the expected proceeds, one unit up, so a smaller-than-expected
  * close still passes the router's `maxFee < amount` check unless it collapsed by 1 − maxFeeBps.
  */
@@ -490,10 +491,19 @@ export function planBurn(input: BurnPlanInput): Plan {
     closeIds.push(...ids);
     const expected = (poolValue.get(poolId) ?? 0n) + (calls.length === 0 ? input.idleUsdc : 0n);
     calls.push(burnCall(ids, band, info.needsSwap ? info.swap : NO_SWAP, feeFor(expected)));
+    // RT-20261126-27 (Next up 42): ONE pool per burn transaction. Each closeLpAndBurn sends its own CCTP message, and a
+    // receipt carrying two was never confirmed, attested or delivered. The other pools' ids are left over — the capped
+    // re-arm (Next up 107) answers them on later ticks, each its own crossing.
+    break;
   }
   if (calls.length === 0) calls.push(burnCall([], { minSqrtPriceX96: 1n, maxSqrtPriceX96: 2n }, NO_SWAP, feeFor(input.idleUsdc)));
   const selector = calls[0].data.slice(0, 10) as Hex;
-  return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc: selection.expectedProceedsUsdc, sizing: selection.sizing, leftOver: selection.leftOver };
+  const firstPool = closeIds.length > 0 ? pools[0] : undefined;
+  // Counted in whole transactions' worth of ids (review of Next up 42, M2): the capped re-arm allows ⌈first leftover /
+  // MAX_CLOSE_IDS_PER_TX⌉ free sends, and every remaining pool now needs a send of its own.
+  const otherIds = pools.slice(firstPool === undefined ? 0 : 1).reduce((n, p) => n + Math.ceil((byPool.get(p)?.length ?? 0) / MAX_CLOSE_IDS_PER_TX) * MAX_CLOSE_IDS_PER_TX, 0);
+  const expectedProceedsUsdc = firstPool === undefined ? selection.expectedProceedsUsdc : (poolValue.get(firstPool) ?? 0n) + input.idleUsdc;
+  return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc, sizing: selection.sizing, leftOver: selection.leftOver + otherIds };
 }
 
 export function planAction(input: PlanInput): Plan {
