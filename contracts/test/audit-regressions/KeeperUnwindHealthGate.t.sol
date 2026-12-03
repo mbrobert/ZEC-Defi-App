@@ -197,6 +197,8 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
     function test_keeperClose_aMorphoOracleThatReverts_readsUnreadable_notUnhealthy() public {
         _switchToMorpho(address(cbbtc));
         uint256 id = _open();
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true))); // Next up 44: a list with a previous venue needs the owner's explicit allow
         morphoOracleCbbtc.setRevert(true);
         assertEq(morphoVenue.healthFactor(address(acct)), 0, "set-up: Morpho reads HF 0 on an oracle revert");
         (bool ok, bytes4 sel) = _keeperUnwind(id);
@@ -207,6 +209,8 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
     function test_keeperClose_aDustDebtMarket_doesNotOpenTheGate() public {
         _switchToMorpho(address(cbbtc));
         uint256 id = _open();
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true))); // Next up 44: a list with a previous venue needs the owner's explicit allow
         // the owner repays all but 50 units (dust) from USDC already in the account
         uint256 owed = morphoVenue.debt(address(acct), address(usdc));
         usdc.mint(address(acct), owed);

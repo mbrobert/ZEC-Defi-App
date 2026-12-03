@@ -29,7 +29,7 @@ import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
 import { grantDebtUsd, grantSizingComplete, mergeGrantLines, sizingBasisOf, sizingChanged } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
-import { collateralPriceUsd, debtSumUnproven, readExitVenues, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
+import { collateralPriceUsd, debtSumUnproven, readExitVenues, readHoldCloseNeeds, readKeeperGrant, readKeeperPaused } from "@/lib/reads";
 import { readCbZecExit } from "@/lib/cbzec";
 import ZecExitStep from "@/components/ZecExitStep";
 import { runBaseExit } from "@/lib/exit";
@@ -78,6 +78,8 @@ export default function DashboardPage() {
   const { grant, refetch: refetchGrant } = useKeeperGrant(s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null), deployment);
   const pendingVenues = usePendingVenues(deployment);
   const [keeperAssetError, setKeeperAssetError] = useState<string | null>(null);
+  /** Review of Next up 44: per held collateral, whether the router would refuse the keeper there (null = unknown). */
+  const [keeperPaused, setKeeperPaused] = useState<Record<string, boolean | null>>({});
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
   const { signTypedDataAsync } = useSignTypedData();
@@ -200,6 +202,25 @@ export default function DashboardPage() {
   const empty = s.mode === "live" && !loading && !unread && (!account || !account.deployed);
   // Demo mode pins "now" to the snapshot so the grant's remaining days never drift.
   const nowSeconds = s.mode === "demo" ? Math.floor(Date.parse(DEMO_SNAPSHOT_AT) / 1000) : Math.floor(Date.now() / 1000);
+  const heldSymbols = [...new Set(view.holdings.map((h) => h.symbol))].join(",");
+  useEffect(() => {
+    // Review of Next up 44: after a lending-contract change the keeper is paused on that collateral until the owner
+    // allows it again — the page asks the chain, so a paused keeper is never shown as protecting.
+    if (s.mode !== "live" || !publicClient || !deployment || deployment.demo || !deployment.keeper || !view.accountAddr || !grant?.active || !heldSymbols) {
+      setKeeperPaused({});
+      return;
+    }
+    let current = true;
+    const syms = heldSymbols.split(",") as CollateralSymbol[];
+    Promise.all(
+      syms.map((sym) =>
+        readKeeperPaused(publicClient as never, { account: view.accountAddr!, keeper: deployment.keeper!, router: deployment.router, asset: BASE_TOKENS[sym].address as Address, nowS: Math.floor(Date.now() / 1000) }).catch(() => null),
+      ),
+    ).then((r) => current && setKeeperPaused(Object.fromEntries(syms.map((sym, n) => [sym, r[n]!]))));
+    return () => {
+      current = false;
+    };
+  }, [s.mode, publicClient, deployment, view.accountAddr, grant?.active, heldSymbols, action]);
 
   // The unwind's inputs, built in one place for the plan shown, the prefetch and the run (they used to
   // differ: the run carried no withdrawRefusedReason).
@@ -563,7 +584,7 @@ export default function DashboardPage() {
       {pendingVenues.length > 0 && (
         <div className="note note-warn" role="alert" data-testid="pending-venue">
           <b className="text-oil-ink">A lending contract change has been announced:</b>{" "}
-          {pendingVenues.map((p) => `${p.asset} to ${p.proposedVenue.slice(0, 6)}…${p.proposedVenue.slice(-4)} on ${new Date(p.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. If you do not want to be in the new contract, close the position before then. Once a change takes effect, the keeper stops acting on that collateral until you allow it again below, after reading every contract it would run.
+          {pendingVenues.map((p) => `${p.asset} to ${p.proposedVenue.slice(0, 6)}…${p.proposedVenue.slice(-4)} on ${new Date(p.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. {pendingVenues.some((p) => p.currentVenue && p.proposedVenue.toLowerCase() === p.currentVenue.toLowerCase()) ? " (A change of price feed only keeps the same lending contract and does not pause the keeper.)" : ""}{" "}If you do not want to be in a new contract, close the position before then. Once a contract change takes effect, the keeper stops acting through that collateral until you allow it again below, after reading every contract it would run — and while it is your largest collateral, the keeper does not protect this account at all until then.
         </div>
       )}
 
@@ -686,8 +707,9 @@ export default function DashboardPage() {
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     {[...new Set(view.holdings.map((h) => h.symbol))].map((sym) => (
+                      <span key={sym} className="inline-flex items-center gap-2">
+                      {keeperPaused[sym] === true && <Chip kind="warn">keeper paused on {sym}</Chip>}
                       <button
-                        key={sym}
                         className="btn-ghost"
                         disabled={!!action}
                         data-testid={`keeper-asset-${sym}`}
@@ -705,8 +727,15 @@ export default function DashboardPage() {
                       >
                         Keep the keeper on {sym}
                       </button>
+                      </span>
                     ))}
                   </div>
+                  {Object.values(keeperPaused).some((v) => v === true) && (
+                    <p className="mt-2 text-status-warn" data-testid="keeper-paused">
+                      The keeper is paused on {Object.entries(keeperPaused).filter(([, v]) => v === true).map(([k]) => k).join(" and ")}: its lending contracts changed, or you have not allowed them yet.
+                      {primary && keeperPaused[primary.symbol] === true ? ` ${primary.symbol} is your largest collateral, so the keeper does not protect this account at all until you allow it again.` : ""}
+                    </p>
+                  )}
                   {keeperAssetError && <p className="mt-2 text-status-warn">The lending contracts could not be read, so nothing can be signed yet: {keeperAssetError}.</p>}
                 </div>
               )}

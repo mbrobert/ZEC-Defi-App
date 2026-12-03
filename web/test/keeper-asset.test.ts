@@ -6,12 +6,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decodeFunctionData, type Address, type Hex } from "viem";
+import { ContractFunctionRevertedError, decodeFunctionData, encodeErrorResult, type Address, type Hex } from "viem";
 import { BASE_TOKENS, CHAIN_ID } from "@zyo/shared";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 import { runKeeperAsset, type RunContext, type StepEvent } from "../lib/execute";
 import { buildKeeperAssetPlan, encodeKeeperAssetWrite, DEMO_DEPLOYMENT, type Deployment, type WriteSpec } from "../lib/plan";
-import { readExitVenues, type ReadClient } from "../lib/reads";
+import { readExitVenues, readKeeperPaused, type ReadClient } from "../lib/reads";
 import { bannedWordsIn } from "../lib/copy";
 
 const ACCOUNT = "0x2222222222222222222222222222222222222222" as Address;
@@ -22,11 +22,14 @@ const B = "0x00000000000000000000000000000000000b0b02" as Address;
 const CBBTC = BASE_TOKENS.cbBTC.address as Address;
 const LIVE: Deployment = { ...DEMO_DEPLOYMENT, demo: false, router: ROUTER, registry: REGISTRY };
 
-const registry = (cur: () => string, prev: () => string[]): ReadClient =>
+const ZERO = "0x0000000000000000000000000000000000000000";
+const registry = (cur: () => string, prev: () => string[], pending: { venue?: string; removal?: string } = {}): ReadClient =>
   ({
     async readContract(c: { functionName: string }) {
       if (c.functionName === "venueOf") return cur();
       if (c.functionName === "previousVenues") return prev();
+      if (c.functionName === "pendingVenue") return { venue: pending.venue ?? ZERO, priceFeed: ZERO, eta: 1_800_100_000 };
+      if (c.functionName === "pendingPreviousVenueRemoval") return { venue: pending.removal ?? ZERO, eta: 1_800_100_000 };
       throw new Error(`unexpected ${c.functionName}`);
     },
     async multicall() {
@@ -98,7 +101,50 @@ test("the pending-change banner no longer says revoking or closing after the dat
   const banner = DASH.slice(DASH.indexOf('data-testid="pending-venue"'), DASH.indexOf("</div>", DASH.indexOf('data-testid="pending-venue"')));
   assert.doesNotMatch(banner, /revoke your keeper permission/);
   assert.match(banner, /close the position before then/);
-  assert.match(banner, /the keeper stops acting on that collateral until you allow it again/);
+  assert.match(banner, /the keeper stops acting through that collateral until you allow it again/);
+  assert.match(banner, /while it is your largest collateral, the keeper does not protect this account at all/);
+  assert.match(banner, /A change of price feed only keeps the same lending contract and does not pause the keeper/);
   assert.deepEqual(bannedWordsIn(banner), []);
   assert.match(DASH, /data-testid=\{`keeper-asset-\$\{sym\}`\}/);
+});
+
+
+test("review: a re-allow is refused while a change to the list is pending — a feed-only change is not one", async () => {
+  const newVenue = ctx(registry(() => A, () => [B], { venue: "0x000000000000000000000000000000000000beef" }));
+  const ev: StepEvent[] = [];
+  assert.equal(await runKeeperAsset(newVenue.c, { account: ACCOUNT, router: ROUTER, registry: REGISTRY, asset: CBBTC, shown: [A, B] }, (e) => ev.push(e)), null);
+  assert.equal(newVenue.writes.length, 0);
+  assert.match((ev.find((e) => e.type === "blocked") as { reason: string }).reason, /announced for/);
+
+  const removal = ctx(registry(() => A, () => [B], { removal: B }));
+  assert.equal(await runKeeperAsset(removal.c, { account: ACCOUNT, router: ROUTER, registry: REGISTRY, asset: CBBTC, shown: [A, B] }, () => {}), null);
+  assert.equal(removal.writes.length, 0);
+
+  const feedOnly = ctx(registry(() => A, () => [B], { venue: A }));
+  assert.ok(await runKeeperAsset(feedOnly.c, { account: ACCOUNT, router: ROUTER, registry: REGISTRY, asset: CBBTC, shown: [A, B] }, () => {}));
+  assert.equal(feedOnly.writes.length, 1, "a feed-only change leaves the list as it is");
+});
+
+test("review: the allow step states the risk before the button", () => {
+  const [call] = buildKeeperAssetPlan({ account: ACCOUNT, deployment: LIVE, symbol: "cbBTC", asset: CBBTC, venues: [A, B] });
+  assert.match(call!.plain, /can move your account's other collateral/);
+  assert.match(call!.plain, /allow only contracts you recognise/);
+});
+
+
+test("review: readKeeperPaused asks the chain — KeeperAssetNotAllowed is paused, a pass is not, an account-level refusal is unknown", async () => {
+  const KEEPER = "0x9999999999999999999999999999999999999999" as Address;
+  const ask = (answer: () => unknown) =>
+    readKeeperPaused({ readContract: async () => answer(), multicall: async () => [], getCode: async () => "0x" } as never, { account: ACCOUNT, keeper: KEEPER, router: ROUTER, asset: CBBTC, nowS: 1_800_000_000 });
+  const revert = (abi: readonly unknown[], errorName: string, args: readonly unknown[]) => {
+    const data = (encodeErrorResult as (a: unknown) => Hex)({ abi, errorName, args });
+    return () => {
+      throw new ContractFunctionRevertedError({ abi: abi as never, data, functionName: "execAsKeeper" });
+    };
+  };
+  assert.equal(await ask(revert(ROUTER_ABI, "KeeperAssetNotAllowed", [ACCOUNT, CBBTC])), true);
+  assert.equal(await ask(() => []), false);
+  const accountError = (ACCOUNT_ABI as unknown as readonly { type?: string; name?: string; inputs?: { type: string }[] }[]).find((x) => x.type === "error" && (x.inputs ?? []).length === 0)!;
+  assert.equal(await ask(revert(ACCOUNT_ABI, accountError.name!, [])), null);
+  assert.equal(await ask(() => { throw new Error("HTTP 429"); }), null);
 });

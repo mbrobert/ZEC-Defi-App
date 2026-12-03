@@ -15,7 +15,7 @@
  * chain definition) and fall back to one eth_call per item if the batch
  * itself fails, so a missing/reverting multicall never blanks the page.
  */
-import { BaseError, ContractFunctionRevertedError, concatHex, encodeAbiParameters, getContractAddress, keccak256, type Address, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, concatHex, encodeAbiParameters, encodeFunctionData, getContractAddress, keccak256, type Address, type Hex } from "viem";
 import { COLLATERAL_SYMBOLS, describeLpEnumerationFault, hfFloorFromWad, hfFromWad, isLoanDust, isZeroAddress, type CollateralSymbol } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS, COLLATERAL_ASSETS } from "./chain";
 import { AAVE_ORACLE_ABI, ERC20_ABI, POOL_ABI, POOL_DATA_PROVIDER_ABI } from "./abi/aave";
@@ -34,7 +34,7 @@ import { CURATED_POOLS, MORPHO_BLUE, PERMIT2, directPoolId, type CuratedPool } f
  */
 export type ReadClient = {
   multicall: (args: { contracts: readonly unknown[]; allowFailure: true }) => Promise<{ status: "success" | "failure"; result?: unknown }[]>;
-  readContract: (args: { address: Address; abi: readonly unknown[]; functionName: string; args?: readonly unknown[] }) => Promise<unknown>;
+  readContract: (args: { address: Address; abi: readonly unknown[]; functionName: string; args?: readonly unknown[]; account?: Address }) => Promise<unknown>;
   getCode: (args: { address: Address }) => Promise<`0x${string}` | undefined>;
 };
 
@@ -1382,4 +1382,59 @@ export async function readExitVenues(client: ReadClient, registry: Address, asse
     if (!out.some((x) => x.toLowerCase() === p.toLowerCase())) out.push(p as Address);
   }
   return out;
+}
+
+
+/**
+ * Review of Next up 44: a change to `asset`'s lending-contract list announced and not yet taken effect — a new venue
+ * (not a feed-only change, which leaves the list as it is) or the removal of a previous one. The router records the
+ * list as it is when a re-allow is MINED, so a re-allow while one is pending could bind the keeper to a list the owner
+ * never read. Returns the sentence to refuse with, or null; throws when the registry does not answer.
+ */
+export async function readPendingListChange(client: ReadClient, registry: Address, asset: Address): Promise<string | null> {
+  const pv = (await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "pendingVenue", args: [asset] })) as { venue?: string; eta?: bigint | number } | null;
+  const cur = await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [asset] });
+  const pr = (await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "pendingPreviousVenueRemoval", args: [asset] })) as { venue?: string; eta?: bigint | number } | null;
+  if (!pv || typeof pv.venue !== "string" || !pr || typeof pr.venue !== "string" || typeof cur !== "string") throw new Error("the registry did not answer whether a change is pending");
+  const day = (eta: bigint | number | undefined) => new Date(Number(eta ?? 0) * 1000).toISOString().slice(0, 10);
+  if (!isZeroAddress(pv.venue) && pv.venue.toLowerCase() !== cur.toLowerCase()) return `a change of this collateral's lending contract is announced for ${day(pv.eta)}`;
+  if (!isZeroAddress(pr.venue)) return `the removal of one of this collateral's previous lending contracts is announced for ${day(pr.eta)}`;
+  return null;
+}
+
+
+/**
+ * Review of Next up 44: is the keeper paused on `asset` for this account — would the router refuse its `unwind` with
+ * KeeperAssetNotAllowed (a list changed since the owner allowed it, or never allowed)? The router's record is internal,
+ * so this asks the chain: an eth_call of the keeper's own call (account.execAsKeeper → router.unwind, nothing repaid,
+ * nothing withdrawn) from the keeper's address. true = paused; false = the router got past that check (any later
+ * refusal is not this one); null = the call could not be made, or it stopped before the router (no grant): unknown.
+ */
+export async function readKeeperPaused(client: ReadClient, i: { account: Address; keeper: Address; router: Address; asset: Address; nowS: number }): Promise<boolean | null> {
+  const unwind = encodeFunctionData({
+    abi: ROUTER_ABI,
+    functionName: "unwind",
+    args: [
+      {
+        collateralAsset: i.asset,
+        positionIds: [],
+        band: { minSqrtPriceX96: 1n, maxSqrtPriceX96: 1n },
+        swap: { quotedIn: 0n, quotedOut: 0n, maxSlippageBps: 0, routeData: "0x" },
+        repayAmount: 0n,
+        withdrawAmount: 0n,
+        deadline: BigInt(i.nowS + 600),
+      },
+    ],
+  } as never);
+  try {
+    await client.readContract({ address: i.account, abi: [...ACCOUNT_ABI, ...ROUTER_ABI], functionName: "execAsKeeper", args: [[{ target: i.router, value: 0n, data: unwind, callback: true }]], account: i.keeper });
+    return false;
+  } catch (e) {
+    const r = e instanceof BaseError ? (e.walk((x) => x instanceof ContractFunctionRevertedError) as ContractFunctionRevertedError | null) : null;
+    const name = r?.data?.errorName;
+    if (name === "KeeperAssetNotAllowed") return true;
+    if (!name) return null;
+    // A refusal by the account itself (no grant, a grant for another call) stops before the router: unknown.
+    return ACCOUNT_ABI.some((x) => (x as { type?: string; name?: string }).type === "error" && (x as { name?: string }).name === name) ? null : false;
+  }
 }

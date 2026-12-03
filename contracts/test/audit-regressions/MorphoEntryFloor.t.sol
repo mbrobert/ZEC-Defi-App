@@ -248,6 +248,8 @@ contract MorphoEntryFloorRegressionTest is Fixture {
         uint256 offered = _usdc(PRICE_CBBTC_E8, registry.maxOfferedLtvBps(address(cbbtc)));
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.openBorrowOnly, (_borrowOnly(ONE_CBBTC, offered, 5))));
         vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true))); // Next up 44: a list with a previous venue needs the owner's explicit allow
+        vm.prank(alice);
         acct.grant(
             keeper, _perm(address(router), StrategyRouter.unwind.selector, _limits1(address(usdc), 10_000e6), 0)
         );

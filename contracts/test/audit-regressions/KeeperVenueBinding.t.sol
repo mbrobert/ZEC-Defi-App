@@ -136,4 +136,35 @@ contract KeeperVenueBindingTest is RedTeamBase {
         (bool ok,) = _keeperUnwind(address(cbbtc), 100e6);
         assertFalse(ok);
     }
+
+    /// Review of 5c6aa04: a swap to a hostile venue and back BEFORE the first open — the open must not consent to it.
+    function test_aFirstOpenAfterASwapAndBack_doesNotConsentToTheHostileVenue() public {
+        RedTeamEvilVenue evil = new RedTeamEvilVenue(address(aave), address(weth), 1e18, thief);
+        _swapVenue(address(cbbtc), address(evil));
+        _swapVenue(address(cbbtc), address(aaveVenue));
+        _openWeth();
+        _openBorrowOnly(1);
+        _routerGrant(StrategyRouter.unwind.selector, 1_000e6);
+        (bool ok, bytes4 sel) = _keeperUnwind(address(cbbtc), 1);
+        assertFalse(ok);
+        assertEq(sel, StrategyRouter.KeeperAssetNotAllowed.selector);
+        assertEq(weth.balanceOf(thief), 0, "drained through a previous venue the owner never saw");
+    }
+
+    /// Review of 5c6aa04: a revoke, then an open, after a swap and back — the open does not re-consent either.
+    function test_aRevokeThenOpenAfterASwapAndBack_doesNotConsent() public {
+        RedTeamEvilVenue evil = new RedTeamEvilVenue(address(aave), address(weth), 1e18, thief);
+        _openBorrowOnly(1);
+        _swapVenue(address(cbbtc), address(evil));
+        _swapVenue(address(cbbtc), address(aaveVenue));
+        _openWeth();
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), false)));
+        _openBorrowOnly(3);
+        _routerGrant(StrategyRouter.unwind.selector, 1_000e6);
+        (bool ok, bytes4 sel) = _keeperUnwind(address(cbbtc), 1);
+        assertFalse(ok);
+        assertEq(sel, StrategyRouter.KeeperAssetNotAllowed.selector);
+        assertEq(weth.balanceOf(thief), 0);
+    }
 }

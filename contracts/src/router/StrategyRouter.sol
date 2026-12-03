@@ -1215,8 +1215,12 @@ contract StrategyRouter is Peripheral {
         // Next up 44: records the list only when none is recorded — after a venue change, only an explicit
         // `setKeeperAsset` re-consents (an open could otherwise accept a hostile venue left in `previousVenues`).
         if (keeperVenuesHash[account][asset] != bytes32(0) || _onKeeperPath(account)) return;
+        // Review of 5c6aa04: an open consents only to the venue it used. A list that still holds a previous venue (a swap
+        // and back the owner never saw) needs the explicit, list-showing `setKeeperAsset`; until then the keeper is refused.
+        address[] memory venues = _exitVenues(asset);
+        if (venues.length != 1) return;
         keeperAssetAllowed[account][asset] = true;
-        keeperVenuesHash[account][asset] = keccak256(abi.encode(_exitVenues(asset)));
+        keeperVenuesHash[account][asset] = keccak256(abi.encode(venues));
         emit KeeperAssetSet(account, asset, true);
     }
 

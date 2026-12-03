@@ -26,7 +26,7 @@ const WANT = {
   // fundCore: the perps leg's HyperEVM arrival, [receiveMessage, fundCore] in one owner transaction (FLOWS.md §9 row 5).
   HyperliquidPerpVenue: { functions: ["fundCore"], events: ["CoreFunded"], errors: true },
   OilskinAccountFactory: { functions: ["accountOf", "isDeployed", "createAccount", "createAccountAndExec"], events: ["AccountCreated"], errors: true },
-  OilskinAccount: { functions: ["owner", "exec", "execWithCallback", "execBatch", "grant", "revoke", "revokeAll", "grantOf", "grantEpoch", "grantTokens", "tokenBudgetOf", "MAX_PERIPHERAL_DEPTH", "PERMIT2", "FACTORY"], events: ["Executed", "Granted", "Revoked", "KeeperSpend"], errors: true },
+  OilskinAccount: { functions: ["owner", "exec", "execWithCallback", "execBatch", "execAsKeeper", "grant", "revoke", "revokeAll", "grantOf", "grantEpoch", "grantTokens", "tokenBudgetOf", "MAX_PERIPHERAL_DEPTH", "PERMIT2", "FACTORY"], events: ["Executed", "Granted", "Revoked", "KeeperSpend"], errors: true },
   // openLpOnly / setSolanaRecipient / solanaRecipient: the loop's Base arrival, one owner transaction (FLOWS.md §9 reduction 3).
   StrategyRouter: { functions: ["openLeveragedLp", "openBorrowOnly", "openLpOnly", "setSolanaRecipient", "solanaRecipient", "setKeeperAsset", "unwind", "sweep", "REGISTRY", "LP_VENUE", "LP_VENUE_DIRECT", "SWAP", "SWAP_DIRECT", "PERMIT2", "USDC"], events: ["LeveragedLpOpened", "BorrowOnlyOpened", "LpOnlyOpened", "LeveragedLpUnwound", "VenueRepaid", "VenueWithdrawn", "Swept"], errors: true },
   SnuggleLpVenue: { functions: ["positionsOf", "claim", "close", "closeMany", "increase", "poolTokens", "poolOf", "ownedPool", "poolSqrtPriceX96", "performanceBps", "MIN_WIDTH_BPS", "MAX_WIDTH_BPS", "MAX_BAND_BPS", "MAX_REBALANCE_DELAY", "REWARD_TOKEN", "treasury", "ENGINE"], events: ["LpOpened", "LpClosed", "PerformanceFee"], errors: true },
@@ -41,7 +41,7 @@ const WANT = {
   // names through this interface — the Aave venue, the Morpho venue, a future one (audit wave 2, M-HIGH-2).
   ICollateralVenue: { functions: ["healthFactor", "liquidationThresholdBps", "maxLtvBps", "debt", "collateral", "borrowRateRay", "enabled"], events: [], errors: false },
   // lpEntriesClosed / lpEntriesNote: D26, the owner's switch over new liquidity positions (readDeployment, runOpen).
-  CollateralRegistry: { functions: ["maxOfferedLtvBps", "entryHfForLtv", "entryHfFloorWad", "config", "isEnabled", "venueOf", "previousVenues", "assets", "pendingVenue", "TIMELOCK_DELAY", "lpEntriesClosed", "lpEntriesNote"], events: ["VenueChangeProposed", "VenueChangeAccepted", "VenueChangeCancelled", "LpEntriesClosed"], errors: true },
+  CollateralRegistry: { functions: ["maxOfferedLtvBps", "entryHfForLtv", "entryHfFloorWad", "config", "isEnabled", "venueOf", "previousVenues", "assets", "pendingVenue", "pendingPreviousVenueRemoval", "TIMELOCK_DELAY", "lpEntriesClosed", "lpEntriesNote"], events: ["VenueChangeProposed", "VenueChangeAccepted", "VenueChangeCancelled", "LpEntriesClosed"], errors: true },
   AerodromeSwapAdapter: { functions: ["minOutFor", "MAX_SLIPPAGE_BPS", "BPS", "ROUTER"], events: ["Swapped"], errors: true },
   IPermit2: { functions: ["permitTransferFrom", "DOMAIN_SEPARATOR"], events: [], errors: false },
   IAerodromeCLPool: { functions: ["slot0", "tickSpacing", "token0", "token1", "fee"], events: [], errors: false },

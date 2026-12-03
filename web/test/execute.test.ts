@@ -71,6 +71,8 @@ function fakeCtx(
     /** Next up 45: the predicted account's code at sign time ("0x" by default: new); "throw" = the read fails. */
     accountCode: `0x${string}`;
     accountCodeThrows: boolean;
+    /** Review of Next up 44: the registry's previous venues for the collateral. */
+    previousVenues: string[];
   }> = {},
 ) {
   const writes: WriteSpec[] = [];
@@ -133,6 +135,12 @@ function fakeCtx(
         case "venueOf":
           if (over.entry === "down") throw new Error("HTTP request failed: fetch failed");
           return "0x00000000000000000000000000000000000a4e01";
+        case "previousVenues":
+          return over.previousVenues ?? [];
+        case "pendingVenue":
+          return { venue: "0x0000000000000000000000000000000000000000", priceFeed: "0x0000000000000000000000000000000000000000", eta: 0 };
+        case "pendingPreviousVenueRemoval":
+          return { venue: "0x0000000000000000000000000000000000000000", eta: 0 };
         case "entryGuardOf":
           return "0x000000000000000000000000000000000000c0de";
         case "lpEntriesClosed":
@@ -1106,4 +1114,36 @@ test("Next up 46 review: the unconfirmed event says whether a keeper permission 
   const off = await run({ ...openInput, keeperProtection: false });
   assert.equal(off.grantLeft, false);
   assert.doesNotMatch(off.reason, /keeper permission was not asked/);
+});
+
+
+// ---- Review of Next up 44: an open whose collateral has a previous lending contract adds the owner's explicit allow ----
+
+const CUR_VENUE = "0x00000000000000000000000000000000000a4e01";
+const OLD_VENUE = "0x00000000000000000000000000000000000b0b02";
+
+test("review of Next up 44: the allow step comes after the open and before the grant, and signs exec(setKeeperAsset)", async () => {
+  const input = { ...openInput, keeperAssetVenues: [CUR_VENUE, OLD_VENUE] as Address[] };
+  const calls = buildOpenPlan(input);
+  assert.deepEqual(calls.filter((c) => c.required).map((c) => c.kind), ["approve", "permit-signature", "open", "keeper-asset", "grant"]);
+  const { ctx, writes } = fakeCtx({ previousVenues: [OLD_VENUE] });
+  const { emit } = collect();
+  assert.deepEqual(await runOpen(ctx, input, calls, emit, limitsForOpen()), { account: ACCOUNT });
+  assert.deepEqual(writes.map((w) => w.functionName), ["approve", "createAccountAndExec", "exec", "grant"]);
+  const inner = decodeFunctionData({ abi: ROUTER_ABI, data: (writes[2].args as unknown as [string, bigint, Hex])[2] });
+  assert.equal(inner.functionName, "setKeeperAsset");
+});
+
+test("review of Next up 44: a single-contract list adds no allow step (the open consents to it)", () => {
+  assert.ok(!buildOpenPlan({ ...openInput, keeperAssetVenues: [CUR_VENUE as Address] }).some((c) => c.kind === "keeper-asset"));
+});
+
+test("review of Next up 44: an allow refused after the open never fails the open — the account comes back, nothing is re-run", async () => {
+  const input = { ...openInput, keeperAssetVenues: [CUR_VENUE, OLD_VENUE] as Address[] };
+  const { ctx, writes } = fakeCtx({ previousVenues: [OLD_VENUE, "0x000000000000000000000000000000000000dead"] }); // the list changed since Review
+  const { events, emit } = collect();
+  assert.deepEqual(await runOpen(ctx, input, buildOpenPlan(input), emit, limitsForOpen()), { account: ACCOUNT });
+  assert.ok(!writes.some((w) => w.functionName === "exec"), "nothing signed for a list the owner did not read");
+  assert.ok(events.some((e) => e.type === "failed" && /allow it from the dashboard/.test(e.error)));
+  assert.equal(writes.filter((w) => w.functionName === "createAccountAndExec").length, 1);
 });

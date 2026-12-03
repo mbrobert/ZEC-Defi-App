@@ -254,6 +254,12 @@ export interface OpenPlanInput {
    */
   existingGrantCovers?: boolean;
   /**
+   * Review of Next up 44: the collateral's lending contracts as read before Review (`readExitVenues`). When the list
+   * holds more than the current one, the router does not let an open consent for the keeper, so the open adds the
+   * owner's explicit allow, showing every contract before the button (founder, 2026-12-02).
+   */
+  keeperAssetVenues?: readonly Address[];
+  /**
    * Every position the account holds was sized for the grant (all pools and tokens known). Only then may a
    * re-grant drop a live line it does not list; otherwise that line is carried forward (`mergeGrantLines`).
    */
@@ -411,6 +417,10 @@ export function buildOpenPlan(i: OpenPlanInput): PlannedCall[] {
     encodable: abiOk && !!account && (hold || !!i.enginePoolId),
   });
 
+  if (i.keeperProtection && i.keeperAssetVenues && i.keeperAssetVenues.length > 1) {
+    const [allow] = buildKeeperAssetPlan({ account, deployment: d, symbol: asset.symbol, asset: asset.address as Address, venues: i.keeperAssetVenues });
+    calls.push({ ...allow!, step: step++ });
+  }
   if (i.keeperProtection) {
     calls.push(grantCall(step++, d, account, asset, i.deadline, i.enginePoolId, i.existingGrantCovers === true));
   }
@@ -1073,7 +1083,7 @@ export function buildKeeperAssetPlan(i: { account: Address | null; deployment: D
       kind: "keeper-asset",
       wallet: "transaction",
       title: `Keep the keeper on ${i.symbol} under these lending contracts`,
-      plain: `One transaction that lets the keeper repay, de-risk or close your ${i.symbol} position again, running only the ${i.venues.length} lending contract${i.venues.length === 1 ? "" : "s"} listed below. If the registry changes them again, the keeper stops on ${i.symbol} until you allow it again.`,
+      plain: `One transaction that lets the keeper repay, de-risk or close through your ${i.symbol}, running only the ${i.venues.length} lending contract${i.venues.length === 1 ? "" : "s"} listed below. Before you allow it: a lending contract can move your account's other collateral when the keeper repays through it, so allow only contracts you recognise. If you do not, do not allow it — the keeper then does not act through ${i.symbol}. If the registry changes the list again, the keeper stops until you allow it again.`,
       to: i.account,
       toLabel: `your Oilskin account (${i.account ? short(i.account) : "…"}), calling the Oilskin router`,
       functionName: "exec → setKeeperAsset",

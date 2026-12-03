@@ -763,6 +763,47 @@ export const OILSKIN_ACCOUNT_ABI = [
   },
   {
     "type": "function",
+    "name": "execAsKeeper",
+    "inputs": [
+      {
+        "name": "calls",
+        "type": "tuple[]",
+        "internalType": "struct Call[]",
+        "components": [
+          {
+            "name": "target",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "value",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
+            "name": "data",
+            "type": "bytes",
+            "internalType": "bytes"
+          },
+          {
+            "name": "callback",
+            "type": "bool",
+            "internalType": "bool"
+          }
+        ]
+      }
+    ],
+    "outputs": [
+      {
+        "name": "results",
+        "type": "bytes[]",
+        "internalType": "bytes[]"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "execBatch",
     "inputs": [
       {
@@ -5716,6 +5757,37 @@ export const COLLATERAL_REGISTRY_ABI = [
   },
   {
     "type": "function",
+    "name": "pendingPreviousVenueRemoval",
+    "inputs": [
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "tuple",
+        "internalType": "struct CollateralRegistry.PendingRemoval",
+        "components": [
+          {
+            "name": "venue",
+            "type": "address",
+            "internalType": "address"
+          },
+          {
+            "name": "eta",
+            "type": "uint40",
+            "internalType": "uint40"
+          }
+        ]
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "pendingVenue",
     "inputs": [
       {
@@ -7445,6 +7517,7 @@ export const SELECTORS = {
     "MAX_PERIPHERAL_DEPTH()": "0x70545338",
     "PERMIT2()": "0x6afdd850",
     "exec(address,uint256,bytes)": "0x0565bb67",
+    "execAsKeeper((address,uint256,bytes,bool)[])": "0xfb3f24d3",
     "execBatch((address,uint256,bytes,bool)[])": "0xe82a13d1",
     "execWithCallback(address,uint256,bytes)": "0x0401f576",
     "grant(address,(address,bytes4,uint256,(address,uint256)[],uint40,uint40,bool))": "0x6429b6ce",
@@ -7569,6 +7642,7 @@ export const SELECTORS = {
     "lpEntriesClosed()": "0xdb29c95f",
     "lpEntriesNote()": "0x5358bc1c",
     "maxOfferedLtvBps(address)": "0x370f8b5c",
+    "pendingPreviousVenueRemoval(address)": "0x7f860aca",
     "pendingVenue(address)": "0x5e043289",
     "previousVenues(address)": "0xbf40398d",
     "venueOf(address)": "0xe1441a56"

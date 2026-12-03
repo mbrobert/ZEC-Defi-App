@@ -18,7 +18,7 @@
 import type { Address, Hex } from "viem";
 import { LP_VENUE_ABI } from "./abi/oilskin";
 import { AAVE_ORACLE_ABI, ERC20_ABI } from "./abi/aave";
-import { AERO_DEX, poolByLpPoolId, type CuratedPool, type TokenSymbol } from "@zyo/shared";
+import { AERO_DEX, COLLATERAL_ASSETS, poolByLpPoolId, type CuratedPool, type TokenSymbol } from "@zyo/shared";
 import { AAVE_V3, BASE_TOKENS, CHAIN, CHAIN_ID, PERMIT2 } from "./chain";
 import { assessGas, shortenRevert, type GasAssessment, type GasClient } from "./gas";
 import {
@@ -44,7 +44,7 @@ import {
   UNWIND_SELECTOR,
 } from "./plan";
 import { MAX_QUOTE_DIVERGENCE, poolPriceToken0InToken1, QuoteRefused, quoteUnwindSwap } from "./quote";
-import { readExitVenues, readKeeperGrant, readLpEntries, safeMulticall, type AccountRead, type MarketRead, type ReadClient } from "./reads";
+import { readExitVenues, readKeeperGrant, readPendingListChange, readLpEntries, safeMulticall, type AccountRead, type MarketRead, type ReadClient } from "./reads";
 import { grantCoversOpen, mergeGrantLines, sizingBasisOf, sizingChanged, type KeeperGrantRead, type SizingBasis } from "./keeper";
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
 import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tickmath";
@@ -471,6 +471,16 @@ export async function runOpen(
         return { account: input.predictedAccount, unconfirmed: { step: c.step, hash: sent.hash } };
       }
       if (!hash) return null; // mined and reverted: nothing opened and the permit was never used, so starting again is right
+    } else if (c.kind === "keeper-asset") {
+      // Review of Next up 44: the list holds a previous contract, so the open did not consent for the keeper; the
+      // owner's explicit allow, the list shown. The position is OPEN here: nothing may return null or throw (a "Try
+      // again" would open a second position) — a refusal is said, and the dashboard can allow it later.
+      try {
+        const hash = await runKeeperAsset(ctx, { account: input.predictedAccount, router: d.router, registry: d.registry, asset: COLLATERAL_ASSETS[input.collateral].address as Address, shown: input.keeperAssetVenues ?? [] }, emit, c.step);
+        if (!hash) emit({ type: "failed", step: c.step, error: "The keeper was not allowed on this collateral. Your position is open; allow it from the dashboard, after reading its lending contracts." });
+      } catch (e) {
+        emit({ type: "failed", step: c.step, error: `The keeper was not allowed on this collateral (${shortenRevert((e as Error).message ?? String(e))}). Your position is open; allow it from the dashboard, after reading its lending contracts.` });
+      }
     } else if (c.kind === "grant") {
       if (!d.keeper) continue;
       if (grantDecision && "skip" in grantDecision) {
@@ -757,20 +767,28 @@ export async function runKeeperAsset(
   ctx: RunContext,
   i: { account: Address; router: Address; registry: Address; asset: Address; shown: readonly Address[] },
   emit: Emit,
+  step = 1,
 ): Promise<Hex | null> {
   let now: Address[];
+  let pending: string | null;
   try {
     now = await readExitVenues(ctx.read, i.registry, i.asset);
+    pending = await readPendingListChange(ctx.read, i.registry, i.asset);
   } catch (e) {
-    emit({ type: "blocked", step: 1, reason: `The lending contracts could not be read again, so nothing was signed: ${(e as Error).message}. Try again in a minute.` });
+    emit({ type: "blocked", step, reason: `The lending contracts could not be read again, so nothing was signed: ${(e as Error).message}. Try again in a minute.` });
+    return null;
+  }
+  if (pending) {
+    // Review of Next up 44: the router records the list as it is when this transaction lands — not the one shown.
+    emit({ type: "blocked", step, reason: `Nothing was signed: ${pending}, and allowing the keeper now could bind it to whatever list is in place when your transaction lands. Allow it after the change takes effect, when you can read the new list.` });
     return null;
   }
   const same = now.length === i.shown.length && now.every((v, n) => v.toLowerCase() === i.shown[n]!.toLowerCase());
   if (!same) {
-    emit({ type: "blocked", step: 1, reason: "The registry's lending contracts for this collateral changed since you read them, so nothing was signed. Read the new list and try again." });
+    emit({ type: "blocked", step, reason: "The registry's lending contracts for this collateral changed since you read them, so nothing was signed. Read the new list and try again." });
     return null;
   }
-  return guardedWrite(ctx, 1, encodeKeeperAssetWrite(i.account, i.router, i.asset), emit);
+  return guardedWrite(ctx, step, encodeKeeperAssetWrite(i.account, i.router, i.asset), emit);
 }
 
 export async function runRevokeAll(ctx: RunContext, account: Address, emit: Emit): Promise<Hex | null> {

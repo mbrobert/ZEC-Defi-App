@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { Address } from "viem";
+import { readExitVenues } from "@/lib/reads";
 import { usePublicClient, useSignTypedData, useWriteContract } from "wagmi";
 import { COLLATERAL_SYMBOLS, ENTRY_HF_FLOOR, isCollateralSymbol, lpPoolId, type CollateralSymbol } from "@zyo/shared";
 import { BASE_TOKENS, CHAIN_ID, COLLATERAL_ASSETS } from "@/lib/chain";
@@ -267,6 +268,23 @@ function Wizard() {
   // grant planned as not needed. runOpen reads the grant again at sign time and decides from that read.
   const { grant: liveGrant } = useKeeperGrant(s.mode === "live" && account?.deployed ? account.account : null, deployment);
   const [grantCovered, setGrantCovered] = useState<boolean | undefined>(undefined);
+  // Review of Next up 44: the collateral's lending contracts, read before Review. When the list holds a previous one,
+  // the open adds the owner's explicit allow for the keeper, showing every contract (the router will not let an open
+  // consent to that list).
+  const [keeperAssetVenues, setKeeperAssetVenues] = useState<Address[] | undefined>(undefined);
+  useEffect(() => {
+    if (s.mode !== "live" || !publicClient || !deployment || deployment.demo) {
+      setKeeperAssetVenues(undefined);
+      return;
+    }
+    let current = true;
+    readExitVenues(publicClient as never, deployment.registry, BASE_TOKENS[state.collateral].address as Address)
+      .then((v) => current && setKeeperAssetVenues(v))
+      .catch(() => current && setKeeperAssetVenues(undefined));
+    return () => {
+      current = false;
+    };
+  }, [s.mode, publicClient, deployment, state.collateral]);
   // Why the grant cannot be sized, shown on the review step before Start (runOpen refuses the same case, before any prompt).
   const [grantSizingError, setGrantSizingError] = useState<string | null>(null);
   // A permanent reason (a pool token this app cannot know): the open goes ahead without keeper protection, said first.
@@ -341,11 +359,12 @@ function Wizard() {
       entryHf: review.loan.entryHf,
       permit2Allowance: permit2Allowance,
       existingGrantCovers: grantCovered,
+      keeperAssetVenues,
       grantSizingComplete: sizingComplete,
       // Next up 130: the read this grant is sized from; runOpen re-reads the account at sign time and compares.
       grantSizedFrom: s.mode === "live" ? sizingBasisOf(account) : null,
     };
-  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, sizingComplete]);
+  }, [review, s.address, s.mode, account, predictedAccount, state, deployment, deadline, permit2Allowance, grantCovered, sizingComplete, keeperAssetVenues]);
 
   const calls = useMemo(() => {
     if (!planInput) return [];
