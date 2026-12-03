@@ -272,6 +272,8 @@ export interface AeroEmissionsSample {
   blockTimestamp: number;
   /** LeafVoter.isActivated(gauge). */
   activated: boolean;
+  /** LeafVoter.chainStatus(): 0 None, 1 Active, 2 Paused, 3 Suspended, 4 Sunset. Only Active emits (Addendum 37 §1). */
+  chainStatus: number;
   emissionCapWeiPerSec: string;
   /** The gauge factory's referral share of every claim, in pips (1,000,000 = 100 %). */
   referralPips: number;

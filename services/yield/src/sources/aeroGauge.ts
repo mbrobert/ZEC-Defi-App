@@ -6,10 +6,14 @@
  * projects (`projectedCumulativeRewardShare(gauge)`, AERO wei, Addendum 26 §3). So the rate is MEASURED:
  *
  *   pace = Δ projectedCumulativeRewardShare ÷ Δ block timestamp   (two readings MIN_PACE_WINDOW_S..MAX_PACE_WINDOW_S apart)
- *   rate = min(pace, emissionCap) × (1 − referral share)          (0 unless the LeafVoter says the gauge is activated)
+ *   rate = min(pace, emissionCap) × (1 − referral share)          (0 unless the LeafVoter says the gauge is activated
+ *                                                                  and its chain status is Active)
  *
  * The pace comes from this source's own consecutive readings, not from two archive reads, so any RPC serves it;
- * the first reading has no pace and publishes no rate (fail closed). The cap is applied even though the chain
+ * the first reading has no pace and publishes no rate (fail closed). The LeafVoter's `chainStatus()` must read
+ * Active (1): while Aero's Safe holds the chain Paused, Suspended or Sunset, a claim reverts or the chain accrues
+ * nothing, and the projected share can keep moving all the same (Addendum 37 §1, RT-20261127-20), so the served
+ * emissions APR is 0 and the forecast is fees only. The cap is applied even though the chain
  * applies it too: a misread or a share that jumps must never be served above what the gauge can pay. The cap and
  * the referral share are Aero's multisig's to move with no notice (Addendum 26 §2), so the rate is a reading that
  * moves, served with its block and stale by the clock like every other sample.
@@ -33,6 +37,7 @@ import type { Address, AeroEmissionsSample } from "../types.js";
 export const AERO_SEL = {
   projectedCumulativeRewardShare: "0x768cb01a", // LeafVoter
   isActivated: "0xc9faa7c5", // LeafVoter
+  chainStatus: "0xba876515", // LeafVoter → uint8 enum ChainStatus { None, Active, Paused, Suspended, Sunset }
   emissionCap: "0x27a0100a", // CLGaugeFactory → uint128 wei/s
   referralConfig: "0xab302544", // CLGaugeFactory → (address, uint256 share in pips)
   slot0: "0x3850c7bd",
@@ -55,6 +60,8 @@ export const MAX_PACE_WINDOW_S = 3600;
 export const TIP_LAG_BLOCKS = 20;
 
 const PIPS = 1_000_000n;
+/** `IVoterCommon.ChainStatus.Active` (Addendum 37 §1): the only status in which a claim pays and the chain accrues. */
+export const CHAIN_ACTIVE = 1n;
 const LN_TICK = Math.log(1.0001);
 const LEAF_VOTER = AERO_DEX.leafVoter.toLowerCase() as Address;
 const GAUGE_FACTORY = AERO_DEX.gaugeFactory.toLowerCase() as Address;
@@ -128,6 +135,7 @@ export class AeroGaugeSource {
     const batch = [
       call(LEAF_VOTER, AERO_SEL.projectedCumulativeRewardShare + arg(gauge)),
       call(LEAF_VOTER, AERO_SEL.isActivated + arg(gauge)),
+      call(LEAF_VOTER, AERO_SEL.chainStatus),
       call(GAUGE_FACTORY, AERO_SEL.emissionCap + arg(gauge)),
       call(GAUGE_FACTORY, AERO_SEL.referralConfig + arg(gauge)),
       call(pool, AERO_SEL.slot0),
@@ -143,8 +151,8 @@ export class AeroGaugeSource {
     if (r.length !== batch.length) throw new GaugeDecodeError(pool, "batch", `expected ${batch.length} results, got ${r.length}`);
 
     if (!this.pricePoolChecked) {
-      const t0 = hexOf(AERO_USDC_PRICE_POOL, r[9], 1, "token0");
-      const t1 = hexOf(AERO_USDC_PRICE_POOL, r[10], 1, "token1");
+      const t0 = hexOf(AERO_USDC_PRICE_POOL, r[10], 1, "token0");
+      const t1 = hexOf(AERO_USDC_PRICE_POOL, r[11], 1, "token1");
       if (t0.toLowerCase() !== STANDARD_TOKEN0_WORD || t1.toLowerCase() !== STANDARD_TOKEN1_WORD) {
         throw new GaugeDecodeError(AERO_USDC_PRICE_POOL, "token0/token1", "the price pool is not Aero's AERO/USDC");
       }
@@ -153,16 +161,18 @@ export class AeroGaugeSource {
 
     const share = u(hexOf(gauge, r[0], 1, "projectedCumulativeRewardShare"));
     const activated = u(hexOf(gauge, r[1], 1, "isActivated")) === 1n;
-    const cap = u(hexOf(gauge, r[2], 1, "emissionCap"));
-    const referralPips = u(wordAt(hexOf(gauge, r[3], 2, "referralConfig"), 1));
+    const chainStatus = u(hexOf(LEAF_VOTER, r[2], 1, "chainStatus"));
+    if (chainStatus > 255n) throw new GaugeDecodeError(LEAF_VOTER, "chainStatus", `${chainStatus} is not a uint8`);
+    const cap = u(hexOf(gauge, r[3], 1, "emissionCap"));
+    const referralPips = u(wordAt(hexOf(gauge, r[4], 2, "referralConfig"), 1));
     if (referralPips > PIPS) throw new GaugeDecodeError(gauge, "referralConfig", `share ${referralPips} pips is above 100 %`);
-    const slot0 = hexOf(pool, r[4], 6, "slot0");
+    const slot0 = hexOf(pool, r[5], 6, "slot0");
     const sqrtPriceX96 = u(wordAt(slot0, 0));
     if (sqrtPriceX96 === 0n) throw new GaugeDecodeError(pool, "slot0", "sqrtPriceX96 is 0 (uninitialized pool)");
-    const stakedLiquidity = u(hexOf(pool, r[5], 1, "stakedLiquidity"));
-    const feePips = Number(u(hexOf(pool, r[6], 1, "fee")));
-    const cbzecTwapTick = meanTick(pool, r[7]);
-    const aeroTwapTick = meanTick(AERO_USDC_PRICE_POOL, r[8]);
+    const stakedLiquidity = u(hexOf(pool, r[6], 1, "stakedLiquidity"));
+    const feePips = Number(u(hexOf(pool, r[7], 1, "fee")));
+    const cbzecTwapTick = meanTick(pool, r[8]);
+    const aeroTwapTick = meanTick(AERO_USDC_PRICE_POOL, r[9]);
 
     // token0 USDC (6), token1 cbZEC (8): cbZEC per USDC = 1.0001^tick × 10^(6−8), so USDC per cbZEC = 100 ÷ 1.0001^tick.
     const cbzecUsd = 100 / Math.exp(cbzecTwapTick * LN_TICK);
@@ -183,7 +193,7 @@ export class AeroGaugeSource {
     const tooSoon = prev !== undefined && share >= prev.share && ts - prev.ts < MIN_PACE_WINDOW_S;
     if (!tooSoon) this.last.set(gauge, { share, ts });
 
-    const emitting = activated && cap > 0n;
+    const emitting = activated && chainStatus === CHAIN_ACTIVE && cap > 0n;
     const capped = pace === null ? null : pace < cap ? pace : cap;
     const rate = emitting && capped !== null ? (capped * (PIPS - referralPips)) / PIPS : 0n;
 
@@ -226,6 +236,7 @@ export class AeroGaugeSource {
       block,
       blockTimestamp: ts,
       activated,
+      chainStatus: Number(chainStatus),
       emissionCapWeiPerSec: cap.toString(),
       referralPips: Number(referralPips),
       paceWeiPerSec: pace === null ? null : pace.toString(),

@@ -658,7 +658,7 @@ test("7b-2: /v1/pools lists the Aero pool as Aero, off the menu, ungated; its ow
 function aeroSampleFixture(at: number, over: Partial<AeroEmissionsSample> = {}): AeroEmissionsSample {
   return {
     poolId: "aero-xyz-usdc-cbzec", pool: "0xe7030be388b8e247abe0c9fa876673e83fbcbd3c", gauge: "0xcba7452690663d6789c0115fe889c9da85bf8c56",
-    block: 62994550, blockTimestamp: Math.floor(at / 1000), activated: true, emissionCapWeiPerSec: "133327707844190255", referralPips: 0,
+    block: 62994550, blockTimestamp: Math.floor(at / 1000), activated: true, chainStatus: 1, emissionCapWeiPerSec: "133327707844190255", referralPips: 0,
     paceWeiPerSec: "133334379266809951", rewardRateWeiPerSec: "133327707844190255", stakedLiquidity: "11992609637149",
     samples: 3, corroborated: true, outlier: false, sqrtPriceX96: "28880333040520974232550031877", feePips: 1409,
     aeroTwapTick: -285393, aeroUsd: 0.4038, cbzecTwapTick: -20221, cbzecUsd: 755.34,

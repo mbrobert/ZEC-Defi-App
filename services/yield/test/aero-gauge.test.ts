@@ -32,6 +32,8 @@ interface World {
   /** Override any (target, selector) with a raw answer, or throw for it. */
   raw?: (target: string, sel: string) => string | undefined;
   activated?: boolean;
+  /** LeafVoter.chainStatus(): 0 None, 1 Active, 2 Paused, 3 Suspended, 4 Sunset (Addendum 37). */
+  chainStatus?: bigint;
   cap?: bigint;
   referralPips?: bigint;
   staked?: bigint;
@@ -54,6 +56,7 @@ function transport(world: World) {
       return `0x${word(world.share)}`;
     }
     if (target === LV && sel === AERO_SEL.isActivated) return `0x${word(world.activated === false ? 0n : 1n)}`;
+    if (target === LV && sel === AERO_SEL.chainStatus) return world.chainStatus === undefined ? w["leafVoter.chainStatus"]! : `0x${word(world.chainStatus)}`;
     if (target === GF && sel === AERO_SEL.emissionCap) return world.cap === undefined ? w["gaugeFactory.emissionCap"]! : `0x${word(world.cap)}`;
     if (target === GF && sel === AERO_SEL.referralConfig) {
       return world.referralPips === undefined ? w["gaugeFactory.referralConfig"]! : `0x${word(0x1234n)}${word(world.referralPips)}`;
@@ -129,6 +132,7 @@ test("selectors are keccak prefixes of Aero's signatures; the AERO price pool is
   const sig: Record<keyof typeof AERO_SEL, string> = {
     projectedCumulativeRewardShare: "projectedCumulativeRewardShare(address)",
     isActivated: "isActivated(address)",
+    chainStatus: "chainStatus()",
     emissionCap: "emissionCap(address)",
     referralConfig: "referralConfig(address)",
     slot0: "slot0()",
@@ -230,6 +234,32 @@ test("a referral share comes off the rate; a gauge that is not activated or has 
     const s = await r.src.sample(ID);
     assert.equal(s.rewardRateWeiPerSec, "0");
     assert.equal(s.reason, "not_emitting");
+  }
+});
+
+test("RT-20261127-20: while Aero's chain is not Active the gauge source serves no emissions (claims revert or accrue nothing)", async () => {
+  // The real word at the snapshot block is Active (1): the corroborated sample above pays.
+  for (const status of [0n, 2n, 3n, 4n]) {
+    const r = rig({ chainStatus: status });
+    const s = await corroborated(r);
+    assert.equal(s.chainStatus, Number(status));
+    assert.equal(s.rewardRateWeiPerSec, "0", `status ${status}: no rate`);
+    assert.equal(s.reason, "not_emitting", `status ${status}`);
+    assert.deepEqual(
+      s.aprByWidthPct,
+      Object.fromEntries(AERO_RANGE_PRESETS.map((p) => [String(p.rangeWidthBps), 0])),
+      `status ${status}: the served APR is fees only`
+    );
+  }
+  {
+    const r = rig();
+    const s = await corroborated(r);
+    assert.equal(s.chainStatus, 1, "the real word: Active");
+    assert.notEqual(s.rewardRateWeiPerSec, "0");
+  }
+  {
+    const r = rig({ raw: (t, s) => (t === LV && s === AERO_SEL.chainStatus ? "0x" : undefined) });
+    await assert.rejects(r.src.sample(ID), /chainStatus/, "an unreadable status throws (the caller keeps the old sample)");
   }
 });
 

@@ -2166,3 +2166,25 @@ Addendum 31 §4 cites), chain reads read-only at Base block 64,040,535 (timestam
 returns 0 exactly then (`contracts/src/venues/MorphoBlueVenue.sol:359-366`), with no rate or accrual needed — and a
 donation (`supplyCollateral` for someone else) can add collateral but never borrow shares.
 
+
+## Addendum 37 — 2026-12-02: Aero's chain status, the gauge deposit's gas guard, and what the keeper gate's health reads cost (triage T2)
+
+Why: three red-team rows and one queued read (RT-20261127-20, RT-20261127-12, Next up 79) depend on facts not yet
+recorded. Read 2026-12-02 (local) with `cast call` against `https://mainnet.base.org`, every read pinned to the block
+named; verified sources from Sourcify (`https://sourcify.dev/server/v2/contract/8453/<address>`, fetched the same day).
+Nothing signed or broadcast.
+
+### 1 · The LeafVoter's chain status (RT-20261127-20)
+
+| Fact | Value | Source |
+|---|---|---|
+| The view | `chainStatus()` → `ChainStatus` (a `uint8` enum), selector `0xba876515` (`cast sig "chainStatus()"`) | LeafVoter `0x3824…4078` verified ABI ("match", verified 2026-10-23), `V3/src/voter/LeafVoterStorageBase.sol:150` |
+| The enum | `IVoterCommon.ChainStatus { None, Active, Paused, Suspended, Sunset }` = 0, 1, 2, 3, 4 | `V3/src/interfaces/voter/IVoterCommon.sol:34-40` |
+| What each means (the source's own NatSpec) | `Active` fully operational; `Paused` blocks the chain's operations on both sides while accrual continues; `Suspended` is the emissions kill switch — accrual goes to surplus and user entry points close; `Sunset` is the wind-down — accrual goes to surplus, exits stay open. `allocateGauges`, `redeem` and `mintEmissions` run only under `Active` and `Sunset` (`ChainNotActiveOrSunset` otherwise); entering `Suspended` or `Sunset` forces `emissionsPerVP` to zero | `IVoterCommon.sol:13-33`, `ILeafVoter.sol:486-489, 721-733, 793-798` |
+| Who sets it | `setChainStatus`, Safe A (`CHAIN_STATUS_ROLE`, Addendum 26 §2) | Addendum 26 |
+| Read | `chainStatus()` = **1 (Active)** at block **62,994,550** (the block `services/yield/samples/aero-gauge-2026-11-27.json` replays) and at block **65,378,966** (timestamp 1,796,266,168) | `cast call --block` |
+
+**What the code relies on:** only `Active` both accrues and pays a claim, so `services/yield/src/sources/aeroGauge.ts`
+serves an emissions rate only while `chainStatus()` reads 1; under any other value the sample is `not_emitting` and the
+served APR is fees only. The projected cumulative share is not used as the signal, because under `Paused` it keeps
+moving while a claim reverts.
