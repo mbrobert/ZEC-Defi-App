@@ -25,7 +25,7 @@ type AnyClient = object;
 /** CoW Protocol's SDK and settlement are Base mainnet only; a Sepolia build shows spot as unavailable (lib/chain.ts, slice 6). */
 export const COW_SUPPORTED = (SupportedChainId.BASE as number) === CHAIN_ID;
 
-/** Slippage the user may set in Advanced mode, bps of price. Beyond MAX the page refuses to sign; Simple mode uses CoW's suggestion only. */
+/** Slippage the user may type, bps of price (empty uses CoW's suggestion). Beyond MAX the page refuses to sign, and MAX also caps slippage plus costs against the page's own price (`spotPriceRefusal`). */
 export const SLIPPAGE_MIN_BPS = 10;
 export const SLIPPAGE_WARN_BPS = 100;
 export const SLIPPAGE_MAX_BPS = 300;
@@ -161,7 +161,7 @@ export function spotOrderRefusal(q: SpotQuote, owner: string, sellAtomic: bigint
   if (sell <= 0n || fee < 0n || sell + fee > sellAtomic) return "The order would sell more than the amount you typed. Nothing was signed.";
   if (buy < shownMin) return "The order's minimum is below the minimum shown. Nothing was signed.";
   const slip = effectiveSlippageBps(q.raw);
-  if (!Number.isFinite(slip) || slip > SLIPPAGE_MAX_BPS) return `The order's slippage is above ${SLIPPAGE_MAX_BPS / 100}%, which this page refuses. Set one yourself in Advanced mode.`;
+  if (!Number.isFinite(slip) || slip > SLIPPAGE_MAX_BPS) return `The order's slippage is above ${SLIPPAGE_MAX_BPS / 100}%, which this page refuses. Type a lower slippage yourself.`;
   return null;
 }
 
@@ -177,10 +177,33 @@ export function spotReferenceUsd(market: MarketRead, t: SpotToken): number {
 }
 
 /**
+ * How far the order's signed minimum sits below the page's own market price, in bps (RT-20261124-20): the typed sell
+ * amount valued at `spotReferenceUsd` buys `fair` of the buy token, and the signed `buyAmount` is compared with it,
+ * network cost and fees included. Negative when the minimum is above the market. NaN when either token cannot be priced
+ * live or the order's amounts cannot be read.
+ */
+export function spotMarketGapBps(q: SpotQuote, market: MarketRead, sellAtomic: bigint): number {
+  const sellUsd = spotReferenceUsd(market, q.sell);
+  const buyUsd = spotReferenceUsd(market, q.buy);
+  if (!Number.isFinite(sellUsd) || !Number.isFinite(buyUsd)) return NaN;
+  const o = (q.raw as { orderToSign?: Record<string, unknown> } | undefined)?.orderToSign;
+  let buy: bigint;
+  try {
+    buy = BigInt(String(o?.buyAmount));
+  } catch {
+    return NaN;
+  }
+  const fair = (fromAtomic(sellAtomic, BASE_TOKENS[q.sell].decimals) * sellUsd) / buyUsd;
+  const min = fromAtomic(buy, BASE_TOKENS[q.buy].decimals);
+  if (!(fair > 0) || !Number.isFinite(min)) return NaN;
+  return (1 - min / fair) * 10_000;
+}
+
+/**
  * The order's signed minimum checked against the page's own prices, not the CoW quote it came with (RT-20261124-20):
- * the typed sell amount valued at `spotReferenceUsd` buys `fair` of the buy token, and the signed `buyAmount` may be at
- * most `SLIPPAGE_MAX_BPS` (the ceiling a typed slippage is held to) below it, network cost and fees included. A token
- * the page cannot price refuses. Returns the reason to refuse, or null.
+ * `spotMarketGapBps` may be at most `SLIPPAGE_MAX_BPS` (the ceiling a typed slippage is held to), network cost and fees
+ * included. Slippage and costs share that one 3 % budget, so a slippage typed at the ceiling leaves nothing for costs
+ * (`spotSlippageNote` says so beside the input). A token the page cannot price refuses. Returns the reason, or null.
  */
 export function spotPriceRefusal(q: SpotQuote, market: MarketRead, sellAtomic: bigint): string | null {
   const sellUsd = spotReferenceUsd(market, q.sell);
@@ -188,21 +211,32 @@ export function spotPriceRefusal(q: SpotQuote, market: MarketRead, sellAtomic: b
   if (!Number.isFinite(sellUsd) || !Number.isFinite(buyUsd)) {
     return `This page could not read its own price for ${q.sell} and ${q.buy} just now, so CoW's quote cannot be checked against the market. Nothing was signed. Try again in a minute.`;
   }
-  const o = (q.raw as { orderToSign?: Record<string, unknown> } | undefined)?.orderToSign;
-  let buy: bigint;
-  try {
-    buy = BigInt(String(o?.buyAmount));
-  } catch {
-    return "The order's amounts cannot be read. Nothing was signed.";
-  }
-  const fair = (fromAtomic(sellAtomic, BASE_TOKENS[q.sell].decimals) * sellUsd) / buyUsd;
-  const min = fromAtomic(buy, BASE_TOKENS[q.buy].decimals);
-  if (!(fair > 0) || !Number.isFinite(min)) return "The order's amounts cannot be read. Nothing was signed.";
-  const underBps = (1 - min / fair) * 10_000;
+  const underBps = spotMarketGapBps(q, market, sellAtomic);
+  if (!Number.isFinite(underBps)) return "The order's amounts cannot be read. Nothing was signed.";
   if (underBps > SLIPPAGE_MAX_BPS) {
-    return `The order's minimum is ${(underBps / 100).toFixed(2)} % below the market price this page reads (${q.buy} at ${spotUsdText(buyUsd)}), and this page refuses more than ${SLIPPAGE_MAX_BPS / 100} % with costs included. Nothing was signed. Try a lower slippage in Advanced mode, a larger amount, or ask again in a minute.`;
+    return `The order's minimum is ${(underBps / 100).toFixed(2)} % below the market price this page reads (${q.buy} at ${spotUsdText(buyUsd)}), and this page refuses more than ${SLIPPAGE_MAX_BPS / 100} % with slippage and costs together. Nothing was signed. Type a lower slippage, try a larger amount, or ask again in a minute.`;
   }
   return null;
+}
+
+/** The sentence both slippage notes end with: slippage and CoW's costs share one ceiling against the page's own price. */
+export const SPOT_SHARED_CAP_TEXT = `Slippage and CoW's costs together must stay within ${SLIPPAGE_MAX_BPS / 100}% of the market price this page reads, or Sign is refused.`;
+
+/**
+ * The note under the slippage input (review of RT-20261124-20). The input accepts up to `SLIPPAGE_MAX_BPS`, and the
+ * market check holds slippage plus costs to the same `SLIPPAGE_MAX_BPS`, so the note states the shared ceiling, and at
+ * the ceiling itself it says plainly that any cost at all will usually take the order past it.
+ */
+export function spotSlippageNote(userBps: number | null): { text: string; tone: "crit" | "warn" | "mute" } {
+  if (userBps === null) return { text: `Empty uses CoW's suggestion. ${SPOT_SHARED_CAP_TEXT}`, tone: "mute" };
+  if (!Number.isFinite(userBps) || !Number.isInteger(userBps)) return { text: spotSlippageRefusal(userBps)!, tone: "crit" };
+  if (userBps > SLIPPAGE_MAX_BPS) return { text: `Above ${SLIPPAGE_MAX_BPS / 100}% is refused.`, tone: "crit" };
+  if (userBps < SLIPPAGE_MIN_BPS) return { text: `Below ${SLIPPAGE_MIN_BPS / 100}% the order will usually expire unfilled.`, tone: "crit" };
+  if (userBps === SLIPPAGE_MAX_BPS) {
+    return { text: `At ${SLIPPAGE_MAX_BPS / 100}% there is no room left for CoW's costs, so Sign will usually be refused. ${SPOT_SHARED_CAP_TEXT}`, tone: "warn" };
+  }
+  if (userBps > SLIPPAGE_WARN_BPS) return { text: `Above ${SLIPPAGE_WARN_BPS / 100}% is more than a normal market move. ${SPOT_SHARED_CAP_TEXT}`, tone: "warn" };
+  return { text: SPOT_SHARED_CAP_TEXT, tone: "mute" };
 }
 
 function spotUsdText(usd: number): string {

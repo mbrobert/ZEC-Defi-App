@@ -9,7 +9,7 @@ import { BASE_TOKENS, CBZEC_ADDRESS, CHAIN_ID } from "@/lib/chain";
 import { useAccountRead, useMarket, useSession } from "@/lib/hooks";
 import { fromAtomic } from "@/lib/math";
 import { ERC20_ABI } from "@/lib/abi/aave";
-import { SPOT_TOKENS, getSpotQuote, makeTradingSdk, readAllowance, readOrderStatus, readVaultRelayer, spotOrderRefusal, spotPriceRefusal, spotReferenceUsd, spotSlippageRefusal, type SpotOrderStatus, type SpotQuote, type SpotToken } from "@/lib/cow";
+import { SPOT_TOKENS, getSpotQuote, makeTradingSdk, readAllowance, readOrderStatus, readVaultRelayer, spotOrderRefusal, spotMarketGapBps, spotPriceRefusal, spotReferenceUsd, spotSlippageNote, spotSlippageRefusal, type SpotOrderStatus, type SpotQuote, type SpotToken } from "@/lib/cow";
 import { toAtomic } from "@/lib/math";
 import { fmtAmount, fmtUsd } from "@/lib/format";
 import { DEMO_CBZEC_PRICE_USDC } from "@/lib/demo";
@@ -20,7 +20,7 @@ import { TokenMark } from "@/components/TokenMark";
 type Phase = "idle" | "quoting" | "quoted" | "approving" | "signing" | "posted" | "error";
 
 import { BlurFade } from "@/components/magicui/BlurFade";
-import { COW_SUPPORTED, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS, SLIPPAGE_WARN_BPS } from "@/lib/cow";
+import { COW_SUPPORTED, SLIPPAGE_MAX_BPS, SLIPPAGE_MIN_BPS } from "@/lib/cow";
 
 export default function SpotPage() {
   const s = useSession();
@@ -186,6 +186,11 @@ export default function SpotPage() {
   const overBalance = walletBal !== undefined && sellAtomic > walletBal;
   const slippageTooHigh = slippageBps !== null && (slippageBps > SLIPPAGE_MAX_BPS || spotSlippageRefusal(slippageBps) !== null);
   const slippageTooLow = slippageBps !== null && slippageBps < SLIPPAGE_MIN_BPS;
+  const slippageNote = spotSlippageNote(slippageBps);
+  // Review of RT-20261124-20: slippage and costs share the market check's one ceiling, so the live quote shows how much of
+  // it the order uses, and Sign is not offered once it is over (sign() still runs the full check).
+  const marketGapBps = s.mode === "live" && quote ? spotMarketGapBps(quote, market, sellAtomic) : NaN;
+  const marketGapOver = Number.isFinite(marketGapBps) && marketGapBps > SLIPPAGE_MAX_BPS;
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -237,14 +242,8 @@ export default function SpotPage() {
             Slippage (%)
           </label>
           <input id="slippage" className="input num max-w-[160px]" inputMode="decimal" value={slippageBps === null ? "" : (slippageBps / 100).toString()} placeholder={shown ? (shown.slippageBps / 100).toString() : "auto"} onChange={(e) => { const v = e.target.value.replace(/[^0-9.]/g, ""); setSlippageBps(v === "" ? null : Math.round(Number(v) * 100)); setPhase("idle"); setQuote(null); setPost(null); }} data-testid="slippage" />
-          <p className={`mt-1 text-[12px] ${slippageTooHigh || slippageTooLow ? "text-status-crit" : slippageBps !== null && slippageBps > SLIPPAGE_WARN_BPS ? "text-status-warn" : "text-oil-ink3"}`} data-testid="slippage-note">
-            {slippageTooHigh
-              ? `Above ${SLIPPAGE_MAX_BPS / 100}% is refused.`
-              : slippageTooLow
-                ? `Below ${SLIPPAGE_MIN_BPS / 100}% the order will usually expire unfilled.`
-                : slippageBps !== null && slippageBps > SLIPPAGE_WARN_BPS
-                  ? "Above 1% is more than a normal market move."
-                  : "Empty uses CoW's suggestion."}
+          <p className={`mt-1 text-[12px] ${slippageNote.tone === "crit" ? "text-status-crit" : slippageNote.tone === "warn" ? "text-status-warn" : "text-oil-ink3"}`} data-testid="slippage-note">
+            {slippageNote.text}
           </p>
         </div>
 
@@ -313,6 +312,13 @@ export default function SpotPage() {
                 {fmtAmount(shown.networkCostSell, 8)} {shown.sell}
               </dd>
             </dl>
+            {Number.isFinite(marketGapBps) && (
+              <p className={`mt-2 text-[12.5px] ${marketGapOver ? "text-status-crit" : "text-oil-ink3"}`} data-testid="spot-market-gap">
+                {marketGapOver
+                  ? `The minimum is ${(marketGapBps / 100).toFixed(2)}% below the market price this page reads, more than the ${SLIPPAGE_MAX_BPS / 100}% this page allows for slippage and costs together, so it cannot be signed. Type a lower slippage or try a larger amount, then ask for a new quote.`
+                  : `The minimum is ${(Math.max(0, marketGapBps) / 100).toFixed(2)}% below the market price this page reads; up to ${SLIPPAGE_MAX_BPS / 100}% is allowed for slippage and costs together.`}
+              </p>
+            )}
           </div>
         )}
 
@@ -328,7 +334,7 @@ export default function SpotPage() {
                 {phase === "approving" ? "Approving…" : `1 · Approve ${sell} for CoW`}
               </button>
             )}
-            <button className="btn-brass" onClick={sign} disabled={needsApprove || phase === "signing" || !post || slippageTooHigh || slippageTooLow} data-testid="sign-order-btn">
+            <button className="btn-brass" onClick={sign} disabled={needsApprove || phase === "signing" || !post || slippageTooHigh || slippageTooLow || marketGapOver} data-testid="sign-order-btn">
               {phase === "signing" ? "Sign in wallet…" : `${needsApprove ? "2 · " : ""}Sign order`}
             </button>
           </div>
