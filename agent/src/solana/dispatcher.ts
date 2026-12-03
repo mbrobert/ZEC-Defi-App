@@ -574,7 +574,10 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       if (r.status !== "CONFIRMED" || !r.bridge) return this.mapBurn(r);
       // The burn landed; the message still has to be attested and delivered, so the record stays open.
       log.info("burn confirmed on Base — waiting on Circle", { nonce: r.bridge.nonce, amount: r.bridge.amountUsdc });
-      return { status: "SENT", signature: b.burnTxHash, bridge: { ...r.bridge, stage: "burn-confirmed" } };
+      // RT-20261126-30 (triage bypass): the confirmed burn's note — a leg the router KEPT unsold (KeeperLegKept), so only
+      // the USDC crossed — rides on this result; the monitor stores and emits it. This transition happens once per
+      // crossing, so the owner is told once.
+      return { status: "SENT", signature: b.burnTxHash, bridge: { ...r.bridge, stage: "burn-confirmed" }, ...(r.note ? { note: r.note } : {}) };
     }
 
     if (b.stage === "burn-confirmed") {

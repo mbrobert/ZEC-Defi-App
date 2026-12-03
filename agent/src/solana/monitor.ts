@@ -961,7 +961,8 @@ export class SolanaMonitor {
     });
     const level = result.status === "CONFIRMED" || result.status === "NOTIFIED" ? "info" : "warn";
     l[level](`dispatch ${result.status}`, { key: rec.key, rung: rec.rung, action: rec.action, attempts, signature: sig, detail: patch.error });
-    await this.emit({ kind: "dispatch", severity: escalation ? "critical" : result.status === "CONFIRMED" ? "info" : "warn", account: rec.account, rung: rec.rung, action: rec.action, hf: rec.hf, status: patch.status, key: rec.key, txHash: sig, reasons: patch.error ? [patch.error] : undefined });
+    // The owner rides on the event (RT-20261126-30: a crossing's note naming a leg kept unsold is for them to read).
+    await this.emit({ kind: "dispatch", severity: escalation ? "critical" : result.status === "CONFIRMED" ? "info" : "warn", account: rec.account, owner: this.d.store.getAccount(rec.account)?.owner, rung: rec.rung, action: rec.action, hf: rec.hf, status: patch.status, key: rec.key, txHash: sig, reasons: patch.error ? [patch.error] : undefined });
     // An open crossing is never an owner's grant problem, whatever the status says (review of the crossing fix, L-4).
     if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" && !crossing ? "grant-misconfigured" : "escalation");
   }

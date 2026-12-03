@@ -601,6 +601,28 @@ describe("the cross-chain pair on the Solana monitor (D6 / A5.2)", () => {
     await r.close();
   });
 
+  it("RT-20261126-30 (triage bypass): a confirmed burn that kept a leg unsold — its note is stored on the crossing and reaches the owner's event once", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    r.fake.script.push((intent) => {
+      intent.onPairRead?.(linked);
+      return { status: "SENT", signature: BASE_HASH, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BASE_HASH, amountUsdc: "0", recipient: linked.expectedRecipient, baseAccount: linked.baseAccount } };
+    });
+    await r.tick();
+    const kept = "burned 1000.000000 USDC to Solana; the router KEPT 5000000000000000000 of 0xc6c6 unsold (KeeperLegKept)";
+    r.fake.confirmScript.push(() => ({ status: "SENT", signature: BASE_HASH, note: kept, bridge: { chain: "base", stage: "burn-confirmed", burnTxHash: BASE_HASH, amountUsdc: "1000000000", recipient: linked.expectedRecipient, baseAccount: linked.baseAccount } }));
+    r.fake.confirmScript.push(() => ({ status: "SENT", signature: BASE_HASH, bridge: { chain: "base", stage: "burn-confirmed", burnTxHash: BASE_HASH, amountUsdc: "1000000000", recipient: linked.expectedRecipient, baseAccount: linked.baseAccount } }));
+    await r.tick();
+    await r.tick();
+    const told = r.notifier.events.filter((e) => e.kind === "dispatch" && (e.reasons ?? []).some((x) => x.includes("KeeperLegKept")));
+    assert.equal(told.length, 1, "told once, on the transition to burn-confirmed");
+    assert.equal(told[0]!.owner, r.store.getAccount(id)!.owner, "the event names the owner");
+    assert.equal(r.store.listDispatches({ account: id })[0]!.bridge?.stage, "burn-confirmed");
+    await r.close();
+  });
+
   it("AUDIT-2026-09-25 CC-2: a rung refused while a burn is in flight is RESUMED with the in-flight age, the pair hook and the pre-burn write — the resume path builds the same intent the fire path does", async () => {
     const r = await rig();
     const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
