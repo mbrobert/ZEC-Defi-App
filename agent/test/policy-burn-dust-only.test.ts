@@ -61,4 +61,36 @@ describe("RT-20261126-20: a burn whose only closable value is dust is NOTHING", 
     const p = plan([dust(9n, 99n), { id: 2n, poolId: OTHER, valueUsdc: 0n }], 0n, NEED);
     assert.equal(p.kind, "NOTHING");
   });
+  // Review of 9cb19e9: the pools are ranked by summed probed value (an unprobed id counts 0), so one stranger dust id in
+  // another pool outranked the account's own position and the whole burn was NOTHING. A dust-only pool is passed over
+  // for the next pool that can carry a fee or is unprobed; NOTHING only when no pool qualifies.
+  it("a stranger's dust pool ranked first does not hide the account's own unprobed position in another pool", () => {
+    const p = plan([{ id: 9n, poolId: POOL, valueUsdc: 3n }, { id: 1n, poolId: OTHER, valueUsdc: null, own: true }], 0n, NEED);
+    assert.equal(p.kind, "CALLS");
+    if (p.kind !== "CALLS") return;
+    assert.deepEqual(p.closeIds, [1n]);
+    // the dust pool is not left over for a re-arm: closing it alone is NOTHING
+    assert.equal(p.leftOver, 0);
+  });
+  it("twenty dust ids worth more raw units than a real pool do not hide the real pool", () => {
+    const ids = Array.from({ length: 20 }, (_, i) => dust(100n + BigInt(i), 99n));
+    const p = plan([...ids, { id: 1n, poolId: OTHER, valueUsdc: 500n }], 0n, NEED);
+    assert.equal(p.kind, "CALLS");
+    if (p.kind !== "CALLS") return;
+    assert.deepEqual(p.closeIds, [1n]);
+  });
+  it("a qualifying pool still left over after the burn pool is counted for the re-arm; a dust pool is not", () => {
+    const THIRD = ("0x" + "cc".repeat(32)) as Hex;
+    const ps = new Map<Hex, PoolInfo>([...pools(), [THIRD, { sqrtPriceX96: SQRT_P, swap: NO_SWAP, needsSwap: false }]]);
+    const p = planBurn({ account: ACCOUNT_A, action: "burn-emergency", router: ROUTER, pools: ps, idleUsdc: 0n, usdcNeeded: NEED, maxFeeBps: 2, minFinalityThreshold: 1000, bandToleranceBps: 100, nowS: 1_800_000_000n, txDeadlineS: 120,
+      positions: [dust(9n), { id: 1n, poolId: OTHER, valueUsdc: 2_000_000_000n }, { id: 2n, poolId: THIRD, valueUsdc: 1_000_000_000n }] });
+    assert.equal(p.kind, "CALLS");
+    if (p.kind !== "CALLS") return;
+    assert.deepEqual(p.closeIds, [1n]);
+    assert.ok(p.leftOver > 0, "the third pool is left over for a later crossing");
+    const q = plan([dust(9n), { id: 1n, poolId: OTHER, valueUsdc: 2_000_000_000n }], 0n, NEED);
+    assert.equal(q.kind, "CALLS");
+    if (q.kind !== "CALLS") return;
+    assert.equal(q.leftOver, 0, "the dust pool alone would be NOTHING, so it is not left over");
+  });
 });

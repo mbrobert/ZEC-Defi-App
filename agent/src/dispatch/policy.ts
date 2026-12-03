@@ -487,7 +487,14 @@ export function planBurn(input: BurnPlanInput): Plan {
     poolFeeable.set(p.poolId, (poolFeeable.get(p.poolId) ?? 0n) + feeable);
     if (p.valueUsdc === null) poolUnprobed.add(p.poolId);
   }
+  /** A pool this transaction may close: some id in it is known to carry a fee, or is unprobed (RT-20261126-20). */
+  const qualifies = (pool: Hex) => (poolFeeable.get(pool) ?? 0n) > 0n || poolUnprobed.has(pool);
+  // Review of 9cb19e9: pools that qualify first, then by summed probed value — ranked on value alone, one stranger dust
+  // id in another pool (an unprobed id counts 0) outranked the account's own position and the whole burn was NOTHING.
   const pools = [...byPool.keys()].sort((a, b) => {
+    const aq = qualifies(a);
+    const bq = qualifies(b);
+    if (aq !== bq) return aq ? -1 : 1;
     const av = poolValue.get(a) ?? 0n;
     const bv = poolValue.get(b) ?? 0n;
     return bv > av ? 1 : bv < av ? -1 : 0;
@@ -509,8 +516,10 @@ export function planBurn(input: BurnPlanInput): Plan {
   // idle-only rule. An unprobed id is not nothing — it may be the real position behind a spent probe budget (8124add)
   // and it is exactly the burn path's value probe — so it keeps the plan, as does any id known to carry a fee: a real
   // position smaller than the need still crosses (Next up 107, RT-20261126-27's later pools).
+  // A dust-only pool is passed over for the next one that qualifies; the burn is held to the idle-only rule only when no
+  // pool does.
   const burnPool = pools[0];
-  const dustOnly = burnPool !== undefined && (poolFeeable.get(burnPool) ?? 0n) === 0n && !poolUnprobed.has(burnPool);
+  const dustOnly = burnPool !== undefined && !qualifies(burnPool);
   if (burnPool === undefined || dustOnly) {
     const lp = dustOnly ? `only dust or zero-valued LP ids to close (pool ${burnPool}: ${byPool.get(burnPool)!.join(", ")}), and` : "no LP value to close, and";
     if (grossNeeded !== null && input.idleUsdc * BPS < grossNeeded * BigInt(TOPUP_SKIP_COVER_BPS)) {
@@ -568,7 +577,8 @@ export function planBurn(input: BurnPlanInput): Plan {
   const firstPool = closeIds.length > 0 ? pools[0] : undefined;
   // Counted in whole transactions' worth of ids (review of Next up 42, M2): the capped re-arm allows ⌈first leftover /
   // MAX_CLOSE_IDS_PER_TX⌉ free sends, and every remaining pool now needs a send of its own.
-  const otherIds = pools.slice(firstPool === undefined ? 0 : 1).reduce((n, p) => n + Math.ceil((byPool.get(p)?.length ?? 0) / MAX_CLOSE_IDS_PER_TX) * MAX_CLOSE_IDS_PER_TX, 0);
+  // A dust-only pool is not left over (review of 9cb19e9): a re-arm that reached it alone would plan NOTHING.
+  const otherIds = pools.slice(firstPool === undefined ? 0 : 1).filter(qualifies).reduce((n, p) => n + Math.ceil((byPool.get(p)?.length ?? 0) / MAX_CLOSE_IDS_PER_TX) * MAX_CLOSE_IDS_PER_TX, 0);
   const expectedProceedsUsdc = firstPool === undefined ? selection.expectedProceedsUsdc : (poolValue.get(firstPool) ?? 0n) + input.idleUsdc;
   return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc, sizing: selection.sizing, leftOver: selection.leftOver + otherIds };
 }
