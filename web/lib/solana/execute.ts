@@ -36,6 +36,18 @@ export type SolanaStepEvent = (
 ) & { setup?: "farms" };
 export type SolanaEmit = (e: SolanaStepEvent) => void;
 
+/**
+ * Has a run that then threw already said why on its event lines (RT-20261129-3)? Yes once the run reached a step of
+ * its own (that step's failure or progress is on its line), or when the LAST line is a setup failure. A setup failure
+ * that was forgiven after it ("already set up", a `done` setup line) says nothing about a later error — an oracle read
+ * that throws before the step's prompt — so the caller must say that error itself.
+ */
+export function solanaRunSaidWhy(events: readonly SolanaStepEvent[]): boolean {
+  if (events.some((e) => !e.setup)) return true;
+  const last = events[events.length - 1];
+  return !!last && last.type === "failed";
+}
+
 export class SolanaStepError extends Error {
   /**
    * Present only when the send threw in a way that may have sent it (RT-20261128-2): the block height until which it

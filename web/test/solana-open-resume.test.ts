@@ -313,7 +313,7 @@ test("a refusal before anything was sent clears the open and returns to the revi
 test("the dashboard signs the size it showed, says a refusal before any prompt, and never turns selling on by itself", () => {
   // RT-20261128-10: the shown side is read at the click's clock too
   assert.match(DASH_PAGE, /if \(positionMoved\(position && position\.exists \? existingFromPosition\(position, t\) : undefined, existingFromPosition\(fresh, t\)\)\) throw/);
-  assert.match(DASH_PAGE, /if \(eventCount\.current === 0\) setProblem\(/);
+  assert.match(DASH_PAGE, /if \(!solanaRunSaidWhy\(said\.current\)\) setProblem\(/); // RT-20261129-3: the lifted predicate
   // RT-20261128-11: the same reading, now one helper both pages use
   assert.match(DASH_PAGE, /const priorNoSell = priorNoSellOf\(position\);/);
   // Next up 18b: the signed choice is keeperMaySellFor's — the earlier "no" in Simple mode, the owner's own choice in

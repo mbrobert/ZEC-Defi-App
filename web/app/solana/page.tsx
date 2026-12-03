@@ -7,7 +7,7 @@ import { PublicKey } from "@solana/web3.js";
 import SolanaPositionCard from "@/components/solana/SolanaPositionCard";
 import SolanaWalletButton from "@/components/solana/SolanaWalletButton";
 import { SOLANA_ENV } from "@/lib/solana/env";
-import { closeSteps, runSolanaClose, runSolanaGrantOnly, runSolanaRevokeAll, type SolanaStepEvent } from "@/lib/solana/execute";
+import { closeSteps, runSolanaClose, runSolanaGrantOnly, runSolanaRevokeAll, solanaRunSaidWhy, type SolanaStepEvent } from "@/lib/solana/execute";
 import { existingFromPosition, keeperMaySellFor, positionMoved, priorNoSellOf, resizeOffer } from "@/lib/solana/plan";
 import { useMode } from "@/lib/mode";
 import { readSolanaPosition } from "@/lib/solana/reads";
@@ -58,22 +58,22 @@ export default function SolanaPage() {
     setBusy(true);
     setEvents([]);
     setProblem(null);
-    eventCount.current = 0;
+    said.current = [];
     try {
       await fn();
     } catch (e) {
       // a step that failed already says why in its event; one refused before any prompt is said here
-      if (eventCount.current === 0) setProblem(e instanceof Error ? e.message : String(e));
+      if (!solanaRunSaidWhy(said.current)) setProblem(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
       refetch();
     }
   };
-  const eventCount = useRef(0);
+  const said = useRef<SolanaStepEvent[]>([]);
   const emit = (e: SolanaStepEvent) => {
-    // a setup line's progress says nothing about why a later read failed: only its failure counts as said (review of
-    // Next up 29 — an init that landed, then an oracle read that threw before the close's prompt, was dropped silently)
-    if (!e.setup || e.type === "failed") eventCount.current++;
+    // a setup line's progress says nothing about why a later read failed, nor does a setup failure forgiven after it
+    // (review of Next up 29; RT-20261129-3): `solanaRunSaidWhy` decides from the lines in order
+    said.current = [...said.current, e];
     setEvents((xs) => [...xs, e]);
   };
   const programId = s.configured ? new PublicKey(SOLANA_ENV.programId) : null;
