@@ -71,6 +71,7 @@ class RecordingDispatcher implements PerpsDispatcher {
 class RecordingNotifier implements Notifier {
   events: KeeperEvent[] = [];
   readonly channels: readonly string[] = ["recording"];
+  readonly failures = 0;
   get hasPersonChannel(): boolean {
     return true;
   }

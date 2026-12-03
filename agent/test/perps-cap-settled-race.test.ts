@@ -45,6 +45,7 @@ const PERP = { rung: 1, topUpE6: "1", reduceSz: "1", sziBefore: "-1", spotE6Befo
 class RecordingNotifier implements Notifier {
   events: KeeperEvent[] = [];
   readonly channels: readonly string[] = ["recording"];
+  readonly failures = 0;
   get hasPersonChannel(): boolean {
     return true;
   }
