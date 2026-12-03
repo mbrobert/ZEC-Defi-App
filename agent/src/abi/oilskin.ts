@@ -994,6 +994,8 @@ export const hyperliquidPerpVenueAbi = [
   // ---- every refusal `protect` can raise, so a simulation decodes to its real name
   { type: "error", name: "NotKeeperPath", inputs: [] },
   { type: "error", name: "NoPosition", inputs: [] },
+  { type: "error", name: "IsolatedMarginOnly", inputs: [] },
+  { type: "error", name: "PositionIsolated", inputs: [] },
   { type: "error", name: "NoEntry", inputs: [] },
   { type: "error", name: "VenueParamsChanged", inputs: [{ name: "szDecimals", type: "uint8" }, { name: "maxLeverage", type: "uint8" }] },
   { type: "error", name: "MarkOracleDeviation", inputs: [{ name: "mark", type: "uint64" }, { name: "oracle", type: "uint64" }, { name: "deviationBps", type: "uint256" }] },

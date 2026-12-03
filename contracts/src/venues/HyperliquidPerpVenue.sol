@@ -170,6 +170,11 @@ contract HyperliquidPerpVenue is Peripheral {
     error NotKeeperPath();
     error PositionOpen(int64 szi);
     error NoPosition();
+    /// @dev RT-20261126-22 (Next up 56): the health model is cross margin only (D28). An open into a market HyperCore
+    ///      marks isolated-only is refused; so is a health read or a keeper `protect` of a position it reports isolated —
+    ///      the cross-margin distance would describe a position liquidated about one leverage step away. Exits are not.
+    error IsolatedMarginOnly();
+    error PositionIsolated();
     error NoEntry();
     error VenueParamsChanged(uint8 szDecimals, uint8 maxLeverage);
     error MarkOracleDeviation(uint64 mark, uint64 oracle, uint256 deviationBps);
@@ -276,6 +281,7 @@ contract HyperliquidPerpVenue is Peripheral {
     {
         Live memory l = _live(account);
         if (l.pos.szi == 0) return (false, 0, l.mark, l.ms.accountValue, 0, 0, 0, _spotE6(account));
+        if (l.pos.isIsolated) revert PositionIsolated();
         (ntlE6, distanceBps, hfBps) = _short(l);
         return (true, l.pos.szi, l.mark, l.ms.accountValue, ntlE6, distanceBps, hfBps, _spotE6(account));
     }
@@ -332,6 +338,7 @@ contract HyperliquidPerpVenue is Peripheral {
         if (p.maxSlippageBps > MAX_SLIPPAGE_BPS) revert SlippageTooLarge(p.maxSlippageBps, MAX_SLIPPAGE_BPS);
         address account = msg.sender;
         Live memory l = _live(account);
+        if (l.onlyIsolated) revert IsolatedMarginOnly();
         if (l.pos.szi != 0) revert PositionOpen(l.pos.szi);
         if (l.ms.ntlPos != 0) revert OtherPositionsOpen(l.ms.ntlPos, 0);
         if (l.ms.accountValue <= 0) revert AccountValueNotPositive(l.ms.accountValue);
@@ -565,6 +572,7 @@ contract HyperliquidPerpVenue is Peripheral {
         Entry storage e = entryOf[account];
         if (e.at == 0) revert NoEntry();
         Live memory l = _live(account);
+        if (l.pos.isIsolated) revert PositionIsolated();
         (, , uint256 hf) = _short(l);
         PerpHealthLib.Ladder memory ladder = PerpHealthLib.ladderFor(e.hfBps);
         if (hf >= ladder.hf[rung]) revert RungNotCrossed(rung, uint32(hf), ladder.hf[rung]);
@@ -598,6 +606,8 @@ contract HyperliquidPerpVenue is Peripheral {
         uint64 oracle;
         HyperCoreAccountMarginSummary ms;
         uint256 mmrBps;
+        /// The market is isolated-only (`perpAssetInfo.onlyIsolated`): read for `open` alone (Next up 56).
+        bool onlyIsolated;
     }
 
     /// @dev Every read the health rests on, each refused by name when it cannot be trusted: the venue's asset
@@ -605,6 +615,7 @@ contract HyperliquidPerpVenue is Peripheral {
     function _live(address account) internal view returns (Live memory l) {
         HyperCorePerpAssetInfo memory info = HyperCoreLib.perpAssetInfo(PERP_ASSET);
         if (info.szDecimals != SZ_DECIMALS || info.maxLeverage != MAX_LEVERAGE) revert VenueParamsChanged(info.szDecimals, info.maxLeverage);
+        l.onlyIsolated = info.onlyIsolated;
         l.mark = HyperCoreLib.markPx(PERP_ASSET);
         l.oracle = HyperCoreLib.oraclePx(PERP_ASSET);
         uint256 hi = l.mark > l.oracle ? l.mark : l.oracle;

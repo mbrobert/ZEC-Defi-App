@@ -13078,6 +13078,9 @@
         "InvalidGrant()": {
           "selector": "0x6893f052"
         },
+        "IsolatedMarginOnly()": {
+          "selector": "0x8ec93fd5"
+        },
         "MarkOracleDeviation(uint64,uint64,uint256)": {
           "selector": "0x40ad0e1a"
         },
@@ -13125,6 +13128,9 @@
         },
         "OwnerActionPendingThisBlock(uint256)": {
           "selector": "0xdb848bcb"
+        },
+        "PositionIsolated()": {
+          "selector": "0x265a6284"
         },
         "PositionOpen(int64)": {
           "selector": "0xd17ee755"
@@ -14490,6 +14496,11 @@
         },
         {
           "type": "error",
+          "name": "IsolatedMarginOnly",
+          "inputs": []
+        },
+        {
+          "type": "error",
           "name": "MarkOracleDeviation",
           "inputs": [
             {
@@ -14668,6 +14679,11 @@
               "internalType": "uint256"
             }
           ]
+        },
+        {
+          "type": "error",
+          "name": "PositionIsolated",
+          "inputs": []
         },
         {
           "type": "error",

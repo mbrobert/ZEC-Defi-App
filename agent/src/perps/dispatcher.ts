@@ -108,7 +108,9 @@ export const perpKeeperExecAbi = [...oilskinAccountAbi, ...hyperliquidPerpVenueA
 /** Refusals only the OWNER can clear (a re-grant, a re-record, a new period): retrying them is noise. */
 const PERMANENT_REFUSALS = new Set(["NotGranted", "NotActivePeripheral", "CallbackNotPermitted", "UnbudgetableSelector", "NotGrantedKeeper", "GrantExpired", "GrantEpochStale", "RungNotAllowed", "NoEntry", "NotKeeperPath", "ReduceNotAllowedAtRung"]);
 /** The world moved between valuation and send: re-evaluate rather than retry the same plan. */
-const SUPERSEDING = new Set(["RungNotCrossed", "NoPosition"]);
+// `PositionIsolated` (Next up 56): the short turned isolated between the read and the send — the next valuation's P4
+// names it; nothing the owner re-grants would clear it.
+const SUPERSEDING = new Set(["RungNotCrossed", "NoPosition", "PositionIsolated"]);
 /**
  * RT-20261128-1, v5.1 (founder, 2026-11-29): the keeper's nonces come from its own journal of signed sends
  * (`sendJournal.ts`), never from the node's pending count. A `latest` read more than MAX_LATEST_JUMP past the

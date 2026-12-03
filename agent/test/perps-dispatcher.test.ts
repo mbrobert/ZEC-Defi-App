@@ -194,6 +194,8 @@ describe("KeeperPerpsDispatcher — refusals, by the venue's own names", () => {
     const cases: [string, readonly unknown[], string, boolean | undefined][] = [
       ["RungNotAllowed", [1], "REFUSED", true],
       ["RungNotCrossed", [1, 16_000, 15_000], "SUPERSEDED", undefined],
+      // Next up 56: the position turned isolated between the keeper's read and its send — re-evaluate (P4 names it).
+      ["PositionIsolated", [], "SUPERSEDED", undefined],
       ["ReserveShort", [0n, 100n], "REFUSED", false],
       ["MarkOracleDeviation", [1n, 2n, 1111n], "FAILED", undefined],
       ["NotGranted", [KEEPER, VENUE, "0x12345678"], "REFUSED", true],
