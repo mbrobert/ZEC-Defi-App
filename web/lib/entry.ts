@@ -78,8 +78,11 @@ export async function fetchEntryReadiness(deps: Deps = {}): Promise<ZecEntryRead
     if (res.status !== 200) return SERVICE_UNREACHABLE;
     const body = (await res.json()) as Record<string, unknown> | null;
     if (body && body.ready === true && body.blockedBy === null) return { ready: true, blockedBy: null, reason: "" };
-    if (body && body.ready === false && (body.blockedBy === "facts-missing" || body.blockedBy === "flag-off") && typeof body.reason === "string" && body.reason.length > 0) {
-      return { ready: false, blockedBy: body.blockedBy, reason: body.reason };
+    // RT-20261124-3: the sentence is rebuilt here from `blockedBy` alone, from the same fixed copy the honest service
+    // sends; the service's own `reason` text is never shown, so a compromised service cannot put words (an address) on
+    // the step where the holder expects a deposit address.
+    if (body && body.ready === false && (body.blockedBy === "facts-missing" || body.blockedBy === "flag-off")) {
+      return zecEntryReadiness({ factsPresent: body.blockedBy !== "facts-missing", flagEnabled: body.blockedBy !== "flag-off" });
     }
     return SERVICE_UNREACHABLE;
   } catch {

@@ -5,8 +5,8 @@
  *
  * SHIPPED DARK: with `NEXT_PUBLIC_ZEC_ENTRY_ENABLED` unset this renders nothing at all. With the
  * flag on, the yield service is asked whether the entry's facts pass is complete; until it says so
- * the component prints the reason and offers nothing else, and no quote is asked of the bridge.
- * No page mounts it yet.
+ * the component prints the page's own sentence for why (never the service's text: RT-20261124-3) and
+ * offers nothing else, and no quote is asked of the bridge. Mounted on `/onboard`.
  *
  * The order on screen is the order of commitment: a preview that issues nothing, then the custody
  * and screening notes and one acknowledgement, then the real quote. The real quote's own numbers are

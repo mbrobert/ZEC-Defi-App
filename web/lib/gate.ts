@@ -274,8 +274,9 @@ export function unavailableGate(reason: string, source: GateView["source"]): Gat
 export async function fetchGate(baseUrl: string, signal?: AbortSignal): Promise<GateView> {
   const res = await fetch(`${baseUrl.replace(/\/$/, "")}/v1/gate`, { signal, cache: "no-store" });
   if (res.status === 503) {
-    const body = (await res.json().catch(() => ({}))) as { reason?: string };
-    return unavailableGate(body.reason ?? "gate_unavailable", "live");
+    const body = (await res.json().catch(() => ({}))) as { reason?: unknown };
+    // Only the service's known codes are kept (RT-20261124-3: never carry the service's free text toward the screen).
+    return unavailableGate(body.reason === "rates_unavailable" || body.reason === "rates_stale" ? body.reason : "gate_unavailable", "live");
   }
   if (!res.ok) throw new Error(`gate ${res.status}`);
   return normalizeGate(await res.json(), "live");
