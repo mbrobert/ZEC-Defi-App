@@ -889,6 +889,25 @@ export function grantTokenLimits(debtUsdc: number, collateral: GrantTokenPricing
 }
 
 /**
+ * RT-20261128-18: the lowest cbZEC price a keeper line is sized or capped at — Chainlink ZEC/USD less item 14's 3 %
+ * bound (`MAX_QUOTE_DIVERGENCE`, the same gap the cbZEC quote is flagged at). A cbZEC line is 2 × the debt at the
+ * price, so a price the read RPC pushed toward zero would size a line with no ceiling; this floor keeps it under
+ * about 2.06 × the debt at ZEC's price. A real slip of cbZEC below ZEC sizes at the floor: the line still repays the
+ * whole debt until cbZEC trades under about half of ZEC (2 ÷ 0.97 ≈ 2.06 lines of debt at the floor price).
+ * Design choice reusing an existing bound, not a chain fact. Null when ZEC/USD was not read.
+ */
+export function cbZecPriceFloorUsd(zecUsd: number | null | undefined): number | null {
+  return typeof zecUsd === "number" && Number.isFinite(zecUsd) && zecUsd > 0 ? zecUsd * (1 - MAX_QUOTE_DIVERGENCE) : null;
+}
+
+/** A cbZEC price raised to `cbZecPriceFloorUsd` (RT-20261128-18); an unusable price, or no floor, is returned as it is. */
+export function boundCbZecPrice(priceUsd: number | undefined, zecUsd: number | null | undefined): number | undefined {
+  const floor = cbZecPriceFloorUsd(zecUsd);
+  if (floor === null || typeof priceUsd !== "number" || !Number.isFinite(priceUsd) || priceUsd <= 0) return priceUsd;
+  return Math.max(priceUsd, floor);
+}
+
+/**
  * The most this app would ever set for each token's keeper line (Next up 13): `grantTokenLimits`'s own rule —
  * 2 × the whole debt at the token's price, in its decimals; USDC 2 × the debt; AERO the fixed line — for every
  * `BASE_TOKENS` token with a price in `pricesUsd` (USDC and AERO need none). A re-grant carries a live line only
@@ -933,7 +952,9 @@ export function grantPoolTokenPricing(symbols: readonly string[], market: Market
     // keeper grant (its cbZEC line — the pool-direct callback's payment — could not be sized) and
     // the wizard's "grant it later" was a promise nothing could keep. A budget line is a CAP in the
     // token's own units, so the pool's own USDC price is an honest size for it when Aave has none.
-    const priceUsd = sym === "USDC" ? 1 : Number.isFinite(aave) && (aave as number) > 0 ? (aave as number) : (poolImplied[sym] ?? NaN);
+    // RT-20261128-18: cbZEC's pool price is floored at ZEC/USD less 3 %, so a pushed pool cannot size an unbounded line.
+    const implied = sym === "cbZEC" ? boundCbZecPrice(poolImplied[sym], market.zecUsd) : poolImplied[sym];
+    const priceUsd = sym === "USDC" ? 1 : Number.isFinite(aave) && (aave as number) > 0 ? (aave as number) : (implied ?? NaN);
     return { address: t.address, symbol: sym as TokenSymbol, decimals: t.decimals, priceUsd };
   });
 }
@@ -969,8 +990,10 @@ export async function poolImpliedUsdPrices(read: ReadClient, pools: readonly { p
  * market's oracle (read through the pinned lane) and the Aero USDC/cbZEC pool's live spot. A lower price sizes a
  * larger cbZEC line, so the keeper can always sell enough to repay; the founder chose the live spot knowing a
  * one-block push on the pool can widen that line until the next re-grant. Either price missing refuses by name.
+ * RT-20261128-18: the answer is floored at `cbZecPriceFloorUsd(zecUsd)` (Chainlink ZEC/USD, passed in from the market
+ * read), and refused when ZEC/USD was not read.
  */
-export async function cbZecGrantPriceUsd(read: ReadClient, opts: { registry: Address; pins: CbzecPins }): Promise<number | Error> {
+export async function cbZecGrantPriceUsd(read: ReadClient, opts: { registry: Address; pins: CbzecPins; zecUsd: number | null }): Promise<number | Error> {
   // RT-20261128-9: priced for an EXISTING loan — the pinned venue and market, not the open-only gates (a venue change
   // pending, or the registry now naming another venue, must not stop a grant renewal on a loan already open).
   const price1e36 = await readCbZecPinnedOraclePrice(read, { registry: opts.registry, pins: opts.pins });
@@ -985,7 +1008,11 @@ export async function cbZecGrantPriceUsd(read: ReadClient, opts: { registry: Add
   }
   if (!(typeof spot === "number" && Number.isFinite(spot) && spot > 0)) return new Error("the Aero USDC/cbZEC pool's price could not be read");
   if (!(Number.isFinite(oracle) && oracle > 0)) return new Error("cbZEC's market price could not be read");
-  return Math.min(oracle, spot);
+  // RT-20261128-18: never under ZEC/USD less 3 % — a read RPC answering a near-zero oracle and a pushed spot would
+  // otherwise size a line with no ceiling. ZEC/USD unread: the line cannot be bounded, so it is refused by name.
+  const bounded = boundCbZecPrice(Math.min(oracle, spot), opts.zecUsd);
+  if (cbZecPriceFloorUsd(opts.zecUsd) === null || bounded === undefined) return new Error("ZEC's price could not be read, so cbZEC's keeper line cannot be bounded");
+  return bounded;
 }
 
 /**

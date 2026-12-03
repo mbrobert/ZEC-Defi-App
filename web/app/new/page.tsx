@@ -242,7 +242,7 @@ function Wizard() {
       // with no cap is refused. Required only when cbZEC is the collateral being sized.
       const held = s.mode === "live" ? (account?.collateral ?? []).map((h) => h.symbol as string) : [];
       if (cbZecCapNeeded({ collateral: state.collateral, held, liveTokens: (liveGrant?.tokens ?? []).map((t) => t.token) })) {
-        const p = publicClient && deployment && !deployment.demo ? await cbZecGrantPriceUsd(publicClient as never, { registry: deployment.registry, pins: cbzecPins() }) : new Error("cbZEC's price could not be read");
+        const p = publicClient && deployment && !deployment.demo ? await cbZecGrantPriceUsd(publicClient as never, { registry: deployment.registry, pins: cbzecPins(), zecUsd: market.zecUsd ?? null }) : new Error("cbZEC's price could not be read");
         if (p instanceof Error) {
           if (state.collateral === "cbZEC") return p;
         } else {

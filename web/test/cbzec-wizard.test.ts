@@ -220,13 +220,13 @@ test("runOpen: a suspect cbZEC lane (the pinned venue names another Morpho) refu
 });
 
 test("cbZEC grant price: the lower of Morpho's oracle and the Aero pool's live spot; either missing refuses", async () => {
-  const p = await cbZecGrantPriceUsd(chain().client, { registry: REGISTRY, pins: PINS });
+  const p = await cbZecGrantPriceUsd(chain().client, { registry: REGISTRY, pins: PINS, zecUsd: 745.73894 });
   assert.ok(typeof p === "number" && Math.abs(p - 743.47) < 0.01, String(p)); // spot 743.47 < oracle 745.74
-  const higherSpot = await cbZecGrantPriceUsd(chain({ "pool.slot0": [sqrtFor(760), 0, 0, 0, 0, true] }).client, { registry: REGISTRY, pins: PINS });
+  const higherSpot = await cbZecGrantPriceUsd(chain({ "pool.slot0": [sqrtFor(760), 0, 0, 0, 0, true] }).client, { registry: REGISTRY, pins: PINS, zecUsd: 745.73894 });
   assert.ok(typeof higherSpot === "number" && Math.abs(higherSpot - 745.73894) < 1e-6, String(higherSpot));
-  const noPool = await cbZecGrantPriceUsd(chain({ "pool.slot0": new Error("down") }).client, { registry: REGISTRY, pins: PINS });
+  const noPool = await cbZecGrantPriceUsd(chain({ "pool.slot0": new Error("down") }).client, { registry: REGISTRY, pins: PINS, zecUsd: 745.73894 });
   assert.ok(noPool instanceof Error && /Aero USDC\/cbZEC pool/.test(noPool.message));
-  const noLane = await cbZecGrantPriceUsd(chain({ "venue.oraclePrice": 0n }).client, { registry: REGISTRY, pins: PINS });
+  const noLane = await cbZecGrantPriceUsd(chain({ "venue.oraclePrice": 0n }).client, { registry: REGISTRY, pins: PINS, zecUsd: 745.73894 });
   assert.ok(noLane instanceof Error && /market price could not be read/.test(noLane.message));
 });
 

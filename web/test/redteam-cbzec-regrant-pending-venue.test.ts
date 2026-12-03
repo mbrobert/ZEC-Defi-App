@@ -25,7 +25,7 @@ const PENDING = { "registry.pendingVenue": { venue: ATK, priceFeed: ZERO, eta: 1
 const MOVED = { "registry.venueOf": ATK };
 
 test("control: the honest chain prices a cbZEC re-grant", async () => {
-  const p = await cbZecGrantPriceUsd(chain().client, { registry: REGISTRY, pins: PINS });
+  const p = await cbZecGrantPriceUsd(chain().client, { registry: REGISTRY, pins: PINS, zecUsd: 745.73894 });
   assert.ok(typeof p === "number" && p > 0, String(p));
 });
 
@@ -37,11 +37,11 @@ test("control: a pending or moved cbZEC venue still keeps the lane shut for new 
 });
 
 test("RT-20261128-9: a cbZEC venue change pending in the registry does not stop an existing holder's keeper re-grant", async () => {
-  const p = await cbZecGrantPriceUsd(chain(PENDING).client, { registry: REGISTRY, pins: PINS });
+  const p = await cbZecGrantPriceUsd(chain(PENDING).client, { registry: REGISTRY, pins: PINS, zecUsd: 745.73894 });
   assert.ok(typeof p === "number" && p > 0, `the re-grant is refused while a venue change waits: ${p instanceof Error ? p.message : String(p)}`);
 });
 
 test("RT-20261128-9: a cbZEC venue that moved in the registry does not stop an existing holder's keeper re-grant", async () => {
-  const p = await cbZecGrantPriceUsd(chain(MOVED).client, { registry: REGISTRY, pins: PINS });
+  const p = await cbZecGrantPriceUsd(chain(MOVED).client, { registry: REGISTRY, pins: PINS, zecUsd: 745.73894 });
   assert.ok(typeof p === "number" && p > 0, `the re-grant is refused after the venue moved: ${p instanceof Error ? p.message : String(p)}`);
 });
