@@ -50,3 +50,16 @@ test("RT-20261128-18: with ZEC/USD unread a pool price is no cap for a carried c
   const caps = grantCapPrices({ implied: { cbZEC: 1e-12 }, market: { reserves: DEMO_MARKET.reserves, zecUsdAgreed: null } });
   assert.equal("cbZEC" in caps, false, String(caps.cbZEC));
 });
+
+// Triage reopen (verifier bypass 2f21f6f): any cbZEC row in `market.reserves` — a lying RPC's Aave "reserve", or the row
+// `marketForCollateral` builds from the lane's own oracle — is never a cbZEC line's price; only the floored pool price is.
+test("RT-20261128-18: a cbZEC price in market.reserves (lying Aave read or the lane's oracle row) never sizes the line", () => {
+  const tiny = { ...DEMO_MARKET.reserves.cbBTC!, symbol: "cbZEC" as const, priceUsd: 1e-8 };
+  const market = { ...DEMO_MARKET, reserves: { ...DEMO_MARKET.reserves, cbZEC: tiny }, zecUsd: ZEC_USD, zecUsdAgreed: ZEC_USD };
+  const [t] = grantPoolTokenPricing(["cbZEC"], market, { cbZEC: 740 });
+  assert.equal(t.priceUsd, 740, "the pool's own price, above the floor");
+  const [f] = grantPoolTokenPricing(["cbZEC"], market, { cbZEC: 0.5 });
+  assert.ok(Math.abs(f.priceUsd - ZEC_USD * 0.97) < 1e-6, String(f.priceUsd));
+  const [n] = grantPoolTokenPricing(["cbZEC"], { ...market, zecUsdAgreed: null }, { cbZEC: 740 });
+  assert.ok(Number.isNaN(n.priceUsd), "no floor, no price — the reserve row is not a fallback");
+});

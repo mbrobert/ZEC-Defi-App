@@ -1047,7 +1047,12 @@ export function grantPoolTokenPricing(symbols: readonly string[], market: Market
     // token's own units, so the pool's own USDC price is an honest size for it when Aave has none.
     // RT-20261128-18: cbZEC's pool price is floored at ZEC/USD less 3 %, so a pushed pool cannot size an unbounded line;
     // with ZEC/USD unread it is no price at all, and `grantTokenLimits` refuses the grant by name.
-    const implied = sym === "cbZEC" ? boundCbZecPrice(poolImplied[sym], market.zecUsdAgreed) : poolImplied[sym];
+    // RT-20261128-18 (reopened by the triage verifier, 2f21f6f): cbZEC never takes a `market.reserves` price. Aave
+    // lists no cbZEC, so a cbZEC "reserve" there is either the read RPC's invention (readMarket reads one for every
+    // collateral symbol) or `marketForCollateral`'s row built from the lane's own oracle; neither is floored, and
+    // either one outranked the floored pool price, so a 1e-8 USD answer sized an unbounded line. Only the bounded price.
+    if (sym === "cbZEC") return { address: t.address, symbol: sym as TokenSymbol, decimals: t.decimals, priceUsd: boundCbZecPrice(poolImplied[sym], market.zecUsdAgreed) ?? NaN };
+    const implied = poolImplied[sym];
     const priceUsd = sym === "USDC" ? 1 : Number.isFinite(aave) && (aave as number) > 0 ? (aave as number) : (implied ?? NaN);
     return { address: t.address, symbol: sym as TokenSymbol, decimals: t.decimals, priceUsd };
   });
