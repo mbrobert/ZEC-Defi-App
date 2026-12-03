@@ -96,6 +96,9 @@ contract DeployTest is Fixture {
         assertEq(BaseAddresses.CCTP_MESSAGE_TRANSMITTER_V2, 0x81D40F21F12A8F0E3252Bccb954D722d4c464B64);
         assertEq(BaseAddresses.CCTP_DOMAIN_BASE, 6);
         assertEq(BaseAddresses.CCTP_DOMAIN_SOLANA, 5);
+        assertEq(BaseAddresses.CCTP_DOMAIN_HYPEREVM, 19);
+        // VERIFIED-BASE-FACTS, the 2026-09-06 addendum and Addendum 28 (the Slipstream SwapRouter)
+        assertEq(BaseAddresses.AERODROME_SWAP_ROUTER, 0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5);
     }
 
     function test_guardRefusesUnknownChainWithoutOptIn() public {
@@ -197,13 +200,104 @@ contract DeployTest is Fixture {
         c.cctpTokenMessenger = BaseAddresses.CCTP_TOKEN_MESSENGER_V2;
         c.cctpDomainSolana = BaseAddresses.CCTP_DOMAIN_SOLANA;
         c.cctpDomainHyperEvm = BaseAddresses.CCTP_DOMAIN_HYPEREVM;
+        c.aerodromeSwapRouter = BaseAddresses.AERODROME_SWAP_ROUTER;
         address[9] memory withCode = [
             c.usdc, c.weth, c.cbbtc, c.cbzec, c.aero, c.engineRewardToken, c.permit2, c.engine, c.morpho
         ];
         for (uint256 i = 0; i < withCode.length; i++) {
             vm.etch(withCode[i], hex"00");
         }
+        vm.etch(c.aerodromeSwapRouter, hex"00");
         vm.etch(c.aaveProvider, address(aave).code);
+    }
+
+    // ---- RT-20261126-24: on Base every env-named dependency is the recorded address -------------------------
+
+    /// The row's proof: an impostor Aave provider whose getters return the REAL pool, data provider and oracle
+    /// passes every drift check; the pin refuses it by address before it is asked anything.
+    function test_RT20261126_24_anImpostorProviderThatDescribesItselfHonestlyIsRefused() public {
+        ImpostorProvider impostor = new ImpostorProvider();
+        Deploy.Config memory c = _pinnedMainnetConfig();
+        c.aaveProvider = address(impostor);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Deploy.NotPinned.selector, "AAVE_POOL_ADDRESSES_PROVIDER", BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER, address(impostor)
+            )
+        );
+        script.guard(c);
+    }
+
+    function test_RT20261126_24_everyEnvNamedAddressIsPinnedOnBase() public {
+        address x = makeAddrView("impostor");
+        string[16] memory names = [
+            "WETH", "CBBTC", "AERO", "ENGINE_REWARD_TOKEN", "AAVE_POOL_ADDRESSES_PROVIDER", "CHAINLINK_CBBTC_USD",
+            "CHAINLINK_ETH_USD", "PYTH", "AERO_CBZEC_USDC_POOL", "AERO_CBZEC_USDC_NPM", "AERO_CBZEC_USDC_GAUGE", "PERMIT2",
+            "SNUGGLE_ENGINE", "AERODROME_SWAP_ROUTER", "CCTP_TOKEN_MESSENGER_V2", "USDC"
+        ];
+        address[16] memory expected = [
+            BaseAddresses.WETH, BaseAddresses.CBBTC, BaseAddresses.AERO, BaseAddresses.AERODROME_AERO,
+            BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER, BaseAddresses.CHAINLINK_CBBTC_USD, BaseAddresses.CHAINLINK_ETH_USD,
+            BaseAddresses.PYTH, BaseAddresses.AERO_USDC_CBZEC_POOL, BaseAddresses.AERO_NPM, BaseAddresses.AERO_USDC_CBZEC_GAUGE,
+            BaseAddresses.PERMIT2, BaseAddresses.SNUGGLE_ENGINE, BaseAddresses.AERODROME_SWAP_ROUTER,
+            BaseAddresses.CCTP_TOKEN_MESSENGER_V2, BaseAddresses.USDC
+        ];
+        for (uint256 i = 0; i < names.length; i++) {
+            Deploy.Config memory c = _pinnedMainnetConfig();
+            if (i == 0) c.weth = x;
+            else if (i == 1) c.cbbtc = x;
+            else if (i == 2) c.aero = x;
+            else if (i == 3) c.engineRewardToken = x;
+            else if (i == 4) c.aaveProvider = x;
+            else if (i == 5) c.chainlinkCbbtcUsd = x;
+            else if (i == 6) c.chainlinkEthUsd = x;
+            else if (i == 7) c.pyth = x;
+            else if (i == 8) c.cbzecUsdcPool = x;
+            else if (i == 9) c.cbzecUsdcNpm = x;
+            else if (i == 10) c.cbzecUsdcGauge = x;
+            else if (i == 11) c.permit2 = x;
+            else if (i == 12) c.engine = x;
+            else if (i == 13) c.aerodromeSwapRouter = x;
+            else if (i == 14) c.cctpTokenMessenger = x;
+            else c.usdc = x;
+            vm.expectRevert(abi.encodeWithSelector(Deploy.NotPinned.selector, names[i], expected[i], x));
+            script.guard(c);
+        }
+        Deploy.Config memory p = _pinnedMainnetConfig();
+        p.pythZecUsd = keccak256("another feed");
+        vm.expectRevert(abi.encodeWithSelector(Deploy.FeedIdNotPinned.selector, BaseAddresses.PYTH_ZEC_USD, p.pythZecUsd));
+        script.guard(p);
+    }
+
+    /// The comment on RT-20261126-24 in AUDIT-2026-11-27-redteam: swapping 5 and 19 would burn every Base-to-Solana
+    /// rescue towards HyperEVM. Each domain is its constant or 0 (that rail off); so is the messenger.
+    function test_RT20261126_24_theCctpDomainsArePinnedOrOff() public {
+        Deploy.Config memory c = _pinnedMainnetConfig();
+        c.cctpDomainSolana = BaseAddresses.CCTP_DOMAIN_HYPEREVM;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Deploy.CctpDomainNotPinned.selector, "CCTP_DOMAIN_SOLANA", BaseAddresses.CCTP_DOMAIN_SOLANA, BaseAddresses.CCTP_DOMAIN_HYPEREVM
+            )
+        );
+        script.guard(c);
+        c = _pinnedMainnetConfig();
+        c.cctpDomainHyperEvm = BaseAddresses.CCTP_DOMAIN_SOLANA;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Deploy.CctpDomainNotPinned.selector, "CCTP_DOMAIN_HYPEREVM", BaseAddresses.CCTP_DOMAIN_HYPEREVM, BaseAddresses.CCTP_DOMAIN_SOLANA
+            )
+        );
+        script.guard(c);
+        // Off is allowed: messenger 0 and both domains 0 pass the pins and stop at the next check (Aave's drift).
+        c = _pinnedMainnetConfig();
+        c.cctpTokenMessenger = address(0);
+        c.cctpDomainSolana = 0;
+        c.cctpDomainHyperEvm = 0;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Deploy.AaveProviderDrift.selector, "pool", BaseAddresses.AAVE_POOL, BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER
+            )
+        );
+        script.guard(c);
     }
 
     function test_guardCatchesAaveProviderDrift() public {
@@ -681,5 +775,20 @@ contract DeployCbzecGuardTest is Fixture {
         guardPool.setMode(MockCLPool.Mode.Revert);
         vm.expectRevert(abi.encodeWithSelector(Deploy.NoObservationHistory.selector, "cbZEC guard pool", address(guardPool), uint32(1800)));
         script.guard(c);
+    }
+}
+
+/// @dev RT-20261126-24: a provider at a non-recorded address that answers every getter with the verified constants.
+contract ImpostorProvider {
+    function getPool() external pure returns (address) {
+        return BaseAddresses.AAVE_POOL;
+    }
+
+    function getPoolDataProvider() external pure returns (address) {
+        return BaseAddresses.AAVE_POOL_DATA_PROVIDER;
+    }
+
+    function getPriceOracle() external pure returns (address) {
+        return BaseAddresses.AAVE_ORACLE;
     }
 }

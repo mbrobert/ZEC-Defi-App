@@ -117,7 +117,7 @@ ZEC, not cbZEC.**
 > **Two of these were probed on 2026-09-06 and the Morpho ids on 2026-09-07 — see the Addenda below.** The
 > Aerodrome Slipstream SwapRouter, Multicall3 and both Morpho market ids are now verified; the rest stands.
 
-- **Aerodrome Slipstream SwapRouter** — address not read; `contracts/script/Deploy.s.sol` requires it from `AERODROME_SWAP_ROUTER` and refuses mainnet without it; `exactInputSingle` shape unprobed.
+- ~~**Aerodrome Slipstream SwapRouter** — address not read; `contracts/script/Deploy.s.sol` requires it from `AERODROME_SWAP_ROUTER` and refuses mainnet without it; `exactInputSingle` shape unprobed.~~ **Read in the 2026-09-06 addendum below (`0xBE6D…18a5`) and Addendum 28; since 2026-12-03 `BaseAddresses.AERODROME_SWAP_ROUTER`, which the deploy requires on Base (RT-20261126-24).**
 - **Multicall3** `0xcA11bde05977b3631167028862bE2a173976CA11` — not read; the web uses viem's `base` chain definition with a per-call fallback; the keeper does one `eth_call` per read.
 - **Morpho Blue market ids** for cbBTC/USDC and WETH/USDC — ~~not discovered~~ **discovered and chain-verified 2026-09-07, re-read the same day at block 51,003,524 (see the Morpho addendum below)**; `MorphoBlueVenue` is built over them and re-derives each id from `idToMarketParams` at construction.
 - ~~**CoW GPv2VaultRelayer** — not read; the web reads `settlement.vaultRelayer()` at runtime.~~ **Read 2026-11-22 (Addendum 19 §6): `0xC92E8bdf79f0507f65a392b0ab4667716BFE0110`.**

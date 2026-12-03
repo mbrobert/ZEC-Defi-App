@@ -204,9 +204,14 @@ probe). The yield API the script starts is there for the web app and for
 SwapRouter is now code-verified as
 `0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5` in the 2026-09-06 addendum to
 `docs/VERIFIED-BASE-FACTS.md`, and the circulating "UniversalRouter"
-`0x6Cb442acF35158D5eDa88fe602Ef9Cf89694fFEa` has **no code on Base**; every
-dependency address holds code; and Aave's `PoolAddressesProvider` still resolves
-to the verified pool / data provider / oracle (`AaveProviderDrift` otherwise).
+`0x6Cb442acF35158D5eDa88fe602Ef9Cf89694fFEa` has **no code on Base**; on Base
+every env-named dependency (tokens, feeds, Aave's provider, Morpho and its market
+ids, the engine, Permit2, the SwapRouter, Aero's pool, manager and gauge, the CCTP
+messenger and domains) equals its `BaseAddresses` constant (`requireBasePins`:
+`NotPinned`, `MarketNotPinned`, `CctpDomainNotPinned` otherwise; RT-20261124-4,
+RT-20261126-24); every dependency address holds code; and Aave's
+`PoolAddressesProvider` still resolves to the verified pool / data provider /
+oracle (`AaveProviderDrift` otherwise).
 
 Deploy order is **registry → venue → assets**: `AaveV3Venue` now takes the
 registry at construction so it can enforce the offer and the entry

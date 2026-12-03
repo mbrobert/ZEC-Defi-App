@@ -43,9 +43,8 @@ import {KeeperTwapGuard} from "../src/libraries/KeeperTwapGuard.sol";
 
 /// @notice Base mainnet (chain id 8453) addresses — EVERY one from docs/VERIFIED-BASE-FACTS.md
 ///         (read live 2026-09-05) or AUDIT-FINDINGS Part 1 (engine, 2026-09-03). Nothing else may
-///         appear here. The one address the product needs that is NOT verified — the Aerodrome
-///         Slipstream SwapRouter — must be supplied by env after being probed, and the script
-///         refuses to run on mainnet without it.
+///         appear here. On Base the deploy refuses any env value that differs from these
+///         (`Deploy.requireBasePins`, RT-20261124-4 / RT-20261126-24).
 library BaseAddresses {
     uint256 internal constant CHAIN_ID = 8453;
 
@@ -88,6 +87,10 @@ library BaseAddresses {
     ///      router and the NonfungiblePositionManager 2026-09-06, and from the WETH/USDC CL100 pool
     ///      `0xb2cc…DC59` 2026-09-10 at block 51,145,283 (VERIFIED-BASE-FACTS, the 2026-09-06 addendum and Addendum 5).
     address internal constant AERODROME_CL_FACTORY = 0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A;
+    /// @dev The Slipstream SwapRouter bound to that factory: code present (19,818 B), `factory()` = the factory above,
+    ///      `WETH9()` = the WETH predeploy (VERIFIED-BASE-FACTS, the 2026-09-06 addendum); its minimum-out refusal
+    ///      re-read at block 62,681,992 (Addendum 28). Still required from `AERODROME_SWAP_ROUTER`, and on Base pinned to this.
+    address internal constant AERODROME_SWAP_ROUTER = 0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5;
     /// @dev Aero's concentrated-liquidity deployment, the one the direct venue binds to (D19; VERIFIED-BASE-FACTS
     ///      Addenda 26 and 27, read 2026-11-26, block 62,668,608): the CLFactory the USDC/cbZEC pool, the NPM and
     ///      the SwapRouter all answer as `factory()`; the NPM (`pool.nft()` = `gauge.nft()`); the pool's gauge
@@ -147,7 +150,7 @@ library BaseAddresses {
 ///   CONFIRM_BASE_MAINNET     "true" to allow chain id 8453 (the guard)
 ///   TREASURY                 fee destination (required on mainnet; must not be the broadcaster)
 ///   REGISTRY_OWNER           CollateralRegistry owner — a Safe on mainnet (required on mainnet)
-///   AERODROME_SWAP_ROUTER    Slipstream SwapRouter — PROBED, not in VERIFIED-BASE-FACTS (required)
+///   AERODROME_SWAP_ROUTER    Slipstream SwapRouter (required; on Base it must be BaseAddresses.AERODROME_SWAP_ROUTER)
 ///   PERFORMANCE_BPS          default 1000  (packages/shared FEES.performanceBps; capped on chain)
 ///   ENTRY_HF_FLOOR_WAD       default 1.13e18 (packages/shared ENTRY_HF_FLOOR; 1.13 since 2026-11-28, Next up 89)
 ///   CCTP_TOKEN_MESSENGER_V2  default BaseAddresses (Circle's messenger; 0 turns closeLpAndBurn off)
@@ -192,7 +195,9 @@ library BaseAddresses {
 ///   PYTH_MAX_AGE / PYTH_MAX_DEVIATION_BPS / PYTH_TWAP_WINDOW  adapter params (defaults 60 / 300 / 1800)
 ///   ALLOW_ANY_CHAIN          "true" to run on a non-Base chain with ALL addresses given by env
 ///                            (local / test only; every constant above can be overridden by an env
-///                            var of the same name)
+///                            var of the same name OFF Base. On Base every dependency must equal its
+///                            BaseAddresses constant — `requireBasePins` — and the CCTP messenger and
+///                            domains may only be the constant or 0, which turns that rail off)
 ///
 /// Usage:
 ///   CONFIRM_BASE_MAINNET=true TREASURY=0x… REGISTRY_OWNER=0x… AERODROME_SWAP_ROUTER=0x… \
@@ -305,6 +310,11 @@ contract Deploy is Script {
     ///         id is the hash of its loan token, collateral, oracle, IRM and LLTV, so pinning the id (with Morpho
     ///         itself pinned) pins the oracle and the LLTV too (RT-20261124-4).
     error MarketNotPinned(bytes32 id);
+    /// @notice On Base mainnet the Pyth feed id is not the recorded one.
+    error FeedIdNotPinned(bytes32 expected, bytes32 actual);
+    /// @notice On Base mainnet a CCTP destination domain is neither the recorded one nor 0 (that rail off): a swap
+    ///         of Solana's 5 and HyperEVM's 19 would send every Base-to-Solana burn to HyperEVM (RT-20261126-24).
+    error CctpDomainNotPinned(string what, uint32 expected, uint32 actual);
 
     /// @dev Observation slots added per call when raising the pool's history: ~23,000 gas each
     ///      (simulated 2026-11-23), so ~18.4 million gas a call, under Base's 40 million per block.
@@ -555,6 +565,34 @@ contract Deploy is Script {
         _pin("CBZEC_GUARD_POOL", BaseAddresses.AERO_USDC_CBZEC_POOL, c.cbzecGuardPool);
         _pin("CHAINLINK_ZEC_USD", BaseAddresses.CHAINLINK_ZEC_USD, c.chainlinkZecUsd);
         _pin("CHAINLINK_SEQUENCER_UPTIME", BaseAddresses.CHAINLINK_L2_SEQUENCER_UPTIME, c.sequencerUptimeFeed);
+        // RT-20261126-24: everything else the env can name. The drift checks that follow in `guard` (Aave's
+        // provider getters, the messenger's transmitter, the pool's pointers) still run: they catch the RECORDED
+        // contracts changing under us, which a pin cannot.
+        _pin("WETH", BaseAddresses.WETH, c.weth);
+        _pin("CBBTC", BaseAddresses.CBBTC, c.cbbtc);
+        _pin("AERO", BaseAddresses.AERO, c.aero);
+        _pin("ENGINE_REWARD_TOKEN", BaseAddresses.AERODROME_AERO, c.engineRewardToken);
+        _pin("AAVE_POOL_ADDRESSES_PROVIDER", BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER, c.aaveProvider);
+        _pin("CHAINLINK_CBBTC_USD", BaseAddresses.CHAINLINK_CBBTC_USD, c.chainlinkCbbtcUsd);
+        _pin("CHAINLINK_ETH_USD", BaseAddresses.CHAINLINK_ETH_USD, c.chainlinkEthUsd);
+        _pin("PYTH", BaseAddresses.PYTH, c.pyth);
+        if (c.pythZecUsd != BaseAddresses.PYTH_ZEC_USD) revert FeedIdNotPinned(BaseAddresses.PYTH_ZEC_USD, c.pythZecUsd);
+        _pin("AERO_CBZEC_USDC_POOL", BaseAddresses.AERO_USDC_CBZEC_POOL, c.cbzecUsdcPool);
+        _pin("AERO_CBZEC_USDC_NPM", BaseAddresses.AERO_NPM, c.cbzecUsdcNpm);
+        _pin("AERO_CBZEC_USDC_GAUGE", BaseAddresses.AERO_USDC_CBZEC_GAUGE, c.cbzecUsdcGauge);
+        _pin("PERMIT2", BaseAddresses.PERMIT2, c.permit2);
+        _pin("SNUGGLE_ENGINE", BaseAddresses.SNUGGLE_ENGINE, c.engine);
+        _pin("AERODROME_SWAP_ROUTER", BaseAddresses.AERODROME_SWAP_ROUTER, c.aerodromeSwapRouter);
+        // The CCTP rail may be switched off (0), never pointed elsewhere.
+        if (c.cctpTokenMessenger != address(0)) {
+            _pin("CCTP_TOKEN_MESSENGER_V2", BaseAddresses.CCTP_TOKEN_MESSENGER_V2, c.cctpTokenMessenger);
+        }
+        if (c.cctpDomainSolana != 0 && c.cctpDomainSolana != BaseAddresses.CCTP_DOMAIN_SOLANA) {
+            revert CctpDomainNotPinned("CCTP_DOMAIN_SOLANA", BaseAddresses.CCTP_DOMAIN_SOLANA, c.cctpDomainSolana);
+        }
+        if (c.cctpDomainHyperEvm != 0 && c.cctpDomainHyperEvm != BaseAddresses.CCTP_DOMAIN_HYPEREVM) {
+            revert CctpDomainNotPinned("CCTP_DOMAIN_HYPEREVM", BaseAddresses.CCTP_DOMAIN_HYPEREVM, c.cctpDomainHyperEvm);
+        }
     }
 
     function _pin(string memory what, address expected, address actual) internal pure {
