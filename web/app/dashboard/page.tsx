@@ -29,7 +29,7 @@ import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
 import { grantDebtUsd, grantSizingComplete, mergeGrantLines, sizingBasisOf, sizingChanged } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
-import { collateralPriceUsd, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
+import { collateralPriceUsd, debtSumUnproven, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
 import { readCbZecExit } from "@/lib/cbzec";
 import ZecExitStep from "@/components/ZecExitStep";
 import { runBaseExit } from "@/lib/exit";
@@ -178,6 +178,8 @@ export default function DashboardPage() {
           : "no deployment configured; the floor's ladder is shown";
   const band = hfBand(view.hf, ladder);
   const ltvBps = currentLtvBps(view.collateralUsd, view.debtUsd);
+  // Next up 144: while a venue that has not proven its lender owes, the summed debt may count the pool twice.
+  const debtUnproven = debtSumUnproven(view.venues);
   // Audit wave 2, M-HIGH-2: this page and the keeper read every venue the registry names through
   // ICollateralVenue. An asset on a venue that does not answer it is invisible to both, so say so
   // and offer no keeper grant for it.
@@ -566,9 +568,17 @@ export default function DashboardPage() {
           <NotifyBanner hf={view.hf} collateral={primary?.symbol ?? "your collateral"} ladder={ladder} />
 
           <BlurFade delay={0.12} className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
-            <StatTile label="Value" value={fmtUsd0(netValue)} sub={`after ${fmtUsd0(view.debtUsd)} debt`} hint={`Collateral ${fmtUsd0(view.collateralUsd)} + LP ${fmtUsd0(lpValue)}${view.accountUsdc > 0 ? ` + USDC ${fmtUsd0(view.accountUsdc)}` : ""} − debt ${fmtUsd0(view.debtUsd)}. What a full close returns before exit costs.`} testId="tile-net" />
+            {debtUnproven ? (
+              <StatTile label="Value" value="unreadable" sub="the debt is unproven" tone="warn" hint={debtUnproven} testId="tile-net" />
+            ) : (
+              <StatTile label="Value" value={fmtUsd0(netValue)} sub={`after ${fmtUsd0(view.debtUsd)} debt`} hint={`Collateral ${fmtUsd0(view.collateralUsd)} + LP ${fmtUsd0(lpValue)}${view.accountUsdc > 0 ? ` + USDC ${fmtUsd0(view.accountUsdc)}` : ""} − debt ${fmtUsd0(view.debtUsd)}. What a full close returns before exit costs.`} testId="tile-net" />
+            )}
             <StatTile label="Health factor" value={fmtHf(view.hf)} sub={band.label} tone={band.kind} hint="Read from every lending venue the registry names for your collateral; the worst is shown. Liquidation at 1.0." testId="tile-hf" />
-            <StatTile label="Borrowed" value={`${fmtUsd0(view.debtUsd)}`} sub={view.hasDebt ? `${fmtPct(ltvBps / 100, 1)} of collateral · ${fmtPct(market.usdcBorrowAprPct)}` : "no debt"} hint="USDC, at a variable rate." testId="tile-debt" />
+            {debtUnproven ? (
+              <StatTile label="Borrowed" value="unreadable" sub="a venue did not say which lender it uses" tone="warn" hint={debtUnproven} testId="tile-debt" />
+            ) : (
+              <StatTile label="Borrowed" value={`${fmtUsd0(view.debtUsd)}`} sub={view.hasDebt ? `${fmtPct(ltvBps / 100, 1)} of collateral · ${fmtPct(market.usdcBorrowAprPct)}` : "no debt"} hint="USDC, at a variable rate." testId="tile-debt" />
+            )}
             <StatTile label="Rewards" value={fmtUsd(claimable.net)} sub="after fee" hint={`${fmtUsd(claimable.gross)} accrued − ${fmtUsd(claimable.performanceFee)} fee. Aerodrome's gauges stopped paying on 2026-10-22, so nothing new accrues there.`} testId="tile-claim" />
           </BlurFade>
 
@@ -683,7 +693,8 @@ export default function DashboardPage() {
               <details className="text-[13px] text-oil-ink2">
                 <summary className="chev cursor-pointer">Details</summary>
                 <div className="mt-2 space-y-3">
-                  {view.hasDebt && (
+                  {view.hasDebt && debtUnproven && <p data-testid="debt-unproven">{debtUnproven}.</p>}
+                  {view.hasDebt && !debtUnproven && (
                     <p className="num">
                       Borrowed {fmtUsd(view.debtUsd)} USDC against {view.holdings.map((h) => `${fmtAmount(h.amount, 6)} ${h.symbol}`).join(", ")} ({fmtUsd0(view.collateralUsd)}); loan-to-value (LTV) {fmtPct(ltvBps / 100, 1)}, account liquidation threshold {fmtPct(view.ltBps / 100, 1)}.
                       {primary ? ` Liquidation at ${fmtUsd0(liqPrice)}; ${primary.symbol} now ${fmtUsd0(primary.priceUsd)}.` : ""}

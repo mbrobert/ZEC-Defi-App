@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { AAVE_V3, BASE_TOKENS, CURATED_POOLS, MORPHO_BLUE, PERMIT2 } from "@zyo/shared";
-import { decodeReserve, readAccount, readDeployment, readHoldCloseNeeds, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
+import { debtSumUnproven, decodeReserve, readAccount, readDeployment, readHoldCloseNeeds, readKeeperGrant, readMarket, readPendingVenues, readVenueHealth, safeMulticall, type ReadClient } from "../lib/reads";
 import { accountHf, collateralTotals, hfBand } from "../lib/math";
 import { grantDebtUsd } from "../lib/keeper";
 import { DEMO_MARKET } from "../lib/demo";
@@ -1167,4 +1167,21 @@ test("review of ebfaf1c: an unpriced holding (cbZEC while ZEC/USD is unavailable
   assert.equal(t.ltBps, 7800);
   assert.deepEqual(t.unpriced, ["cbZEC"]);
   assert.deepEqual(collateralTotals([]), { collateralUsd: 0, ltBps: 0, unpriced: [] });
+});
+
+test("Next up 144: the dashboard's debt sum is unproven while a venue that has not said which lender it uses owes more than dust — the Borrowed / Value / LTV tiles read unreadable, never twice the debt", async () => {
+  const market = await readMarket(fakeClient());
+  // The Aave venue's PROVIDER() row dropped and it has no MORPHO(): "unknown" (Next up 52), its debt still summed.
+  const dropped = { ...aaveVenueMirror(), PROVIDER: () => { throw new Error("rate limited"); } };
+  const a = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: dropped }, registryAaveOnly), OWNER, market, readOpts);
+  assert.equal(a.venues!.venues[0]!.kind, "unknown");
+  const why = debtSumUnproven(a.venues);
+  assert.ok(why && /did not say which lender it uses/.test(why), String(why));
+  // Proven venues: the sum stands.
+  const ok = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: aaveVenueMirror() }, registryAaveOnly), OWNER, market, readOpts);
+  assert.equal(debtSumUnproven(ok.venues), null);
+  // An unknown venue that owes nothing (or only dust) changes no sum.
+  const empty = await readAccount(venueClient({ [AAVE_VENUE.toLowerCase()]: { ...dropped, debt: () => 0n, healthFactor: () => 2n ** 256n - 1n } }, registryAaveOnly), OWNER, market, readOpts);
+  assert.equal(debtSumUnproven(empty.venues), null);
+  assert.equal(debtSumUnproven(null), null, "no venue read (Aave-only, or demo): nothing to say");
 });

@@ -709,6 +709,19 @@ export async function readSharedBooks(client: ReadClient, venues: readonly Addre
  * whose `healthFactor`, `debt` or a collateral/threshold pair did not decode is `readable: false`,
  * and the combined health factor is then `null`.
  */
+/**
+ * Next up 144: why the dashboard's DEBT SUM cannot be shown, or null. A venue that did not say which lender it uses this
+ * read ("unknown", Next up 52) is still summed in `otherDebtUsdc` (never an under-count), but it may be the Aave pool's
+ * own venue — its debt then counted twice. While such a venue owes more than dust, Borrowed / Value / LTV are
+ * unreadable, as the health factor already is.
+ */
+export function debtSumUnproven(venues: VenueHealth | null | undefined): string | null {
+  const u = (venues?.venues ?? []).filter((v) => v.kind === "unknown" && !v.debtIsDust && v.debtUsdc !== 0);
+  if (!u.length) return null;
+  const names = u.map((v) => `${v.venue.slice(0, 6)}…${v.venue.slice(-4)}`).join(", ");
+  return `venue ${names} did not say which lender it uses this read, so its debt may be the Aave pool's counted twice — the debt figures are unreadable until it does`;
+}
+
 export async function readVenueHealth(client: ReadClient, registry: Address, account: Address, prices?: VenuePrices): Promise<VenueHealth> {
   const regRows = await safeMulticall(
     client,
