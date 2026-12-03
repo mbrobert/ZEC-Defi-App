@@ -136,7 +136,7 @@ function solanaWorld() {
     },
     getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map(() => ({ owner: PK.klend, data: new Uint8Array(RESERVE_LEN) })),
   } as never;
-  return { account, keeper, reader, pair: { read: async () => pairView }, sent, connection, expectedRecipient };
+  return { account, keeper, reader, view, snapshot, pair: { read: async () => pairView }, sent, connection, expectedRecipient };
 }
 
 /** The real chain of keeper code: KeeperSolanaDispatcher → KeeperBaseBurner → KeeperDispatcher.dispatchBurn (mock Base chain). */
@@ -154,6 +154,9 @@ function crossRig(opts: { ids?: bigint[] } = {}) {
     pair: w.pair, baseBurner: burner, attestation: null, bridgeStallS: 1800,
     // Setup (founder's standing permission, 2026-12-02 triage): since Next up 54 a burn is routed only with a CCTP lookup table set.
     cctpLookupTable: Keypair.generate().publicKey,
+    // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): since RT-20261126-6 (Next up 43) a
+    // burn is sent only when a second Solana source agrees — one that reads the same Account and obligation.
+    crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader,
   });
   return { w, b, d };
 }
