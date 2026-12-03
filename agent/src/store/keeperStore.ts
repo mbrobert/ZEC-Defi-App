@@ -250,10 +250,17 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
   /**
    * The disarm threshold of the rung that fired, from the ACCOUNT's ladder at fire time (A4: the
    * ladder derives from the account's recorded entry HF, so the rung id alone no longer names a
-   * threshold). The dispatcher sizes a repay to it and judges a resumed record against it. Absent
+   * threshold). The dispatcher sizes a fresh repay to it; a RESUMED record is judged on the ladder the router records
+   * then, and this level only when the router cannot be read (RT-20261126-36, RT-20261126-15). Absent
    * on a record from before A4, which is judged against the floor's ladder.
    */
   disarmHf?: number;
+  /**
+   * RT-20261126-36: the entry HF the router recorded for the account when this rung fired (null = none: the floor's
+   * ladder). A resumed record whose ladder the owner has since re-recorded (D9) is superseded, not carried on to the
+   * retired level. Absent on a record from before this field; it is then compared by its `disarmHf`.
+   */
+  entryHf?: number | null;
   /** Times this record wedged a tick. Quarantined at the cap. */
   stalls?: number;
   /**
@@ -584,6 +591,9 @@ export function validateState<Id extends string = Address, Tx extends string = H
     if (d.closeLeftOver !== undefined && !isNonNegInt(d.closeLeftOver)) throw new StoreError(`dispatch ${d.key}: closeLeftOver malformed`);
     if (d.disarmHf !== undefined && !(typeof d.disarmHf === "number" && Number.isFinite(d.disarmHf) && d.disarmHf > 0)) {
       throw new StoreError(`dispatch ${d.key}: disarmHf malformed`);
+    }
+    if (d.entryHf !== undefined && d.entryHf !== null && !(typeof d.entryHf === "number" && Number.isFinite(d.entryHf) && d.entryHf > 0)) {
+      throw new StoreError(`dispatch ${d.key}: entryHf malformed`);
     }
     if (d.bridge !== undefined) {
       const b = d.bridge as Record<string, unknown>;

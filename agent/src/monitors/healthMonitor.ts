@@ -20,6 +20,7 @@ import type { Address } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
 import { changes, DEFAULT_COLD_PER_TICK, HotColdState, scheduleAccounts } from "./hotCold.js";
 import { lastResortEscalationDue, resumeSlice } from "./resumeOrder.js";
+import { ladderOf } from "../dispatch/ladderNow.js";
 
 export { DEFAULT_COLD_PER_TICK, rotate, scheduleAccounts } from "./hotCold.js";
 
@@ -613,6 +614,7 @@ export class HealthMonitor {
     // oldest, so a stream of new records cannot keep jumping a waiting victim (second review of Next up 34). Half a
     // tick: after every record taken in an earlier pass, before any taken in this one.
     for (const c of candidates) if (!this.resumedAtTick.has(c.key)) this.resumedAtTick.set(c.key, this.tickCount - 0.5);
+    const ladderNow = new Map<string, readonly LadderRung[] | null>(); // RT-20261126-36: per account, read once a pass
     const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget, turn: this.tickCount, waiting: (r) => this.waitedLast.has(r.key), isLastResort: (r) => r.rung === this.lastResortRung.id, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
     const live = new Set(candidates.map((c) => c.key));
     for (const k of this.lastResortEscalatedAt.keys()) if (!live.has(k.replace(/#first$/, ""))) this.lastResortEscalatedAt.delete(k);
@@ -634,6 +636,17 @@ export class HealthMonitor {
           // Episode over: nothing left to protect under this key.
           await this.setStatus(rec, "SUPERSEDED", "episode ended before retry", l);
           continue;
+        }
+        // RT-20261126-36 (Next up 62): the owner re-recorded the account's ladder (D9: a repay or withdrawal) since this
+        // rung fired. The record is retired and its rung re-armed, so this tick's evaluation judges the account on the
+        // ladder the router records NOW — never an unwind to the retired level. A record whose send may be out (its
+        // nonce was persisted) is left to its replay guard and the dispatcher's own check.
+        if (rec.sentNonce === undefined) {
+          const moved = await this.ladderMoved(rec, ladderNow, handle.signal, l);
+          if (moved) {
+            await this.supersedeAndReArm(rec, moved, l);
+            continue;
+          }
         }
         if (rec.error?.includes("permanent:")) {
           // A refusal only the user can clear: retrying is noise.
@@ -743,6 +756,53 @@ export class HealthMonitor {
       if (!this.fatal(e)) l.error("bookkeeping write failed", { error: errMsg(e) });
     }
     await this.escalate(rec.account, [`dispatch ${rec.key} quarantined after ${stalls} stalls — rung ${rec.rung} re-armed`], stalls);
+  }
+
+  /**
+   * RT-20261126-36: why `rec`'s ladder is not the account's ladder now, or null when it is (or the router cannot be read
+   * — the record then resumes as before, and the dispatcher re-checks the level itself). Compared by the rung's disarm
+   * level: the entry HF the record was fired under, when it carries one, is named in the reason.
+   */
+  private async ladderMoved(rec: DispatchRecord, cache: Map<string, readonly LadderRung[] | null>, signal: AbortSignal, l: Logger): Promise<string | null> {
+    if (!this.d.entryHf) return null;
+    const k = rec.account.toLowerCase();
+    let ladder = cache.get(k);
+    if (ladder === undefined) {
+      try {
+        const read = await this.d.entryHf.read(rec.account, signal);
+        ladder = ladderOf(read > 0 ? read : null, this.d.ladder);
+      } catch (e) {
+        if (e instanceof AbortedError || signal.aborted) throw e;
+        l.warn("entry HF unreadable on resume — the record resumes; the dispatcher re-checks its level", { error: errMsg(e) });
+        ladder = null;
+      }
+      cache.set(k, ladder);
+    }
+    if (!ladder) return null;
+    const now = ladder.find((r) => r.id === rec.rung)?.disarmHf;
+    const then = rec.disarmHf ?? this.d.ladder.find((r) => r.id === rec.rung)?.disarmHf;
+    if (now === undefined || then === undefined || now === then) return null;
+    const firedUnder = rec.entryHf === undefined ? "" : ` (fired under entry HF ${rec.entryHf ?? "none: the floor's ladder"})`;
+    return `the owner re-recorded this account's ladder since the rung fired${firedUnder}: ${rec.rung} now disarms at ${now}, not ${then} — retired; the rung is re-armed and judged on the new ladder`;
+  }
+
+  /** RT-20261126-36: retire `rec` and re-arm its rung in one write, so this tick's evaluation may fire it afresh. */
+  private async supersedeAndReArm(rec: DispatchRecord, why: string, l: Logger): Promise<void> {
+    try {
+      await this.d.store.mutate((s) => {
+        const d = s.dispatches.find((x) => x.key === rec.key);
+        if (d) {
+          d.status = "SUPERSEDED";
+          d.error = why;
+          d.updatedAt = this.now().toISOString();
+        }
+        const a = s.accounts.find((x) => x.account === rec.account);
+        if (a) a.ladder = { fired: a.ladder.fired.filter((id) => id !== rec.rung) };
+      });
+      l.warn("dispatch SUPERSEDED: the owner's ladder moved", { reason: why });
+    } catch (e) {
+      if (!this.fatal(e)) l.error("bookkeeping write failed", { error: errMsg(e) });
+    }
   }
 
   private preSend(rec: DispatchRecord): (info: { nonce?: number; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void> {
@@ -959,8 +1019,10 @@ export class HealthMonitor {
           rung: fire.id,
           hf: okValuation.hf,
           // The threshold this rung re-arms at, from THIS account's ladder: the dispatcher sizes a
-          // repay to it and judges a resumed record against it (A4).
+          // repay to it (A4); a resumed record is judged against the router's ladder then (RT-20261126-36).
           disarmHf: fire.disarmHf,
+          // RT-20261126-36: the entry HF this ladder came from — a resume compares it with the router's record then.
+          entryHf,
           status: "PENDING",
           attempts: 0,
           createdAt: nowIso,

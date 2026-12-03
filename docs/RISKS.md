@@ -234,9 +234,12 @@ moment. The owner's raw `account.exec` straight to the protocol bypasses the
 router and therefore the re-record; that is the exit hatch, and it is a known
 limit rather than a closed one. An account with no record (opened before the
 record existed, a position fully repaid, or a router that reads 0) runs the
-floor's ladder and its store record says `entryHf: null`; the disarm threshold a rung fired at travels on the dispatch
-record, so a resumed action is judged against the ladder that fired it, never
-against a table. A recorded entry under 1.13 (`MIN_LADDER_ENTRY_HF`; 1.10
+floor's ladder and its store record says `entryHf: null`; the disarm threshold a rung fired at, and the entry HF it
+came from, travel on the dispatch record. A resumed action is judged against the ladder the router records NOW, never
+against a table: when the owner has re-recorded it since the rung fired (a repay or withdrawal, D9), the Base monitor
+supersedes the retrying record and re-arms its rung, so that tick's evaluation judges the account on the new ladder,
+and the Base dispatcher sizes and judges a resumed record by the current ladder's disarm (RT-20261126-36, Next up 62).
+A record whose send may be out is left to its replay guard. The Solana dispatcher still reads the stored level. A recorded entry under 1.13 (`MIN_LADDER_ENTRY_HF`; 1.10
 until 2026-11-28, Next up 89) cannot hold four rungs; the keeper then runs the
 floor's ladder and logs an error naming it. The registry refuses a floor under
 that minimum (RT-20261126-13, closed by 87bb1b2; the bound raised with the floor). The ladder closes a fraction of the LP **value** and

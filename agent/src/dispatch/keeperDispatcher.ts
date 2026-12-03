@@ -29,7 +29,8 @@ import {
   swapAdapterAbi,
   GRANT_SELECTORS,
 } from "../abi/oilskin.js";
-import { CCTP_V2_BASE, decodeCctpBurnMessageV2, describeLpEnumerationFault, isLoanDust } from "@zyo/shared";
+import { CCTP_V2_BASE, decodeCctpBurnMessageV2, describeLpEnumerationFault, hfFromWad, isLoanDust } from "@zyo/shared";
+import { ladderOf } from "./ladderNow.js";
 import type { LadderRung } from "../engine/ladder.js";
 import { WAD, type Valuation } from "../engine/valuation.js";
 import type { Logger } from "../log.js";
@@ -856,7 +857,7 @@ export class KeeperDispatcher implements Dispatcher {
     if (inFlight) return inFlight;
 
     // 1. World check.
-    const world = await this.worldCheck(record, intent.valuation, signal);
+    const world = await this.worldCheck(record, intent.valuation, signal, log);
     if (world.kind !== "ACT") return world.result;
     const valuation = world.valuation;
     const account = record.account;
@@ -912,7 +913,7 @@ export class KeeperDispatcher implements Dispatcher {
       return { status: "REFUSED", reason: `cannot read LP state (fail closed): ${errMsg(e)}` };
     }
 
-    const disarmHf = this.disarmFor(record);
+    const disarmHf = world.disarmHf;
     const bandToleranceBps = this.bandToleranceFor(record.attempts);
 
     // Value every id the plan might close, by simulating what the router would
@@ -1841,8 +1842,9 @@ export class KeeperDispatcher implements Dispatcher {
   private async worldCheck(
     record: DispatchRecord,
     given: OkValuation | null,
-    signal?: AbortSignal
-  ): Promise<{ kind: "ACT"; valuation: OkValuation } | { kind: "STOP"; result: DispatchResult }> {
+    signal: AbortSignal | undefined,
+    log: Logger
+  ): Promise<{ kind: "ACT"; valuation: OkValuation; disarmHf: number } | { kind: "STOP"; result: DispatchResult }> {
     let valuation: Valuation;
     if (given) {
       valuation = given;
@@ -1876,12 +1878,37 @@ export class KeeperDispatcher implements Dispatcher {
     if (valuation.kind === "NO_DEBT") {
       return { kind: "STOP", result: { status: "SUPERSEDED", reason: "no debt — nothing to protect" } };
     }
-    const disarmHf = this.disarmFor(record);
+    // A fresh firing carries the disarm of the ladder the monitor read this tick. A RESUMED record is judged on the
+    // ladder the router records now (RT-20261126-36: the owner may have re-recorded it since; RT-20261126-15: the store's
+    // `disarmHf` is not taken on trust when the chain can say).
+    const disarmHf = given ? this.disarmFor(record) : await this.disarmNow(record, signal, log);
     if (disarmHf === null) return { kind: "STOP", result: { status: "REFUSED", reason: `unknown rung ${record.rung}` } };
     if (valuation.hf >= disarmHf) {
       return { kind: "STOP", result: { status: "SUPERSEDED", reason: `HF ${valuation.hf.toFixed(4)} ≥ ${record.rung} disarm ${disarmHf}` } };
     }
-    return { kind: "ACT", valuation };
+    return { kind: "ACT", valuation, disarmHf };
+  }
+
+  /**
+   * RT-20261126-36 / RT-20261126-15: the rung's disarm on the ladder the router records for the account NOW
+   * (`entryHfWad`, the floor's ladder when it reads 0). When it cannot be read, the record's own level, as before.
+   */
+  private async disarmNow(record: DispatchRecord, signal: AbortSignal | undefined, log: Logger): Promise<number | null> {
+    const recorded = this.disarmFor(record);
+    let wad: bigint;
+    try {
+      wad = await this.call("entryHfWad", signal, () => this.d.client.readContract({ address: this.d.router, abi: strategyRouterAbi, functionName: "entryHfWad", args: [record.account] }));
+    } catch (e) {
+      log.warn("the router's entry HF is unreadable — a resumed record is judged against its own disarm level", { disarmHf: recorded, error: errMsg(e) });
+      return recorded;
+    }
+    const entryHf = hfFromWad(wad);
+    const now = ladderOf(entryHf > 0 ? entryHf : null, this.d.ladder).find((r) => r.id === record.rung)?.disarmHf;
+    if (now === undefined) return recorded;
+    if (recorded !== null && now !== recorded) {
+      log.warn("the account's ladder is not the one this record fired on — judged against the ladder the router records now", { rung: record.rung, recordDisarmHf: recorded, disarmHfNow: now, entryHfNow: entryHf });
+    }
+    return now;
   }
 
   /**
