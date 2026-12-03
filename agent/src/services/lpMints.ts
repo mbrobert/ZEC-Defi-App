@@ -3,8 +3,8 @@
  * for each account, read from its own `LpMinted(account, positionId, …, staked)` log.
  *
  * The venue's stored record (`_stakedHere`) holds only the positions it STAKED. A position it minted but could not
- * stake (the gauge off, a short-gas open) is then an NPM token like a stranger's dust, and a capped close could leave
- * it behind dust minted earlier. The venue emits `LpMinted` for every mint with `msg.sender` — the account itself, the
+ * stake (the gauge off, or refusing; a gas-starved stake reverts the open, RT-20261127-12) is then an NPM token like a
+ * stranger's dust, and a capped close could leave it behind dust minted earlier. The venue emits `LpMinted` for every mint with `msg.sender` — the account itself, the
  * only caller of `open` — so no stranger can add an id to another account's record. The keeper reads the log once per
  * tick, beside discovery, and the dispatcher counts these ids as the account's own.
  */

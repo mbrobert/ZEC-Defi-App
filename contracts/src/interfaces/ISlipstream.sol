@@ -145,6 +145,9 @@ interface ISlipstreamGaugeFactory {
     function effectivePenaltyConfig(address gauge) external view returns (uint256 minStakeBlocks, uint256 penaltyRate);
     function emissionCap(address gauge) external view returns (uint128);
     function isGauge(address gauge) external view returns (bool);
+    /// @dev The gas cap of the factory's settle relay to the gauge tape; the relay requires `gasleft()` above it
+    ///      (200,000 at blocks 62,668,608 and 65,378,966, selector `0xcf02bc2c`; Addendum 37 §2).
+    function clGaugeTapeGasLimit() external view returns (uint256);
 }
 
 /// @dev Aero's LeafVoter, the one read the venue makes: whether a gauge is activated. (It has no

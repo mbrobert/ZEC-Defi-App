@@ -173,6 +173,10 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     error RangeExcludesPrice(int24 tick, int24 tickLower, int24 tickUpper);
     /// @notice The gauge factory's penalty parameters could not be read (fail closed, never "no penalty").
     error PenaltyUnreadable(bytes reason);
+    /// @notice The gauge deposit failed with too little gas left to tell a refusal from starvation (Aero's
+    ///         settle needs `gasleft()` above the factory's tape cap): resend with a higher gas limit
+    ///         (RT-20261127-12). `gasAtStake` is what the venue held when it tried.
+    error StakeGasShort(uint256 gasAtStake);
 
     constructor(
         ISlipstreamPool pool,
@@ -681,13 +685,27 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
     /// @dev Best effort: a gauge the LeafVoter has not activated, one whose emission cap is zero (it
     ///      would pay nothing while the position's swap fees went to voters), one whose state cannot
     ///      be read, or one that refuses, leaves the NFT in the account.
+    ///      Never for want of gas (RT-20261127-12): Aero's deposit settles through the gauge factory's
+    ///      tape relay, which reverts unless `gasleft()` there is above `clGaugeTapeGasLimit()`
+    ///      (200,000, Addendum 26 §3, Addendum 37 §2), so a gas limit an estimator returns could mine the
+    ///      open unstaked, earning no AERO for its life. A deposit that fails while the venue holds less
+    ///      than the tape cap plus an eighth of what it held when it called reverts `StakeGasShort`
+    ///      instead: a starved inner call leaves at most the cap in the factory frame plus 1/64 of each
+    ///      frame's gas held back on the way down (EIP-150; five frames from here to the factory), so
+    ///      such a failure is always below that line, and an estimator searching higher reaches the
+    ///      limit that stakes. A refusal with ample gas is still skipped and reported.
     function _stake(uint256 id) internal returns (bool) {
         bool payable_;
+        uint256 tape;
         try VOTER.isActivated(address(GAUGE)) returns (bool a) {
             if (a) {
                 try GAUGE.gaugeFactory() returns (address f) {
                     try ISlipstreamGaugeFactory(f).emissionCap(address(GAUGE)) returns (uint128 c) {
                         payable_ = c != 0;
+                    } catch {}
+                    // Unreadable, or above the block's gas: no tape guard can pass anyway, so none is assumed.
+                    try ISlipstreamGaugeFactory(f).clGaugeTapeGasLimit() returns (uint256 l) {
+                        if (l < block.gaslimit) tape = l;
                     } catch {}
                 } catch {}
             }
@@ -708,10 +726,12 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
             callback: false
         });
         calls[1] = Call({target: address(GAUGE), value: 0, data: abi.encodeCall(ISlipstreamGauge.deposit, (id)), callback: false});
+        uint256 g = gasleft();
         try _account().execFromPeripheral(calls) {
             _stakedHere[msg.sender].add(id);
             return true;
         } catch (bytes memory r) {
+            if (gasleft() < tape + g / 8) revert StakeGasShort(g);
             emit StakeSkipped(msg.sender, id, r);
             return false;
         }

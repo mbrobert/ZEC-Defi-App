@@ -7993,6 +7993,9 @@
         "SpotFarFromTwap(address,int24,int24,int24)": {
           "selector": "0x7d6a1abb"
         },
+        "StakeGasShort(uint256)": {
+          "selector": "0x9f301f97"
+        },
         "TickOutOfRange(int24)": {
           "selector": "0xdd455374"
         },
@@ -9466,6 +9469,17 @@
               "name": "maxDeviationTicks",
               "type": "int24",
               "internalType": "int24"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "StakeGasShort",
+          "inputs": [
+            {
+              "name": "gasAtStake",
+              "type": "uint256",
+              "internalType": "uint256"
             }
           ]
         },

@@ -2188,3 +2188,26 @@ Nothing signed or broadcast.
 serves an emissions rate only while `chainStatus()` reads 1; under any other value the sample is `not_emitting` and the
 served APR is fees only. The projected cumulative share is not used as the signal, because under `Paused` it keeps
 moving while a claim reverts.
+
+### 2 · An Aero gauge deposit settles through a gas-guarded relay (RT-20261127-12, Next up 73)
+
+| Fact | Value | Source |
+|---|---|---|
+| The guard | `CLGaugeFactory.recordClGaugeTape` returns early with no tape set or for a caller that is not a gauge, then `require(gasleft() > clGaugeTapeGasLimit, 'GL')` before a capped `excessivelySafeCall` to the tape — "the one deliberate revert" | gauge factory `0xf437…589d` verified source ("exact_match"), `contracts/gauge/CLGaugeFactory.sol:296-308` |
+| Who reaches it on a deposit | `Gauge.deposit` → `CLGauge._deposit` → `pool.stake` → `_settleToBlock` (once per block, only while the current tick is inside the range) → `CLGauge.settleGauge` → `_recordClGaugeTape` → the factory. The pool's own NatSpec: the gauge pull "reverts in exactly one case", this one | gauge implementation `0x89e9…14e0` (the cbZEC gauge `0xCBa7…8c56` is an EIP-1167 clone of it), `CLGauge.sol:84-127, 306-331`; pool implementation `0x1642…f8f2` (the USDC/cbZEC pool is a clone of it), `CLPool.sol:414-421, 794-806` |
+| `clGaugeTapeGasLimit()` (`0xcf02bc2c`) | **200,000** at blocks 62,668,608 and 65,378,966 | `cast call --block` |
+| `clGaugeTape()` | `0x0575b823C22585f1828BBc133d5e522A8499165C` (code 5,851 bytes) at the same blocks | `cast call --block`, `cast code` |
+
+Measured on a fork pinned at block **62,668,608** (`contracts/test/fork/AeroStakeGas.t.sol`, Aero's WETH/USDC pool
+`0x2A43…bC24`, spacing 100, and its gauge; a 400 USDC single-sided open through `OilskinAccount.execWithCallback`; the
+cbZEC pool cannot be traded in a fork EVM, Addendum 18). Gas limits are those of the account call; the walk steps
+2,000 gas and the two searches stop within 64.
+
+| Venue | Open with ample gas: used | Smallest limit that succeeds | Smallest limit that stakes | Limits that mined the open UNSTAKED |
+|---|---|---|---|---|
+| before the fix (the code at 8b0f136) | 1,323,413 | 1,069,773 | 1,533,527 | every limit walked from 1,069,773 to 1,531,773 (232 of them); the caught revert is empty (out of gas) at the low end and `Error("GL")` at the high end |
+| after the fix (`StakeGasShort`) | 1,324,315 | 1,534,105 | 1,534,093 | none |
+
+So an open's own gas use (1.32 M) sat inside the window in which the stake was skipped: a wallet's estimate of it could
+mine the position unstaked for its life. After the fix the smallest limit that succeeds is the smallest that stakes, and
+the read of the cap costs about 900 gas.

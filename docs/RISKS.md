@@ -721,8 +721,8 @@ most 15 LP ids per transaction (18 until 2026-11-30, `MAX_CLOSE_IDS_PER_TX`) and
 dust positions. Two defences keep the account's own position first:
 - **"Own" is the venue's own word.** An id the direct venue staked for the account, or minted for it (its
   `LpMinted` log, read by the keeper each tick into its store), goes first in every close. Only the venue emits
-  that log, for the account that called `open`, so a position the venue could not stake (the gauge off, a
-  short-gas open) is still the account's own. Until the keeper has read the log (a fresh store), "own" is the
+  that log, for the account that called `open`, so a position the venue could not stake (the gauge off, or
+  refusing) is still the account's own (a deposit starved of gas reverts the open instead, RT-20261127-12). Until the keeper has read the log (a fresh store), "own" is the
   staked record only, and the dispatcher says so.
 - **Dust is known worthless.** In a cross-chain burn, an id whose probed value is too small to carry any fee
   under the router's 1 % cap (under 100 units) ranks after the unprobed ids and after a 0. A burn never asks a

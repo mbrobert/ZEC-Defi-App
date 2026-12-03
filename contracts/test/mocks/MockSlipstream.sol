@@ -323,6 +323,12 @@ contract MockCLGauge is ERC721Holder {
         return g == address(this);
     }
 
+    /// @dev Aero's gauge factory's settle-relay cap, as read (Addendum 37 §2). This mock has no tape and no
+    ///      gas guard of its own; `AeroGasStarvedStake.t.sol` etches one in front of it.
+    function clGaugeTapeGasLimit() external pure returns (uint256) {
+        return 200_000;
+    }
+
     function deposit(uint256 tokenId) external {
         _deposit(tokenId, msg.sender);
     }

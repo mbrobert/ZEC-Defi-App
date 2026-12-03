@@ -360,7 +360,10 @@ Semantics that differ from §4: a single-sided `open` is swapped to the centred 
 adapter's 5 %; the mint is two-sided, centred on the current tick, rounded outward to the tick
 spacing; the NFT is `approve`d to the gauge and `deposit`ed when Aero's LeafVoter says
 `isActivated(gauge)` and the gauge factory's `emissionCap(gauge)` is above zero, else held unstaked
-(`StakeSkipped`); `rebalanceDelay` / `autoCompound` are accepted and ignored (no rebalancer);
+(`StakeSkipped`) — but never for want of gas: a deposit that fails while the venue holds less than the
+factory's `clGaugeTapeGasLimit()` plus an eighth of the gas it called with reverts the open with
+**`StakeGasShort(uint256 gasAtStake)`** `0x9f301f97` (RT-20261127-12, `VERIFIED-BASE-FACTS.md` Addendum 37 §2);
+`rebalanceDelay` / `autoCompound` are accepted and ignored (no rebalancer);
 `close` = gauge `withdraw` (pays the AERO, or defers it when Aero's mint refuses — never reverts on
 the reward side) or NPM `collect` (fees while unstaked) — fee once per distinct token — then
 `decreaseLiquidity` / `collect` / `burn`, principal untaxed; `closeMany` reports an id the gauge or the
