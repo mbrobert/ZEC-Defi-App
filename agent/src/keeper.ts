@@ -123,6 +123,13 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
   if (chainId !== config.chainId) {
     throw new Error(`RPC reports chain id ${chainId}, config expects ${config.chainId}`);
   }
+  // The factory is where discovery reads `AccountCreated`: a wrong or codeless address finds no account on any tick
+  // while the heartbeat stays healthy, and fixing it later trips the store's identity (K-5). Checked before the store is
+  // bound, as the perps keeper does (K-6, RT-20261126-25). An unreadable answer stops startup too.
+  const factoryCode = await client.getCode({ address: config.factoryAddress });
+  if (!factoryCode || factoryCode === "0x") {
+    throw new ConfigError("ACCOUNT_FACTORY_ADDRESS", `${config.factoryAddress} has no code on chain ${chainId} — discovery would find no account, silently`);
+  }
 
   // ---- venues: every account is valued through the Aave pool AND through every venue the ----
   // ---- registry names for its collateral (audit wave 2, M-HIGH-2) -------------------------

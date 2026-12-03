@@ -97,6 +97,11 @@ export class MockChain {
   receipts = new Map<string, { status: "0x1" | "0x0"; blockNumber: bigint; logs?: MockLog[] }>();
   txCount = new Map<string, number>();
   gasPrice = 1_000_000n;
+  /**
+   * `eth_getCode` answers, by lower-cased address. Unset: the factory answers a stub runtime (it is a contract on every
+   * real chain); any other address answers empty. Set an address to "0x" to make it codeless (RT-20261126-25).
+   */
+  code = new Map<string, Hex>();
 
   constructor(
     readonly addresses: { pool: Address; dataProvider: Address; oracle: Address; factory: Address },
@@ -230,6 +235,13 @@ export class MockChain {
         return this.getLogs(p[0] as { address?: Address; topics?: (Hex | null)[]; fromBlock: Hex; toBlock: Hex });
       case "eth_gasPrice":
         return numberToHex(this.gasPrice);
+      case "eth_getCode": {
+        const a = String(p[0]).toLowerCase();
+        this.calls.push({ method, label: `eth_getCode(${a})` });
+        const set = this.code.get(a);
+        if (set !== undefined) return set;
+        return a === this.addresses.factory.toLowerCase() ? "0x60806040" : "0x";
+      }
       case "eth_maxPriorityFeePerGas":
         return numberToHex(1_000n);
       case "eth_getBlockByNumber": {
