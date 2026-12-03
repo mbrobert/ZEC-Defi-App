@@ -191,6 +191,15 @@ pub fn price_status_ok(status: u8, sell_zec: u64) -> bool {
     status & req == req
 }
 
+/// Next up 133: the rung's checks on the ZEC reserve AND on the refreshed obligation. klend's refresh writes the
+/// obligation's status as the AND over every reserve it holds a deposit or a borrow in — ZEC and USDC here — so a USDC
+/// price check that is clear shows on the obligation (VERIFIED-SOLANA-FACTS "klend price-status flags", read
+/// 2026-12-02); klend's own liquidation asks the obligation too. Without it, a sale on such a USDC price passed this gate
+/// and was stopped only later in the same (atomic) instruction by klend's own withdraw check, under an unnamed error.
+pub fn protect_prices_ok(zec_reserve_status: u8, obligation_status: u8, sell_zec: u64) -> bool {
+    price_status_ok(zec_reserve_status, sell_zec) && price_status_ok(obligation_status, sell_zec)
+}
+
 pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, repay_usdc: u64, sell_zec: u64, keeper_usdc_in: u64) -> Result<()> {
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
@@ -246,6 +255,7 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
         None
     };
     let before = kamino::read_obligation(&ctx.accounts.obligation, clock.slot)?;
+    require!(protect_prices_ok(zec_reserve.price_status, before.price_status, sell_zec), OilskinError::PriceNotChecked);
     let hf_before = health::hf_bps(&before)?;
     match expected_rung(hf_before, grant.allowed_rungs, &ladder) {
         None => return err!(OilskinError::RungNotCrossed),
@@ -370,6 +380,25 @@ mod tests {
             assert!(!price_status_ok(63 - missing, 0), "missing {missing}");
             assert!(!price_status_ok(63 - missing, 1), "missing {missing}");
         }
+    }
+
+    #[test]
+    fn next_up_133_the_obligations_status_must_carry_the_same_bits_as_the_zec_reserve() {
+        use super::protect_prices_ok;
+        // klend's refreshed obligation status is the AND over its ZEC (deposit) and USDC (borrow) reserves
+        // (VERIFIED-SOLANA-FACTS "klend price-status flags", Next up 133): a USDC price check that is clear shows here.
+        assert!(protect_prices_ok(63, 63, 0) && protect_prices_ok(63, 63, 1), "both whole: repay and sale");
+        assert!(protect_prices_ok(35, 35, 0), "a plain repay on klend's liquidation checks, both sides");
+        // The ZEC reserve whole, the obligation missing a TWAP bit (the USDC reserve's TWAP lags): no sale, a repay goes.
+        assert!(!protect_prices_ok(63, 63 - 4, 1), "a sale on a USDC price whose TWAP check is clear");
+        assert!(protect_prices_ok(63, 63 - 4, 0));
+        // Not loaded, not age-checked, or not usage-allowed on the obligation alone: neither.
+        for missing in [1u8, 2, 32] {
+            assert!(!protect_prices_ok(63, 63 - missing, 0), "obligation missing {missing}");
+            assert!(!protect_prices_ok(63, 63 - missing, 1), "obligation missing {missing}");
+        }
+        // The ZEC reserve's own rule is unchanged (item 37).
+        assert!(!protect_prices_ok(35, 63, 1) && protect_prices_ok(35, 63, 0));
     }
 
     use super::*;

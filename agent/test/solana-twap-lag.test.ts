@@ -55,7 +55,7 @@ const DEBT = 3990;
 const priceAt = (hf: number) => (hf * DEBT) / (10 * LT);
 function ok(price: number, idleUsdc: number, saleAllowed: boolean): Ok {
   const collateralUsd = 10 * price;
-  return { kind: "OK", hf: (collateralUsd * LT) / DEBT, debtUsdc: BigInt(DEBT) * USDC, collateralZec: 10n * ZEC, collateralCtokens: 10n * ZEC, zecUsd: price, liquidationThresholdBps: 6500, loanToValueBps: Math.round((DEBT / collateralUsd) * 10_000), ltvCapBps: 4000, idleUsdc: BigInt(Math.round(idleUsdc * 1e6)), idleZec: 0n, independent: true, saleAllowed };
+  return { kind: "OK", hf: (collateralUsd * LT) / DEBT, debtUsdc: BigInt(DEBT) * USDC, collateralZec: 10n * ZEC, collateralCtokens: 10n * ZEC, zecUsd: price, liquidationThresholdBps: 6500, loanToValueBps: Math.round((DEBT / collateralUsd) * 10_000), ltvCapBps: 4000, idleUsdc: BigInt(Math.round(idleUsdc * 1e6)), idleZec: 0n, independent: true, saleAllowed, zecChecksWhole: saleAllowed };
 }
 const derisk = { id: LADDER_125.findIndex((r) => r.id === "derisk"), disarmHf: rungById("derisk", LADDER_125).disarmHf };
 const input = (v: Ok): PlanInput => ({ valuation: v, rung: derisk, grant: { live: true, allowedRungs: 0b1111, repayLeft: 5_000n * USDC, sellLeft: 5n * ZEC, sellAllowed: true, maxSellSlippageBps: 200 }, keeperUsdc: 10_000n * USDC, saleDiscountBps: 0, marginBps: 50 });
@@ -92,6 +92,7 @@ test("planProtect with a TWAP bit clear: idle short → never a sale; a repay on
 
 test("review L-1: the dispatcher holds the Base burn while a klend price check is clear", () => {
   const src = readFileSync(new URL("../../src/solana/dispatcher.ts", import.meta.url), "utf8");
-  assert.match(src, /if \(decision\.route === "bridge" && pair\.baseAccount && valuation\.saleAllowed\) \{/);
+  // Since Next up 133 the burn gate reads the ZEC reserve's checks alone (`zecChecksWhole`), item 37's rule.
+  assert.match(src, /if \(decision\.route === "bridge" && pair\.baseAccount && valuation\.zecChecksWhole\) \{/);
   assert.match(src, /the Base leg waits while a klend price check on the ZEC reserve is clear/);
 });

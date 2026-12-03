@@ -136,6 +136,17 @@ Which operation asks for which (`lending_market/lending_operations.rs` at that c
 
 `utils/prices/checks.rs` sets `TWAP_CHECKED` and `TWAP_AGE_CHECKED`, both true when the token has no TWAP configured.
 
+**The obligation's status (read 2026-12-02, Next up 133; same commit, `lending_market/lending_operations.rs`, cited by
+function — the fetch did not keep line numbers):** `refresh_obligation` refreshes borrows, then deposits, and writes
+`let prices_state = deposits_prices_state.intersection(borrows_prices_state);` then
+`obligation.last_update.update(clock, Some(prices_state));` as its last step before `Ok(())`. Each side starts at
+`PriceStatusFlags::all()` and is ANDed with every ACTIVE deposit reserve's (`refresh_obligation_deposits`,
+`prices_state &= deposit_reserve.last_update.get_price_status();`) or active borrow reserve's
+(`refresh_obligation_borrows`) status. So a refreshed obligation's status is the AND over both its ZEC (deposit) and
+USDC (borrow) reserves; an empty side adds nothing; a refresh that errors writes nothing (both helpers are called
+with `?`). `refresh_reserve` writes an EMPTY status for a reserve in emergency mode or whose saved price is too old.
+Not read: the bodies of `check_obligation_collateral_deposit_reserve` / `check_obligation_liquidity_borrow_reserve`.
+
 So when spot leaves the TWAP by more than the reserve's divergence (a fast fall), klend still repays and liquidates
 while the TWAP bits are clear. Oilskin's `keeper_protect` used to refuse every rung then (RT-20261126-21).
 

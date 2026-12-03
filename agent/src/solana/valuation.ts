@@ -10,8 +10,9 @@
  *   UNKNOWN  — any rule failed, with every failed rule named. The ladder never runs on UNKNOWN.
  * Rules, each sufficient alone to force UNKNOWN:
  *   S1 the obligation is refreshed at the simulation slot and not stale;
- *   S2 the ZEC reserve is refreshed at that slot and its price status carries the checks klend's own liquidation needs
- *      (loaded, age, usage allowed — Next up 37); `saleAllowed` reports whether all six are set (a sale needs them);
+ *   S2 the ZEC reserve is refreshed at that slot and its price status, and the obligation's (the AND of both reserves'
+ *      — Next up 133), carry the checks klend's own liquidation needs (loaded, age, usage allowed — Next up 37);
+ *      `saleAllowed` reports whether all six are set on both (a sale needs them);
  *   S3 the Scope ZEC price is positive and no older than the reserve's max age (klend's own bound);
  *   S4 an independent price, when required, exists, is fresh, and agrees with Scope within the deviation;
  *   S5 the HF recomputed from collateral × price × LT / debt agrees with Kamino's within the tolerance;
@@ -74,12 +75,26 @@ export type SolanaValuation =
       idleZec: bigint;
       independent: boolean;
       /**
-       * Every klend price check is set on the ZEC reserve (all six bits), so a sale may be planned — the program refuses
-       * a sale otherwise. False when only the TWAP bits (or the heuristic) are clear: a plain repay only (Next up 37).
+       * Every klend price check is set on the ZEC reserve AND on the refreshed obligation (the AND of the ZEC and USDC
+       * reserves' — Next up 133), so a sale may be planned — the program refuses a sale otherwise. False when only TWAP
+       * or heuristic bits are clear on either: a plain repay only (Next up 37).
        */
       saleAllowed: boolean;
+      /**
+       * Every klend price check is set on the ZEC reserve alone (item 37's rule). Gates the Base burn: a delivered
+       * crossing ends in a plain repay, which needs no USDC TWAP check (review of Next up 133, M).
+       */
+      zecChecksWhole: boolean;
     }
   | { kind: "UNKNOWN"; reasons: string[] };
+
+/**
+ * A sale needs all six klend price checks on the ZEC reserve (item 37) AND on the refreshed obligation, which carries
+ * the AND of the ZEC and USDC reserves' statuses (Next up 133) — the program's `protect_prices_ok` for `sell_zec > 0`.
+ */
+export function pricesAllowSale(zecReserveStatus: number, obligationStatus: number): boolean {
+  return (zecReserveStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS && (obligationStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS;
+}
 
 export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): SolanaValuation {
   const reasons: string[] = [];
@@ -95,6 +110,9 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
   // RT-20261126-21 (Next up 37): the price klend itself would liquidate on (loaded, fresh, usable) values the account; a
   // TWAP that lags spot in a fast fall clears only the TWAP bits, and then the keeper may still repay, not sell.
   if ((s.zecReserve.priceStatus & PRICE_STATUS_LIQUIDATION_CHECKS) !== PRICE_STATUS_LIQUIDATION_CHECKS) reasons.push(`S2 ZEC reserve price status ${s.zecReserve.priceStatus} lacks a check klend's own liquidation needs (need ${PRICE_STATUS_LIQUIDATION_CHECKS})`);
+  // Next up 133: the refreshed obligation carries the AND of both reserves' statuses (klend), and the program now asks it
+  // for the same bits — a USDC price klend's own liquidation would not use is unvaluable here too.
+  if ((s.obligation.priceStatus & PRICE_STATUS_LIQUIDATION_CHECKS) !== PRICE_STATUS_LIQUIDATION_CHECKS) reasons.push(`S2 obligation price status ${s.obligation.priceStatus} lacks a check klend's own liquidation needs (need ${PRICE_STATUS_LIQUIDATION_CHECKS}) — the USDC reserve's price, which the obligation carries`);
   if (s.zecReserve.status !== 0) reasons.push(`S2 ZEC reserve status ${s.zecReserve.status} (not active)`);
   if (s.usdcReserve.status !== 0) reasons.push(`S2 USDC reserve status ${s.usdcReserve.status} (not active)`);
 
@@ -152,6 +170,7 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
     idleUsdc: s.accountUsdc,
     idleZec: s.accountZec,
     independent: s.independent !== null,
-    saleAllowed: (s.zecReserve.priceStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS,
+    saleAllowed: pricesAllowSale(s.zecReserve.priceStatus, s.obligation.priceStatus),
+    zecChecksWhole: (s.zecReserve.priceStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS,
   };
 }

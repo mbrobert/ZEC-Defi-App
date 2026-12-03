@@ -40,6 +40,7 @@ function ok(price: number, debt: number, idleUsdc = 0): Ok {
     idleZec: 0n,
     independent: true,
     saleAllowed: true,
+    zecChecksWhole: true,
   };
 }
 const rung = (id: "repay" | "derisk" | "emergency") => ({ id: LADDER_125.findIndex((r) => r.id === id), disarmHf: rungById(id, LADDER_125).disarmHf });

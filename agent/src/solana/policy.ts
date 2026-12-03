@@ -12,7 +12,8 @@
  *                   happen at all (`SOLANA-ARCHITECTURE.md` §3);
  *   • refused     — a bound the keeper cannot move binds (no live grant, the rung not allowed, keeper capital
  *                   short of what a sale needs), or a sale is needed while a klend price check is clear on the ZEC
- *                   reserve (`saleAllowed` false: a TWAP lagging spot — RT-20261126-21, a wait, not permanent). A grant budget that binds is NOT a refusal: the program
+ *                   reserve or the obligation (`saleAllowed` false: a ZEC or USDC TWAP lagging spot — RT-20261126-21,
+ *                   Next up 133; a wait, not permanent). A grant budget that binds is NOT a refusal: the program
  *                   accepts an action that exhausts a budget, so the plan clamps to it and says so.
  */
 import type { SolanaValuation } from "./valuation.js";
@@ -129,9 +130,9 @@ export function planProtect(i: PlanInput): ProtectPlan {
   if (!v.saleAllowed) {
     if (i.grant.repayLeft > 0n && v.idleUsdc >= i.grant.repayLeft) {
       const repaid = Number(i.grant.repayLeft) / USDC_UNIT;
-      return { kind: "repay-only", rungId: i.rung.id, repayUsdc: i.grant.repayLeft, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `no sale while the ZEC reserve's TWAP lags spot: the repay budget binds, ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC repaid from idle` };
+      return { kind: "repay-only", rungId: i.rung.id, repayUsdc: i.grant.repayLeft, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `no sale while a klend price check is clear (a ZEC or USDC TWAP lags spot): the repay budget binds, ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC repaid from idle` };
     }
-    return { kind: "refused", reason: `a sale needs every klend price check and the ZEC reserve's TWAP lags spot (its price status lacks a TWAP or heuristic bit); idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`, permanent: false };
+    return { kind: "refused", reason: `a sale needs every klend price check, and the ZEC reserve's or the obligation's price status (the USDC reserve's, which it carries) lacks a TWAP or heuristic bit; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`, permanent: false };
   }
 
   // ---- sale: idle first, then the keeper pays X for Y ZEC at P × (1 − d)

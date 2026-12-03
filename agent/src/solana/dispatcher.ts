@@ -252,11 +252,13 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // Next up 37 (review, L-1): closing the Base LP and burning home is irreversible; it is not done on a price klend's
     // own TWAP check rejects (the sign of a moved spot). With a check clear the rung goes the Solana way — a repay from
     // idle USDC, or a wait — exactly as a sale is held.
-    if (decision.route === "bridge" && !valuation.saleAllowed) {
+    // Gated on the ZEC reserve's checks alone: what the burn brings home ends in a plain repay, which a USDC TWAP that
+    // lags does not stop (review of Next up 133, M — `saleAllowed` now also carries the USDC reserve's).
+    if (decision.route === "bridge" && !valuation.zecChecksWhole) {
       baseRefusal = "the Base leg waits while a klend price check on the ZEC reserve is clear (its TWAP lags spot)";
       log.warn("bridge held: a klend price check is clear on the ZEC reserve", { route: decision.route });
     }
-    if (decision.route === "bridge" && pair.baseAccount && valuation.saleAllowed) {
+    if (decision.route === "bridge" && pair.baseAccount && valuation.zecChecksWhole) {
       if (needed === 0n) return { status: "SUPERSEDED", reason: "nothing is needed to reach the disarm level" };
       // The owner's per-rung consent lives on the Solana grant (`allowed_rungs`); the Base grant has no rung
       // mask. A rung the owner excluded is not taken on Base either (AUDIT-2026-09-25 CC-3).
