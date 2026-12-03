@@ -301,3 +301,67 @@ describe("Next up 145 (L1) — a perps resume that always times out counts an at
     }
   });
 });
+
+describe("Next up 145, review of 6fc3586 — the perps L1 count asks what THIS attempt did", () => {
+  const PERSISTED = { nonce: 7, perp: { rung: 1, topUpE6: RESERVE0.toString(), reduceSz: "0", sziBefore: "-500", spotE6Before: RESERVE0.toString() }, plan: { kind: "refused" as const, reason: "n/a", permanent: false } };
+
+  it("a resume that persisted its nonce and then hung is NOT counted — `rec` is the copy from before the send; the stored record carries the nonce", async () => {
+    const r = await rig();
+    try {
+      (r.monitor as unknown as { d: { config: PerpsMonitorConfig } }).d.config.dispatchDeadlineMs = 50;
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
+      r.fake.script.push(() => new Promise<PerpsDispatchResult>(() => {})); // the fire: never answers, nothing sent
+      await r.tick();
+      const key = r.store.listDispatches().find((d) => d.rung === "repay")!.key;
+      r.fake.script.push(async (i) => {
+        await i.persistBeforeSend!(PERSISTED);
+        return new Promise<PerpsDispatchResult>(() => {}); // the broadcast hangs past the deadline
+      });
+      await r.tick();
+      const d = r.store.getDispatch(key)!;
+      assert.equal(d.sentNonce, 7, "the nonce reached the store");
+      assert.equal(d.attempts, 0, "a send of this attempt may be out: not an attempt to count toward abandoning it");
+      assert.equal((r.monitor as unknown as { persistedThisAttempt: Set<string> }).persistedThisAttempt.has(key), false, "and the attempt's mark is consumed");
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("the last resort's first counted timeout tells a person, as its first failure always did — the alert is not stepped over", async () => {
+    const r = await rig();
+    try {
+      (r.monitor as unknown as { d: { config: PerpsMonitorConfig } }).d.config.dispatchDeadlineMs = 50;
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      for (let i = 0; i < 2; i++) r.fake.script.push(() => new Promise<PerpsDispatchResult>(() => {}));
+      await r.tick();
+      const key = r.store.listDispatches().find((d) => d.rung === "emergency")?.key;
+      assert.ok(key, `the emergency fired: ${r.store.listDispatches().map((d) => d.rung)}`);
+      await r.tick();
+      assert.equal(r.store.getDispatch(key)!.attempts, 1);
+      assert.ok(r.escalations.some((e) => /emergency dispatch .* failed/.test(e.reasons.join(";"))), JSON.stringify(r.escalations));
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("a record that waited and then times out is no longer marked waiting (its last result was not a wait)", async () => {
+    const r = await rig();
+    try {
+      (r.monitor as unknown as { d: { config: PerpsMonitorConfig } }).d.config.dispatchDeadlineMs = 50;
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
+      r.fake.script.push(async () => ({ status: "FAILED", waiting: true, error: "the owner acted on this account at block 1" }));
+      await r.tick();
+      const key = r.store.listDispatches().find((d) => d.rung === "repay")!.key;
+      const waited = (r.monitor as unknown as { waitedLast: Set<string> }).waitedLast;
+      assert.ok(waited.has(key));
+      r.fake.script.push(() => new Promise<PerpsDispatchResult>(() => {}));
+      await r.tick();
+      assert.equal(waited.has(key), false);
+    } finally {
+      await r.close();
+    }
+  });
+});

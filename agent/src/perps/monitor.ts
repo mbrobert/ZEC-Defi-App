@@ -403,17 +403,29 @@ export class PerpsMonitor {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         if (e instanceof DeadlineError) {
           this.liveAttempt.delete(rec.key);
+          // Whether THIS attempt reached persistBeforeSend — consumed here as recordResult would (`rec` is the copy
+          // from before it, so `sendMayBeOut(rec)` cannot see a nonce this attempt just wrote).
+          const sentThisAttempt = this.persistedThisAttempt.delete(rec.key);
+          this.waitedLast.delete(rec.key); // its last result was not a wait
           l.error("resumed dispatch exceeded its deadline — moving on", { error: errMsg(e) });
           // Next up 145 (L1): a dispatch that always times out is an attempt — uncounted, a PENDING record sat at the
-          // top of the resume order for ever. Not for a confirm, nor while this record's send may be out (the cap's
-          // abandon path is guarded by `sendMayBeOut` too) — and the watchdog hears it.
-          if (rec.status !== "SENT" && !sendMayBeOut(rec)) {
+          // top of the resume order for ever. Not for a confirm, nor while a send of this record may be out — an earlier
+          // one (`sendMayBeOut`) or this attempt's own (review of 6fc3586: counted, a protect that landed was pushed to
+          // the cap and ABANDONED once its nonce settled). The watchdog hears it either way.
+          if (rec.status !== "SENT" && !sendMayBeOut(rec) && !sentThisAttempt) {
+            const attempts = rec.attempts + 1;
+            const error = `resume exceeded its ${this.d.config.dispatchDeadlineMs} ms deadline`;
             try {
-              await this.d.store.updateDispatch(rec.key, { attempts: rec.attempts + 1, error: `resume exceeded its ${this.d.config.dispatchDeadlineMs} ms deadline` }, this.now());
+              await this.d.store.updateDispatch(rec.key, { attempts, error }, this.now());
             } catch (we) {
               if (we instanceof AbortedError || handle.signal.aborted) throw we;
               if (this.fatal(we)) throw we;
               l.error("bookkeeping write failed", { error: errMsg(we) });
+            }
+            // recordResult tells a person on the last resort's first failure and at every multiple of the cap; a count
+            // made here is held to the same marks, so a timeout never steps over one (review of 6fc3586).
+            if (rec.rung === this.lastResortRung.id && (attempts === 1 || attempts % this.d.config.maxDispatchAttempts === 0)) {
+              await this.escalate(rec.account, [`emergency dispatch ${rec.key} failed ${attempts === 1 ? "" : `${attempts} times `}— still retrying: ${error}`], attempts);
             }
           }
           handle.bump();

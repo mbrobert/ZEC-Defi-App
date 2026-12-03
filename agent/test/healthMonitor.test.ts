@@ -1234,3 +1234,44 @@ describe("Next up 145 — the Base monitor tells the resume pass which records l
     await r.store.close();
   });
 });
+
+describe("Next up 145, review of 6fc3586 — the Base resume pass is handed the wait marks", () => {
+  it("of two accounts' resumed records, the one that FAILED is resumed before the one that WAITED — whichever account it is", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    r.chain.emitAccountCreated(OWNER_B, ACCOUNT_B, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    cbBtcPosition(r.chain, ACCOUNT_B, debtForHf(1.15));
+    let waiter = ACCOUNT_A.toLowerCase();
+    r.dispatcher.default = (i) => (i.record.account.toLowerCase() === waiter ? { status: "REFUSED", waiting: true, reason: "the router holds the keeper's LP close" } : { status: "FAILED", error: "rpc" });
+    await r.tick();
+    const repays = () => r.store.listDispatches().filter((d) => d.rung === "repay");
+    assert.equal(repays().length, 2);
+    const firstResumed = async () => {
+      const from = r.dispatcher.calls.length;
+      await r.tick();
+      return r.dispatcher.calls.slice(from).find((c) => c.intent.record.rung === "repay")?.intent.record.account.toLowerCase();
+    };
+    assert.equal(await firstResumed(), ACCOUNT_B.toLowerCase(), "A waited: B's failure goes first");
+    waiter = ACCOUNT_B.toLowerCase();
+    await r.tick(); // B now waits, A fails — the marks follow the last result
+    assert.equal(await firstResumed(), ACCOUNT_A.toLowerCase(), "B waited: A's failure goes first");
+    await r.store.close();
+  });
+
+  it("a record that waited and then stalls past its deadline is no longer marked waiting", async () => {
+    const r = await rig({ config: { dispatchDeadlineMs: 50 } });
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(async () => ({ status: "REFUSED", waiting: true, reason: "the router holds the keeper's LP close" }));
+    await r.tick();
+    const rec = r.store.listDispatches({ account: ACCOUNT_A }).find((d) => d.rung === "repay")!;
+    const waited = (r.monitor as unknown as { waitedLast: Set<string> }).waitedLast;
+    assert.ok(waited.has(rec.key));
+    r.dispatcher.script.push(() => new Promise<DispatchResult>(() => {}));
+    await r.tick();
+    assert.equal(r.store.getDispatch(rec.key)!.stalls, 1, "the stall is counted");
+    assert.equal(waited.has(rec.key), false);
+    await r.store.close();
+  });
+});

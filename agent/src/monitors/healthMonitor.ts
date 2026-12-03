@@ -694,6 +694,7 @@ export class HealthMonitor {
    * under a FRESH key instead of being held hostage by a wedged one.
    */
   private async quarantineOrCount(rec: DispatchRecord, l: Logger): Promise<void> {
+    this.waitedLast.delete(rec.key); // a stall is not a wait: it ranks with the failing records (Next up 145)
     const stalls = (rec.stalls ?? 0) + 1;
     if (stalls < this.d.config.maxRecordStalls) {
       l.error("resumed dispatch exceeded its deadline — moving on to the rest of the fleet", { stalls });

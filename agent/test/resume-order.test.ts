@@ -94,10 +94,11 @@ describe("Next up 145 (review of adf5262, M2) — a record that waits never outr
   const victim = { ...rec("victim-at-cap", "FAILED", 5, 1_500, 100), waits: false, last: true };
   const opts = (budget: number) => ({ maxAttempts: 3, budget, waiting: (r: { waits: boolean }) => r.waits, isLastResort: (r: { last: boolean }) => r.last });
 
-  it("a waiting ordinary record ranks below everything; a waiting last resort ranks with those at the cap; with no `waiting` the order is today's", () => {
+  it("a waiting ordinary record ranks below everything; a waiting last resort keeps its own tier; with no `waiting` the order is today's", () => {
     const o = { maxAttempts: 3, waiting: (r: { waits?: boolean }) => !!r.waits, isLastResort: (r: { last?: boolean }) => !!r.last };
     assert.equal(resumeTier({ ...rec("w", "REFUSED", 0, 0), waits: true, last: false }, 3, false, o), 3);
-    assert.equal(resumeTier({ ...rec("lw", "REFUSED", 0, 0), waits: true, last: true }, 3, false, o), 2);
+    assert.equal(resumeTier({ ...rec("lw", "REFUSED", 0, 0), waits: true, last: true }, 3, false, o), 1, "under the cap: tier 1, above every capped one");
+    assert.equal(resumeTier({ ...rec("lwc", "REFUSED", 4, 0), waits: true, last: true }, 3, false, o), 2, "at the cap: with the capped ones");
     assert.equal(resumeTier({ ...rec("p", "PENDING", 0, 0), waits: true, last: false }, 3, false, o), 0, "a confirm stays first");
     assert.equal(resumeTier(rec("plain", "REFUSED", 0, 0), 3), 1, "no options: as before");
     const ordered = resumeOrder([...waiters, victim], opts(10));
@@ -118,5 +119,19 @@ describe("Next up 145 (review of adf5262, M2) — a record that waits never outr
     // Pinned against the old behaviour by passing no `waiting` — the order today's code produced.
     const slice = resumeSlice([...waiters, victim].map((r) => ({ ...r })), { maxAttempts: 3, budget: 10 });
     assert.ok(!slice.slice(0, 5).some((r) => r.key === "victim-at-cap"));
+  });
+});
+
+describe("Next up 145, review of 6fc3586 — a victim's waiting last resort is not demoted below a capped fleet", () => {
+  it("40 capped failing last resorts (an outsider's fleet) and the victim's guard-held emergency under the cap: the emergency is in the priority half on every tick", () => {
+    const fleet = Array.from({ length: 40 }, (_, i) => ({ ...rec(`s${i}`, "FAILED", 5, 1_000 + i, i), waits: false, last: true }));
+    const victim = { ...rec("victim-held", "REFUSED", 0, 3_000, 500), waits: true, last: true };
+    const recs = [...fleet, victim];
+    const o = { maxAttempts: 3, budget: 10, waiting: (r: { waits: boolean }) => r.waits, isLastResort: (r: { last: boolean }) => r.last };
+    for (let tick = 1; tick <= 6; tick++) {
+      const slice = resumeSlice(recs, o);
+      assert.ok(slice.slice(0, 5).some((r) => r.key === "victim-held"), `tick ${tick}: ${slice.map((r) => r.key)}`);
+      slice.forEach((r, i) => (r.updatedAt = at(10_000 + tick * 100 + i)));
+    }
   });
 });

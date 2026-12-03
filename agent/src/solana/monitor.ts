@@ -407,6 +407,7 @@ export class SolanaMonitor {
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         if (e instanceof DeadlineError) {
+          this.waitedLast.delete(rec.key); // its last result was not a wait
           l.error("resumed dispatch exceeded its deadline — moving on", { error: errMsg(e) });
           // Next up 145 (L1): a dispatch that always times out is an attempt — uncounted, a PENDING record sat at the
           // top of the resume order for ever. Not for a confirm (a send or crossing is out) — and the watchdog hears it.
