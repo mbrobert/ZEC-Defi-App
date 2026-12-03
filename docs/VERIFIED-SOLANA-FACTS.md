@@ -900,3 +900,20 @@ So the USDC reserve's `borrowFactorPct` (100 today, the table above) multiplies 
 meet; a repay of R USDC lowers the weighted debt by R × the factor ÷ 100. The keeper's S5, repay sizing and sale
 bounds use it (`agent/src/solana/valuation.ts`, `policy.ts`).
 
+**Reserve status (read 2026-12-03 at the same commit, RT-20261126-38; cross-checked against klend-sdk 12.0.0's
+`ReserveStatus` codegen and its `check_borrow_possible` / rollover mirrors in `classes/obligation.ts`).**
+
+| Subject | What was read | Source |
+|---|---|---|
+| The values | `ReserveStatus { Active = 0, Obsolete = 1, Hidden = 2 }`; `update_reserve_config` refuses any other byte; `init_reserve`'s default config is Hidden | klend `state/reserve.rs` `ReserveStatus`, the default `ReserveConfig`; `lending_operations.rs` config validation |
+| What Obsolete refuses (`ReserveObsolete`, 6082) | `check_reserve_status` refuses Obsolete only, called from the checks of borrow, fixed-term rollover, `enqueue_to_withdraw`, deposit (collateral, liquidity, both), flash borrow, `refresh_obligation_farms_for_reserve` (the standalone instruction) and reward top-up | klend `lending_market/lending_checks.rs` |
+| What Obsolete does not refuse | not in the checks of `repay_obligation_liquidity`, `withdraw_obligation_collateral_and_redeem_reserve_collateral`, `liquidate_obligation`, `refresh_reserve`, `refresh_obligation` | the same file; klend `handlers/` for those instructions |
+| An obligation in an Obsolete reserve | `refresh_obligation` counts its deposits and borrows in Obsolete reserves; a borrow then fails `ObligationInObsoleteReserve` (6084); a withdraw fails the same way when the obligation has an Obsolete reserve and the reserve withdrawn FROM is Active | klend `lending_operations.rs` `refresh_obligation_deposits` / `_borrows`, `check_borrow_possible`, `withdraw_obligation_collateral` |
+| What Hidden refuses | nothing: no instruction reads it | klend source (no use besides the enum and the default); klend-sdk 12.0.0 uses it only to filter listings |
+
+So for this market: Obsolete or Hidden on either reserve leaves the keeper's repay and Kamino's liquidation running;
+an Obsolete USDC reserve beside an Active ZEC reserve makes klend refuse every ZEC withdraw from an obligation that
+borrows it — the keeper's sale and the owner's `withdraw` and `close_position` alike. Not read: whether the farm
+refresh a `_v2` repay or withdraw runs inside klend (`refresh_farms!`, `utils/cpi_refresh_farms`) applies the
+Obsolete check of the standalone instruction; with no farm on either reserve (Addendum 9) it does not arise today.
+

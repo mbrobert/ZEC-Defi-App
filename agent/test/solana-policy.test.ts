@@ -309,3 +309,21 @@ test("RT-20261126-37: a sale at a USDC borrow factor of 120 % lands Kamino's HF 
   const unweighted = planProtect(base({ ...v, debtBorrowFactor: undefined }, rung("derisk"), { grant: grant({ repayLeft: 50_000n * USDC, sellLeft: 10n * ZEC }), keeperUsdc: 50_000n * USDC }));
   if (unweighted.kind === "sale") assert.ok(((10 - Number(unweighted.sellZec) / 1e8) * price * LT) / ((DEBT - Number(unweighted.repayUsdc) / 1e6) * BF) < R.derisk.disarmHf, "control: the factor-blind size falls short");
 });
+
+test("RT-20261126-38: with the USDC reserve Obsolete beside an Active ZEC one (klend refuses the withdraw) no sale is planned: idle USDC is repaid, else a counted refusal", () => {
+  const why = "Kamino marked the USDC reserve Obsolete and the ZEC reserve is Active";
+  const short = planProtect(base({ ...ok(P_DERISK, DEBT, 50), saleRefusal: why }, rung("derisk")));
+  assert.equal(short.kind, "repay-only");
+  if (short.kind === "repay-only") {
+    assert.equal(short.repayUsdc, 50n * USDC, "all the idle USDC");
+    assert.equal(short.sellZec, 0n);
+  }
+  const none = planProtect(base({ ...ok(P_DERISK, DEBT), saleRefusal: why }, rung("derisk")));
+  assert.equal(none.kind, "refused");
+  if (none.kind === "refused") {
+    assert.equal(none.permanent, false);
+    assert.match(none.reason, /Obsolete/);
+  }
+  // control: the same position without the refusal sells
+  assert.equal(planProtect(base(ok(P_DERISK, DEBT), rung("derisk"))).kind, "sale");
+});

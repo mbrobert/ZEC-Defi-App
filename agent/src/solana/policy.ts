@@ -182,6 +182,11 @@ export function planProtect(i: PlanInput): ProtectPlan {
     return waitOrSpendIdle(`a sale needs every klend price check, and the ZEC reserve's or the obligation's price status (the USDC reserve's, which it carries) lacks a TWAP or heuristic bit; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`);
   }
 
+  // ---- RT-20261126-38: klend refuses the sale's ZEC withdraw whatever its size (an Obsolete USDC reserve beside an Active
+  //      ZEC one). Not a wait: Kamino's wind-down does not clear by itself. The idle USDC is repaid, else the rung is
+  //      refused and counted, so a person hears it at the attempt cap (the last resort keeps retrying).
+  if (v.saleRefusal) return refuseOrSpendIdle(`no sale can be made: ${v.saleRefusal}; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed)`);
+
   // ---- RT-20261127-15: the program refuses a DISCOUNTED sale (the keeper paying under the Scope price) while the
   //      Account's own idle USDC reaches the disarm level by Kamino's count (SaleNotNeeded) — the margined need above
   //      can sit just over it. Repay all the idle instead (accepted: it reaches the disarm level or empties the Account).

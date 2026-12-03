@@ -28,7 +28,7 @@ import type { SolanaDispatcher, SolanaDispatchIntent, SolanaDispatchResult } fro
 import type { PairView } from "./pair.js";
 import { NULL_ORACLE, grantRemaining, reserveOracleFields, type ReserveView } from "./layouts.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "./reader.js";
-import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
+import { RESERVE_STATUS, evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
 import { cappedRearm, foldEpisode, type CappedHistory } from "../monitors/cappedClose.js";
 import { lastResortEscalationDue, resumeSlice } from "../monitors/resumeOrder.js";
 
@@ -179,6 +179,9 @@ export class SolanaMonitor {
     return `${one(r.ZEC.scopePriceChain)}|${one(r.USDC.scopePriceChain)}`;
   })();
 
+  /** RT-20261126-38: the reserves' klend status last announced ("zec|usdc"); both Active in the dated facts read. */
+  private statusAnnounced = `${RESERVE_STATUS.active}|${RESERVE_STATUS.active}`;
+
   constructor(private readonly d: SolanaMonitorDeps) {
     validateLadder(d.ladder);
     if (!(d.config.concurrency >= 1)) throw new RangeError("concurrency must be ≥ 1");
@@ -269,6 +272,31 @@ export class SolanaMonitor {
         `Kamino changed the price oracles of the ZCASH market's reserves (ZEC: ${one(zec)}; USDC: ${one(usdc)} — Pyth, Switchboard price, Switchboard TWAP, Scope feed, Scope chain). The keeper and the Oilskin program follow each reserve's own configuration (RT-20261127-2).`,
       ],
       detail: { zec: one(zec), usdc: one(usdc) },
+    });
+  }
+
+  /**
+   * RT-20261126-38: Kamino set a ZCASH reserve Obsolete (its wind-down) or Hidden (off its listings). Neither stops a
+   * repay or klend's liquidation, so the keeper keeps protecting; an Obsolete USDC reserve beside an Active ZEC one
+   * stops every keeper SALE (klend refuses the withdraw). Said once per change, by name — the owners' cue to act.
+   */
+  private async announceReserveStatus(zec: ReserveView, usdc: ReserveView): Promise<void> {
+    const key = `${zec.status}|${usdc.status}`;
+    if (key === this.statusAnnounced) return;
+    this.statusAnnounced = key;
+    const name = (st: number) => (st === RESERVE_STATUS.active ? "Active" : st === RESERVE_STATUS.obsolete ? "Obsolete" : st === RESERVE_STATUS.hidden ? "Hidden" : `unknown (${st})`);
+    const allActive = zec.status === RESERVE_STATUS.active && usdc.status === RESERVE_STATUS.active;
+    const noSale = usdc.status === RESERVE_STATUS.obsolete && zec.status === RESERVE_STATUS.active;
+    this.d.log.warn("Kamino changed the ZCASH reserves' status (RT-20261126-38)", { zec: name(zec.status), usdc: name(usdc.status) });
+    await this.emit({
+      kind: "notify",
+      severity: allActive ? "info" : "warn",
+      reasons: [
+        allActive
+          ? "Kamino's ZCASH reserves are both Active again."
+          : `Kamino set the ZCASH market's reserves to ZEC ${name(zec.status)}, USDC ${name(usdc.status)}. Obsolete is Kamino's wind-down: no new borrows or deposits, while repays and Kamino's own liquidations go on. The keeper keeps protecting with repays${noSale ? "; it cannot sell ZEC while the USDC reserve is Obsolete (Kamino refuses the withdraw), so only the Account's own USDC, or the owner's repay or close, can lift a falling position" : ""}. (RT-20261126-38)`,
+      ],
+      detail: { zecStatus: zec.status, usdcStatus: usdc.status },
     });
   }
 
@@ -475,6 +503,7 @@ export class SolanaMonitor {
         const snap = await this.d.reader.snapshot(view.account, view.view, this.d.simPayer, handle.signal);
         await this.announceFarms(snap.zecReserve.farmCollateral, snap.usdcReserve.farmDebt);
         await this.announceOracles(snap.zecReserve, snap.usdcReserve);
+        await this.announceReserveStatus(snap.zecReserve, snap.usdcReserve);
         valuation = evaluateSolana(snap, this.d.valuationParams);
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;

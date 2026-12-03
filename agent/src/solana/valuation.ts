@@ -12,7 +12,9 @@
  *   S1 the obligation is refreshed at the simulation slot and not stale;
  *   S2 the ZEC reserve is refreshed at that slot and its price status, and the obligation's (the AND of both reserves'
  *      — Next up 133), carry the checks klend's own liquidation needs (loaded, age, usage allowed — Next up 37);
- *      `saleAllowed` reports whether all six are set on both (a sale needs them);
+ *      `saleAllowed` reports whether all six are set on both (a sale needs them); each reserve's `status` is one klend
+ *      knows — Active, Obsolete or Hidden (RT-20261126-38: none of them stops a repay or klend's liquidation, so none
+ *      stops the keeper; an Obsolete USDC reserve beside an Active ZEC one stops the sale's withdraw, `saleRefusal`);
  *   S3 the Scope ZEC price is positive and no older than the reserve's max age (klend's own bound);
  *   S4 an independent price, when required, exists, is fresh, and agrees with Scope within the deviation;
  *   S5 the HF recomputed from collateral × price × LT / (debt × the USDC reserve's borrow factor) agrees with Kamino's
@@ -98,6 +100,12 @@ export type SolanaValuation =
        * fixtures that predate it still type.
        */
       zecWithdrawRoom?: bigint | null;
+      /**
+       * RT-20261126-38: why klend would refuse the sale's ZEC withdraw whatever its size, or absent. Today one case: the
+       * USDC reserve is Obsolete and the ZEC reserve Active — klend's `withdraw_obligation_collateral` refuses
+       * `ObligationInObsoleteReserve` (VERIFIED-SOLANA-FACTS Addendum 13). A repay is unaffected.
+       */
+      saleRefusal?: string;
     }
   | { kind: "UNKNOWN"; reasons: string[] };
 
@@ -108,6 +116,10 @@ export type SolanaValuation =
 export function pricesAllowSale(zecReserveStatus: number, obligationStatus: number): boolean {
   return (zecReserveStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS && (obligationStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS;
 }
+
+/** klend's `ReserveStatus` (state/reserve.rs, read at klend c3258aa): 0 Active, 1 Obsolete, 2 Hidden. */
+export const RESERVE_STATUS = { active: 0, obsolete: 1, hidden: 2 } as const;
+const KNOWN_RESERVE_STATUS = new Set<number>(Object.values(RESERVE_STATUS));
 
 export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): SolanaValuation {
   const reasons: string[] = [];
@@ -126,8 +138,12 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
   // Next up 133: the refreshed obligation carries the AND of both reserves' statuses (klend), and the program now asks it
   // for the same bits — a USDC price klend's own liquidation would not use is unvaluable here too.
   if ((s.obligation.priceStatus & PRICE_STATUS_LIQUIDATION_CHECKS) !== PRICE_STATUS_LIQUIDATION_CHECKS) reasons.push(`S2 obligation price status ${s.obligation.priceStatus} lacks a check klend's own liquidation needs (need ${PRICE_STATUS_LIQUIDATION_CHECKS}) — the USDC reserve's price, which the obligation carries`);
-  if (s.zecReserve.status !== 0) reasons.push(`S2 ZEC reserve status ${s.zecReserve.status} (not active)`);
-  if (s.usdcReserve.status !== 0) reasons.push(`S2 USDC reserve status ${s.usdcReserve.status} (not active)`);
+  // RT-20261126-38: klend's ReserveStatus is Active (0), Obsolete (1) or Hidden (2). Hidden is a listing flag no
+  // instruction reads; Obsolete stops borrows, deposits and rollovers — not a repay, a refresh or klend's liquidation
+  // (VERIFIED-SOLANA-FACTS Addendum 13). Neither stops the keeper's repay, so neither makes the account unvaluable; the
+  // monitor tells a person once per change. A byte klend has no status for is still refused.
+  if (!KNOWN_RESERVE_STATUS.has(s.zecReserve.status)) reasons.push(`S2 ZEC reserve status ${s.zecReserve.status} is not one klend defines (0 Active, 1 Obsolete, 2 Hidden)`);
+  if (!KNOWN_RESERVE_STATUS.has(s.usdcReserve.status)) reasons.push(`S2 USDC reserve status ${s.usdcReserve.status} is not one klend defines (0 Active, 1 Obsolete, 2 Hidden)`);
 
   // S3 Scope price
   const maxAge = BigInt(Math.min(p.priceMaxAgeS, Number(s.zecReserve.maxAgePriceSeconds)));
@@ -190,5 +206,8 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
     saleAllowed: pricesAllowSale(s.zecReserve.priceStatus, s.obligation.priceStatus),
     zecChecksWhole: (s.zecReserve.priceStatus & PRICE_STATUS_ALL_CHECKS) === PRICE_STATUS_ALL_CHECKS,
     zecWithdrawRoom: s.zecReserve.depositWithdrawalCap ? withdrawalCapRoom(s.zecReserve.depositWithdrawalCap, s.nowS) : null,
+    ...(s.usdcReserve.status === RESERVE_STATUS.obsolete && s.zecReserve.status === RESERVE_STATUS.active
+      ? { saleRefusal: "Kamino marked the USDC reserve Obsolete and the ZEC reserve is Active, so klend refuses any ZEC withdraw from this obligation (ObligationInObsoleteReserve) — a repay still works" }
+      : {}),
   };
 }

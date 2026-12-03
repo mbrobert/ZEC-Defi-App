@@ -69,6 +69,9 @@ class FakeWorld {
   /** The reserves' farms (RT-20261124-27): default = none, as on mainnet today. */
   farmCollateral = PublicKey.default;
   farmDebt = PublicKey.default;
+  /** The reserves' klend status (RT-20261126-38): 0 Active, 1 Obsolete, 2 Hidden. */
+  zecStatus = 0;
+  usdcStatus = 0;
   /** Age of the Scope stamp at read time (S3 refuses > 180 s). */
   scopeAgeS = 0;
   readFailures = new Set<string>();
@@ -94,7 +97,7 @@ class FakeWorld {
       slot: this.slot,
       stale: false,
       priceStatus: 63,
-      status: 0,
+      status: zec ? this.zecStatus : this.usdcStatus,
       loanToValuePct: 40,
       liquidationThresholdPct: 65,
       borrowFactorPct: 100n,
@@ -265,6 +268,36 @@ describe("Solana monitor: Kamino farms (RT-20261124-27)", () => {
     r.world.farmCollateral = Keypair.generate().publicKey;
     await r.tick();
     assert.equal(farmNotes().length, 2, "a second farm is a change");
+    await r.close();
+  });
+});
+
+describe("Solana monitor: Kamino reserve status (RT-20261126-38)", () => {
+  it("an Obsolete or Hidden reserve keeps the account valued and its rung firing; the change is announced once, by name; a status klend does not define is UNKNOWN", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 3_990n * ONE_USDC);
+    await r.tick();
+    const notes = () => r.notifier.events.filter((e) => e.kind === "notify" && (e.reasons ?? []).some((x) => /ZCASH market's reserves to/.test(x)));
+    assert.equal(notes().length, 0, "both Active: nothing said");
+    r.world.usdcStatus = 1;
+    r.world.zecUsd = P_REPAY;
+    const rep = await r.tick();
+    assert.equal(rep.outcomes[0].valuation, "OK");
+    assert.equal(rep.outcomes[0].fired, "repay", "a wind-down does not switch the keeper off");
+    assert.equal(notes().length, 1);
+    assert.match(notes()[0]!.reasons!.join(" "), /USDC Obsolete/);
+    assert.match(notes()[0]!.reasons!.join(" "), /cannot sell ZEC/, "the sale klend refuses is named");
+    await r.tick();
+    assert.equal(notes().length, 1, "once per change");
+    r.world.usdcStatus = 0;
+    r.world.zecStatus = 2;
+    await r.tick();
+    assert.equal(notes().length, 2, "Hidden is a change, said");
+    assert.doesNotMatch(notes()[1]!.reasons!.join(" "), /cannot sell ZEC/);
+    r.world.zecStatus = 7;
+    const odd = await r.tick();
+    assert.equal(odd.outcomes[0].valuation, "UNKNOWN", "a byte klend has no status for is still refused");
+    void id;
     await r.close();
   });
 });
