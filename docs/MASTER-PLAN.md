@@ -1076,7 +1076,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    into its tests. proof: local `redteam/RT-20261126-8` @ `c6b5c708`
    (`web/test/redteam-door1-quote-reader.test.ts`, 7 fail). Money path, plan mode (with item 20).
    touches: `web/lib`, `web/test`.
-56. [ ] **RT-20261126-22: the perps venue ignores isolated margin** (Low, red team 2026-11-26). `_live`
+56. [~ 2026-12-02 builder] **RT-20261126-22: the perps venue ignores isolated margin** (Low, red team 2026-11-26). `_live`
    (`contracts/src/venues/HyperliquidPerpVenue.sol:587-589`) checks only szDecimals and maxLeverage, and
    `_short` (`:604-611`) never reads `pos.isIsolated`, while the keeper refuses both by name
    (`agent/src/perps/valuation.ts:97` P1, `:136` P4) and the design runs on cross margin only (D28). If
