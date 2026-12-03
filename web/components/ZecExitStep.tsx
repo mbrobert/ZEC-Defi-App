@@ -37,7 +37,7 @@ import {
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
 import { readZecScopeCheckedPrice } from "@/lib/solana/reads";
-import { exitSendMayHaveGone, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered } from "@/lib/exit";
+import { exitPriceRefusal, exitSendMayHaveGone, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered, type ZecPriceRead } from "@/lib/exit";
 
 const POLL_FIRST_MS = 5_000;
 const POLL_MS = 30_000;
@@ -263,7 +263,17 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       setDisowned(stop);
       disownedRef.current = stop;
     }
-    return exitSendRefusal({ quote: issued, status: s, disowned: disownedRef.current, feeAccepted, worseUnacknowledged: worse && !acknowledgedReal, nowMs: Date.now() });
+    const gate = exitSendRefusal({ quote: issued, status: s, disowned: disownedRef.current, feeAccepted, worseUnacknowledged: worse && !acknowledgedReal, nowMs: Date.now() });
+    if (gate || issued.origin === "zecSolana") return gate;
+    // RT-20261129-4: a USDC quote is checked against ZEC's price again at the click and right before the transfer, not
+    // only when it was issued: Send stays open for up to the quote's deadline, and ZEC moves in that time.
+    let fresh: ZecPriceRead = null;
+    try {
+      fresh = await readZecScopeCheckedPrice(connection);
+    } catch {
+      fresh = null;
+    }
+    return exitPriceRefusal(issued, fresh, Date.now());
   };
   const gate = submitted ? "A transfer to this address has been sent. Do not send again." : maybeSent ? maybeSent : gateAt(now);
   const doSend = async () => {
