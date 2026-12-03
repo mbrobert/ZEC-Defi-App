@@ -460,7 +460,9 @@ own proofs of concept, re-run with the expectations flipped.
    `getReserveConfigurationData`, the Aave oracle price, and an independent
    Chainlink read. Verdicts: `NO_DEBT` / `OK(hf)` / `UNKNOWN`. Guards, each
    sufficient alone to force `UNKNOWN`: an incomplete snapshot, a zero / stale /
-   disagreeing price, reserve rows not reproducing the pool's totals or
+   disagreeing price (only while the account owes: a debt-free account's
+   collateral protects nothing and anyone can supply some onto it,
+   RT-20261124-18), reserve rows not reproducing the pool's totals or
    weighted LT, and the recomputed HF disagreeing with the pool's. Collateral in
    a reserve the keeper does not track — which anyone can supply onto an account
    — is counted as worth ZERO instead (RT-20261124-9, reversing half of audit

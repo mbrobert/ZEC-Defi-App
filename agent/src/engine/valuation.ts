@@ -24,7 +24,10 @@ import { MAX_UINT256 } from "../types/evm.js";
  *   G1 completeness  — a reserve row that failed to read, or debt reported by
  *                      the pool with no reserve row carrying it (or vice versa);
  *   G2 prices        — zero / stale / future / non-finalised Chainlink answer,
- *                      zero Aave-oracle price, or the two disagreeing;
+ *                      zero Aave-oracle price, or the two disagreeing — only
+ *                      while the account owes (RT-20261124-18: a debt-free
+ *                      account's collateral protects nothing, and anyone can
+ *                      supply some onto it);
  *   G3 accounting    — Σ reserve debt and Σ reserve collateral must reproduce
  *                      the pool's totals, and the weighted LT must reproduce
  *                      `currentLiquidationThreshold`;
@@ -289,6 +292,25 @@ export function untrackedReadNeeded(s: Pick<AccountSnapshot, "reserves" | "total
   return s.totalCollateralBase > tracked && !withinBps(tracked, s.totalCollateralBase, toleranceBps);
 }
 
+/**
+ * Whether the account owes anything, from the snapshot's debt amounts alone (no price is judged). Slice C (RISKS §8):
+ * a loan-token residual at or below LOAN_DUST_UNITS is rounding — `dustBase` is Σ over the USDC debt rows of that
+ * threshold in base units, so the pool's total is judged the same way; any debt in another reserve is a debt.
+ */
+function debtOf(s: Pick<AccountSnapshot, "reserves" | "totalDebtBase">): { anyReserveDebt: boolean; hasDebt: boolean; dustBase: bigint } {
+  let anyReserveDebt = false;
+  let anyReserveDebtAboveDust = false;
+  let dustBase = 0n;
+  for (const r of s.reserves) {
+    if (r.debt <= 0n) continue;
+    anyReserveDebt = true;
+    // The threshold is in units of the LOAN token: only the USDC row can carry rounding dust.
+    if (r.symbol !== "USDC" || !isLoanDust(r.debt)) anyReserveDebtAboveDust = true;
+    if (r.symbol === "USDC") dustBase += (LOAN_DUST_UNITS * r.aavePrice) / 10n ** BigInt(r.decimals);
+  }
+  return { anyReserveDebt, hasDebt: s.totalDebtBase > dustBase || anyReserveDebtAboveDust, dustBase };
+}
+
 export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuation {
   const reasons: string[] = [];
 
@@ -313,6 +335,15 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
 
   const validRows = s.reserves;
 
+  // Is anything owed? Read from the debt amounts before any price is judged (RT-20261124-18, below).
+  const { anyReserveDebt, hasDebt } = debtOf(s);
+  // RT-20261124-18 (the Aave twin of Next up 111): with nothing owed there is nothing to protect, and Aave's
+  // supply(onBehalfOf) lets anyone put a few wei of a TRACKED reserve on any account as collateral. A price fault on
+  // that reserve (a stale feed, a Chainlink/Aave split) must not keep a debt-free account UNKNOWN — hot and escalating
+  // every tick, for every such account at once, and poisoning the account's other venues. So with no debt the G2
+  // reasons are set aside (nothing records or warns about them); every G1, G3 and G4 check still fails closed.
+  const priceReasons: string[] = hasDebt ? reasons : [];
+
   // ---- G2 prices + G3 accounting ----------------------------------------
   let debtSum = 0n;
   // The same formula the reader gates the untracked reads on (Next up 120): one function, so they cannot drift apart.
@@ -320,24 +351,14 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
   let weightedLt = 0n; // Σ value_i × LT_i
   const collateral: CollateralShare[] = [];
   const debtRows: DebtShare[] = [];
-  let anyReserveDebt = false;
-  // Slice C (RISKS §8): a loan-token residual at or below LOAN_DUST_UNITS is rounding. Σ over the
-  // debt rows of the threshold in base units, so the pool total can be judged the same way.
-  let anyReserveDebtAboveDust = false;
-  let dustBase = 0n;
 
   for (const r of validRows) {
     const hasExposure = r.debt > 0n || (r.aTokenBalance > 0n && r.usingAsCollateral);
     if (!hasExposure) continue;
-    if (r.aavePrice <= 0n) reasons.push(`G2 ${r.symbol}: aave oracle price is 0 for a reserve with exposure`);
-    checkChainlink(r, p, reasons);
+    if (r.aavePrice <= 0n) priceReasons.push(`G2 ${r.symbol}: aave oracle price is 0 for a reserve with exposure`);
+    checkChainlink(r, p, priceReasons);
     const unit = 10n ** BigInt(r.decimals);
     if (r.debt > 0n) {
-      anyReserveDebt = true;
-      // The threshold is in units of the LOAN token: only the USDC row can carry rounding dust; any
-      // debt in another reserve is a debt.
-      if (r.symbol !== "USDC" || !isLoanDust(r.debt)) anyReserveDebtAboveDust = true;
-      if (r.symbol === "USDC") dustBase += (LOAN_DUST_UNITS * r.aavePrice) / unit;
       const v = (r.debt * r.aavePrice) / unit;
       if (v === 0n && r.aavePrice > 0n) {
         // Dust debt below one base unit: not zero, so refuse to call it zero.
@@ -359,7 +380,6 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
   // Debt reported by the pool must be carried by a reserve row and vice versa.
   if (s.totalDebtBase > 0n && !anyReserveDebt) reasons.push("G1 pool reports debt but no reserve row carries any");
   if (s.totalDebtBase === 0n && anyReserveDebt) reasons.push("G1 a reserve row carries debt but the pool reports none");
-  const hasDebt = s.totalDebtBase > dustBase || anyReserveDebtAboveDust;
   if (hasDebt && s.totalDebtBase > 0n && anyReserveDebt && !withinBps(debtSum, s.totalDebtBase, p.hfToleranceBps)) {
     reasons.push(`G3 Σ reserve debt ${debtSum} ≠ pool totalDebtBase ${s.totalDebtBase}`);
   }

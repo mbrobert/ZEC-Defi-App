@@ -294,6 +294,9 @@ const arbPoison: fc.Arbitrary<Poison> = fc.oneof(
   fc.record({ t: fc.constant("ltPool" as const), delta: fc.integer({ min: 101, max: 2000 }) })
 );
 
+/** The G2 (price) poisons: the ones a debt-free account sets aside (RT-20261124-18). */
+const PRICE_POISONS = new Set<Poison["t"]>(["aavePriceZero", "clZero", "clStale", "clFuture", "clRound", "clDeviate", "clMissing"]);
+
 function exposureRows(s: AccountSnapshot): ReserveRow[] {
   return s.reserves.filter((r) => r.debt > 0n || (r.aTokenBalance > 0n && r.usingAsCollateral));
 }
@@ -433,7 +436,10 @@ describe("valuation — properties over adversarial account states", () => {
         if (JSON.stringify(s, bigintJson) === JSON.stringify(clean, bigintJson)) return;
         applied++;
         const v = evaluateSnapshot(s, PARAMS);
-        assert.equal(v.kind, "UNKNOWN", `${poison.t}: ${JSON.stringify(v, bigintJson)}`);
+        // RT-20261124-18: a price (G2) poison on an account that owes nothing is set aside — anyone can supply a few wei
+        // of a tracked reserve onto any account, and a feed fault must not make every such account UNKNOWN (hot).
+        const expected = PRICE_POISONS.has(poison.t) && evaluateSnapshot(clean, PARAMS).kind === "NO_DEBT" ? "NO_DEBT" : "UNKNOWN";
+        assert.equal(v.kind, expected, `${poison.t}: ${JSON.stringify(v, bigintJson)}`);
       }),
       { numRuns: 4000 }
     );
@@ -613,5 +619,42 @@ describe("untracked collateral must be named by the pool before it is counted as
     const v = evaluateSnapshot({ ...s, healthFactorWad: (s.healthFactorWad * 97n) / 100n }, PARAMS);
     assert.equal(v.kind, "UNKNOWN");
     if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /G4 recomputed HF/);
+  });
+});
+
+// ── RT-20261124-18 (bypass, redteam/RT-20261124-18-bypass-triage @ 1b6083d): price faults on a debt-free account ──
+describe("a price fault on an account that owes nothing does not make it UNKNOWN", () => {
+  const dustWeth = () => [row({ symbol: "WETH", aTokenBalance: 1_000n * 10n ** 10n, usingAsCollateral: true })];
+
+  it("a few wei of WETH supplied onto a debt-free account, WETH's Chainlink 5 % below Aave's: NO_DEBT", () => {
+    const rows = dustWeth();
+    rows[0]!.chainlink!.answer = (rows[0]!.aavePrice * 95n) / 100n;
+    assert.equal(evaluateSnapshot(consistent(rows), PARAMS).kind, "NO_DEBT");
+  });
+
+  it("a stale feed, a zero Aave price or no feed at all on a debt-free account's collateral: NO_DEBT", () => {
+    const stale = dustWeth();
+    stale[0]!.chainlink!.updatedAt = NOW - 10n * 3600n;
+    const zero = dustWeth();
+    zero[0]!.aavePrice = 0n;
+    const none = dustWeth();
+    none[0]!.chainlink = null;
+    for (const rows of [stale, zero, none]) assert.equal(evaluateSnapshot(consistent(rows), PARAMS).kind, "NO_DEBT");
+  });
+
+  it("the same fault with a debt still fails closed — the protected case is unchanged", () => {
+    const rows = [row({ symbol: "WETH", aTokenBalance: 10n * 10n ** 18n, usingAsCollateral: true }), row({ symbol: "USDC", debt: usdc(10_000) })];
+    rows[0]!.chainlink!.answer = (rows[0]!.aavePrice * 95n) / 100n;
+    const v = evaluateSnapshot(consistent(rows), PARAMS);
+    assert.equal(v.kind, "UNKNOWN");
+    if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /G2 WETH/);
+  });
+
+  it("a debt-free account's own accounting faults still fail closed (G3, G4)", () => {
+    const rows = dustWeth();
+    rows[0]!.chainlink!.answer = (rows[0]!.aavePrice * 95n) / 100n;
+    const s = consistent(rows);
+    assert.equal(evaluateSnapshot({ ...s, healthFactorWad: 5n * WAD }, PARAMS).kind, "UNKNOWN", "G4: no debt but a finite pool HF");
+    assert.equal(evaluateSnapshot({ ...s, totalCollateralBase: s.totalCollateralBase / 2n }, PARAMS).kind, "UNKNOWN", "G3: the pool sees less than the keeper values");
   });
 });
