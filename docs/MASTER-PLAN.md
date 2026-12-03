@@ -792,7 +792,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    drops to Low. **Waits for item 0 RT-20261124-19** (same instruction and agent folder, claimed). proof: local
    `redteam/RT-20261126-21` @ `6cfb2de2` (moved 2026-11-27 from `fb0a9b5f`; it also proves klend liquidates in the same state). Money path, plan mode. touches: `docs/VERIFIED-SOLANA-FACTS.md`,
    `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `agent/test`.
-133. [ ] **The program never checks the obligation's or the USDC reserve's price status** (review of `6bb7156`, Low,
+133. [~ 2026-12-02 builder] **The program never checks the obligation's or the USDC reserve's price status** (review of `6bb7156`, Low,
    pre-existing): `keeper_protect` checks only the ZEC reserve's status (`price_status_ok`); `kamino.rs` decodes the
    obligation's `price_status` and nothing reads it, while klend's liquidation checks both reserves and the obligation
    (`LIQUIDATION_CHECKS`, VERIFIED-SOLANA-FACTS "klend price-status flags"). Requiring the obligation's status to carry
