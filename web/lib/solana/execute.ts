@@ -193,13 +193,21 @@ export async function settleOpenProgress(conn: Connection, progress: OpenProgres
   if (unknown.length === 0 && maybeSent.length === 0) return landed;
   let statuses: ({ err: unknown; confirmationStatus?: string | null } | null)[] = [];
   let height: number;
+  let statusSlot: number | null = null;
   try {
-    if (unknown.length > 0) statuses = (await conn.getSignatureStatuses(unknown.map((u) => u.signature), { searchTransactionHistory: true })).value;
     // height and slot from ONE answer: the position read that decides a step whose send threw is pinned to this slot
     const epoch = await conn.getEpochInfo("confirmed");
     if (typeof epoch.blockHeight !== "number") throw new Error("the node gave no block height");
     height = epoch.blockHeight;
     landed.atSlot = epoch.absoluteSlot;
+    // RT-20261128-16: the statuses are read AFTER the height, and their answer's slot is kept. Behind a load-balanced
+    // RPC a lagging node can answer "not found" for a step that landed after its slot; "not found" only means "can
+    // never land" from a node at least as far on as the slot the expired height was read at (checked below).
+    if (unknown.length > 0) {
+      const r = await conn.getSignatureStatuses(unknown.map((u) => u.signature), { searchTransactionHistory: true });
+      statuses = r.value;
+      statusSlot = typeof r.context?.slot === "number" ? r.context.slot : null;
+    }
   } catch (e) {
     throw new SolanaStepPendingError(`the status read failed: ${e instanceof Error ? e.message : String(e)}`);
   }
@@ -214,7 +222,9 @@ export async function settleOpenProgress(conn: Connection, progress: OpenProgres
       return;
     }
     const expired = u.lastValidBlockHeight !== undefined && height > u.lastValidBlockHeight;
-    if (!st && expired) return; // never seen, and it can no longer land
+    const caughtUp = statusSlot !== null && landed.atSlot !== undefined && statusSlot >= landed.atSlot;
+    if (!st && expired && caughtUp) return; // never seen by a node past the expiry's slot: it can no longer land
+    if (!st && expired) throw new SolanaStepPendingError(`step "${u.id}" is not found by a node that is behind the block height it was checked against`);
     throw new SolanaStepPendingError(`step "${u.id}" ${st ? "is only processed" : "is not found yet"}`);
   });
   return landed;

@@ -53,7 +53,7 @@ function rig(o: { statuses?: Record<string, Status>; blockHeight?: number; statu
     confirmTransaction: async () => ({ value: { err: null } }),
     getSignatureStatuses: async (sigs: string[]) => {
       if (o.statusesThrow) throw new Error("429 Too Many Requests");
-      return { context: { slot: 1 }, value: sigs.map((s) => o.statuses?.[s] ?? null) };
+      return { context: { slot: 4_242 }, value: sigs.map((s) => o.statuses?.[s] ?? null) }; // the same slot getEpochInfo answers (RT-20261128-16)
     },
     getBlockHeight: async () => o.blockHeight ?? 100,
     getEpochInfo: async () => ({ blockHeight: o.blockHeight ?? 100, absoluteSlot: 4_242, epoch: 1, slotIndex: 0, slotsInEpoch: 432_000 }),
