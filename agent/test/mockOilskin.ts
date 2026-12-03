@@ -578,6 +578,8 @@ export class MockOilskin {
         blockNumber: this.chain.blockNumber,
         logs: status === "0x1" ? [...this.pendingLogs] : [],
       });
+      // RT-20261126-35: a mined transaction's logs are what eth_getLogs answers too, under its own hash.
+      if (status === "0x1") for (const l of this.pendingLogs) this.chain.logs.push({ ...l, logIndex: this.chain.logs.length, txHash: hash });
       this.pendingLogs = [];
       this.chain.txCount.set(from.toLowerCase(), (this.chain.txCount.get(from.toLowerCase()) ?? 0) + 1);
       return hash;

@@ -5,6 +5,7 @@ import {
   decodeFunctionResult,
   encodeFunctionData,
   formatUnits,
+  getAbiItem,
   parseEventLogs,
   type Account,
   type Chain,
@@ -36,6 +37,7 @@ import { eventNow, type Notifier } from "../notify/notifier.js";
 import { readTickContexts, valueAccount } from "../services/accountValuer.js";
 import type { AaveReader } from "../services/chain.js";
 import { withDeadline } from "../services/deadline.js";
+import { scanLogs } from "../services/namedScan.js";
 import type { VenueReader } from "../services/venues.js";
 import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
@@ -129,6 +131,8 @@ export interface KeeperDispatcherDeps {
    */
   factory?: Address | null;
 }
+
+const BURNED_TO_SOLANA = getAbiItem({ abi: strategyRouterAbi, name: "BurnedToSolana" });
 
 const GRANT_ERRORS = new Set(["NotGranted", "TokenNotBudgeted", "TokenBudgetExceeded", "ValueBudgetExceeded"]);
 /**
@@ -1098,6 +1102,23 @@ export class KeeperDispatcher implements Dispatcher {
     const inFlight = await this.replayGuard(record, signal, log);
     if (inFlight) return inFlight;
 
+    // 2c. RT-20261126-35 (Next up 61): a burn whose send answer was lost (the nonce was persisted, no bridge was
+    // recorded) may have mined. Before anything is re-planned, the router's BurnedToSolana for this account since the
+    // record was created is looked for and adopted as the crossing — never a second burn for the same need, and never
+    // a REFUSED that lets the Solana side answer that need again while the first burn's USDC is untracked.
+    if (record.sentNonce !== undefined && !record.bridge) {
+      let landed: { hash: Hex } | null;
+      try {
+        landed = await this.landedBurnSince(account, record.createdAt, signal);
+      } catch (e) {
+        return { status: "FAILED", error: `a burn may already be out under nonce ${record.sentNonce} and the router's burns since the record was made cannot be read (fail closed): ${errMsg(e)}` };
+      }
+      if (landed) {
+        log.warn("an earlier burn of this record landed though its send answer was lost — adopted as the crossing, nothing new sent", { sentNonce: record.sentNonce, burnTxHash: landed.hash });
+        return { status: "SENT", txHash: landed.hash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: landed.hash, amountUsdc: "0", recipient } };
+      }
+    }
+
     // 3. Price the Base leg.
     let positions: PlannedPosition[];
     let pools: Map<Hex, PoolInfo>;
@@ -1201,6 +1222,36 @@ export class KeeperDispatcher implements Dispatcher {
     }
   }
 
+  /**
+   * RT-20261126-35: the latest router `BurnedToSolana` for `account` in a block at or after `createdAt` (ISO), or null.
+   * The first block searched is the head less the seconds since then — every block is at least a second after its
+   * parent, so that block is at or before the record's (two seconds a block on Base: twice the range). Any such burn
+   * is adopted: its USDC goes to the account's own Solana recipient whoever sent it, and delivering it answers the
+   * need. Throws when the head or the logs cannot be read.
+   */
+  private async landedBurnSince(account: Address, createdAt: string, signal?: AbortSignal): Promise<{ hash: Hex } | null> {
+    const createdMs = Date.parse(createdAt);
+    if (!Number.isFinite(createdMs)) throw new Error(`the record's creation time ${createdAt} is unreadable`);
+    const head = await this.d.reader.head(signal);
+    const createdS = BigInt(Math.floor(createdMs / 1000));
+    const back = head.timestamp > createdS ? head.timestamp - createdS : 0n;
+    const from = head.number > back ? head.number - back : 0n;
+    const logs = (await scanLogs(this.d.client, this.d.router, BURNED_TO_SOLANA, from, head.number, { deadlineMs: this.d.config.deadlineMs, label: "BurnedToSolana" }, signal)) as {
+      args?: { account?: string };
+      blockNumber?: bigint | null;
+      logIndex?: number | null;
+      transactionHash?: Hex | null;
+    }[];
+    let best: { hash: Hex; block: bigint; index: number } | null = null;
+    for (const l of logs) {
+      if (!l.transactionHash || l.args?.account?.toLowerCase() !== account.toLowerCase()) continue;
+      const block = l.blockNumber ?? 0n;
+      const index = l.logIndex ?? 0;
+      if (!best || block > best.block || (block === best.block && index > best.index)) best = { hash: l.transactionHash, block, index };
+    }
+    return best ? { hash: best.hash } : null;
+  }
+
   /** Next up 50: is `account` one the Oilskin factory made? `true`, or the refusal to return. */
   private async madeByFactory(account: Address, signal?: AbortSignal): Promise<true | BurnResult> {
     if (this.factoryMade.has(account.toLowerCase())) return true;
@@ -1244,8 +1295,32 @@ export class KeeperDispatcher implements Dispatcher {
     if (!receipt) {
       // RT-20261124-11 (Next up 40): a send the node forgot, or whose nonce another transaction took, never mines —
       // answering SENT for ever left the burn silently gone.
-      const v = await this.unminedVerdict(record, hash, signal);
-      if (v.kind === "dead") return { status: "FAILED", waiting: true, ...(v.final ? { notSent: true } : {}), error: v.why };
+      let v = await this.unminedVerdict(record, hash, signal);
+      if (v.kind === "dead" && v.final) {
+        // RT-20261126-35: "never left Base" is final only when no burn of this record landed under ANOTHER hash — an
+        // earlier version this process no longer remembers (a re-price, then a restart) or a send whose answer was
+        // lost. A router BurnedToSolana for the account since the record was made is that burn: it is judged instead.
+        let landed: { hash: Hex } | null;
+        try {
+          landed = await this.landedBurnSince(record.account, record.createdAt, signal);
+        } catch (e) {
+          return { status: "FAILED", waiting: true, error: `${v.why}; the router's burns since the record was made cannot be read, so it is not judged final yet: ${errMsg(e)}` };
+        }
+        let other: TransactionReceipt | null = null;
+        if (landed) {
+          try {
+            other = await this.call("getTransactionReceipt(landed)", signal, () => this.d.client.getTransactionReceipt({ hash: landed!.hash }));
+          } catch (e) {
+            return { status: "FAILED", waiting: true, error: `${v.why}; a burn for this account landed in ${landed.hash} and its receipt cannot be read yet: ${errMsg(e)}` };
+          }
+        }
+        if (!other) {
+          if (landed) return { status: "FAILED", waiting: true, error: `${v.why}; but a burn for this account landed in ${landed.hash} and its receipt is not readable yet — not judged final` };
+          return { status: "FAILED", waiting: true, notSent: true, error: v.why };
+        }
+        v = { kind: "receipt", receipt: other };
+      }
+      if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
       if (v.kind === "out") {
         // RT-20261126-34: a burn the market priced out is re-sent at its nonce; the crossing follows the new hash.
         const next = await this.reprice(record, hash, signal, this.d.log.child({ account: record.account, key: record.key }));

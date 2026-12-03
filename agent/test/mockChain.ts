@@ -69,6 +69,8 @@ export interface MockLog {
   data: Hex;
   blockNumber: bigint;
   logIndex: number;
+  /** The transaction that emitted it, when the mock knows (a mined Oilskin transaction); else a stand-in. */
+  txHash?: Hex;
 }
 
 export class MockChain {
@@ -478,7 +480,7 @@ export class MockChain {
         data: l.data,
         blockNumber: numberToHex(l.blockNumber),
         blockHash: padHex("0x1", { size: 32 }),
-        transactionHash: padHex(toHex(l.logIndex + 1), { size: 32 }),
+        transactionHash: l.txHash ?? padHex(toHex(l.logIndex + 1), { size: 32 }),
         transactionIndex: "0x0",
         logIndex: numberToHex(l.logIndex),
         removed: false,
