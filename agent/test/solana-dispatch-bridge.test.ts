@@ -144,6 +144,20 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.match((out as { error: string }).error, /^Base burn: /);
   });
 
+  it("RT-20261127-9: a getProgramAccounts that fails does not stop a dispatch — the Account is read by its own address", async () => {
+    const w = world();
+    const reader = Object.assign(Object.create(null), w.reader as object, {
+      discover: async () => {
+        throw new Error("rpc: getProgramAccounts refused (429)");
+      },
+      readAccount: async () => w.view,
+    }) as SolanaReader;
+    const r = rig({ ...w, reader }, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.equal(out.status, "SENT", JSON.stringify(out));
+    assert.equal(r.burnerCalls.length, 1, "the rung was answered as with a working scan");
+  });
+
   it("Next up 54: with no CCTP_LOOKUP_TABLE set, a linked pair below the de-risk rung is answered on Solana — no burn that could never be delivered", async () => {
     const w = world();
     const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });

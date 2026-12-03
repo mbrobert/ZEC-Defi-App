@@ -272,6 +272,29 @@ describe("Solana monitor: Kamino farms (RT-20261124-27)", () => {
   });
 });
 
+describe("Solana monitor: an account discovery did not list (RT-20261127-9)", () => {
+  it("is read by its own address: missing on chain stays 'not found', a failed read says so, a found one is valued", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC);
+    await r.tick();
+    const reader = r.world.reader() as unknown as Record<string, unknown>;
+    // Discovery stops listing it (a partial or failed scan); the store still holds it.
+    const monitor = r.monitor as unknown as { d: { reader: Record<string, unknown> }; views: Map<string, unknown> };
+    monitor.d.reader = { ...reader, discover: async () => [], readAccount: async () => null };
+    monitor.views.clear();
+    const gone = await r.tick();
+    assert.equal(gone.outcomes[0]!.valuation, "UNKNOWN");
+    assert.deepEqual(r.store.getAccount(id)!.lastReasons, ["account not found on chain this tick"]);
+    monitor.d.reader = { ...reader, discover: async () => [], readAccount: async () => { throw new Error("rpc: getAccountInfo timed out"); } };
+    await r.tick();
+    assert.match(r.store.getAccount(id)!.lastReasons!.join(" "), /could not be read by its address.*getAccountInfo timed out/);
+    monitor.d.reader = { ...reader, discover: async () => { throw new Error("rpc: getProgramAccounts refused"); }, readAccount: async () => r.world.positions.get(id)!.view };
+    const back = await r.tick();
+    assert.equal(back.outcomes[0]!.valuation, "OK", "valued from its own reads while the scan fails");
+    await r.close();
+  });
+});
+
 describe("Solana monitor: Kamino reserve status (RT-20261126-38)", () => {
   it("an Obsolete or Hidden reserve keeps the account valued and its rung firing; the change is announced once, by name; a status klend does not define is UNKNOWN", async () => {
     const r = await rig();

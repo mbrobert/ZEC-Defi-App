@@ -898,7 +898,14 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
   }
 
   private async readUserAccount(account: PublicKey, signal?: AbortSignal) {
-    const found = await this.d.reader.discover(signal);
+    let found;
+    try {
+      found = await this.d.reader.discover(signal);
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      // RT-20261127-9: a refused or slow getProgramAccounts must not stop a dispatch: the one account, by its address.
+      return this.d.reader.readAccount(account, signal);
+    }
     return found.find((f) => f.account.equals(account))?.view ?? null;
   }
 

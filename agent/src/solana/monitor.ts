@@ -495,9 +495,25 @@ export class SolanaMonitor {
     const l = log.child({ account: rec.account });
     const nowIso = this.now().toISOString();
     let valuation: SolanaValuation;
-    const view = this.views.get(rec.account);
+    let view = this.views.get(rec.account);
+    // RT-20261127-9 (Next up 72): the views live in memory and only a scan that succeeds fills them, so after a restart
+    // while getProgramAccounts fails every registered account had none. An account with no view is read by its own
+    // address; "not found" is kept for one the chain answered as missing, and a read that failed says so.
+    let readError: string | null = null;
     if (!view) {
-      valuation = { kind: "UNKNOWN", reasons: ["account not found on chain this tick"] };
+      try {
+        const own = await this.d.reader.readAccount(new PublicKey(rec.account), handle.signal);
+        if (own) {
+          view = { account: new PublicKey(rec.account), view: own };
+          this.views.set(rec.account, view);
+        }
+      } catch (e) {
+        if (e instanceof AbortedError || handle.signal.aborted) throw e;
+        readError = errMsg(e);
+      }
+    }
+    if (!view) {
+      valuation = { kind: "UNKNOWN", reasons: [readError ? `the account could not be read by its address (discovery did not list it this tick): ${readError}` : "account not found on chain this tick"] };
     } else {
       try {
         const snap = await this.d.reader.snapshot(view.account, view.view, this.d.simPayer, handle.signal);
