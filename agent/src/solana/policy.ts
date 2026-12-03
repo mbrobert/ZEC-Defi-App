@@ -72,7 +72,12 @@ export interface PlanInput {
 }
 
 export type ProtectPlan =
-  | { kind: "repay-only"; rungId: number; repayUsdc: bigint; keeperUsdcIn: 0n; sellZec: 0n; expectedHf: number; note?: string }
+  /**
+   * `repayAll`: the instruction carries `REPAY_ALL_IDLE`, so the program repays the Account's whole balance at run time
+   * (inside the repay budget) and a donation after this read cannot leave a remainder; `repayUsdc` is what this read
+   * expects that to be.
+   */
+  | { kind: "repay-only"; rungId: number; repayUsdc: bigint; keeperUsdcIn: 0n; sellZec: 0n; expectedHf: number; note?: string; repayAll?: true }
   | { kind: "sale"; rungId: number; repayUsdc: bigint; keeperUsdcIn: bigint; sellZec: bigint; expectedHf: number; note?: string }
   | { kind: "refused"; reason: string; permanent: boolean };
 
@@ -157,7 +162,7 @@ export function planProtect(i: PlanInput): ProtectPlan {
     const exhausts = repayUsdc === i.grant.repayLeft;
     if (wait && !exhausts && !(i.rung.fireHf !== undefined && expectedHf >= i.rung.fireHf)) return null;
     const bound = repayUsdc === v.idleUsdc ? "all the Account's idle USDC" : "the repay budget binds: its remainder";
-    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf, note: `${why}; ${bound} repaid: ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed for the disarm level (RT-20261127-5)` };
+    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf, repayAll: true, note: `${why}; ${bound} repaid: ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed for the disarm level (RT-20261127-5)` };
   };
   const refuseOrSpendIdle = (reason: string): ProtectPlan => spendAllIdle(reason, false) ?? { kind: "refused", reason, permanent: false };
   const waitOrSpendIdle = (reason: string): ProtectPlan =>

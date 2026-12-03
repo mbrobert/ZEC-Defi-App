@@ -16,7 +16,8 @@
 //! first — the keeper's USDC repaid the debt and the owner kept the ZEC (RT-20261124-19, RT-20261126-4). The
 //! keeper sells it wherever it likes; the program never swaps and never touches a venue it has not been
 //! built against. With `sell_zec = 0` the same
-//! instruction is a plain repay from the Account's idle USDC and takes no payment.
+//! instruction is a plain repay from the Account's idle USDC and takes no payment; `repay_usdc = REPAY_ALL_IDLE`
+//! (u64::MAX) then repays the whole balance as it stands at run time, inside the repay budget.
 //!
 //! What the chain checks that Base decides off-chain: the grant is live and the rung is allowed; the budgets
 //! are charged from the ARGUMENTS before any CPI; the refreshed health factor is actually below the named
@@ -151,6 +152,23 @@ fn check_sale_price(
     require!(price_unix_timestamp <= now, OilskinError::ScopePriceStale);
     require!(now - price_unix_timestamp <= max_age_price_seconds, OilskinError::ScopePriceStale);
     Ok(())
+}
+
+/// `repay_usdc` meaning "all of it" (review of RT-20261127-5): on a plain repay (`sell_zec = 0`) the program repays the
+/// Account's whole USDC balance as it stands when the instruction runs, clamped to the repay budget's remainder. A
+/// keeper that sized the repay from an earlier read could be made to leave a remainder by a donation landing first —
+/// one unit a slot from anyone — and every such repay was refused `ProtectionIneffective`. Not valid with a sale: there
+/// it is a repay over any budget and refused as one.
+pub const REPAY_ALL_IDLE: u64 = u64::MAX;
+
+/// The repay this instruction makes. `REPAY_ALL_IDLE` on a plain repay resolves to min(balance, repay budget left);
+/// anything else is the argument, judged against the budget by the caller. Pure.
+fn resolve_repay(repay_usdc: u64, sell_zec: u64, balance: u64, repay_left: u64) -> u64 {
+    if repay_usdc == REPAY_ALL_IDLE && sell_zec == 0 {
+        balance.min(repay_left)
+    } else {
+        repay_usdc
+    }
 }
 
 /// What a repay was charged for but klend did not take: `asked − repaid`, zero when klend took all of it (or,
@@ -297,9 +315,12 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
     require!(keeper_usdc_in == 0 || sell_zec > 0, OilskinError::KeeperPaymentMisused);
     require!(keeper_usdc_in <= repay_usdc, OilskinError::KeeperPaymentMisused);
 
-    // 2. Period roll, then budgets charged from the ARGUMENTS before any CPI.
+    // 2. Period roll, then budgets charged from the ARGUMENTS before any CPI. A plain repay of `REPAY_ALL_IDLE` is the
+    //    Account's balance now, inside the budget left (review of RT-20261127-5: a donation cannot leave a remainder).
     grant.roll_period(now);
     let repay_left = grant.repay_usdc_per_period.saturating_sub(grant.repay_usdc_spent);
+    let repay_usdc = resolve_repay(repay_usdc, sell_zec, ctx.accounts.account_usdc.amount, repay_left);
+    require!(repay_usdc > 0 || sell_zec > 0, OilskinError::ZeroAmount);
     require!(repay_usdc <= repay_left, OilskinError::RepayBudgetExceeded);
     let sell_left = grant.sell_zec_per_period.saturating_sub(grant.sell_zec_spent);
     require!(sell_zec <= sell_left, OilskinError::SellBudgetExceeded);
@@ -615,6 +636,22 @@ mod tests {
     /// klend's collateral → liquidity conversion as the program models it: floor(ctokens × L ÷ S).
     fn liquidity_for(ctokens: u64, liquidity_total: u128, supply: u64) -> u64 {
         ((ctokens as u128) * liquidity_total / (supply as u128)) as u64
+    }
+
+    #[test]
+    fn rt_20261127_5_review_repay_all_is_the_balance_at_run_time_inside_the_budget_and_only_without_a_sale() {
+        // A donation landed after the keeper's read: the balance it repays is the balance now, so none is left.
+        assert_eq!(resolve_repay(REPAY_ALL_IDLE, 0, 164_383_563, 5_000_000_000), 164_383_563);
+        assert!(protection_effective(14_599, 14_600, false, 0, false, resolve_repay(REPAY_ALL_IDLE, 0, 164_383_563, 5_000_000_000), 0));
+        // A budget smaller than the balance binds: its remainder is repaid, which exhausts it (effective as such).
+        assert_eq!(resolve_repay(REPAY_ALL_IDLE, 0, 164_383_563, 100), 100);
+        // An empty Account resolves to nothing (refused ZeroAmount by the handler); so does an exhausted budget.
+        assert_eq!(resolve_repay(REPAY_ALL_IDLE, 0, 0, 5_000_000_000), 0);
+        assert_eq!(resolve_repay(REPAY_ALL_IDLE, 0, 7, 0), 0);
+        // With a sale it stays the argument: a repay over any budget, refused RepayBudgetExceeded.
+        assert_eq!(resolve_repay(REPAY_ALL_IDLE, 1, 164_383_563, 5_000_000_000), u64::MAX);
+        // Any other amount is the argument, whatever the balance.
+        assert_eq!(resolve_repay(164_383_562, 0, 164_383_563, 5_000_000_000), 164_383_562);
     }
 
     #[test]

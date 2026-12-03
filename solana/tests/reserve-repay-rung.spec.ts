@@ -3,7 +3,9 @@
 // lifts HF from EXACTLY the repay rung to its disarm level), the ZEC price set just under the repay rung. The rung
 // fires only strictly below it, so the reserve can never reach the disarm level; the keeper's repay of all of it must
 // still go through (until the fix it was refused ProtectionIneffective while the reserve sat unused), and a repay that
-// keeps one unit back must not. Every threshold from the generated ladder; every address from @zyo/shared.
+// keeps one unit back must not; a repay of `REPAY_ALL_IDLE` takes the balance as it stands, so a donation that lands
+// after the keeper's read cannot leave a remainder. Every threshold from the generated ladder; every address from
+// @zyo/shared.
 import * as anchor from "@anchor-lang/core";
 import { BN, Program } from "@anchor-lang/core";
 import { ComputeBudgetProgram, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, SYSVAR_INSTRUCTIONS_PUBKEY, SYSVAR_RENT_PUBKEY, Transaction } from "@solana/web3.js";
@@ -242,5 +244,33 @@ describe("RT-20261127-5: the reserve answers the repay rung (localnet)", () => {
   it("with the Account empty, a repay is refused by name (nothing left to spend), not taken from anywhere else", async () => {
     await stamp();
     expect(await errCode(protect(RUNG.repay, 1n, 0n))).to.be.oneOf(["InsufficientUsdcToClose", "RungNotCrossed"]);
+  });
+
+  it("review of RT-20261127-5: a donation landing after the keeper's read leaves a remainder of a sized repay (ProtectionIneffective); REPAY_ALL_IDLE (u64::MAX) repays the balance as it stands, and is no repay amount with a sale", async () => {
+    // Back under the repay rung, above de-risk.
+    const price = await priceForHf(RUNGS.repay.hf - 0.002);
+    await setZecPrice(price);
+    const hf = await hfAt(price);
+    expect(hf).to.be.lessThan(RUNGS.repay.hf);
+    expect(hf).to.be.greaterThan(RUNGS.derisk.hf);
+    // The keeper reads 10 USDC idle; one unit lands from anyone before its transaction.
+    const seen = 10n * ONE_USDC;
+    await provider.sendAndConfirm(new Transaction().add(createMintToInstruction(USDC_MINT, accountUsdc, usdcAuthority.publicKey, seen)), [usdcAuthority]);
+    await provider.sendAndConfirm(new Transaction().add(createMintToInstruction(USDC_MINT, accountUsdc, usdcAuthority.publicKey, 1n)), [usdcAuthority]);
+    expect(await usdcHeld()).to.equal(seen + 1n);
+    expect(await usdcToLift(RUNGS.repay.disarmHf, price) > seen + 1n, "the need exceeds the idle").to.equal(true);
+
+    await stamp();
+    expect(await errCode(protect(RUNG.repay, seen, 0n)), "the amount read: one unit left behind").to.equal("ProtectionIneffective");
+    const ALL = 18_446_744_073_709_551_615n; // the program's REPAY_ALL_IDLE
+    await stamp();
+    expect(await errCode(protect(RUNG.repay, ALL, 1n)), "with a sale it is a repay over any budget").to.equal("RepayBudgetExceeded");
+    const spentBefore = BigInt((await program.account.grant.fetch(grantPda)).repayUsdcSpent.toString());
+    await stamp();
+    expect(await errCode(protect(RUNG.repay, ALL, 0n))).to.equal("OK");
+    expect(await usdcHeld(), "the balance as it stood, the donation included").to.equal(0n);
+    const spentAfter = BigInt((await program.account.grant.fetch(grantPda)).repayUsdcSpent.toString());
+    expect(spentAfter - spentBefore, "the budget is charged what was repaid, not u64::MAX").to.equal(seen + 1n);
+    expect((await readObligation()).hf, "HF rose").to.be.greaterThan(hf);
   });
 });

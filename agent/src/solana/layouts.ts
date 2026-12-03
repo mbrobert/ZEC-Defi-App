@@ -465,6 +465,13 @@ export interface KeeperProtectKeys {
  * `keeperUsdcIn` is moved keeper → Account INSIDE the instruction and is what the sale floor is checked against;
  * `repayUsdc − keeperUsdcIn` comes from the Account's idle USDC. No separate transfer precedes this instruction.
  */
+/**
+ * `keeper_protect`'s "repay all of it" amount (the program's `REPAY_ALL_IDLE`, u64::MAX): on a plain repay the program
+ * repays the Account's whole USDC balance as it stands at run time, inside the repay budget, so a donation landing after
+ * the keeper's read cannot leave a remainder and make the repay ineffective (review of RT-20261127-5).
+ */
+export const REPAY_ALL_IDLE = (1n << 64n) - 1n;
+
 export function ixKeeperProtect(k: KeeperProtectKeys, rungId: number, repayUsdc: bigint, sellZec: bigint, keeperUsdcIn: bigint): TransactionInstruction {
   const data = Buffer.concat([Buffer.from(OILSKIN_IX.keeperProtect), Buffer.from([rungId]), u64le(repayUsdc), u64le(sellZec), u64le(keeperUsdcIn)]);
   const oracles = oracleAccounts(k.oracles);

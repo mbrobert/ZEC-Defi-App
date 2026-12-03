@@ -25,7 +25,7 @@ import { eventNow, type Notifier } from "../notify/notifier.js";
 import { AbortedError, withDeadline } from "../services/deadline.js";
 import type { BridgeInfo, BurnResult } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
-import { PK, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone } from "./layouts.js";
+import { PK, REPAY_ALL_IDLE, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone } from "./layouts.js";
 import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js";
 import { readReserveOracles } from "./oracles.js";
 import type { CircleAttestationClient } from "./attestation.js";
@@ -448,7 +448,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       }
     }
     // The program pulls the keeper's payment itself (AUDIT-2026-11-16 S-PA): no transfer instruction precedes it.
-    const ixs = [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ixKeeperProtect(keys, plan.rungId, plan.repayUsdc, plan.sellZec, plan.keeperUsdcIn)];
+    const ixs = [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ixKeeperProtect(keys, plan.rungId, plan.kind === "repay-only" && plan.repayAll ? REPAY_ALL_IDLE : plan.repayUsdc, plan.sellZec, plan.keeperUsdcIn)];
     const { blockhash, lastValidBlockHeight } = await withDeadline("getLatestBlockhash", this.d.confirmTimeoutMs, signal, () => this.d.connection.getLatestBlockhash(this.d.commitment ?? "confirmed"));
     const built = await this.protectTransaction(ixs, blockhash, log, signal);
     if ("error" in built) return { status: "FAILED", error: built.error };

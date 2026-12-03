@@ -249,8 +249,12 @@ Checks, in order, each a named error:
 7. **Outcome check:** HF after ≥ `LADDER[rung_id].disarm_hf_bps`, **or** the repay budget is now exhausted,
    **or** (on a sale) the sell budget is, **or** (a plain repay, `sell_zec = 0`) it left the Account's USDC token
    account empty — all the idle USDC went to the debt (RT-20261127-5: the cross-chain reserve is sized to lift HF from
-   exactly the repay rung, which fires only below it, so it never reaches the disarm level on its own; a donation landing
-   first leaves a remainder and costs the keeper one refused tick, and the next tick repays the donation too) —
+   exactly the repay rung, which fires only below it, so it never reaches the disarm level on its own). The keeper sends
+   such a repay as `repay_usdc = REPAY_ALL_IDLE` (u64::MAX), which the program resolves to the Account's USDC balance
+   as it stands when the instruction runs, clamped to the repay budget's remainder (so it either empties the Account or
+   exhausts the budget); with a sale that amount is simply over the budget. Sized from the keeper's earlier read, a
+   repay was left a remainder by any donation landing first — one unit a slot from anyone — and refused every tick
+   (review of RT-20261127-5) —
    otherwise `ProtectionIneffective`: an action that changed nothing
    cannot be recorded as a success (Base's "a confirmed action that did not clear its rung re-arms it" becomes
    a chain-level refusal).

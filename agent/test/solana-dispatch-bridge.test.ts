@@ -9,13 +9,14 @@
 import { describe, it } from "node:test";
 import type { KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { KAMINO_ZCASH_MARKET, evmAddressToBytes32 } from "@zyo/shared";
 const SCOPE_FEED = new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices);
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
-import { NULL_ORACLE, OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, ata, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { NULL_ORACLE, OILSKIN_ERRORS, PK, REPAY_ALL_IDLE, RESERVE_LEN, SF_ONE, ata, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { expectedRecipientOf, type PairReader, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot } from "../src/solana/valuation.js";
@@ -207,6 +208,33 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal(protect.keys[7]!.isWritable, true);
     if (out.status === "CONFIRMED") assert.match(out.note ?? "", /paid into the keeper's own ZEC account/);
     assert.ok(!r.lines.some((l) => /collect/i.test(l)), "no collect step is logged");
+  });
+
+  it("review of RT-20261127-5 (L): a repay of all the idle USDC goes out as REPAY_ALL_IDLE, so a donation landing after the read cannot leave a remainder; a sized repay carries its amount", async () => {
+    const protectArgs = (raw: Uint8Array) => {
+      const tx = Transaction.from(raw);
+      const ix = tx.instructions.find((i) => !i.programId.equals(new PublicKey("ComputeBudget111111111111111111111111111111")))!;
+      const b = Buffer.from(ix.data);
+      return { rung: b[8]!, repay: b.readBigUInt64LE(9), sell: b.readBigUInt64LE(17), keeperIn: b.readBigUInt64LE(25) };
+    };
+    // No keeper capital, 50 USDC idle, the Base leg refused: no sale can come, so all the idle is repaid.
+    const w = world({ idleUsdc: 50n * ONE_USDC, keeperUsdc: 0n });
+    const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 1);
+    const a = protectArgs(w.sent[0]!);
+    assert.equal(a.repay, REPAY_ALL_IDLE, "the program repays the balance as it stands at run time");
+    assert.equal(REPAY_ALL_IDLE, 18_446_744_073_709_551_615n, "u64::MAX, the program's REPAY_ALL_IDLE");
+    assert.match(readFileSync(new URL("../../../solana/programs/oilskin/src/instructions/keeper_protect.rs", import.meta.url), "utf8"), /pub const REPAY_ALL_IDLE: u64 = u64::MAX;/);
+    assert.equal(a.sell, 0n);
+    assert.equal(a.keeperIn, 0n);
+    // Idle that covers the need: the repay is sized, not "all".
+    const w2 = world({ idleUsdc: 5_000n * ONE_USDC, keeperUsdc: 0n });
+    const r2 = rig(w2, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }));
+    assert.equal((await r2.d.dispatch({ record: record(w2.account), inFlightAgeS: null })).status, "CONFIRMED");
+    const a2 = protectArgs(w2.sent[0]!);
+    assert.ok(a2.repay > 0n && a2.repay < 5_000n * ONE_USDC, String(a2.repay));
   });
 
   it("RT-20261127-2 review: while the ZEC reserve names a Pyth (or Switchboard) feed, no sale is planned — the program would refuse it — and the refusal says why", async () => {
