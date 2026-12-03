@@ -818,7 +818,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    "unknown" venue's debt stays in `otherDebtUsdc` (never an under-count), so the Borrowed / Value / LTV tiles show
    about twice the debt while the health factor reads unreadable; nothing is signed from them (`grantDebtUsd`
    refuses). Show those tiles as unreadable too. touches: `web/app/dashboard`, `web/lib`, `web/test`.
-145. [~ 2026-12-02 builder] **A record that waits never leaves the resume pass's middle tier** (review of `adf5262`, M2 and L1, Medium;
+145. [x] f39fe4f, b3e01c5, c317eb9 (a non-last-resort wait drops to tier 3; a waiting last resort keeps its tier; L1 counts a timed-out resume only when this attempt sent nothing; two review rounds) **A record that waits never leaves the resume pass's middle tier** (review of `adf5262`, M2 and L1, Medium;
    shared `agent/src/monitors/resumeOrder.ts`, all three monitors): a wait is never counted as an attempt, so an owner
    who acts on their own account every block keeps that account's records in tier 1 (under the cap) for ever, while a
    victim's last resort past three real failures sits in tier 2. With five or more such records the victim gets only
