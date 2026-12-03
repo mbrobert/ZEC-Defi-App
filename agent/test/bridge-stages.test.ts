@@ -318,3 +318,63 @@ describe("the bridge stage machine", () => {
     assert.equal(out.bridge?.stage, "delivered");
   });
 });
+
+describe("RT-20261126-29: an attested message past its expiration block is re-attested, never re-sent for ever", () => {
+  // Circle's Solana TokenMessengerMinterV2 (handle_receive_finalized_message, read 2026-12-03) refuses MessageExpired
+  // when expiration_block ≠ 0 and ≤ the current slot; Circle's re-attest endpoint signs it again with a new one.
+  const EXPIRES = 51_260_000n; // the fixture message's expirationBlock
+  function expiryRig(slot: bigint | null) {
+    const reattests: string[] = [];
+    const base = rig();
+    const conn = {
+      getAccountInfo: async (key: PublicKey) => (key.equals(usedNoncePda(NONCE)) ? null : { data: Buffer.alloc(177), owner: PK.tokenProgram, lamports: 1, executable: false }),
+      getSlot: async () => {
+        if (slot === null) throw new Error("rpc: getSlot timed out");
+        return Number(slot);
+      },
+    };
+    const d = base.d as unknown as { d: Record<string, unknown> };
+    d.d.connection = conn;
+    d.d.attestation = { byNonce: async () => ({ kind: "not-found" }), byTx: async () => ({ kind: "not-found" }), reattest: async (n: string) => (reattests.push(n), { ok: true as const, message: "Re-attestation successfully requested for nonce." }) };
+    return { d: base.d, lines: base.lines, reattests };
+  }
+
+  it("at or past the expiration slot: Circle is asked to re-attest by nonce, the stale attestation is dropped and the crossing waits at burn-confirmed (not counted), with the reason said", async () => {
+    const r = expiryRig(EXPIRES);
+    const out = await r.d.confirm(record("attested", { messageHex: MESSAGE_HEX, attestationHex: ATTESTATION_HEX }));
+    assert.equal(out.status, "SENT", JSON.stringify(out));
+    if (out.status !== "SENT") return;
+    assert.equal(out.bridge?.stage, "burn-confirmed");
+    assert.equal(out.bridge?.attestationHex, undefined, "the expired signatures are never sent again");
+    assert.equal(out.bridge?.nonce, NONCE_HEX, "the nonce stays: the new attestation is looked up by it");
+    assert.deepEqual(r.reattests, [NONCE_HEX]);
+    assert.match(out.note ?? "", /expired.*re-attest/i);
+  });
+
+  it("before the expiration slot the delivery goes on as before; an unreadable slot leaves the decision to the simulation", async () => {
+    for (const slot of [EXPIRES - 1n, null]) {
+      const r = expiryRig(slot);
+      const out = await r.d.confirm(record("attested", { messageHex: MESSAGE_HEX, attestationHex: ATTESTATION_HEX }));
+      assert.equal(out.status, "REFUSED", JSON.stringify(out)); // no lookup table in this rig: the step after the expiry check
+      assert.equal(r.reattests.length, 0);
+    }
+  });
+
+  it("a delivery whose simulation fails MessageExpired is handled the same way", async () => {
+    const r = expiryRig(EXPIRES - 10n);
+    const d = r.d as unknown as { d: Record<string, unknown>; lookupTable: () => Promise<unknown>; feeRecipientAta: () => Promise<PublicKey> };
+    const keeper = d.d.keeper as Keypair;
+    const feeAta = feeRecipientTokenAccount(new PublicKey(Buffer.alloc(32)), PK.usdcMint);
+    const ix = ixReceiveMessage({ payer: keeper.publicKey, caller: keeper.publicKey, recipientTokenAccount: RECIPIENT, feeRecipientTokenAccount: feeAta }, message, Uint8Array.from(Buffer.from(ATTESTATION_HEX.slice(2), "hex")));
+    Object.assign(d.d.connection as object, {
+      getAddressLookupTable: async () => ({ value: new AddressLookupTableAccount({ key: Keypair.generate().publicKey, state: { deactivationSlot: (1n << 64n) - 1n, lastExtendedSlot: 0, lastExtendedSlotStartIndex: 0, authority: undefined, addresses: ix.keys.map((k) => k.pubkey) } }) }),
+      getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 100 }),
+      simulateTransaction: async () => ({ value: { err: { InstructionError: [1, { Custom: 6029 }] }, logs: ["Program log: AnchorError occurred. Error Code: MessageExpired. Error Number: 6029. Error Message: Message has expired."] } }),
+    });
+    d.d.cctpLookupTable = Keypair.generate().publicKey;
+    const out = await r.d.confirm(record("attested", { messageHex: MESSAGE_HEX, attestationHex: ATTESTATION_HEX }));
+    assert.equal(out.status, "SENT", JSON.stringify(out));
+    if (out.status === "SENT") assert.equal(out.bridge?.stage, "burn-confirmed");
+    assert.deepEqual(r.reattests, [NONCE_HEX]);
+  });
+});

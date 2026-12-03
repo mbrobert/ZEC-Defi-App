@@ -73,6 +73,7 @@ and transmitter.
 | 3 | Circle's service is down (5xx, timeout, unreadable JSON) | stays SENT, retried; classified `unavailable`, never as a bad message | Nothing, unless it persists for hours |
 | 3 | **The message does not match our burn** | FAILED, logged at error | **Stop and look.** The keeper will not deliver it. This is the one state that should never happen |
 | 4 | No `CCTP_LOOKUP_TABLE` configured | REFUSED, permanent | Create the table at deploy and set the variable (§4) |
+| 4 | The attested message is past its expiration slot (Circle encodes one about 24 hours out before signing; Solana refuses `MessageExpired` once the slot reaches it) | Asks Circle to re-attest by nonce (`POST /v2/reattest/{nonce}`), drops the stale attestation and polls again from stage 3 — a wait, not an attempt; the reason is on the record (RT-20261126-29) | Nothing, unless Circle refuses the re-attest; then re-attest by hand (§3) |
 | 4 | The nonce is already recorded on chain | CONFIRMED — someone else delivered it; that is a success | Nothing |
 | 4 | Solana congestion / priority fees | SENT then retried; the delivery is idempotent because the nonce guard is on chain | Nothing |
 | 4 | The simulation fails for any other reason | FAILED with Circle's own log lines | Read the logs; the accounts are pinned by tests, so suspect the cluster |
@@ -96,6 +97,9 @@ running: `bridge.stage`, `burnTxHash`, `nonce`, `messageHex`, `attestationHex`, 
   `GET https://iris-api.circle.com/v2/messages/6?nonce=<nonce>` and hand the `message` and `attestation` to
   `receive_message`. The recipient is inside the message, so this cannot be misdirected — which is exactly
   why it is safe to do by hand.
+- **If the attested message has expired** (`MessageExpired`, or its expiration slot is behind the chain):
+  `POST https://iris-api.circle.com/v2/reattest/<nonce>`, then fetch the message again as above and deliver the
+  newly signed one. Circle's guide says this works for as long as the burn transaction exists on Base.
 - **Never re-run step 1 to "try again"** while a burn is in flight. The keeper will not (it waits inside the
   stall window, `BRIDGE_STALL_S`, and falls back to the Solana-only path past it), and a second burn sends a
   second amount across.

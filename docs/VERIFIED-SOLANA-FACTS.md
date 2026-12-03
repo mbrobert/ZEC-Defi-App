@@ -917,3 +917,16 @@ borrows it — the keeper's sale and the owner's `withdraw` and `close_position`
 refresh a `_v2` repay or withdraw runs inside klend (`refresh_farms!`, `utils/cpi_refresh_farms`) applies the
 Obsolete check of the standalone instruction; with no farm on either reserve (Addendum 9) it does not arise today.
 
+## Addendum 14 (2026-12-03) · CCTP V2 message expiry on Solana, and Circle's re-attestation (RT-20261126-29)
+
+| Subject | What was read | Source |
+|---|---|---|
+| Where the expiry sits | `BurnMessageV2` `expirationBlock` at body offset 196 (32 bytes on the wire; Solana reads the low 8 as u64) | Circle `solana-cctp-contracts` `master` at **ec16e95** (`ec16e95d28ee47f7832df4203ae07b5981d146fc`, 2026-06-18), `programs/v2/token-messenger-minter-v2/src/token_messenger_v2/burn_message.rs`; `docs/VERIFIED-SOLANA-FACTS.md` Addendum 3 for the offsets |
+| What Solana does with it | `handle_receive_finalized_message`: `require!(expiration_block == 0 \|\| expiration_block > Clock::get()?.slot, MessageExpired)` — the expiry is a **Solana slot**, and a message at or past it is refused | same commit, `…/instructions/handle_receive_finalized_message.rs`; `MessageExpired` is `#[msg("Message has expired")]` in `…/error.rs` |
+| Who sets it | "An expiration block 24 hours in the future is encoded in the message before signing by attestation service, and is respected on the destination chain. If the burn expires, it must be re-signed." Which transfers get a non-zero one (Fast, Standard) is not stated | `developers.circle.com/cctp/technical-guide` (Message body table), read 2026-12-03 |
+| Re-attestation | `POST /v2/reattest/{nonce}` on `iris-api.circle.com` (mainnet) / `iris-api-sandbox.circle.com`; path parameter `nonce`, no body; 200 `{ message, nonce }`, 400 / 404 `{ code, message }`; the published spec declares no security requirement. "As long as the burn transaction still exists on the source blockchain, you can call POST /v2/reattest/{nonce} at any time." | `developers.circle.com/api-reference/cctp/all/reattest-message` (OpenAPI block) and the technical guide's "Expired Fast Transfer burns", read 2026-12-03 |
+
+Not verified: the nonce's textual form the endpoint takes for a V2 (bytes32) nonce — the spec's example is `'234'`; the
+keeper sends the record's `0x`-hex nonce, and whatever Circle answers it only polls the attestation again (no message
+is ever delivered unless its expiry is ahead of the slot). The technical guide's endpoint table lists `POST /v2/reattest`
+without `{nonce}`; the OpenAPI spec is the more specific. Not run against Circle.

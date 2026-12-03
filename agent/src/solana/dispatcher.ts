@@ -650,6 +650,25 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
   }
 
   /**
+   * RT-20261126-29: an attested message past its expiration slot can never be delivered as it is. Ask Circle to re-attest
+   * it by nonce, drop the stale attestation and put the crossing back at burn-confirmed, where the next tick polls the
+   * attestation by nonce again and delivers the newly signed message. A wait on the crossing (SENT), not an attempt; the
+   * note says why, and the runbook (CROSSCHAIN-RUNBOOK §3) names the re-attest for a person.
+   */
+  private async reattestExpired(record: SolanaDispatchRecord, b: NonNullable<SolanaDispatchRecord["bridge"]>, why: string, signal?: AbortSignal): Promise<SolanaDispatchResult> {
+    const log = this.d.log.child({ key: record.key, account: record.account });
+    const client = this.d.attestation as (CircleAttestationClient & { reattest?: CircleAttestationClient["reattest"] }) | null | undefined;
+    let asked = "no attestation client is configured, so Circle was not asked";
+    if (client?.reattest && b.nonce) {
+      const r = await client.reattest(b.nonce, signal);
+      asked = r.ok ? `Circle was asked to re-attest nonce ${b.nonce}${r.message ? ` ("${r.message}")` : ""}` : `asking Circle to re-attest nonce ${b.nonce} failed (${r.why}); asked again next tick`;
+    }
+    log.warn("attested message expired — re-attesting, not re-sending (RT-20261126-29)", { why, asked });
+    const { attestationHex: _stale, ...rest } = b;
+    return { status: "SENT", signature: b.burnTxHash, note: `${why}: ${asked}; the crossing waits for the new attestation (CROSSCHAIN-RUNBOOK §3)`, bridge: { ...rest, stage: "burn-confirmed" } };
+  }
+
+  /**
    * Step 4: hand Circle's attested bytes to the transmitter. The USDC lands where the BURN said, so this
    * transaction has no destination of its own; the keeper pays the used-nonce rent and the fee and is
    * otherwise a relayer. A nonce that is already recorded means the message was delivered by someone else —
@@ -678,6 +697,16 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       return { status: "REFUSED", permanent: true, reason: `the record's message is not a CCTP V2 burn message: ${errMsg(e)}` };
     }
 
+    // RT-20261126-29: Circle encodes an expiration block (a Solana slot here) into the message before signing, and
+    // TokenMessengerMinterV2 refuses MessageExpired once the slot reaches it (VERIFIED-SOLANA-FACTS Addendum 14). Read
+    // after the used-nonce check below, since a delivered message is delivered whatever its expiry.
+    let expirationSlot = 0n;
+    try {
+      expirationSlot = decodeCctpBurnMessageV2(message).body.expirationBlock;
+    } catch {
+      // decoded above already; unreachable
+    }
+
     // Already delivered? The used-nonce account exists only because a delivery created it — and only an
     // account the TRANSMITTER owns says so: anyone can fund the PDA's address with lamports (a system-owned,
     // empty account) for the price of rent, which used to read as "delivered" and skip the delivery.
@@ -699,6 +728,17 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       const cost = b.deliveryTx ? await this.deliveryCost(b.deliveryTx, log, signal) : this.costUnknown(log, "the keeper holds no delivery transaction of its own for this record");
       const delivered = { ...b, stage: "delivered" as const, ...(cost ? { deliveryCostLamports: cost.lamports.toString() } : {}) };
       return { status: "CONFIRMED", signature: b.burnTxHash, note: `already delivered: Circle's nonce ${b.nonce} is recorded on chain${costNote(cost, b.deliveryTx)}`, bridge: delivered };
+    }
+
+    if (expirationSlot !== 0n) {
+      let slotNow: bigint | null = null;
+      try {
+        slotNow = BigInt(await withDeadline("getSlot (expiry)", this.d.confirmTimeoutMs, signal, () => this.d.connection.getSlot(this.d.commitment ?? "confirmed")));
+      } catch (e) {
+        if (e instanceof AbortedError) throw e;
+        log.warn("the current slot could not be read — the delivery's simulation judges the message's expiry", { error: errMsg(e) });
+      }
+      if (slotNow !== null && slotNow >= expirationSlot) return this.reattestExpired(record, b, `the attested message expired at slot ${expirationSlot} (the slot is ${slotNow})`, signal);
     }
 
     const feeAta = await this.feeRecipientAta(signal);
@@ -740,6 +780,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       // Whatever failed, the two things this process caches from chain may be what changed — a table extended
       // after startup, a fee recipient Circle moved. Drop both so the next tick re-reads them: one read each,
       // against a delivery that would otherwise fail until a restart (AUDIT-2026-09-25 O-8).
+      if (/MessageExpired/.test((sim.value.logs ?? []).join(" "))) return this.reattestExpired(record, b, `the delivery's simulation failed MessageExpired (expiration slot ${expirationSlot})`, signal);
       this.dropChainCaches(log, "the delivery's simulation failed");
       return { status: "FAILED", error: `the delivery would fail: ${JSON.stringify(sim.value.err)} ${logs}` };
     }

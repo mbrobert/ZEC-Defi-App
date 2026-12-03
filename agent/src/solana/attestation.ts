@@ -56,6 +56,43 @@ export class CircleAttestationClient {
     return this.get(attestationPathByNonce(sourceDomain, nonce), expect, signal);
   }
 
+  /**
+   * RT-20261126-29: ask Circle to sign a message again — `POST /v2/reattest/{nonce}` (Circle's API reference and technical
+   * guide, read 2026-12-03, VERIFIED-SOLANA-FACTS Addendum 14): "If the burn expires, it must be re-signed", and the
+   * endpoint revives an expired Fast burn "as long as the burn transaction still exists on the source blockchain". No
+   * body, no key in the published spec. The answer is advisory: whatever Circle says, the crossing goes back to polling
+   * the attestation by nonce, and only an attested message that is not expired is ever delivered.
+   */
+  async reattest(nonce: string, signal?: AbortSignal): Promise<{ ok: true; message?: string } | { ok: false; why: string }> {
+    const path = `/v2/reattest/${encodeURIComponent(nonce)}`;
+    const url = `${this.d.baseUrl.replace(/\/+$/, "")}${path}`;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(new Error(`attestation POST ${path}: deadline ${this.d.deadlineMs} ms`)), this.d.deadlineMs);
+    const onAbort = () => ctl.abort(signal?.reason);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      let res: Response;
+      try {
+        res = await this.fetchImpl(url, { method: "POST", signal: ctl.signal, headers: { accept: "application/json" } });
+      } catch (e) {
+        if (signal?.aborted) throw new AbortedError(`attestation POST ${path}`, signal.reason);
+        return { ok: false, why: `attestation service unreachable: ${errMsg(e)}` };
+      }
+      let body: unknown = null;
+      try {
+        body = await res.json();
+      } catch {
+        if (signal?.aborted) throw new AbortedError(`POST ${path} body`, signal.reason);
+      }
+      const said = body && typeof body === "object" && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message.slice(0, 200) : undefined;
+      if (!res.ok) return { ok: false, why: `attestation service answered ${res.status}${said ? `: ${said}` : ""}` };
+      return { ok: true, message: said };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
   private async get(path: string, expect: CctpBurnExpectation, signal?: AbortSignal): Promise<AttestationResult> {
     const url = `${this.d.baseUrl.replace(/\/+$/, "")}${path}`;
     // The deadline has to abort the REQUEST, not just stop waiting on it: a socket left open on every tick is
