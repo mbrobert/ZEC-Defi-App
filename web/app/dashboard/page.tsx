@@ -60,7 +60,7 @@ export default function DashboardPage() {
   const { market, source } = useMarket();
   const { deployment } = useDeployment();
   const offReason = useSigningOff();
-  const { account, loading, refetch } = useAccountRead(market);
+  const { account, loading, refetch, error: accountUnread } = useAccountRead(market);
   const indexed = useIndexed(s.mode === "live" ? s.address : undefined, s.mode === "live");
   const [action, setAction] = useState<Action>(null);
   // Door 1 is offered only after a FINISHED unwind (Next up 20); a new action starts it closed again.
@@ -191,7 +191,9 @@ export default function DashboardPage() {
     const t = (BASE_TOKENS as Record<string, { address: Address } | undefined>)[sym];
     return t ? [{ address: t.address, symbol: sym }] : [];
   });
-  const empty = s.mode === "live" && !loading && (!account || !account.deployed);
+  // Review of Next up 45: a read that FAILED is not an empty account — never "No positions yet." over a live loan.
+  const unread = s.mode === "live" && !loading && !account && accountUnread;
+  const empty = s.mode === "live" && !loading && !unread && (!account || !account.deployed);
   // Demo mode pins "now" to the snapshot so the grant's remaining days never drift.
   const nowSeconds = s.mode === "demo" ? Math.floor(Date.parse(DEMO_SNAPSHOT_AT) / 1000) : Math.floor(Date.now() / 1000);
 
@@ -556,7 +558,11 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {empty ? (
+      {unread ? (
+        <div className="card note-warn p-10 text-center" role="alert" data-testid="account-unread">
+          <p>Your Oilskin account could not be read just now, so your positions are not shown until it is. Try again in a minute.</p>
+        </div>
+      ) : empty ? (
         <div className="card p-10 text-center">
           <p className="text-oil-ink2">No positions yet.</p>
           <Link href="/borrow" className="btn-brass mt-4 inline-flex">

@@ -51,3 +51,11 @@ test("review: a reverted re-read says one thing, clears the in-flight record, an
   assert.match(SRC, /openReverted \? "The open did not happen/);
   assert.match(SRC, /href="\/new" data-testid="sign-start-fresh"/);
 });
+
+
+test("review of Next up 45: the dashboard never shows 'No positions yet.' for an account read that failed", () => {
+  const DASH = readFileSync(join(__dirname, "..", "app", "dashboard", "page.tsx"), "utf8");
+  assert.match(DASH, /const unread = s\.mode === "live" && !loading && !account && accountUnread;/);
+  assert.match(DASH, /const empty = s\.mode === "live" && !loading && !unread &&/);
+  assert.ok(DASH.indexOf("{unread ? (") < DASH.indexOf(") : empty ? ("), "the unread branch comes first");
+});
