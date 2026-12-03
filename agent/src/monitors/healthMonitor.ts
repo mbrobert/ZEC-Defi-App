@@ -880,6 +880,13 @@ export class HealthMonitor {
       stopAtMs
     );
     if (found > 0 || through < to) log.info("direct venue mints recorded", { found, through: through.toString(), behind: through < to });
+    // RT-20261129-11 review: an account whose own mints in one block are more than the provider returns even filtered
+    // to it alone. Only it can emit under its own topic, so only its own record misses those ids.
+    for (const f of scanner.selfFlooded())
+      log.warn("an account's own LpMinted logs in one block were refused even read alone — its mints there are not in the record", {
+        account: f.account,
+        block: f.block.toString(),
+      });
   }
 
   // ---- 4/5. evaluate one account ---------------------------------------------

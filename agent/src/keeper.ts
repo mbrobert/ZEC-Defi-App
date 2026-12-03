@@ -316,7 +316,13 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
     } catch {
       lpVenueDirect = null;
     }
-    if (lpVenueDirect) lpMints = new LpMintScanner(client, lpVenueDirect, { chunkBlocks: config.discoveryChunkBlocks, deadlineMs: config.rpcDeadlineMs });
+    if (lpVenueDirect)
+      lpMints = new LpMintScanner(client, lpVenueDirect, {
+        chunkBlocks: config.discoveryChunkBlocks,
+        deadlineMs: config.rpcDeadlineMs,
+        // RT-20261129-11 review: a block refused alone is re-read filtered to the accounts the record keeps.
+        accounts: () => store.listAccounts().map((a) => a.account),
+      });
     dispatcher = new KeeperDispatcher({
       client,
       wallet,

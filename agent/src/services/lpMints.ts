@@ -23,6 +23,20 @@ export interface LpMint {
 /** Blocks the record passes over unread at once (each read again every tick) before it stops at the next one. */
 export const LP_MINT_MAX_PASSED = 8;
 
+/**
+ * Accounts named per topic-filtered read of a block refused alone (RT-20261129-11 review). A keeper policy number, not a
+ * chain fact: it keeps one `eth_getLogs` topic list short.
+ */
+export const LP_MINT_ACCOUNT_GROUP = 64;
+
+/**
+ * Filtered reads a refused block may spend beyond one per group (the splits that isolate an account flooding it with
+ * its own mints, and their one retry each) before the block is passed over instead. A keeper policy number.
+ */
+export const LP_MINT_SPLIT_READS = 64;
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000" as Address;
+
 const causeText = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 /**
@@ -61,6 +75,16 @@ export class LpMintScanner {
   private passed: bigint[] = [];
   private aheadThrough = -1n;
 
+  private flooded: { block: bigint; account: Address }[] = [];
+
+  /**
+   * RT-20261129-11 review: the accounts the last scan left out of a block because their OWN mints there are more than
+   * the provider returns even read alone (see `readFiltered`). Reset at each scan.
+   */
+  selfFlooded(): readonly { block: bigint; account: Address }[] {
+    return [...this.flooded];
+  }
+
   /** The blocks currently passed over (in memory, oldest first). */
   passedOver(): readonly bigint[] {
     return [...this.passed];
@@ -69,7 +93,17 @@ export class LpMintScanner {
   constructor(
     private readonly client: PublicClient,
     readonly venue: Address,
-    private readonly opts: { chunkBlocks: number; deadlineMs: number }
+    private readonly opts: {
+      chunkBlocks: number;
+      deadlineMs: number;
+      /**
+       * RT-20261129-11 review: the accounts whose mints the record keeps (the store's registered accounts). `LpMinted`'s
+       * account topic is indexed and is the venue's `msg.sender`, so a block refused even alone is read again filtered
+       * to these accounts: a stranger's flood is excluded and the block reads. Absent: no filtered read (the pass-over
+       * alone bounds the record).
+       */
+      accounts?: () => readonly Address[];
+    }
   ) {
     if (!(opts.chunkBlocks >= 1)) throw new RangeError("chunkBlocks must be ≥ 1");
   }
@@ -81,7 +115,9 @@ export class LpMintScanner {
    * RT-20261129-11 (bypass of 26b2ec5): anyone can make the venue emit `LpMinted`, so a range can hold more logs than the
    * provider returns. A refused range is read again as two halves, left first, down to a single block (RT-20261127-8's
    * rule for discovery, Next up 68), each half handed to `onWindow` as it reads, so the cursor moves right up to a block
-   * that cannot be read. Such a block is then passed over: the record reads on past it (a later unstaked own position is
+   * that cannot be read. Such a block is read once more filtered to the record's own accounts (`opts.accounts`, the
+   * review's fix: a stranger's flood is excluded by the topic filter, so it reads); only when that read is refused too
+   * (a node that is down) is the block passed over: the record reads on past it (a later unstaked own position is
    * still recorded — a held cursor would starve every one), its cursor holds before it, the block is read again every
    * tick, and the scan throws `LpMintPassedOverError` every tick until it reads. At most one block is newly passed over
    * per tick and `LP_MINT_MAX_PASSED` in all; a refusal after that ends the scan, so a node that is simply down costs
@@ -105,13 +141,22 @@ export class LpMintScanner {
     let refusedMs = 0;
     let lastCause: unknown = null;
     let newlyPassed = 0;
+    const selfFlooded: { block: bigint; account: Address }[] = [];
+    this.flooded = selfFlooded;
 
-    const read = async (start: bigint, end: bigint) => {
+    const read = async (start: bigint, end: bigint, accounts?: readonly Address[]) => {
       if (refusedMs >= this.opts.deadlineMs) throw new LpMintRefusedError(start, end, lastCause);
       const t0 = Date.now();
       try {
-        const logs = await withDeadline(`eth_getLogs LpMinted(${start}-${end})`, this.opts.deadlineMs - refusedMs, signal, () =>
-          this.client.getLogs({ address: this.venue, event: lpMintedEvent, fromBlock: start, toBlock: end, strict: true })
+        const logs = await withDeadline(`eth_getLogs LpMinted(${start}-${end}${accounts ? `, ${accounts.length} account(s)` : ""})`, this.opts.deadlineMs - refusedMs, signal, () =>
+          this.client.getLogs({
+            address: this.venue,
+            event: lpMintedEvent,
+            ...(accounts ? { args: { account: [...accounts] } } : {}),
+            fromBlock: start,
+            toBlock: end,
+            strict: true,
+          })
         );
         refusedMs = 0;
         return logs as { args?: Record<string, unknown> }[];
@@ -122,6 +167,62 @@ export class LpMintScanner {
         lastCause = e;
         return null;
       }
+    };
+    /**
+     * RT-20261129-11 review: a block the provider refuses even alone, read again filtered to the record's accounts, in
+     * groups of `LP_MINT_ACCOUNT_GROUP`. Only an account can emit `LpMinted` under its own topic, so a stranger's flood
+     * cannot refuse these reads; a refused group is split down to one account. An account refused alone — twice, so one
+     * transient error never drops it — is flooding the block with its OWN mints: its mints there are left out (and
+     * returned as `selfFlooded`), and only its own record is the poorer. First, one read filtered to the zero address (no
+     * account's topic) asks whether the node answers at all: a node that is down is never split, and the block is passed
+     * over as before. The reads are bounded (`LP_MINT_SPLIT_READS` beyond one per group, and the read deadline); past
+     * that the block is passed over too. Null when the block still cannot be read.
+     */
+    const readFiltered = async (block: bigint): Promise<{ args?: Record<string, unknown> }[] | null> => {
+      const getter = this.opts.accounts;
+      if (!getter) return null;
+      const seen = new Set<string>();
+      const accounts: Address[] = [];
+      for (const a of getter()) {
+        const k = a.toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        accounts.push(k as Address);
+      }
+      if (accounts.length === 0) return [];
+      let budget = Math.ceil(accounts.length / LP_MINT_ACCOUNT_GROUP) + 1 + LP_MINT_SPLIT_READS;
+      const attempt = async (group: readonly Address[]) => {
+        if (refusedMs >= this.opts.deadlineMs || budget <= 0) return null;
+        budget -= 1;
+        return await read(block, block, group);
+      };
+      if ((await attempt([ZERO_ADDRESS])) === null) return null;
+      const logs: { args?: Record<string, unknown> }[] = [];
+      const flooded: Address[] = [];
+      let unread = false;
+      const readGroup = async (group: readonly Address[]): Promise<void> => {
+        if (unread) return;
+        const got = (await attempt(group)) ?? (group.length === 1 ? await attempt(group) : null);
+        if (got !== null) {
+          logs.push(...got);
+          return;
+        }
+        if (refusedMs >= this.opts.deadlineMs || budget <= 0) {
+          unread = true;
+          return;
+        }
+        if (group.length === 1) {
+          flooded.push(group[0]!);
+          return;
+        }
+        const mid = Math.ceil(group.length / 2);
+        await readGroup(group.slice(0, mid));
+        await readGroup(group.slice(mid));
+      };
+      for (let i = 0; i < accounts.length && !unread; i += LP_MINT_ACCOUNT_GROUP) await readGroup(accounts.slice(i, i + LP_MINT_ACCOUNT_GROUP));
+      if (unread) return null;
+      for (const account of flooded) selfFlooded.push({ block, account });
+      return logs;
     };
     /** Hand a read range's mints to `onWindow`; `readTo` is the last block now read in order (the cursor's, if none is passed over). */
     const deliver = async (logs: { args?: Record<string, unknown> }[], readTo: bigint) => {
@@ -152,6 +253,13 @@ export class LpMintScanner {
         await readRange(mid + 1n, end);
         return;
       }
+      if (end === start && newlyPassed === 0) {
+        const filtered = await readFiltered(start);
+        if (filtered !== null) {
+          await deliver(filtered, end);
+          return;
+        }
+      }
       if (end > start || newlyPassed > 0 || this.passed.length >= LP_MINT_MAX_PASSED) throw new LpMintRefusedError(start, end, lastCause);
       newlyPassed += 1;
       this.passed.push(start);
@@ -168,7 +276,7 @@ export class LpMintScanner {
     for (const block of [...this.passed]) {
       if (newlyPassed > 0 && block === this.passed[this.passed.length - 1]) break; // passed over this very tick
       if (refusedMs >= this.opts.deadlineMs) break;
-      const logs = await read(block, block);
+      const logs = (await read(block, block)) ?? (await readFiltered(block));
       if (logs === null) continue;
       this.passed = this.passed.filter((b) => b !== block);
       await deliver(logs, this.aheadThrough);

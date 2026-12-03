@@ -237,7 +237,7 @@ export class MockChain {
       case "eth_call":
         return this.ethCall(p[0] as { to: Address; data: Hex; from?: Address });
       case "eth_getLogs":
-        return this.getLogs(p[0] as { address?: Address; topics?: (Hex | null)[]; fromBlock: Hex; toBlock: Hex });
+        return this.getLogs(p[0] as { address?: Address; topics?: (Hex | Hex[] | null)[]; fromBlock: Hex; toBlock: Hex });
       case "eth_gasPrice":
         return numberToHex(this.gasPrice);
       case "eth_getCode": {
@@ -492,18 +492,17 @@ export class MockChain {
     throw rpcError(3, `mock: no contract at ${tx.to}`);
   }
 
-  private async getLogs(q: { address?: Address; topics?: (Hex | null)[]; fromBlock: Hex; toBlock: Hex }): Promise<unknown[]> {
+  private async getLogs(q: { address?: Address; topics?: (Hex | Hex[] | null)[]; fromBlock: Hex; toBlock: Hex }): Promise<unknown[]> {
     const from = BigInt(q.fromBlock);
     const to = BigInt(q.toBlock);
     const label = `eth_getLogs(${from}-${to})`;
     this.calls.push({ method: "eth_getLogs", label });
     const f = await this.applyFault(label);
     if (f) throw rpcError(-32000, "mock: getLogs fault");
-    const topic0 = q.topics?.[0];
     return this.logs
       .filter((l) => l.blockNumber >= from && l.blockNumber <= to)
       .filter((l) => !q.address || l.address.toLowerCase() === q.address.toLowerCase())
-      .filter((l) => !topic0 || l.topics[0] === topic0)
+      .filter((l) => topicsMatch(l.topics, q.topics))
       .map((l) => ({
         address: l.address,
         topics: l.topics,
@@ -565,4 +564,15 @@ export class MockChain {
 
 function rpcError(code: number, message: string): Error & { code: number } {
   return Object.assign(new Error(message), { code });
+}
+
+/** eth_getLogs topic filtering: per position, null matches anything, a list matches any of its entries (RT-20261129-11 review). */
+export function topicsMatch(topics: readonly Hex[], filter: readonly (Hex | readonly Hex[] | null)[] | undefined): boolean {
+  if (!filter) return true;
+  return filter.every((want, i) => {
+    if (want === null || want === undefined) return true;
+    const have = topics[i]?.toLowerCase();
+    if (have === undefined) return false;
+    return typeof want === "string" ? want.toLowerCase() === have : want.some((w) => w.toLowerCase() === have);
+  });
 }

@@ -8,10 +8,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getAddress } from "viem";
-import { LP_MINT_MAX_PASSED, LpMintPassedOverError, LpMintRefusedError, LpMintScanner, type LpMint } from "../src/services/lpMints.js";
+import { LP_MINT_ACCOUNT_GROUP, LP_MINT_MAX_PASSED, LP_MINT_SPLIT_READS, LpMintPassedOverError, LpMintRefusedError, LpMintScanner, type LpMint } from "../src/services/lpMints.js";
 import type { Address } from "../src/types/evm.js";
 import { ACCOUNT_A, newMockChain } from "./fixtures.js";
-import type { MockChain } from "./mockChain.js";
+import { topicsMatch, type MockChain } from "./mockChain.js";
 import { LP_VENUE_DIRECT_ADDR, MockOilskin } from "./mockOilskin.js";
 
 const ROUTER = getAddress("0x2000000000000000000000000000000000000001") as Address;
@@ -26,10 +26,11 @@ function provider(chain: MockChain, cap: number) {
     if (args.method === "eth_getLogs") {
       state.reads += 1;
       if (state.down) throw Object.assign(new Error("mock: node down"), { code: -32000 });
-      const q = (args.params as { fromBlock: `0x${string}`; toBlock: `0x${string}` }[])[0]!;
+      const q = (args.params as { fromBlock: `0x${string}`; toBlock: `0x${string}`; topics?: (`0x${string}` | `0x${string}`[] | null)[] }[])[0]!;
       const from = BigInt(q.fromBlock);
       const to = BigInt(q.toBlock);
-      const n = chain.logs.filter((l) => l.blockNumber >= from && l.blockNumber <= to).length;
+      // The cap counts what the response would hold: a topic-filtered query is refused only over its own matches.
+      const n = chain.logs.filter((l) => l.blockNumber >= from && l.blockNumber <= to && topicsMatch(l.topics, q.topics)).length;
       if (n > state.cap) throw Object.assign(new Error(`query returned more than ${state.cap} results`), { code: -32005 });
     }
     return inner(args);
@@ -48,12 +49,12 @@ function scene() {
       oil.emitLpMinted(minter, BigInt(tag * 1_000 + i), false);
     }
   };
-  const mint = (block: bigint, id: bigint) => {
+  const mint = (block: bigint, id: bigint, account: Address = ACCOUNT_A) => {
     chain.blockNumber = block;
-    oil.emitLpMinted(ACCOUNT_A, id, false);
+    oil.emitLpMinted(account, id, false);
   };
   // The persisted record, as the store keeps it: ids for the account, a cursor that never moves back.
-  const record = { cursor: -1n, ids: new Set<bigint>() };
+  const record = { cursor: -1n, ids: new Set<bigint>(), selfFlooded: [] as { block: bigint; account: Address }[] };
   const onWindow = async (found: LpMint[], last: bigint) => {
     assert.ok(last >= record.cursor, `the cursor moved back (${record.cursor} → ${last})`);
     record.cursor = last;
@@ -64,13 +65,16 @@ function scene() {
     if (record.cursor + 1n > head) return null;
     try {
       await scanner.scan(record.cursor + 1n, head, onWindow);
+      record.selfFlooded.push(...scanner.selfFlooded());
       return null;
     } catch (e) {
       return e;
     }
   };
   const scanner = () => new LpMintScanner(chain.publicClient(), LP_VENUE_DIRECT_ADDR, OPTS);
-  return { chain, flood, mint, record, tick, scanner };
+  /** The keeper's wiring (keeper.ts): a block refused alone is re-read filtered to the registered accounts. */
+  const filtering = (accounts: readonly Address[]) => new LpMintScanner(chain.publicClient(), LP_VENUE_DIRECT_ADDR, { ...OPTS, accounts: () => accounts });
+  return { chain, flood, mint, record, tick, scanner, filtering };
 }
 
 describe("RT-20261129-11 bypass: a flooded LpMinted block never stops the mint record", () => {
@@ -154,6 +158,96 @@ describe("RT-20261129-11 bypass: a flooded LpMinted block never stops the mint r
     const e = await s.tick(scanner, 1_999n);
     assert.ok(e instanceof LpMintRefusedError, String(e));
     assert.ok(p.reads <= 2 * 12, `${p.reads} reads for a down node (⌈log2 2000⌉ + 1 = 12 per path)`);
+    p.down = false;
+    assert.equal(await s.tick(scanner, 1_999n), null);
+    assert.equal(s.record.cursor, 1_999n);
+    assert.ok(s.record.ids.has(7n));
+  });
+});
+
+describe("RT-20261129-11 review: a block refused alone is read again filtered to the record's accounts", () => {
+  /** Registered accounts beside ACCOUNT_A, so the filtered reads run in more than one group. */
+  const others = Array.from({ length: LP_MINT_ACCOUNT_GROUP + 5 }, (_, i) => getAddress(`0x${"cd".repeat(18)}${i.toString(16).padStart(4, "0")}`) as Address);
+
+  it("nine flooded blocks of strangers' mints under a cap of 10: nothing is passed over, and the real mint at block 1500 is recorded", async () => {
+    const s = scene();
+    provider(s.chain, 10);
+    const flooded = Array.from({ length: LP_MINT_MAX_PASSED + 1 }, (_, i) => 100n * BigInt(i + 1));
+    flooded.forEach((b, i) => s.flood(b, 11, i + 1));
+    s.mint(1_500n, 7n);
+    const scanner = s.filtering([ACCOUNT_A, ...others]);
+    assert.equal(await s.tick(scanner, 1_999n), null);
+    assert.equal(s.record.cursor, 1_999n);
+    assert.ok(s.record.ids.has(7n), "the real mint after the flooded blocks is recorded");
+    assert.deepEqual(scanner.passedOver(), []);
+    assert.deepEqual(s.record.selfFlooded, []);
+  });
+
+  it("an own mint inside the flooded block itself is recorded", async () => {
+    const s = scene();
+    provider(s.chain, 10);
+    s.flood(900n, 11, 1);
+    s.mint(900n, 7n);
+    assert.equal(await s.tick(s.filtering([ACCOUNT_A]), 1_100n), null);
+    assert.ok(s.record.ids.has(7n));
+    assert.equal(s.record.cursor, 1_100n);
+  });
+
+  it("an account that floods the block with its own mints is left out there alone; every other account's mint in that block is recorded", async () => {
+    const s = scene();
+    provider(s.chain, 10);
+    const flooder = others[3]!;
+    s.chain.blockNumber = 900n;
+    for (let i = 0; i < 11; i++) s.mint(900n, 5_000n + BigInt(i), flooder);
+    s.mint(900n, 7n);
+    s.mint(1_200n, 8n);
+    assert.equal(await s.tick(s.filtering([...others, ACCOUNT_A]), 1_999n), null);
+    assert.ok(s.record.ids.has(7n) && s.record.ids.has(8n));
+    assert.equal(s.record.cursor, 1_999n);
+    assert.deepEqual(s.record.selfFlooded, [{ block: 900n, account: flooder.toLowerCase() }]);
+  });
+
+  it("with no registered account the flooded block holds no mint the record keeps: it is read past", async () => {
+    const s = scene();
+    provider(s.chain, 10);
+    s.flood(900n, 11, 1);
+    assert.equal(await s.tick(s.filtering([]), 1_100n), null);
+    assert.equal(s.record.cursor, 1_100n);
+  });
+
+  it("a node that answers only the probe costs a bounded number of filtered reads, then the block is passed over", async () => {
+    const s = scene();
+    const p = provider(s.chain, 10);
+    s.flood(900n, 11, 1);
+    s.mint(1_100n, 7n);
+    // Every filtered read that names a real account is refused; the zero-address probe reads.
+    const inner = s.chain.request.bind(s.chain);
+    s.chain.request = (async (args: { method: string; params?: unknown }) => {
+      if (args.method === "eth_getLogs") {
+        const t1 = (args.params as { topics?: unknown[] }[])[0]!.topics?.[1];
+        if (Array.isArray(t1) && !t1.every((t) => /^0x0{64}$/.test(String(t)))) throw Object.assign(new Error("mock: refused"), { code: -32005 });
+      }
+      return inner(args);
+    }) as typeof s.chain.request;
+    const accounts = Array.from({ length: 1_000 }, (_, i) => getAddress(`0x${"ef".repeat(18)}${i.toString(16).padStart(4, "0")}`) as Address);
+    const scanner = s.filtering([ACCOUNT_A, ...accounts]);
+    const r0 = p.reads;
+    const e = await s.tick(scanner, 1_100n);
+    assert.ok(e instanceof LpMintPassedOverError && e.blocks.join() === "900", String(e));
+    const groups = Math.ceil(1_001 / LP_MINT_ACCOUNT_GROUP);
+    assert.ok(p.reads - r0 <= 2 * 12 + 1 + groups + LP_MINT_SPLIT_READS, `${p.reads - r0} reads`);
+    assert.ok(s.record.ids.has(7n), "the mint after the block is still recorded");
+  });
+
+  it("a node that is down is never split by account: one probe, then the block is passed over as before", async () => {
+    const s = scene();
+    const p = provider(s.chain, 10);
+    s.mint(1_500n, 7n);
+    p.down = true;
+    const scanner = s.filtering([ACCOUNT_A, ...others]);
+    const e = await s.tick(scanner, 1_999n);
+    assert.ok(e instanceof LpMintRefusedError, String(e));
+    assert.ok(p.reads <= 2 * 12 + 1, `${p.reads} reads for a down node`);
     p.down = false;
     assert.equal(await s.tick(scanner, 1_999n), null);
     assert.equal(s.record.cursor, 1_999n);
