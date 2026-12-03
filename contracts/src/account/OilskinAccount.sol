@@ -18,8 +18,9 @@ import {Call, IOilskinAccount, Permission, TokenLimit} from "../interfaces/IOils
 ///   • Keeper budgets are enforced from CALLDATA (the amounts the account is asked to transfer /
 ///     approve), never from balance snapshots — a rebasing token (cbZEC B20) cannot fool them, and
 ///     the account never reads a balance across an external call. The parser reads six selectors;
-///     token movers it cannot read are REFUSED on the keeper path (`UnbudgetableSelector`) rather
-///     than passing free.
+///     token movers it cannot read, and the lending calls that would put debt on the account or
+///     borrowing authority in another key's hands (RT-20261129-60), are REFUSED on the keeper path
+///     (`UnbudgetableSelector`) rather than passing free; a lending withdrawal must pay the account.
 ///   • Peripheral rights are OPT-IN per call (`Call.callback`, and `Permission.allowCallback` on the
 ///     keeper path). A plain call — a token transfer, a pool call — grants the callee nothing.
 contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
@@ -108,6 +109,29 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     bytes4 private constant SEL_ERC677_TRANSFER_AND_CALL =
         bytes4(keccak256("transferAndCall(address,uint256,bytes)"));
 
+    // Lending calls the budget cannot read (RT-20261129-60): a grant aimed straight at a lending protocol must not let
+    // a keeper take on debt for the account (the debt is the account's, the USDC can go to any receiver), hand the
+    // account's borrowing power to another key, or take its collateral out to anyone but the account. Refused on the
+    // keeper path whatever the target; no Oilskin flow asks a keeper for any of them (the router itself refuses a
+    // keeper's borrow, KeeperCannotBorrow, and its collateral withdraw). The owner path is untouched.
+    // Aave v3 Pool `borrow` / `flashLoan` (a non-zero mode leaves the debt on `onBehalfOf`), its debt tokens'
+    // `approveDelegation`; Morpho Blue `borrow` / `setAuthorization`.
+    bytes4 private constant SEL_AAVE_BORROW = bytes4(keccak256("borrow(address,uint256,uint256,uint16,address)"));
+    bytes4 private constant SEL_AAVE_FLASH_LOAN =
+        bytes4(keccak256("flashLoan(address,address[],uint256[],uint256[],address,bytes,uint16)"));
+    bytes4 private constant SEL_APPROVE_DELEGATION = bytes4(keccak256("approveDelegation(address,uint256)"));
+    bytes4 private constant SEL_MORPHO_BORROW =
+        bytes4(keccak256("borrow((address,address,address,address,uint256),uint256,uint256,address,address)"));
+    bytes4 private constant SEL_MORPHO_SET_AUTHORIZATION = bytes4(keccak256("setAuthorization(address,bool)"));
+    // Withdrawals allowed on the keeper path only TO the account: Aave v3 `withdraw(asset, amount, to)` (`to` is word 2),
+    // Morpho Blue `withdrawCollateral(params, assets, onBehalf, receiver)` (word 7: the params are five words) and
+    // `withdraw(params, assets, shares, onBehalf, receiver)` (word 8).
+    bytes4 private constant SEL_AAVE_WITHDRAW = bytes4(keccak256("withdraw(address,uint256,address)"));
+    bytes4 private constant SEL_MORPHO_WITHDRAW_COLLATERAL =
+        bytes4(keccak256("withdrawCollateral((address,address,address,address,uint256),uint256,address,address)"));
+    bytes4 private constant SEL_MORPHO_WITHDRAW =
+        bytes4(keccak256("withdraw((address,address,address,address,uint256),uint256,uint256,address,address)"));
+
     // ------------------------------------------------------------------ events
 
     event Initialized(address indexed owner);
@@ -140,7 +164,8 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     error ValueBudgetExceeded(uint256 wanted, uint256 remaining);
     error TokenNotBudgeted(address token);
     error TokenBudgetExceeded(address token, uint256 wanted, uint256 remaining);
-    /// @notice A keeper call tree tried a token mover the budget cannot parse. Refused, not free.
+    /// @notice A keeper call tree tried a token mover the budget cannot parse, or a lending call that would put debt or
+    ///         borrowing authority on the account or pay its collateral out (RT-20261129-60). Refused, not free.
     error UnbudgetableSelector(address target, bytes4 selector);
     /// @notice `execFromPeripheral` never grants rights; a call there may not ask for them.
     error CallbackNotPermitted();
@@ -577,13 +602,22 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     {
         if (data.length < 4) return (address(0), 0);
         bytes4 sel = bytes4(data[:4]);
-        // Token movers the parser cannot read fail CLOSED on the keeper path.
+        // Token movers the parser cannot read, and debt or borrowing authority it cannot bound (RT-20261129-60), fail
+        // CLOSED on the keeper path.
         if (
             sel == SEL_ERC777_SEND || sel == SEL_ERC677_TRANSFER_AND_CALL
                 || sel == SEL_PERMIT2_TRANSFER_FROM_BATCH
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM_BATCH
+                || sel == SEL_AAVE_BORROW || sel == SEL_AAVE_FLASH_LOAN || sel == SEL_APPROVE_DELEGATION
+                || sel == SEL_MORPHO_BORROW || sel == SEL_MORPHO_SET_AUTHORIZATION
         ) revert UnbudgetableSelector(target, sel);
+        // A lending withdrawal pays out to the account or not at all (RT-20261129-60). A short or dirty receiver word
+        // reverts in abi.decode: fail closed.
+        uint256 receiverWord = sel == SEL_AAVE_WITHDRAW ? 2 : sel == SEL_MORPHO_WITHDRAW_COLLATERAL ? 7 : sel == SEL_MORPHO_WITHDRAW ? 8 : 0;
+        if (receiverWord != 0 && abi.decode(data[4 + 32 * receiverWord:], (address)) != address(this)) {
+            revert UnbudgetableSelector(target, sel);
+        }
         if (target == PERMIT2) {
             if (sel == SEL_PERMIT2_APPROVE) {
                 (address t,, uint160 a,) = abi.decode(data[4:], (address, address, uint160, uint48));

@@ -120,8 +120,13 @@ The doors:
   fool them. Token movers the parser cannot read — Permit2 batch
   `transferFrom`, Permit2 `permitTransferFrom` (single and batch), ERC-777
   `send`, ERC-677 `transferAndCall` — are **refused** on the keeper path with
-  `UnbudgetableSelector(target, selector)` rather than passing free. The owner
-  path may still use all four.
+  `UnbudgetableSelector(target, selector)` rather than passing free. So are the
+  lending calls that would put debt on the account or its borrowing power or
+  collateral in another key's hands (RT-20261129-60): Aave v3 `borrow` /
+  `flashLoan` / debt-token `approveDelegation`, Morpho Blue `borrow` /
+  `setAuthorization`, and an Aave `withdraw` or Morpho `withdrawCollateral` /
+  `withdraw` that pays anyone but the account. The owner path may still use
+  all of them.
 - `execFromPeripheral(calls)` / `execNestedPeripheral(peripheral, value, data)`
   — only the active peripheral, only while a callback-enabled call is in
   flight (`NotActivePeripheral`); a call handed to `execFromPeripheral` that

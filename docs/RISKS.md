@@ -1439,7 +1439,18 @@ budget parser could not read (Permit2 batch `transferFrom`, Permit2
 `UnbudgetableSelector` rather than budgeted — refusing fails closed and is
 loud; budgeting would have added four calldata decoders for a capability no
 Oilskin flow uses, and `permitTransferFrom` in particular reaches outside the
-account into the owner's wallet to spend an unspent signature.
+account into the owner's wallet to spend an unspent signature. Since
+RT-20261129-60 (2026-12-02) the same refusal covers a grant aimed straight at a
+lending protocol, one the product never issues (a phished or tampered grant
+screen): Aave v3 `borrow` / `flashLoan` / debt-token `approveDelegation` and
+Morpho Blue `borrow` / `setAuthorization` are refused on the keeper path whatever
+the target, and an Aave `withdraw` or Morpho `withdrawCollateral` / `withdraw`
+is let through only when it pays the account. Before, such a grant let a keeper
+borrow against the account to itself (Morpho's `receiver`, Aave's flash-loan
+receiver with a debt mode), hand its borrowing power to another key, or pay its
+collateral out — none of which moves a token the budget reads. Residual: another
+lending protocol's selectors are not on the list; the grant's target is still
+trusted code (rule 3 of `IOilskinAccount`).
 
 **Does not.** The budget still does not bound a **call tree**: value moved by a
 protocol the tree talks to (an Aave `withdraw`, an engine withdrawal) is not

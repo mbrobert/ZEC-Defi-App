@@ -105,10 +105,13 @@ Rules the account enforces (tested, invariant-checked):
    `TokenBudgetExceeded(token, wanted, remaining)`. ETH `value` is charged to `maxValuePerPeriod`.
 3. **Token movers the parser cannot read are REFUSED, not passed free**: Permit2 batch
    `transferFrom`, Permit2 `permitTransferFrom` (single and batch), ERC-777 `send`, ERC-677
-   `transferAndCall` all revert `UnbudgetableSelector(target, selector)` on the keeper path. The
-   OWNER path may still use all four (the router's own Permit2 pull is one of them).
-4. **What is NOT bounded**: value moved by a protocol the call tree talks to (an Aave `withdraw`, an
-   engine withdrawal). The grant's target, and any peripheral it nests into, are trusted code — which
+   `transferAndCall` all revert `UnbudgetableSelector(target, selector)` on the keeper path, as do
+   (RT-20261129-60) Aave v3 `borrow` / `flashLoan` / debt-token `approveDelegation`, Morpho Blue
+   `borrow` / `setAuthorization`, and an Aave `withdraw` or Morpho `withdrawCollateral` / `withdraw`
+   whose receiver is not the account. The OWNER path may still use all of them (the router's own
+   Permit2 pull is one of them).
+4. **What is NOT bounded**: value moved by a protocol the call tree talks to (an Aave `withdraw` into
+   the account, an engine withdrawal). The grant's target, and any peripheral it nests into, are trusted code — which
    is exactly why `allowCallback` exists and defaults to false. Say so in any UI that shows budgets.
 5. Budgets reset every `period` seconds from `periodStart`, and a **re-grant inside a live period
    carries the spend forward** — every token's, listed again or not (W3-LOW-7) — rather than

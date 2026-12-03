@@ -63,8 +63,11 @@ struct Permission {
 ///      grant's per-period budgets; a token with no budget cannot be moved that way. Token movers
 ///      the budget cannot parse (Permit2 batch `transferFrom` and `permitTransferFrom`, ERC-777
 ///      `send`, ERC-677 `transferAndCall`) are REFUSED outright on the keeper path rather than
-///      passing free. What is NOT bounded is value moved by a protocol the call tree talks to
-///      (an Aave `withdraw`, an engine withdrawal): the grant's target, and any peripheral it nests
+///      passing free, as are the lending calls that would put debt on the account or its borrowing
+///      authority in another key's hands (Aave `borrow` / `flashLoan` / `approveDelegation`, Morpho
+///      `borrow` / `setAuthorization`) and an Aave / Morpho withdrawal paid to anyone but the account
+///      (RT-20261129-60). What is NOT bounded is value moved by a protocol the call tree talks to
+///      (an Aave `withdraw` into the account, an engine withdrawal): the grant's target, and any peripheral it nests
 ///      into, are trusted code — which is why `allowCallback` exists and defaults to false.
 ///      Grants expire and can be revoked one at a time or all at once.
 ///   4. The account never caches a token balance across an external call, holds no admin, cannot be
