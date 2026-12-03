@@ -114,6 +114,21 @@ export class SolanaReader {
     return out;
   }
 
+  /**
+   * One UserAccount by its address — what `discover` decodes, for one account: null when the chain answers that no
+   * such account of this program exists (missing, another owner, or not a UserAccount); a failed read throws. Used where
+   * a second source must say the same (RT-20261126-6) and where discovery failed (RT-20261127-9).
+   */
+  async readAccount(account: PublicKey, signal?: AbortSignal): Promise<UserAccountView | null> {
+    const info = await this.dl("getAccountInfo(UserAccount)", () => this.connection.getAccountInfo(account, "confirmed"), signal);
+    if (!info || !info.owner.equals(this.programId) || info.data.length !== USER_ACCOUNT_LEN) return null;
+    try {
+      return decodeUserAccount(info.data);
+    } catch {
+      return null; // not a UserAccount (the discriminator): not one of ours
+    }
+  }
+
   async readGrant(account: PublicKey, keeper: PublicKey, signal?: AbortSignal): Promise<GrantView | null> {
     const info = await this.dl("getAccountInfo(grant)", () => this.connection.getAccountInfo(grantPda(this.programId, account, keeper), "confirmed"), signal);
     if (!info || !info.owner.equals(this.programId)) return null;

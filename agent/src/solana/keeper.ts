@@ -30,6 +30,8 @@ export interface SolanaRunOptions {
   onTick?: (report: SolanaTickReport, ticks: number) => void;
   maxTicks?: number;
   makeConnection?: (config: SolanaKeeperConfig) => Connection;
+  /** The second Solana source's connection (RT-20261126-6); default a Connection to SOLANA_CROSSCHECK_RPC_URL. */
+  makeCrossCheckConnection?: (config: SolanaKeeperConfig) => Connection;
   /** Test hook: replaces the independent price source (a localnet has no Jupiter). */
   independent?: IndependentPriceSource | null;
   makeDispatcher?: (config: SolanaKeeperConfig, log: Logger, reader: SolanaReader, notifier: Notifier) => SolanaDispatcher;
@@ -118,6 +120,21 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
   const wrongCluster = clusterRefusal(genesisHash, config);
   if (wrongCluster) throw new Error(wrongCluster);
   log.info("cluster", { genesisHash });
+
+  // RT-20261126-6 (Next up 43): the second Solana source a Base burn must be confirmed by. It must be on the same
+  // cluster; one that cannot be reached now is only a warning (each burn reads it again, and refuses when it cannot).
+  let crossCheck: SolanaReader | null = null;
+  if (config.crossCheckRpcUrl) {
+    const second = opts.makeCrossCheckConnection?.(config) ?? new Connection(config.crossCheckRpcUrl, { commitment: "confirmed", disableRetryOnRateLimit: false });
+    try {
+      const hash = await withDeadline("getGenesisHash (cross-check)", config.rpcDeadlineMs, undefined, () => second.getGenesisHash());
+      if (hash !== genesisHash) throw new ConfigError("SOLANA_CROSSCHECK_RPC_URL", `answers genesis hash ${hash}, not the primary RPC's ${genesisHash}: another cluster`);
+    } catch (e) {
+      if (e instanceof ConfigError) throw e;
+      log.warn("the second Solana source could not be reached at start — each Base burn reads it again and is refused while it cannot", { error: e instanceof Error ? e.message : String(e) });
+    }
+    crossCheck = new SolanaReader(second, config.programId, { deadlineMs: config.rpcDeadlineMs, onProgress: () => currentHandle?.bump(), independent });
+  } else log.info("no SOLANA_CROSSCHECK_RPC_URL: no Base burn is sent on one Solana source's word — rungs 3–4 of a linked pair take the single-chain path (RT-20261126-6)");
   const programInfo = await connection.getAccountInfo(config.programId, "confirmed");
   if (!programInfo || !programInfo.executable) throw new Error(`OILSKIN_SOLANA_PROGRAM_ID ${config.programId.toBase58()} is not an executable program on ${config.rpcUrl}`);
 
@@ -190,6 +207,7 @@ export async function runSolanaKeeper(env: NodeJS.ProcessEnv, opts: SolanaRunOpt
       attestation,
       cctpLookupTable: config.cctpLookupTable ?? null,
       bridgeStallS: config.bridgeStallS,
+      crossCheck,
     });
   } else {
     log.warn("OBSERVE-ONLY: no KEEPER_SOLANA_KEYPAIR — rungs are recorded and warnings delivered; an action this process would send is REFUSED by name, and work a keeper-mode process started is left for one");

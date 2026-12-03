@@ -126,6 +126,8 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
     cctpLookupTable: opts.noTable ? undefined : Keypair.generate().publicKey,
     attestation: null,
     bridgeStallS: 1800,
+    // Next up 43 (RT-20261126-6): a second Solana source that agrees with the first, so the route tests reach the burner.
+    crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader,
     notifier: { channels: ["test"], hasPersonChannel: true, failures: 0, deliver: async (e: KeeperEvent) => (events.push(e), { personReached: true }) } as unknown as Notifier,
   });
   return { d, burnerCalls, events, lines: sink.lines as string[] };

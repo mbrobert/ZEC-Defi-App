@@ -25,7 +25,7 @@ import { eventNow, type Notifier } from "../notify/notifier.js";
 import { AbortedError, withDeadline } from "../services/deadline.js";
 import type { BridgeInfo, BurnResult, PersistSentVersions } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
-import { PK, REPAY_ALL_IDLE, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone } from "./layouts.js";
+import { PK, REPAY_ALL_IDLE, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone, type UserAccountView } from "./layouts.js";
 import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js";
 import { readReserveOracles } from "./oracles.js";
 import type { CircleAttestationClient } from "./attestation.js";
@@ -175,6 +175,13 @@ export interface KeeperSolanaDispatcherDeps {
   cctpLookupTable?: PublicKey | null;
   /** How long a Base burn may be in flight before the single-chain path takes over (s). */
   bridgeStallS?: number;
+  /**
+   * RT-20261126-6 (Next up 43): a reader over a SECOND, independently operated Solana RPC (`SOLANA_CROSSCHECK_RPC_URL`).
+   * Closing the Base LP and burning home is irreversible and nothing on either chain checks the rung before it, so the
+   * burn is sent only when this source, read afresh, values the account the same way (`crossCheckBurn`). Absent or null
+   * = no Base burn is ever sent; the single-chain path answers the rung.
+   */
+  crossCheck?: SolanaReader | null;
   commitment?: Commitment;
 }
 
@@ -287,13 +294,26 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       baseRefusal = "the Base leg waits while a klend price check on the ZEC reserve is clear (its TWAP lags spot)";
       log.warn("bridge held: a klend price check is clear on the ZEC reserve", { route: decision.route });
     }
-    if (decision.route === "bridge" && pair.baseAccount && valuation.zecChecksWhole) {
+    // RT-20261126-6 (Next up 43): the route and the need above came from ONE Solana RPC. Before the irreversible Base leg,
+    // a second, independently operated source must value the account the same way; otherwise the Solana path answers
+    // (the program judges that against the chain itself).
+    let crossChecked: { needed: bigint } | { refusal: string } | null = null;
+    if (decision.route === "bridge" && pair.baseAccount && valuation.zecChecksWhole && needed > 0n && (grant.allowedRungs & (1 << rungIx)) !== 0) {
+      crossChecked = await this.crossCheckBurn(account, view, valuation, rung, target, signal);
+      if ("refusal" in crossChecked) {
+        baseRefusal = `the Base leg is not taken on one Solana source's word: ${crossChecked.refusal}`;
+        log.warn("bridge held: the second Solana source does not confirm the rung (RT-20261126-6)", { reason: crossChecked.refusal });
+      }
+    }
+    if (decision.route === "bridge" && pair.baseAccount && valuation.zecChecksWhole && !(crossChecked && "refusal" in crossChecked)) {
       if (needed === 0n) return { status: "SUPERSEDED", reason: "nothing is needed to reach the disarm level" };
       // The owner's per-rung consent lives on the Solana grant (`allowed_rungs`); the Base grant has no rung
       // mask. A rung the owner excluded is not taken on Base either (AUDIT-2026-09-25 CC-3).
       if ((grant.allowedRungs & (1 << rungIx)) === 0) return { status: "REFUSED", permanent: true, reason: `rung ${rungIx} not allowed by the grant — the Base leg is not taken for a rung the owner excluded` };
+      // The smaller of the two sources' needs: the irreversible leg never burns more than either one sees.
+      const usdcNeeded = crossChecked && "needed" in crossChecked && crossChecked.needed < needed ? crossChecked.needed : needed;
       const r = await this.d.baseBurner!.dispatch(
-        { record, baseAccount: pair.baseAccount, expectedRecipient: pair.expectedRecipient, usdcNeeded: needed, action: record.action === "emergency-unwind" ? "burn-emergency" : "burn-derisk", persistBeforeSend: intent.persistBeforeBurn, persistVersions: intent.persistBaseVersions },
+        { record, baseAccount: pair.baseAccount, expectedRecipient: pair.expectedRecipient, usdcNeeded, action: record.action === "emergency-unwind" ? "burn-emergency" : "burn-derisk", persistBeforeSend: intent.persistBeforeBurn, persistVersions: intent.persistBaseVersions },
         signal
       );
       if (r.status !== "REFUSED") return this.mapBurn(r);
@@ -838,6 +858,40 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     if (v.err) return { status: "FAILED", error: `transaction failed on chain: ${JSON.stringify(v.err)}` };
     if (v.confirmationStatus === "confirmed" || v.confirmationStatus === "finalized") return { status: "CONFIRMED", signature };
     return { status: "SENT", signature };
+  }
+
+  /**
+   * RT-20261126-6 (Next up 43): the second Solana source's word before a Base burn. Reads the UserAccount and Kamino's
+   * refreshed obligation through `crossCheck` and values them with the same rules. The burn may go only when that source
+   * names the same Account (owner, Base account, grant epoch, entry HF), values it OK, puts it under the rung's disarm
+   * level too, and agrees with the first source's HF within `hfToleranceBps`; its need is returned so the burn asks for
+   * the smaller of the two. Anything else — no second source, a read that fails, UNKNOWN, a disagreement — is a refusal,
+   * and the Solana path answers the rung.
+   */
+  private async crossCheckBurn(account: PublicKey, view: UserAccountView, valuation: Extract<SolanaValuation, { kind: "OK" }>, rung: RungTarget, target: number, signal?: AbortSignal): Promise<{ needed: bigint } | { refusal: string }> {
+    const second = this.d.crossCheck;
+    if (!second) return { refusal: "no second Solana RPC is configured (SOLANA_CROSSCHECK_RPC_URL), so the rung is answered on Solana" };
+    let view2: UserAccountView | null;
+    let v2: SolanaValuation;
+    try {
+      view2 = await second.readAccount(account, signal);
+      if (!view2) return { refusal: "the second Solana source has no such Account" };
+      v2 = evaluateSolana(await second.snapshot(account, view2, this.d.keeper.publicKey, signal), this.d.valuationParams);
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return { refusal: `the second Solana source could not be read: ${errMsg(e)}` };
+    }
+    const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+    if (!view2.owner.equals(view.owner) || !same(view2.baseAccount, view.baseAccount) || view2.grantEpoch !== view.grantEpoch || view2.entryHfBps !== view.entryHfBps) {
+      return { refusal: "the second Solana source reads the Account differently (owner, Base account, grant epoch or entry HF)" };
+    }
+    if (v2.kind !== "OK") return { refusal: v2.kind === "UNKNOWN" ? `the second Solana source values it UNKNOWN: ${v2.reasons.join("; ")}` : "the second Solana source sees no debt" };
+    if (!(v2.hf < rung.disarmHf)) return { refusal: `the second Solana source reads HF ${v2.hf.toFixed(4)}, at or above the disarm level ${rung.disarmHf}` };
+    const dev = Math.abs(v2.hf - valuation.hf) / valuation.hf;
+    if (!(dev * 10_000 <= this.d.valuationParams.hfToleranceBps)) {
+      return { refusal: `the two Solana sources disagree: HF ${valuation.hf.toFixed(4)} and ${v2.hf.toFixed(4)} (max ${this.d.valuationParams.hfToleranceBps} bps apart)` };
+    }
+    return { needed: usdcNeededFor(v2, target) };
   }
 
   private async readUserAccount(account: PublicKey, signal?: AbortSignal) {

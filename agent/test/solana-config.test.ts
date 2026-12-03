@@ -122,3 +122,21 @@ describe("the Solana keeper refuses to start with no person-facing channel (2026
     );
   });
 });
+
+describe("the Solana keeper config — the second Solana source (RT-20261126-6, Next up 43)", () => {
+  it("absent by default, and the description says no Base burn is sent; set, only its host is described", () => {
+    const none = loadSolanaConfig({ ...BASE_ENV });
+    assert.equal(none.crossCheckRpcUrl, undefined);
+    assert.match(String(describeSolanaConfig(none).crossCheckRpc), /no Base burn is sent/);
+    const c = loadSolanaConfig({ ...BASE_ENV, SOLANA_RPC_URL: "https://rpc-a.example/k=1", SOLANA_CROSSCHECK_RPC_URL: "https://rpc-b.example/secret-path" });
+    assert.equal(c.crossCheckRpcUrl, "https://rpc-b.example/secret-path");
+    assert.equal(describeSolanaConfig(c).crossCheckRpc, "rpc-b.example", "a path may carry a provider key: never logged");
+  });
+
+  it("refused by name: not a URL, not http(s), or the same host as SOLANA_RPC_URL", () => {
+    const bad = (over: Record<string, string>, re: RegExp) => assert.throws(() => loadSolanaConfig({ ...BASE_ENV, ...over }), (e: unknown) => e instanceof ConfigError && re.test(e.message));
+    bad({ SOLANA_CROSSCHECK_RPC_URL: "not a url" }, /SOLANA_CROSSCHECK_RPC_URL.*valid URL/);
+    bad({ SOLANA_CROSSCHECK_RPC_URL: "ws://rpc-b.example" }, /SOLANA_CROSSCHECK_RPC_URL.*http/);
+    bad({ SOLANA_RPC_URL: "https://rpc-a.example/one", SOLANA_CROSSCHECK_RPC_URL: "https://RPC-A.example/two" }, /SOLANA_CROSSCHECK_RPC_URL.*independently operated/);
+  });
+});

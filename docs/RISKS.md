@@ -1869,7 +1869,12 @@ is a keeper knob, not a venue rule.
    the grant's call tree nests into, which are trusted code (§19).
 6. The Oilskin treasury address as the fee recipient (immutable per venue).
 7. The RPC the keeper and yield service read from; a lying RPC yields
-   `UNKNOWN` (keeper) or refused samples (yield), not action.
+   `UNKNOWN` (keeper) or refused samples (yield), not action. A lie that stays
+   self-consistent can still start a Solana `keeper_protect`, which the program
+   judges against the chain itself; the one irreversible step it could start, a
+   Base LP close and burn home, needs a second, independently operated Solana RPC
+   to value the account the same way (`SOLANA_CROSSCHECK_RPC_URL`; without it no
+   burn is sent — RT-20261126-6). Two providers lying alike are not covered.
 8. The people who typed `VERIFIED-BASE-FACTS.md` from live reads on 2026-09-05
    and 2026-09-06 and the tests that pin code to it — and the fact that things
    remain **not** in it: the Morpho market ids, the CoW vault relayer, the

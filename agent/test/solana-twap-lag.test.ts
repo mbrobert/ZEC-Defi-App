@@ -106,6 +106,7 @@ test("planProtect with a TWAP bit clear: idle short → never a sale; all the id
 test("review L-1: the dispatcher holds the Base burn while a klend price check is clear", () => {
   const src = readFileSync(new URL("../../src/solana/dispatcher.ts", import.meta.url), "utf8");
   // Since Next up 133 the burn gate reads the ZEC reserve's checks alone (`zecChecksWhole`), item 37's rule.
-  assert.match(src, /if \(decision\.route === "bridge" && pair\.baseAccount && valuation\.zecChecksWhole\) \{/);
+  // Since Next up 43 the same gate also needs the second Solana source's agreement (`crossChecked`).
+  assert.match(src, /if \(decision\.route === "bridge" && pair\.baseAccount && valuation\.zecChecksWhole && !\(crossChecked && "refusal" in crossChecked\)\) \{/);
   assert.match(src, /the Base leg waits while a klend price check on the ZEC reserve is clear/);
 });

@@ -211,7 +211,10 @@ Squads multisig (threshold m of n)" — and must still say that this multisig ca
   agent creates either one, in its own transaction, the first time it is missing (RT-20261124-19), so the keeper
   key needs a little SOL for that rent as well as its fees.
   `SOLANA_PRICE_SOURCE` defaults to `jupiter`, which runs on mainnet-beta only; a devnet run sets
-  `SOLANA_EXPECTED_GENESIS_HASH`. `CCTP_LOOKUP_TABLE` is the table from §2b. The full list is
+  `SOLANA_EXPECTED_GENESIS_HASH`. `CCTP_LOOKUP_TABLE` is the table from §2b. `SOLANA_CROSSCHECK_RPC_URL` is a second,
+  independently operated Solana RPC (a different host from `SOLANA_RPC_URL`, same cluster): without it the keeper never
+  closes a Base LP and burns it home, and rungs 3–4 of a linked pair are answered on Solana (RT-20261126-6). Which
+  provider is the founder's choice. The full list is
   `agent/src/solana/config.ts`; `solana/SETUP.md` has the worked example. The keeper's public key goes to the
   web as `NEXT_PUBLIC_OILSKIN_SOLANA_KEEPER`.
 - Web: `NEXT_PUBLIC_SOLANA_CLUSTER=mainnet-beta` (the only deployed value it accepts; `localnet` is the

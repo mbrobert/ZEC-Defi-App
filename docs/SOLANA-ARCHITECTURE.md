@@ -721,7 +721,10 @@ permanent refusal), the ids priced by simulating the burn itself, one call per p
 up for Circle's fee (`planBurn`, `grossForFee`), the receipt CONFIRMED only when our `BurnedToSolana`, Circle's
 `DepositForBurn` and the transmitter's `MessageSent` agree — and the message bytes plus its nonce kept on the
 record (`bridge`) for the delivery. The Solana dispatcher takes a `BaseBurner` and routes a linked pair's rung
-3–4 through it; the monitor writes the pair on the account and the bridge stage on the record, and hands the
+3–4 through it — only after a second, independently operated Solana RPC (`SOLANA_CROSSCHECK_RPC_URL`) reads the
+same Account, values it OK under the rung's disarm level and within `hfToleranceBps` of the first, and the burn asks
+for the smaller of the two needs; without that source, or on any disagreement, the rung is answered on Solana
+(RT-20261126-6, Next up 43: the burn is irreversible and neither chain checks the rung before it); the monitor writes the pair on the account and the bridge stage on the record, and hands the
 next firing the burn's age. **Built 2026-09-13 (Stream C):** Circle's attestation poll (`attestation.ts`), the `receive_message` delivery
 (`delivery.ts`), and the stage machine that drives a rung from burn to delivery one stage per tick; the repay
 that follows needs no cross-chain code, because a delivery moves no health factor and the next firing finds the

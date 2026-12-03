@@ -14,6 +14,12 @@ import { ConfigError, readRaw } from "../config.js";
 
 export interface SolanaKeeperConfig {
   rpcUrl: string;
+  /**
+   * RT-20261126-6 (Next up 43): a second, independently operated Solana RPC (SOLANA_CROSSCHECK_RPC_URL) that must
+   * confirm a rung before the keeper closes a Base LP and burns it home. Absent = no Base burn is sent (the rung is
+   * answered on Solana). Which provider is the founder's choice; it must not be SOLANA_RPC_URL's host.
+   */
+  crossCheckRpcUrl?: string;
   programId: PublicKey;
   storePath: string;
   /** Absent ⇒ observe-only. */
@@ -126,6 +132,17 @@ export function loadSolanaConfig(env: NodeJS.ProcessEnv = process.env): SolanaKe
     throw new ConfigError("SOLANA_RPC_URL", "is not a valid URL");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ConfigError("SOLANA_RPC_URL", "must be http(s)");
+  const crossCheckRpcUrl = readRaw(env, "SOLANA_CROSSCHECK_RPC_URL");
+  if (crossCheckRpcUrl !== undefined) {
+    let second: URL;
+    try {
+      second = new URL(crossCheckRpcUrl);
+    } catch {
+      throw new ConfigError("SOLANA_CROSSCHECK_RPC_URL", "is not a valid URL");
+    }
+    if (second.protocol !== "http:" && second.protocol !== "https:") throw new ConfigError("SOLANA_CROSSCHECK_RPC_URL", "must be http(s)");
+    if (second.host.toLowerCase() === parsed.host.toLowerCase()) throw new ConfigError("SOLANA_CROSSCHECK_RPC_URL", "must be a different, independently operated RPC than SOLANA_RPC_URL (same host)");
+  }
 
   const programId = pubkey(env, "OILSKIN_SOLANA_PROGRAM_ID");
   if (!programId) throw new ConfigError("OILSKIN_SOLANA_PROGRAM_ID", "is required (the deployed oilskin program)");
@@ -227,6 +244,7 @@ export function loadSolanaConfig(env: NodeJS.ProcessEnv = process.env): SolanaKe
 
   return {
     rpcUrl,
+    crossCheckRpcUrl,
     programId,
     storePath,
     keeperKeypairPath,
@@ -290,6 +308,7 @@ export function describeSolanaConfig(c: SolanaKeeperConfig): Record<string, unkn
   return {
     chain: "solana",
     rpc: c.rpcUrl,
+    crossCheckRpc: c.crossCheckRpcUrl ? new URL(c.crossCheckRpcUrl).host : "none (no Base burn is sent — RT-20261126-6)",
     notify: c.notifyWebhookUrl ? { webhook: "set", token: c.notifyWebhookToken ? "set" : "unset" } : c.notifyAllowLogOnly ? "log-only (NOTIFY_ALLOW_LOG_ONLY=1)" : null,
     program: c.programId.toBase58(),
     mode: c.keeperKeypairPath ? "keeper" : "observe-only",
