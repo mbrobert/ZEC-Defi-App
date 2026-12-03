@@ -28,7 +28,7 @@
 
 use crate::errors::OilskinError;
 use crate::events::KeeperProtected;
-use crate::generated::ladder::{Rung, RUNG_ID_WARN};
+use crate::generated::ladder::{Rung, HF_HYSTERESIS_BPS, RUNG_ID_WARN};
 use crate::health;
 use crate::instructions::kamino_ctx::*;
 use crate::kamino;
@@ -177,6 +177,51 @@ fn protection_effective(
     hf_after >= disarm_hf_bps || repay_exhausted || (sell_zec > 0 && sell_exhausted) || (sell_zec == 0 && repay_usdc > 0 && idle_left == 0)
 }
 
+/// RT-20261127-15, rule 1: does the Account's own idle USDC reach the rung's disarm level with no sale? `unhealthy_sf`
+/// and `debt_sf` are the refreshed obligation's liquidation-threshold value and borrow-factor-adjusted debt value (both
+/// × 2^60, klend's own); `idle_value_sf` is the idle USDC at the USDC reserve's market price and borrow factor, the
+/// same terms klend would take off the debt for a repay of it. Repaying the whole debt reaches anything. Pure.
+fn idle_reaches_disarm(unhealthy_sf: u128, debt_sf: u128, idle_value_sf: u128, disarm_hf_bps: u64) -> bool {
+    if idle_value_sf >= debt_sf {
+        return true;
+    }
+    let left = debt_sf - idle_value_sf;
+    match unhealthy_sf.checked_mul(health::BPS) {
+        Some(num) => num / left >= disarm_hf_bps as u128,
+        None => true,
+    }
+}
+
+/// The idle USDC's value as klend counts debt: units × market price (× 2^60) ÷ 10^decimals × borrow factor ÷ 100.
+/// Saturates (a balance too large to value covers any debt). Pure.
+fn usdc_debt_value_sf(units: u64, market_price_sf: u128, mint_decimals: u8, borrow_factor_pct: u64) -> u128 {
+    let scale = 10u128.checked_pow(mint_decimals as u32).unwrap_or(u128::MAX);
+    (units as u128)
+        .checked_mul(market_price_sf)
+        .map(|x| x / scale)
+        .and_then(|x| x.checked_mul(borrow_factor_pct as u128))
+        .map(|x| x / 100)
+        .unwrap_or(u128::MAX)
+}
+
+/// RT-20261127-15, rule 2: a discounted sale is no larger than the rung needs. The smallest sale that works lands HF at
+/// the rung's disarm level or, when Kamino's LTV cap binds first (klend releases no collateral above it), at the HF the
+/// cap allows — `unhealthy ÷ allowed borrow value` after the sale, both klend's own. A sale may land at most one
+/// hysteresis (the floor ladder's, `HF_HYSTERESIS_BPS`) above the larger of the two: room for the keeper's sizing
+/// margin, nowhere near "the whole debt's worth". A sale that leaves no debt is never the smallest that works. Pure.
+fn sale_within_need(hf_after: u64, disarm_hf_bps: u64, unhealthy_after_sf: u128, allowed_after_sf: u128) -> bool {
+    if hf_after == health::HF_NO_DEBT {
+        return false;
+    }
+    let cap_hf = if allowed_after_sf == 0 {
+        0
+    } else {
+        unhealthy_after_sf.checked_mul(health::BPS).map(|n| n / allowed_after_sf).map(|x| u64::try_from(x).unwrap_or(u64::MAX)).unwrap_or(u64::MAX)
+    };
+    let bound = disarm_hf_bps.max(cap_hf).saturating_add(HF_HYSTERESIS_BPS);
+    hf_after <= bound
+}
+
 /// klend's total liquidity supply of a reserve, × 2^60: available + borrowed − accumulated protocol fees − accumulated
 /// referrer fees − pending referrer fees (klend `ReserveLiquidity::total_supply`, read at klend c3258aa; klend-sdk 12.0.0
 /// `getTotalSupplySf`). The fees belong to the protocol and referrers, not to cToken holders, so the exchange rate
@@ -299,6 +344,9 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
     }
     let rung = ladder[rung_id as usize];
 
+    // RT-20261127-15: what the Account held of its own before the keeper paid anything in.
+    let idle_at_start = ctx.accounts.account_usdc.amount;
+
     // 4. The keeper's payment comes in HERE, from its own token account under its own signature, so the floor
     //    below is checked against money that provably was not the owner's. Then repay (idle USDC plus that).
     let account_info = ctx.accounts.account.to_account_info();
@@ -336,6 +384,7 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
 
     // 5. Then withdraw what that payment earned, and pay exactly that to the keeper's own ZEC account.
     let mut sold_zec = 0u64;
+    let mut discounted = false;
     if sell_zec > 0 {
         // Collateral is denominated in cTokens; convert at the reserve's exchange rate, rounding DOWN so the
         // ZEC released — and the keeper's transfer, sized by what actually arrived — never exceeds the
@@ -361,6 +410,18 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
         let (value, exp) = sale_price.ok_or(OilskinError::ZeroAmount)?;
         let floor = sale_floor_usdc(sold_zec, value, exp, grant.max_sell_slippage_bps)?;
         require!(keeper_usdc_in >= floor, OilskinError::SaleBelowFloor);
+        // RT-20261127-15: a keeper that pays less than Kamino's own price for the ZEC takes the difference from the
+        // owner, so such a sale must be needed (rule 1, here) and no larger than the need (rule 2, after the action).
+        // A sale at or above that price takes nothing at it, and is not bounded beyond the grant's budgets.
+        discounted = keeper_usdc_in < sale_floor_usdc(sold_zec, value, exp, 0)?;
+        if discounted {
+            let usdc_reserve = kamino::read_reserve(&k.usdc_reserve)?;
+            let idle_value = usdc_debt_value_sf(idle_at_start, usdc_reserve.market_price_sf, usdc_reserve.mint_decimals, usdc_reserve.borrow_factor_pct);
+            require!(
+                !idle_reaches_disarm(before.unhealthy_borrow_value_sf, before.borrow_factor_adjusted_debt_value_sf, idle_value, rung.disarm_hf_bps),
+                OilskinError::SaleNotNeeded
+            );
+        }
 
         // Paid here, in the same instruction, not delegated for a later pull: between two transactions the
         // owner's `transfer_out` took the ZEC the keeper had just paid for (RT-20261124-19).
@@ -381,12 +442,15 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
 
     // 6. The action must have worked: disarm level reached, or a budget exhausted, or nothing left to protect, or (a
     //    plain repay) all the Account's idle USDC spent.
-    let hf_after = if kamino::obligation_is_open(&ctx.accounts.obligation)? {
-        let after = kamino::read_obligation(&ctx.accounts.obligation, clock.slot)?;
-        health::hf_bps(&after)?
-    } else {
-        health::HF_NO_DEBT
+    let after = if kamino::obligation_is_open(&ctx.accounts.obligation)? { Some(kamino::read_obligation(&ctx.accounts.obligation, clock.slot)?) } else { None };
+    let hf_after = match &after {
+        Some(a) => health::hf_bps(a)?,
+        None => health::HF_NO_DEBT,
     };
+    if discounted {
+        let (unhealthy, allowed) = after.as_ref().map(|a| (a.unhealthy_borrow_value_sf, a.allowed_borrow_value_sf)).unwrap_or((0, 0));
+        require!(sale_within_need(hf_after, rung.disarm_hf_bps, unhealthy, allowed), OilskinError::SaleTooLarge);
+    }
     require!(
         protection_effective(hf_after, rung.disarm_hf_bps, repay_exhausted, sell_zec, sell_exhausted, repay_usdc, idle_left),
         OilskinError::ProtectionIneffective
@@ -566,6 +630,43 @@ mod tests {
         assert!(protection_effective(13_000, 14_600, true, 0, false, 1, 5));
         assert!(protection_effective(13_000, 14_600, false, 1, true, 1, 5));
         assert!(!protection_effective(13_000, 14_600, false, 0, true, 1, 5), "an exhausted SELL budget does not excuse a repay");
+    }
+
+    #[test]
+    fn rt_20261127_15_a_discounted_sale_needs_idle_short_of_the_disarm_level() {
+        let sf = |usd: u128| usd * crate::health::SF_ONE;
+        // 10 ZEC at $615.32 (LT 65 %) against 4,000 USDC: HF 0.99999 × 1.40 — just under the repay rung of a 1.625 entry.
+        let (unhealthy, debt) = (sf(5_599), sf(4_000));
+        // idle of 200 USDC at $1, borrow factor 100 %: (4,000 − 200) × 1.46 = 5,548 ≤ 5,599 → reaches the 1.46 disarm level
+        let idle = usdc_debt_value_sf(200_000_000, sf(1), 6, 100);
+        assert_eq!(idle, sf(200));
+        assert!(idle_reaches_disarm(unhealthy, debt, idle, 14_600), "the red team's scene: idle covers the need, a sale is refused");
+        // the reserve alone (164.38 USDC) does not: (4,000 − 164.38) × 1.46 = 5,600 > 5,599
+        assert!(!idle_reaches_disarm(unhealthy, debt, usdc_debt_value_sf(164_383_562, sf(1), 6, 100), 14_600));
+        assert!(!idle_reaches_disarm(unhealthy, debt, 0, 14_600));
+        assert!(idle_reaches_disarm(unhealthy, debt, debt, 14_600), "idle repaying the whole debt reaches anything");
+        // a 150 % borrow factor makes each idle USDC count for 1.5 of debt value, as klend counts it
+        assert_eq!(usdc_debt_value_sf(100_000_000, sf(1), 6, 150), sf(150));
+        // absurd values saturate to "reaches", never wrap to "short"
+        assert_eq!(usdc_debt_value_sf(u64::MAX, u128::MAX, 6, 100), u128::MAX);
+        assert!(idle_reaches_disarm(u128::MAX, sf(1), 0, 14_600));
+    }
+
+    #[test]
+    fn rt_20261127_15_a_discounted_sale_lands_within_one_hysteresis_of_what_the_rung_needs() {
+        let sf = |usd: u128| usd * crate::health::SF_ONE;
+        // Kamino's 40 % cap at LT 65 %: HF at the cap is 1.625; the repay rung's disarm level 1.46 is below it.
+        let (unhealthy, allowed) = (sf(6_500), sf(4_000));
+        assert!(sale_within_need(16_250, 14_600, unhealthy, allowed), "exactly at the cap");
+        assert!(sale_within_need(16_250 + HF_HYSTERESIS_BPS, 14_600, unhealthy, allowed), "one hysteresis over");
+        assert!(!sale_within_need(16_251 + HF_HYSTERESIS_BPS, 14_600, unhealthy, allowed), "more");
+        // The red team's prize: up to the whole debt's worth sold — the debt gone, or HF far above both bounds.
+        assert!(!sale_within_need(crate::health::HF_NO_DEBT, 14_600, unhealthy, allowed));
+        assert!(!sale_within_need(40_000, 14_600, unhealthy, allowed));
+        // A ladder whose disarm level is above the cap's HF: the disarm level is the bound.
+        assert!(sale_within_need(17_200, 17_000, unhealthy, allowed) && !sale_within_need(17_201, 17_000, unhealthy, allowed));
+        // No collateral left (allowed 0): only the disarm level bounds it.
+        assert!(sale_within_need(14_800, 14_600, 0, 0) && !sale_within_need(14_801, 14_600, 0, 0));
     }
 
     #[test]

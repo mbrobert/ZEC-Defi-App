@@ -2,7 +2,7 @@
 // The web's Solana encoders read this and nothing else; test/solana-idl.test.ts fails on drift from the committed IDL.
 export const OILSKIN_SOLANA_IDL = {
   "address": "Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog",
-  "sha256": "cc4aabb010af70a242dba5730f3e4cba7ea67e3f5d6b78bf6fec38ec22810259",
+  "sha256": "a5047fca0c5f0ea9f95ced1581df1342c3713fc05faf7c22df572aa8dfbea683",
   "instructions": {
     "borrow": {
       "discriminator": [
@@ -2114,6 +2114,16 @@ export const OILSKIN_SOLANA_IDL = {
       "code": 6038,
       "name": "DebtAboveExpected",
       "msg": "The debt after this borrow is above what the owner signed for: another borrow landed first, or interest beyond the slack"
+    },
+    {
+      "code": 6039,
+      "name": "SaleNotNeeded",
+      "msg": "A discounted keeper sale while the Account's own idle USDC already reaches the rung's disarm level: repay from it instead"
+    },
+    {
+      "code": 6040,
+      "name": "SaleTooLarge",
+      "msg": "A discounted keeper sale larger than the rung needs: HF after it is more than one hysteresis above the disarm level or Kamino's LTV cap"
     }
   ]
 } as const;

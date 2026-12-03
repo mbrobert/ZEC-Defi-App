@@ -182,3 +182,28 @@ test("M-1 (2026-11-16): a sale repays no more of the Account's idle USDC than it
     assert.match(b.note ?? "", /repay budget binds the sale/);
   }
 });
+
+test("RT-20261127-15: a discounted sale is planned only when idle USDC cannot reach the disarm level, and lands within one hysteresis of what the rung needs", () => {
+  const HYST = 0.02; // the floor ladder's hysteresis, the program's SaleTooLarge tolerance (generated HF_HYSTERESIS_BPS)
+  const capHf = LT / CAP; // 1.625: the HF Kamino's 40 % cap allows a withdraw at
+  // Idle just over the bare need (Kamino's count) but under the margined one: no discounted sale (the program would
+  // refuse SaleNotNeeded) — all the idle is repaid instead.
+  const price = priceAt(R.repay.hf - 0.001);
+  const v0 = ok(price, DEBT, 0);
+  const bare = DEBT * (1 - v0.hf / R.repay.disarmHf);
+  const v = ok(price, DEBT, bare + 0.5);
+  const p = planProtect(base(v, rung("repay"), { saleDiscountBps: 100 }));
+  assert.equal(p.kind, "repay-only", JSON.stringify(p, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
+  if (p.kind === "repay-only") assert.equal(p.repayUsdc, v.idleUsdc, "all the idle USDC");
+  // Fair value (discount 0) is not bounded by the program; today's plan is unchanged there.
+  // Idle short: the discounted sale is sized to the larger of the disarm level and the cap, plus the keeper's margin.
+  for (const [r, hf] of [["repay", R.repay.hf - 0.01], ["derisk", between(R.derisk, R.emergency)], ["emergency", R.emergency.hf - 0.01]] as const) {
+    const s = planProtect(base(ok(priceAt(hf), DEBT, 0), rung(r), { saleDiscountBps: 200 }));
+    assert.equal(s.kind, "sale", `${r}: ${JSON.stringify(s, (_k, x) => (typeof x === "bigint" ? x.toString() : x))}`);
+    if (s.kind === "sale") {
+      const bound = Math.max(rung(r).disarmHf, capHf) + HYST;
+      assert.ok(s.expectedHf <= bound, `${r}: HF after ${s.expectedHf} within ${bound}`);
+      assert.ok(s.expectedHf >= Math.min(rung(r).disarmHf, capHf), `${r}: HF after ${s.expectedHf} still reaches the rung`);
+    }
+  }
+});

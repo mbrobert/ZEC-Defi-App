@@ -150,6 +150,14 @@ export function planProtect(i: PlanInput): ProtectPlan {
     return refuseOrSpendIdle(`a sale needs every klend price check, and the ZEC reserve's or the obligation's price status (the USDC reserve's, which it carries) lacks a TWAP or heuristic bit; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`);
   }
 
+  // ---- RT-20261127-15: the program refuses a DISCOUNTED sale (the keeper paying under the Scope price) while the
+  //      Account's own idle USDC reaches the disarm level by Kamino's count (SaleNotNeeded) — the margined need above
+  //      can sit just over it. Repay all the idle instead (accepted: it reaches the disarm level or empties the Account).
+  if (i.saleDiscountBps > 0) {
+    const needKamino = D * (1 - v.hf / i.rung.disarmHf);
+    if (idle + 1 / USDC_UNIT >= needKamino) return refuseOrSpendIdle(`a discounted sale is not needed: idle USDC ${idle.toFixed(2)} reaches the disarm level by Kamino's count (${needKamino.toFixed(2)} needed)`);
+  }
+
   // ---- sale: idle first, then the keeper pays X for Y ZEC at P × (1 − d)
   const r1 = Math.min(idle, repayLeft);
   const Dp = D - r1;

@@ -230,7 +230,14 @@ Checks, in order, each a named error:
    what the grant was charged, and re-measured as the token
    account's delta), require `keeper_usdc_in ≥ scope_price(i) × delta × (1 − max_sell_slippage_bps)`
    (`SaleBelowFloor`), then transfer the delta, PDA-signed, into `keeper_zec` (a ZEC token account the keeper
-   owns). No SPL approval is ever made.
+   owns). No SPL approval is ever made. **A discounted sale** — the keeper paying less than the Scope price for the
+   ZEC released — must be needed: the Account's own idle USDC (before the payment, valued as klend counts debt) must
+   not reach the rung's disarm level by itself (`SaleNotNeeded`); and no larger than the need: HF after it at most
+   one hysteresis (the floor ladder's 0.02) above the larger of the disarm level and the HF Kamino's LTV cap allows
+   (`unhealthy ÷ allowed borrow value` after; klend releases no collateral above the cap), and never a sale that
+   leaves no debt (`SaleTooLarge`). A sale at or above the Scope price takes nothing from the owner at Kamino's own
+   price and is bounded only by the grant (RT-20261127-15: before this a keeper key could sell up to the whole
+   debt's worth at the grant's allowance at the first acting rung).
 7. **Outcome check:** HF after ≥ `LADDER[rung_id].disarm_hf_bps`, **or** the repay budget is now exhausted,
    **or** (on a sale) the sell budget is, **or** (a plain repay, `sell_zec = 0`) it left the Account's USDC token
    account empty — all the idle USDC went to the debt (RT-20261127-5: the cross-chain reserve is sized to lift HF from

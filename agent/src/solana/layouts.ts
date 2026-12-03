@@ -64,6 +64,9 @@ export const OILSKIN_ERRORS: readonly { code: number; name: string }[] = [
   { code: 6033, name: "ScopePriceStale" },
   { code: 6036, name: "OracleAccountMissing" },
   { code: 6037, name: "SaleOracleNotScopeOnly" },
+  // RT-20261127-15: a discounted sale must be needed and no larger than the rung's need
+  { code: 6039, name: "SaleNotNeeded" },
+  { code: 6040, name: "SaleTooLarge" },
 ];
 
 // ---------------------------------------------------------------- addresses (shared)
