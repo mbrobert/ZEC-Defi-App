@@ -410,7 +410,7 @@ export class SolanaMonitor {
           this.waitedLast.delete(rec.key); // its last result was not a wait
           l.error("resumed dispatch exceeded its deadline — moving on", { error: errMsg(e) });
           // Next up 145 (L1): a dispatch that always times out is an attempt — uncounted, a PENDING record sat at the
-          // top of the resume order for ever. Not for a confirm (a send or crossing is out) — and the watchdog hears it.
+          // top of the resume order for ever. Not for a confirm (a send or crossing is out). Either way the pass moves on (`bump`).
           if (!(rec.status === "SENT" || crossing)) {
             try {
               await this.d.store.updateDispatch(rec.key, { attempts: rec.attempts + 1, error: `resume exceeded its ${this.d.config.dispatchDeadlineMs} ms deadline` }, this.now());

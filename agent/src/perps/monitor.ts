@@ -411,7 +411,8 @@ export class PerpsMonitor {
           // Next up 145 (L1): a dispatch that always times out is an attempt — uncounted, a PENDING record sat at the
           // top of the resume order for ever. Not for a confirm, nor while a send of this record may be out — an earlier
           // one (`sendMayBeOut`) or this attempt's own (review of 6fc3586: counted, a protect that landed was pushed to
-          // the cap and ABANDONED once its nonce settled). The watchdog hears it either way.
+          // the cap and ABANDONED once its nonce settled). Either way the pass moves on (`bump`: the loop progressed — a
+          // record whose send is out is held in flight and judged by `confirm` / the replay guard on a later tick).
           if (rec.status !== "SENT" && !sendMayBeOut(rec) && !sentThisAttempt) {
             const attempts = rec.attempts + 1;
             const error = `resume exceeded its ${this.d.config.dispatchDeadlineMs} ms deadline`;
@@ -602,6 +603,9 @@ export class PerpsMonitor {
       if (e instanceof AbortedError || handle.signal.aborted) throw e;
       if (e instanceof DeadlineError) {
         this.liveAttempt.delete(record.key);
+        // This attempt is over: its mark (if it persisted) must not be read as the resume attempt's. The stored nonce
+        // keeps the record in flight (`sendMayBeOut`) from here.
+        this.persistedThisAttempt.delete(record.key);
         l.error("dispatch exceeded its deadline — left for the resume path", { error: errMsg(e) });
         handle.bump();
         return { account: rec.account, valuation: "OK", hf: valuation.hf, distanceBps, fired: fire.id, dispatch: null, error: errMsg(e) };
@@ -707,8 +711,11 @@ export class PerpsMonitor {
           d.sentNonce = nonce;
           d.perp = perp;
           d.updatedAt = this.now().toISOString();
+          // Marked in the same step as the nonce, while the attempt is checked live — not after the disk write: a
+          // deadline that fires mid-write must see this attempt as sending (it does send once the write resolves), and
+          // a mark added after its attempt was retired would be read as the NEXT attempt's (second review of 145).
+          this.persistedThisAttempt.add(record.key);
         });
-        this.persistedThisAttempt.add(record.key);
       },
       onGrantRead: (g) => {
         void this.warnExpiry(record.account, g, l).catch(() => undefined);

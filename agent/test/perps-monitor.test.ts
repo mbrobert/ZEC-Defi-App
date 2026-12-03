@@ -6,7 +6,7 @@
  */
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keccak256, toHex, type Hex } from "viem";
@@ -69,11 +69,13 @@ class RecordingNotifier implements Notifier {
 
 const PARAMS_V: PerpsValuationParams = { independentMaxAgeS: 120, oracleDeviationBps: 200, requireIndependent: false };
 
-async function rig() {
+async function rig(opts: { slowRename?: { ms: number } } = {}) {
   const evm = new FakeHyperEvm();
   const client = evm.chain.publicClient();
   const path = freshPath();
-  const store = new KeeperStore<Address, Hex>(path);
+  // `slowRename.ms` > 0: the NEXT store write's rename takes that long (a large store, a slow disk), then it resets.
+  const slow = opts.slowRename;
+  const store = new KeeperStore<Address, Hex>(path, slow ? { fsOps: { rename: async (a, b) => { if (slow.ms > 0) { const ms = slow.ms; slow.ms = 0; await new Promise((res) => setTimeout(res, ms)); } await rename(a, b); } } } : {});
   await store.open();
   const sink = memorySink();
   const log = new Logger(sink.sink, "debug", { svc: "test" });
@@ -360,6 +362,57 @@ describe("Next up 145, review of 6fc3586 — the perps L1 count asks what THIS a
       r.fake.script.push(() => new Promise<PerpsDispatchResult>(() => {}));
       await r.tick();
       assert.equal(waited.has(key), false);
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe("Next up 145, second review — the perps attempt mark is set where the nonce is, not after the disk write", () => {
+  const PERSISTED = { nonce: 7, perp: { rung: 1, topUpE6: RESERVE0.toString(), reduceSz: "0", sziBefore: "-500", spotE6Before: RESERVE0.toString() }, plan: { kind: "refused" as const, reason: "n/a", permanent: false } };
+
+  it("the deadline fires while the pre-send write is still on its way to disk: the send goes out, so the attempt is NOT counted and no mark is left for the next attempt", async () => {
+    const slowRename = { ms: 0 };
+    const r = await rig({ slowRename });
+    try {
+      (r.monitor as unknown as { d: { config: PerpsMonitorConfig } }).d.config.dispatchDeadlineMs = 50;
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
+      r.fake.script.push(() => new Promise<PerpsDispatchResult>(() => {})); // the fire: never answers, nothing sent
+      await r.tick();
+      const key = r.store.listDispatches().find((d) => d.rung === "repay")!.key;
+      let broadcast = 0;
+      r.fake.script.push(async (i) => {
+        slowRename.ms = 200;
+        await i.persistBeforeSend!(PERSISTED);
+        broadcast += 1; // the real dispatcher broadcasts once persistBeforeSend resolves
+        return new Promise<PerpsDispatchResult>(() => {});
+      });
+      await r.tick();
+      await new Promise((res) => setTimeout(res, 300)); // the write lands, the send goes out
+      const d = r.store.getDispatch(key)!;
+      assert.equal(broadcast, 1, "this attempt's send went out");
+      assert.equal(d.sentNonce, 7);
+      assert.equal(d.attempts, 0, "not counted toward abandoning a protect that is out");
+      assert.equal((r.monitor as unknown as { persistedThisAttempt: Set<string> }).persistedThisAttempt.has(key), false, "no mark outlives the attempt");
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("a FIRE whose dispatch persisted and then timed out leaves no mark for the resume attempt's recordResult", async () => {
+    const r = await rig();
+    try {
+      (r.monitor as unknown as { d: { config: PerpsMonitorConfig } }).d.config.dispatchDeadlineMs = 50;
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
+      r.fake.script.push(async (i) => {
+        await i.persistBeforeSend!(PERSISTED);
+        return new Promise<PerpsDispatchResult>(() => {});
+      });
+      await r.tick();
+      const key = r.store.listDispatches().find((d) => d.rung === "repay")!.key;
+      assert.equal((r.monitor as unknown as { persistedThisAttempt: Set<string> }).persistedThisAttempt.has(key), false);
     } finally {
       await r.close();
     }

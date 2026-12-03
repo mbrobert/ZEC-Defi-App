@@ -88,7 +88,7 @@ describe("resumeOrder (RT-20261126-11)", () => {
 });
 
 
-describe("Next up 145 (review of adf5262, M2) — a record that waits never outranks a failing last resort", () => {
+describe("Next up 145 (review of adf5262, M2) — an ordinary record that waits never outranks a failing last resort", () => {
   // An owner acting on their own account every block keeps its records refusing `waiting` — never an attempt counted.
   const waiters = Array.from({ length: 6 }, (_, i) => ({ ...rec(`w${i}`, "REFUSED", 0, 2_000 + i, i), waits: true, last: false }));
   const victim = { ...rec("victim-at-cap", "FAILED", 5, 1_500, 100), waits: false, last: true };
