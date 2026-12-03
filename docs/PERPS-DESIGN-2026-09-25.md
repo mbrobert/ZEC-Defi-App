@@ -172,7 +172,10 @@ beside the ZEC position's own notional and refuse by name (`OtherPositionsOpen`)
 else — a second perp opened through the hatch would share the account value and make `d` a fiction, so every rung
 stops rather than act on it. The same reads refuse a venue whose `szDecimals` or `maxLeverage` moved
 (`VenueParamsChanged`), a mark beyond the deployed deviation from the oracle (`MarkOracleDeviation`), and a
-precompile that does not answer or does not decode (`PrecompileReadFailed`). The floor (margin per unit of notional,
+precompile that does not answer or does not decode (`PrecompileReadFailed`). A market moved off the deployed margin
+table (`MARGIN_TABLE_ID`, 52) refuses only `open` and a `withdrawToEvm` with a short open (`MarginTableChanged`,
+RT-20261127-16): the precompile names the table but not its rates, and every exit and `protect` still runs on tier 0
+(`RISKS.md` §23). The floor (margin per unit of notional,
 §10 item 1), the beta notional cap (D8), the deviation bound and the default reserve multiple are deploy-time
 immutables: a change is a redeploy, and there is no owner. Still taken from a page: action 1's and action 7's
 parameter tuples; inferred: the adapter's spot dex — `scripts/perps-d0b-testnet.mjs` (§2).

@@ -59,6 +59,11 @@ contract HyperliquidPerpVenue is Peripheral {
     uint8 public immutable SZ_DECIMALS;
     /// @notice ZEC: 10. The tier-0 maintenance margin rate is 1 / (2 × this).
     uint8 public immutable MAX_LEVERAGE;
+    /// @notice ZEC: 52 ("tiered 10x (2)", facts §6). The table `mmrBps` is tier 0 of. RT-20261127-16: Hyperliquid may
+    ///         re-tier the market; the precompile names the table but not its rates, so a moved table refuses the two
+    ///         actions that spend distance (`open`, and `withdrawToEvm` while a short is open). Exits and `protect` do
+    ///         not read it: they only ever take risk off, and refusing them would strand the position (docs/RISKS.md).
+    uint32 public immutable MARGIN_TABLE_ID;
     /// @notice HyperCore's USDC token index (0) and its `weiDecimals` (8) against the ERC-20's 6.
     uint64 public immutable USDC_TOKEN_INDEX;
     uint8 public immutable USDC_WEI_DECIMALS;
@@ -177,6 +182,8 @@ contract HyperliquidPerpVenue is Peripheral {
     error PositionIsolated();
     error NoEntry();
     error VenueParamsChanged(uint8 szDecimals, uint8 maxLeverage);
+    /// @dev RT-20261127-16: `perpAssetInfo` names another margin table than the deployed one; `mmrBps` may not apply.
+    error MarginTableChanged(uint32 marginTableId, uint32 pinned);
     error MarkOracleDeviation(uint64 mark, uint64 oracle, uint256 deviationBps);
     error AccountValueNotPositive(int64 accountValue);
     error OtherPositionsOpen(uint64 ntlPos, uint256 ntlE6);
@@ -228,6 +235,7 @@ contract HyperliquidPerpVenue is Peripheral {
         uint256 maxNotionalE6;
         uint256 maxMarkOracleDeviationBps;
         uint256 defaultReserveMultipleBps;
+        uint32 marginTableId;
     }
 
     constructor(Config memory c) {
@@ -246,6 +254,7 @@ contract HyperliquidPerpVenue is Peripheral {
         PERP_ASSET = c.perpAsset;
         SZ_DECIMALS = c.szDecimals;
         MAX_LEVERAGE = c.maxLeverage;
+        MARGIN_TABLE_ID = c.marginTableId;
         USDC_TOKEN_INDEX = c.usdcTokenIndex;
         USDC_WEI_DECIMALS = c.usdcWeiDecimals;
         USDC_EVM_DECIMALS = c.usdcEvmDecimals;
@@ -339,6 +348,7 @@ contract HyperliquidPerpVenue is Peripheral {
         address account = msg.sender;
         Live memory l = _live(account);
         if (l.onlyIsolated) revert IsolatedMarginOnly();
+        if (l.marginTableId != MARGIN_TABLE_ID) revert MarginTableChanged(l.marginTableId, MARGIN_TABLE_ID);
         if (l.pos.szi != 0) revert PositionOpen(l.pos.szi);
         if (l.ms.ntlPos != 0) revert OtherPositionsOpen(l.ms.ntlPos, 0);
         if (l.ms.accountValue <= 0) revert AccountValueNotPositive(l.ms.accountValue);
@@ -431,6 +441,9 @@ contract HyperliquidPerpVenue is Peripheral {
         Live memory l = _live(account);
         uint256 spot = _spotE6(account);
         if (l.pos.szi != 0) {
+            // the floor below is measured with tier 0 of the deployed table; on another table it may overstate the
+            // distance, so nothing leaves while a short is open (reduce, then withdraw, still works)
+            if (l.marginTableId != MARGIN_TABLE_ID) revert MarginTableChanged(l.marginTableId, MARGIN_TABLE_ID);
             (uint256 ntl,,) = _short(l);
             int256 remainingA = int256(l.ms.accountValue) - int256(uint256(perpToSpotE6));
             uint256 d = PerpHealthLib.distanceBps(remainingA, ntl, l.mmrBps);
@@ -608,6 +621,8 @@ contract HyperliquidPerpVenue is Peripheral {
         uint256 mmrBps;
         /// The market is isolated-only (`perpAssetInfo.onlyIsolated`): read for `open` alone (Next up 56).
         bool onlyIsolated;
+        /// `perpAssetInfo.marginTableId`: read for `open` and `withdrawToEvm` alone (RT-20261127-16).
+        uint32 marginTableId;
     }
 
     /// @dev Every read the health rests on, each refused by name when it cannot be trusted: the venue's asset
@@ -616,6 +631,7 @@ contract HyperliquidPerpVenue is Peripheral {
         HyperCorePerpAssetInfo memory info = HyperCoreLib.perpAssetInfo(PERP_ASSET);
         if (info.szDecimals != SZ_DECIMALS || info.maxLeverage != MAX_LEVERAGE) revert VenueParamsChanged(info.szDecimals, info.maxLeverage);
         l.onlyIsolated = info.onlyIsolated;
+        l.marginTableId = info.marginTableId;
         l.mark = HyperCoreLib.markPx(PERP_ASSET);
         l.oracle = HyperCoreLib.oraclePx(PERP_ASSET);
         uint256 hi = l.mark > l.oracle ? l.mark : l.oracle;

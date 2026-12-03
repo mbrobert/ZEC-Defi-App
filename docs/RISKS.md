@@ -1723,6 +1723,26 @@ API against its own precompile — a check that the precompile is honest, not th
 the venue is right. There is no second ZEC perp anywhere that does not hold the
 user's coins to check against (facts §1–§2).
 
+**Risk — Hyperliquid re-tiers the ZEC market (RT-20261127-16, 2026-12-03).** The
+venue and the keeper both measure the distance to liquidation with the
+maintenance margin rate of tier 0 of margin table 52 ("tiered 10x (2)": 5 %
+below $20,000,000 of notional; facts §6). Hyperliquid can move ZEC to another
+table at any time, and the `perpAssetInfo` precompile names the table but not its
+rates, so after a move both may overstate the distance. What reacts: the venue is
+deployed with the table it was built against (`MARGIN_TABLE_ID`, 52) and refuses,
+by name (`MarginTableChanged`), the two actions that spend distance on that rate —
+`open`, and `withdrawToEvm` while a short is open. The keeper names the move on
+every short as a caution and tells a person. What does not: the owner's `reduce`
+and `addMargin`, a withdrawal from a flat account, the `health` view and the
+keeper's `protect` still run on the tier-0 rate, deliberately — each only takes
+risk off, and refusing them would leave the short with no exit and no rung. So on
+a stricter table `protect`'s rung gate (`RungNotCrossed`) judges a health factor
+that is higher than the true one, and a rung fires later than it would on the
+right rate; the entry records `reduce` and `addMargin` write use the same rate.
+Until a venue built against the new table is deployed, the owner's way out is
+`reduce`, then `withdrawToEvm` once flat. A change to table 52's own tiers under
+the same id is not visible on chain at all.
+
 **Risk — a backstop liquidation keeps the maintenance margin**, and positions
 over $100,000 of notional are liquidated 20 % at a time, changing the size under
 the keeper's feet; D8's $25,000 cap keeps beta positions under both.

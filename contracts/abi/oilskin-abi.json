@@ -12864,6 +12864,11 @@
           "stateMutability": "view",
           "outputs": "uint256"
         },
+        "MARGIN_TABLE_ID()": {
+          "selector": "0x1989adcd",
+          "stateMutability": "view",
+          "outputs": "uint32"
+        },
         "MAX_CCTP_FEE_BPS()": {
           "selector": "0x49e4bece",
           "stateMutability": "view",
@@ -13177,6 +13182,9 @@
         "IsolatedMarginOnly()": {
           "selector": "0x8ec93fd5"
         },
+        "MarginTableChanged(uint32,uint32)": {
+          "selector": "0x70e60718"
+        },
         "MarkOracleDeviation(uint64,uint64,uint256)": {
           "selector": "0x40ad0e1a"
         },
@@ -13357,6 +13365,11 @@
                   "name": "defaultReserveMultipleBps",
                   "type": "uint256",
                   "internalType": "uint256"
+                },
+                {
+                  "name": "marginTableId",
+                  "type": "uint32",
+                  "internalType": "uint32"
                 }
               ]
             }
@@ -13424,6 +13437,19 @@
               "name": "",
               "type": "uint256",
               "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "MARGIN_TABLE_ID",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint32",
+              "internalType": "uint32"
             }
           ],
           "stateMutability": "view"
@@ -14594,6 +14620,22 @@
           "type": "error",
           "name": "IsolatedMarginOnly",
           "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "MarginTableChanged",
+          "inputs": [
+            {
+              "name": "marginTableId",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "pinned",
+              "type": "uint32",
+              "internalType": "uint32"
+            }
+          ]
         },
         {
           "type": "error",

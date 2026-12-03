@@ -138,6 +138,7 @@ contract RedTeamPerpsTest is PerpVenueRig {
         c.maxNotionalE6 = 25_000e6;
         c.maxMarkOracleDeviationBps = 100;
         c.defaultReserveMultipleBps = 10_000;
+        c.marginTableId = 52; // the table the mocked perpAssetInfo names (facts: ZEC is on 52)
         v = new HyperliquidPerpVenue(c);
     }
 

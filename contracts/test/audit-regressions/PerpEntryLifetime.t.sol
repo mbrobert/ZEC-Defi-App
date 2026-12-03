@@ -58,6 +58,7 @@ abstract contract PerpVenueRig is Test {
         c.maxNotionalE6 = 25_000e6;
         c.maxMarkOracleDeviationBps = 100;
         c.defaultReserveMultipleBps = 10_000;
+        c.marginTableId = 52; // the table the mocked perpAssetInfo names (facts: ZEC is on 52)
         venue = new HyperliquidPerpVenue(c);
         HyperCorePerpAssetInfo memory info = HyperCorePerpAssetInfo({coin: "ZEC", marginTableId: 52, szDecimals: SZ_DEC, maxLeverage: MAX_LEV, onlyIsolated: false});
         _pre(HyperCorePrecompiles.PERP_ASSET_INFO).script(abi.encode(ZEC), abi.encode(info));
