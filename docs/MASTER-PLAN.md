@@ -1271,7 +1271,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keepers have no counterpart yet. This edits the same monitors as items 34, 38, 39, 41 and 54, so land them
    one after another, never in parallel. Money path, plan mode. touches: `agent/src/solana`, `agent/src/perps`,
    `agent/test`.
-68. [ ] **One oversized discovery window stops Base and perps discovery for good** (RT-20261127-8, Medium, red team
+68. [~ 2026-12-02 builder] **One oversized discovery window stops Base and perps discovery for good** (RT-20261127-8, Medium, red team
    2026-11-27; proof: local `redteam/RT-20261127-8` @ `64b43aa1`, `agent/test/redteam-discovery-wedge.test.ts`,
    1 pass, 1 fail): `AccountDiscovery.scan` (`agent/src/services/discovery.ts:42`, its `getLogs` at `:54-55`)
    asks for a fixed `chunkBlocks` window (`discoveryChunkBlocks`, default 2,000, `agent/src/config.ts:215`). It
