@@ -89,6 +89,12 @@ export interface MarketRead {
    * failed or was refused (stale, zero, future). Prices ZEC, not cbZEC — the entry guard's pool check covers that.
    */
   zecUsd?: number | null;
+  /**
+   * RT-20261128-18 (review of d2ed604): `zecUsd` only when the yield service's ZEC price, a source outside the read
+   * RPC, agreed with it (`agreedZecUsd`); null otherwise. The only ZEC price a cbZEC keeper line's floor is built from.
+   * `zecUsd` itself still values cbZEC on the dashboard, where nothing is signed from it.
+   */
+  zecUsdAgreed?: number | null;
 }
 
 /** A collateral's USD price for the dashboard: Aave's reserve price, or for cbZEC the ZEC/USD read. NaN = unpriced. */

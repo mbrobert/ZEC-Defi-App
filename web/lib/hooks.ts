@@ -17,6 +17,8 @@ import { ENV, cbzecPins, contractsConfigured } from "./env";
 import { CBZEC_PRICE_MAX_AGE_S, readCbZecLane, readZecUsd, type CbZecLane } from "./cbzec";
 import { fetchForecast, type ForecastQuery, type ForecastView } from "./forecast";
 import { fetchGate, type GateView } from "./gate";
+import { agreedZecUsd } from "./execute";
+import { fetchSolanaBorrow, type SolanaBorrowView } from "./solana/yield";
 import { fetchIndexedAccount, type IndexedAccount } from "./indexer";
 import { readAccount, readDeployment, verifyAccountAddress, readKeeperGrant, readMarket, readPendingRegistryChanges, readRetiredKeeperGrants, NO_PENDING_CHANGES, type AccountRead, type MarketRead, type PendingRegistryChanges } from "./reads";
 import { parseRetiredKeepers, type KeeperGrantRead } from "./keeper";
@@ -58,7 +60,11 @@ export function useMarket() {
         const market = await readMarket(client);
         // cbZEC is not an Aave reserve: the dashboard prices it from Chainlink ZEC/USD (founder answer a, 2026-11-27).
         const zec = await readZecUsd(client, { maxAgeS: CBZEC_PRICE_MAX_AGE_S, nowS: Math.floor(Date.now() / 1000) });
-        return { ...market, zecUsd: zec.ok ? zec.priceUsd : null };
+        const zecUsd = zec.ok ? zec.priceUsd : null;
+        // RT-20261128-18 (review of d2ed604): a keeper line's floor takes ZEC/USD only when the yield service's ZEC
+        // price — a source outside this RPC — agrees with it; unread or apart, no cbZEC line is sized or capped.
+        const service = zecUsd === null ? null : await zecServiceView();
+        return { ...market, zecUsd, zecUsdAgreed: agreedZecUsd({ chainlinkUsd: zecUsd, service, now: Date.now() }) };
       } catch {
         return DEMO_MARKET;
       }
@@ -67,6 +73,19 @@ export function useMarket() {
     refetchInterval: offline ? false : 60_000,
   });
   return { market: q.data ?? DEMO_MARKET, loading: q.isFetching, source: (q.data ?? DEMO_MARKET).source };
+}
+
+/** The yield service's Kamino view, read only for its ZEC price (`agreedZecUsd`); null when it cannot be read in 6 s. */
+async function zecServiceView(): Promise<SolanaBorrowView | null> {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), 6_000);
+  try {
+    return await fetchSolanaBorrow(ENV.yieldUrl, {}, ctrl.signal);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(t);
+  }
 }
 
 export function useGate() {

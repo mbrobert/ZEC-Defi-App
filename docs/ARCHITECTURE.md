@@ -679,8 +679,11 @@ and gap, and no pending venue change. A cbZEC pin mismatch closes the cbZEC lane
 liquidity, the account's Morpho position and the entry check read. A cbZEC borrow is sized in base units with the
 venue's own arithmetic (`cbZecBorrowAtomic`), never with floats. `runOpen` re-reads the lane, `isEnabled(cbZEC)`
 and the B20 probes before any wallet prompt. The keeper grant prices cbZEC at the lower of the Morpho oracle and
-the Aero pool's live spot, never under Chainlink ZEC/USD less 3 % (`cbZecPriceFloorUsd`, RT-20261128-18; with
-ZEC/USD unread the grant is refused). The dashboard prices cbZEC from Chainlink ZEC/USD (`readZecUsd`).
+the Aero pool's live spot, never under Chainlink ZEC/USD less 3 % (`cbZecPriceFloorUsd`, RT-20261128-18). That
+ZEC/USD is read through the same RPC as the oracle and the spot, so the floor uses it only when the yield service's
+ZEC price, a second source outside that RPC, agrees within 500 basis points (`agreedZecUsd`, the Solana sign gate's
+bound); otherwise no cbZEC line is sized or capped and a grant that needs one is refused. The dashboard prices
+cbZEC from Chainlink ZEC/USD (`readZecUsd`).
 Demo mode whenever no wallet is connected: snapshot market pinned to
 `VERIFIED-BASE-FACTS.md`, gate pinned to the regenerated model numbers
 (`lib/demo-gate.json`, produced by calling the real gate), simulated signing.

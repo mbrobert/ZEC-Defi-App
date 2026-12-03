@@ -447,7 +447,7 @@ export default function DashboardPage() {
         // line with no cap is refused, so a mixed account could otherwise never re-grant. Required only for cbZEC.
         let collateralPriceUsd = r?.priceUsd ?? NaN;
         if (cbZecCapNeeded({ collateral: sym, held: (account?.collateral ?? []).map((h) => h.symbol as string), liveTokens: (grant?.tokens ?? []).map((t) => t.token) })) {
-          const p = await cbZecGrantPriceUsd(c.read, { registry: deployment.registry, pins: cbzecPins(), zecUsd: market.zecUsd ?? null });
+          const p = await cbZecGrantPriceUsd(c.read, { registry: deployment.registry, pins: cbzecPins(), zecUsd: market.zecUsdAgreed ?? null });
           if (p instanceof Error) {
             if (sym === "cbZEC") throw p;
           } else {

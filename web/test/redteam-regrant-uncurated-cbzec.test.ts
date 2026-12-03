@@ -87,7 +87,7 @@ test("RT-20261127-17 safe outcome: a live cbZEC line for a position whose pool i
   // Setup mirrors the fix's wiring (as this header asks): the caps come from grantCapPrices, with cbZecGrantPriceUsd's
   // answer missing (cbZecPrice undefined) and the market read's Chainlink ZEC/USD (zecUsd) beside the Aave prices.
   const implied: Partial<Record<string, number>> = {};
-  const market = { reserves: { cbBTC: { priceUsd: CBBTC_PRICE }, WETH: { priceUsd: WETH_PRICE } }, zecUsd: CBZEC_PRICE } as never;
+  const market = { reserves: { cbBTC: { priceUsd: CBBTC_PRICE }, WETH: { priceUsd: WETH_PRICE } }, zecUsd: CBZEC_PRICE, zecUsdAgreed: CBZEC_PRICE } as never;
   const caps = grantLineCaps(DEBT_USD, grantCapPrices({ implied, market, cbZecPrice: undefined }));
   // sizedAll is false (a position has no known pool), so carryUnlisted = true.
   const r = mergeGrantLines(needed(), liveWithCbZec(SIGNED_CBZEC_LINE), true, caps);

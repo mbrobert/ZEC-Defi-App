@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { grantCapPrices } from "../lib/execute";
 
-const market = (zecUsd: number | null) => ({ reserves: { cbBTC: { priceUsd: 80_000 }, WETH: { priceUsd: 2_500 } }, zecUsd }) as never;
+const market = (zecUsd: number | null) => ({ reserves: { cbBTC: { priceUsd: 80_000 }, WETH: { priceUsd: 2_500 } }, zecUsd, zecUsdAgreed: zecUsd }) as never;
 
 test("RT-20261127-17: cbZEC's cap price — the grant price when read, else the pool price floored, else ZEC/USD less 3 %, else none", () => {
   assert.equal(grantCapPrices({ implied: {}, market: market(50), cbZecPrice: 49 }).cbZEC, 49, "the grant price read for this sizing");

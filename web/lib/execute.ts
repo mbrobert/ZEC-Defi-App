@@ -44,6 +44,8 @@ import {
   UNWIND_SELECTOR,
 } from "./plan";
 import { MAX_QUOTE_DIVERGENCE, poolPriceToken0InToken1, QuoteRefused, quoteUnwindSwap } from "./quote";
+import { canSignWithView, MAX_PRICE_DISAGREEMENT_BPS } from "./solana/sign-gate";
+import type { SolanaBorrowView } from "./solana/yield";
 import { readExitVenues, readKeeperGrant, readPendingListChange, readLpEntries, safeMulticall, type AccountRead, type MarketRead, type ReadClient } from "./reads";
 import { grantCoversOpen, mergeGrantLines, sizingBasisOf, sizingChanged, type KeeperGrantRead, type SizingBasis } from "./keeper";
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
@@ -915,6 +917,23 @@ export function cbZecPriceFloorUsd(zecUsd: number | null | undefined): number | 
 }
 
 /**
+ * RT-20261128-18, review of d2ed604: the ZEC/USD a cbZEC keeper line's floor may be built from. Chainlink's answer is
+ * read through the same RPC that answers the Morpho oracle and the pool's slot0, so on its own a lying RPC moves the
+ * floor with the price it lies about. It is kept only when a second source outside that RPC — the yield service's
+ * ZEC price, live, not flagged stale and fresh by `canSignWithView` — agrees within `MAX_PRICE_DISAGREEMENT_BPS`
+ * (500 basis points, the Solana sign gate's bound; a design choice reused, not a chain fact). Null otherwise, and a
+ * null floor sizes and caps no cbZEC line. Pure: the service view and the time are passed in.
+ */
+export function agreedZecUsd(i: { chainlinkUsd: number | null | undefined; service: Pick<SolanaBorrowView, "source" | "stale" | "sampledAt" | "zecPriceUsd"> | null; now: number }): number | null {
+  const c = i.chainlinkUsd;
+  if (typeof c !== "number" || !Number.isFinite(c) || !(c > 0)) return null;
+  if (!i.service || !canSignWithView(i.service, "live", i.now)) return null;
+  const s = i.service.zecPriceUsd;
+  if (typeof s !== "number" || !Number.isFinite(s) || !(s > 0)) return null;
+  return (Math.abs(c - s) / s) * 10_000 <= MAX_PRICE_DISAGREEMENT_BPS ? c : null;
+}
+
+/**
  * A cbZEC price raised to `cbZecPriceFloorUsd` (RT-20261128-18). Undefined when there is no floor (ZEC/USD unread) or
  * no usable price: an unbounded cbZEC price never sizes or caps a keeper line (review of d2ed604 — the pool-token line
  * and the carried-line cap used to take the raw pool price when ZEC/USD was unread).
@@ -933,8 +952,8 @@ export function boundCbZecPrice(priceUsd: number | undefined, zecUsd: number | n
  * expiry — so cbZEC falls back to the pool price read (floored), else to the ZEC/USD floor, a source independent of
  * the curated list. No cbZEC key only when none of them was read.
  */
-export function grantCapPrices(i: { implied: Readonly<Partial<Record<string, number>>>; market: Pick<MarketRead, "reserves" | "zecUsd">; cbZecPrice?: number }): Partial<Record<string, number>> {
-  const cbZEC = i.cbZecPrice ?? boundCbZecPrice(i.implied.cbZEC, i.market.zecUsd) ?? cbZecPriceFloorUsd(i.market.zecUsd) ?? undefined;
+export function grantCapPrices(i: { implied: Readonly<Partial<Record<string, number>>>; market: Pick<MarketRead, "reserves" | "zecUsdAgreed">; cbZecPrice?: number }): Partial<Record<string, number>> {
+  const cbZEC = i.cbZecPrice ?? boundCbZecPrice(i.implied.cbZEC, i.market.zecUsdAgreed) ?? cbZecPriceFloorUsd(i.market.zecUsdAgreed) ?? undefined;
   // The raw pool price is never spread through: cbZEC is keyed only by its bounded price (review of d2ed604).
   const { cbZEC: _rawPoolPrice, ...rest } = i.implied;
   return {
@@ -992,7 +1011,7 @@ export function grantPoolTokenPricing(symbols: readonly string[], market: Market
     // token's own units, so the pool's own USDC price is an honest size for it when Aave has none.
     // RT-20261128-18: cbZEC's pool price is floored at ZEC/USD less 3 %, so a pushed pool cannot size an unbounded line;
     // with ZEC/USD unread it is no price at all, and `grantTokenLimits` refuses the grant by name.
-    const implied = sym === "cbZEC" ? boundCbZecPrice(poolImplied[sym], market.zecUsd) : poolImplied[sym];
+    const implied = sym === "cbZEC" ? boundCbZecPrice(poolImplied[sym], market.zecUsdAgreed) : poolImplied[sym];
     const priceUsd = sym === "USDC" ? 1 : Number.isFinite(aave) && (aave as number) > 0 ? (aave as number) : (implied ?? NaN);
     return { address: t.address, symbol: sym as TokenSymbol, decimals: t.decimals, priceUsd };
   });
@@ -1029,8 +1048,8 @@ export async function poolImpliedUsdPrices(read: ReadClient, pools: readonly { p
  * market's oracle (read through the pinned lane) and the Aero USDC/cbZEC pool's live spot. A lower price sizes a
  * larger cbZEC line, so the keeper can always sell enough to repay; the founder chose the live spot knowing a
  * one-block push on the pool can widen that line until the next re-grant. Either price missing refuses by name.
- * RT-20261128-18: the answer is floored at `cbZecPriceFloorUsd(zecUsd)` (Chainlink ZEC/USD, passed in from the market
- * read), and refused when ZEC/USD was not read.
+ * RT-20261128-18: the answer is floored at `cbZecPriceFloorUsd(zecUsd)` and refused when there is no floor. Callers
+ * pass the market read's `zecUsdAgreed` (`agreedZecUsd`): Chainlink ZEC/USD only when the yield service agrees with it.
  */
 export async function cbZecGrantPriceUsd(read: ReadClient, opts: { registry: Address; pins: CbzecPins; zecUsd: number | null }): Promise<number | Error> {
   // RT-20261128-9: priced for an EXISTING loan — the pinned venue and market, not the open-only gates (a venue change

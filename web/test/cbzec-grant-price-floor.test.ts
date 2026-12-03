@@ -31,22 +31,22 @@ test("RT-20261128-18 control: an honest chain is sized as before (the lower of o
 });
 
 test("RT-20261128-18: a held cbZEC pool's pushed price is floored when it sizes the pool-token line", () => {
-  const [t] = grantPoolTokenPricing(["cbZEC"], { ...DEMO_MARKET, zecUsd: ZEC_USD }, { cbZEC: 0.5 });
+  const [t] = grantPoolTokenPricing(["cbZEC"], { ...DEMO_MARKET, zecUsd: ZEC_USD, zecUsdAgreed: ZEC_USD }, { cbZEC: 0.5 });
   assert.ok(Math.abs(t.priceUsd - ZEC_USD * 0.97) < 1e-6, String(t.priceUsd));
-  const [u] = grantPoolTokenPricing(["cbZEC"], { ...DEMO_MARKET, zecUsd: ZEC_USD }, { cbZEC: 740 });
+  const [u] = grantPoolTokenPricing(["cbZEC"], { ...DEMO_MARKET, zecUsd: ZEC_USD, zecUsdAgreed: ZEC_USD }, { cbZEC: 740 });
   assert.equal(u.priceUsd, 740, "an honest pool price above the floor is kept");
 });
 
 // Review of d2ed604: the pool-token line and the carried-line cap had no floor when ZEC/USD was unread, so a pushed
 // pool sized an unbounded cbZEC line beside cbBTC collateral (the collateral path refused, this one did not).
 test("RT-20261128-18: with ZEC/USD unread a held cbZEC pool's price sizes no line — the grant is refused by name", () => {
-  const [t] = grantPoolTokenPricing(["cbZEC"], { ...DEMO_MARKET, zecUsd: null }, { cbZEC: 1e-12 });
+  const [t] = grantPoolTokenPricing(["cbZEC"], { ...DEMO_MARKET, zecUsd: null, zecUsdAgreed: null }, { cbZEC: 1e-12 });
   assert.ok(Number.isNaN(t.priceUsd), `priced at ${t.priceUsd}`);
   const cbbtc = { address: BASE_TOKENS.cbBTC.address, symbol: "cbBTC" as const, decimals: 8, priceUsd: 80_000 };
   assert.throws(() => grantTokenLimits(1_000, cbbtc, [t]), /no USD price for cbZEC/);
 });
 
 test("RT-20261128-18: with ZEC/USD unread a pool price is no cap for a carried cbZEC line", () => {
-  const caps = grantCapPrices({ implied: { cbZEC: 1e-12 }, market: { reserves: DEMO_MARKET.reserves, zecUsd: null } });
+  const caps = grantCapPrices({ implied: { cbZEC: 1e-12 }, market: { reserves: DEMO_MARKET.reserves, zecUsdAgreed: null } });
   assert.equal("cbZEC" in caps, false, String(caps.cbZEC));
 });
