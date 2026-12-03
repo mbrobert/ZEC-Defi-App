@@ -41,11 +41,11 @@ import type { AaveReader } from "../services/chain.js";
 import { withDeadline } from "../services/deadline.js";
 import { scanLogs } from "../services/namedScan.js";
 import type { VenueReader } from "../services/venues.js";
-import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
+import type { DispatchRecord, SentVersionRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import { planAction, planBurn, type KeeperCall, type PlannedPosition, type PoolInfo } from "./policy.js";
 import { quoteForPool, NO_SWAP, QuoteUnpriceableError, type SwapQuote } from "./quote.js";
-import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation, type StandingGrant } from "./types.js";
+import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type ConfirmOptions, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation, type PersistSentVersions, type StandingGrant } from "./types.js";
 
 /**
  * The only component that signs anything. Every dispatch:
@@ -609,6 +609,8 @@ interface SentVersion {
 /** At least 110 % of `x`, rounded up: go-ethereum's txpool `PriceBump` (10), which a replacement must clear on both fees. */
 const bump = (x: bigint) => x + (x + 9n) / 10n;
 const maxOf = (a: bigint, b: bigint) => (a > b ? a : b);
+/** A version as the store persists it. */
+const persisted = (v: { hash: Hex; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }): SentVersionRecord => ({ hash: v.hash, maxFeePerGas: v.maxFeePerGas.toString(), maxPriorityFeePerGas: v.maxPriorityFeePerGas.toString() });
 
 /** RT-20261126-34 (triage bypass cedb472): a keeper send signed here, its hash known before it is broadcast. */
 interface PreparedSend {
@@ -676,7 +678,7 @@ export class KeeperDispatcher implements Dispatcher {
    * The "still unmined" wait is `waiting` (RT-20261126-33, perps' RV-state-3): the keeper's own send is in the pool,
    * and only its mining clears it — not an attempt. A failed read is an ordinary, counted failure.
    */
-  private async replayGuard(record: DispatchRecord, signal: AbortSignal | undefined, log: Logger): Promise<{ status: "FAILED"; error: string; waiting?: boolean } | null> {
+  private async replayGuard(record: DispatchRecord, signal: AbortSignal | undefined, log: Logger, persist?: PersistSentVersions): Promise<{ status: "FAILED"; error: string; waiting?: boolean } | null> {
     const sent = record.sentNonce;
     if (sent === undefined) return null;
     let latest: number;
@@ -697,8 +699,10 @@ export class KeeperDispatcher implements Dispatcher {
       // it is answered by re-pricing it at the SAME nonce (`reprice`: ≥ 110 % of what it offered, viem's fees for now),
       // never by waiting on it for ever while every later keeper nonce queues behind it. Still a wait: only its mining
       // clears the nonce.
-      const known = (this.sentUnder.get(sent) ?? []).at(-1)?.hash ?? record.sentTxHash;
-      const next = known ? await this.reprice(record, known as Hex, signal, log) : null;
+      // Review of 129002f: the new version is persisted before its broadcast (`persist`), and after a restart the held
+      // version is looked up by every hash the record persisted (`reprice`).
+      const known = this.ownVersions(record, sent).at(-1)?.hash ?? record.sentTxHash;
+      const next = known ? await this.reprice(record, known as Hex, signal, log, persist) : null;
       return { status: "FAILED", waiting: true, error: `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — ${next ? `re-priced as ${next}, ` : ""}waiting for it rather than sending a second` };
     }
     log.warn("the persisted pre-send nonce never reached the node — the replay is pinned to it", { sentNonce: sent, pending });
@@ -736,8 +740,9 @@ export class KeeperDispatcher implements Dispatcher {
       }
       if (again) return { kind: "receipt", receipt: again };
       // RT-20261126-34: a re-priced send has earlier versions under the same nonce, and the one that mined may be any.
-      for (const v of this.sentUnder.get(sent) ?? []) {
-        if (v.hash.toLowerCase() === hash.toLowerCase() || v.key !== record.key) continue;
+      // Review of 129002f: and the versions the record persisted, which a restarted process holds only on disk.
+      for (const v of this.ownVersions(record, sent)) {
+        if (v.hash.toLowerCase() === hash.toLowerCase()) continue;
         try {
           const r = await this.call("getTransactionReceipt(version)", signal, () =>
             this.d.client.getTransactionReceipt({ hash: v.hash }).catch((e: unknown) => {
@@ -781,7 +786,7 @@ export class KeeperDispatcher implements Dispatcher {
    * with the nonce, before it is broadcast. A send whose answer is lost is then still one the keeper can re-price.
    */
   private async prepareExec(record: DispatchRecord, account: Address, calls: readonly { target: Address; value: bigint; data: Hex; callback: boolean }[], nonce: number, signal?: AbortSignal, log?: Logger): Promise<PreparedSend> {
-    const fees = this.overKnown(nonce, await this.fees(signal), log);
+    const fees = this.overKnown(record, nonce, await this.fees(signal), log);
     const gas = await this.call("estimateGas", signal, () =>
       this.d.client.estimateContractGas({ address: account, abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls], account: this.d.wallet.account, nonce } as never)
     );
@@ -814,8 +819,8 @@ export class KeeperDispatcher implements Dispatcher {
    * `repriceMaxFeePerGasWei` goes out at the current fees instead: a send truly dropped is still re-sent, and one still
    * held is answered "underpriced", an uncounted wait, as before.
    */
-  private overKnown(nonce: number, now: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }, log?: Logger): { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } {
-    const known = this.sentUnder.get(nonce) ?? [];
+  private overKnown(record: DispatchRecord, nonce: number, now: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }, log?: Logger): { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } {
+    const known = this.feesKnown(record, nonce);
     if (known.length === 0) return now;
     const max = (xs: bigint[]) => xs.reduce((a, b) => (b > a ? b : a), 0n);
     const tip = maxOf(now.maxPriorityFeePerGas, bump(max(known.map((v) => v.maxPriorityFeePerGas))));
@@ -826,6 +831,34 @@ export class KeeperDispatcher implements Dispatcher {
       return now;
     }
     return { maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
+  }
+
+  /**
+   * Review of 129002f: the fees of every version known under `nonce` — this process's (any record's: the node holds
+   * whichever it holds) and, after a restart, the ones the record persisted (a node that keeps nothing in its own pool
+   * shows none of them).
+   */
+  private feesKnown(record: DispatchRecord, nonce: number): { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }[] {
+    const out: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }[] = [...(this.sentUnder.get(nonce) ?? [])];
+    if (record.sentNonce === nonce) for (const v of record.sentVersions ?? []) out.push({ maxFeePerGas: BigInt(v.maxFeePerGas), maxPriorityFeePerGas: BigInt(v.maxPriorityFeePerGas) });
+    return out;
+  }
+
+  /**
+   * Review of 129002f: this record's versions under `nonce`, oldest first — the ones it persisted (when `nonce` is its
+   * `sentNonce`), then this process's — as they are persisted: what each new version's pre-broadcast write carries.
+   */
+  private ownVersions(record: DispatchRecord, nonce: number): SentVersionRecord[] {
+    const out: SentVersionRecord[] = [];
+    const seen = new Set<string>();
+    const add = (v: SentVersionRecord) => {
+      if (seen.has(v.hash.toLowerCase())) return;
+      seen.add(v.hash.toLowerCase());
+      out.push(v);
+    };
+    if (record.sentNonce === nonce) for (const v of record.sentVersions ?? []) add(v);
+    for (const v of this.sentUnder.get(nonce) ?? []) if (v.key === record.key) add(persisted(v));
+    return out;
   }
 
   /**
@@ -862,25 +895,39 @@ export class KeeperDispatcher implements Dispatcher {
   /**
    * RT-20261126-34: a send still unmined under its nonce that the market has priced out — its max fee under the
    * latest base fee, or its tip under the node's suggestion — is re-sent at the SAME nonce, same call and gas limit,
-   * at viem's fees for now, raised to at least 110 % of what it offered (the node's replacement rule: go-ethereum's
-   * txpool `PriceBump`, 10). Only one version can ever mine. Returns the new hash, or null when it is not stuck, its
-   * version cannot be told to be ours (after a restart the node's own copy must name the keeper and the nonce), the
-   * replacement would pass `repriceMaxFeePerGasWei`, or the node refuses it — the caller keeps the send as it is.
+   * at viem's fees for now, raised to at least 110 % of the highest offered under the nonce (the node's replacement
+   * rule: go-ethereum's txpool `PriceBump`, 10). Only one version can ever mine. Returns the new hash, or null when it is
+   * not stuck, its version cannot be told to be ours (after a restart the node's own copy, read by any hash the record
+   * persisted, must name the keeper and the nonce), the replacement would pass `repriceMaxFeePerGasWei`, its
+   * pre-broadcast write fails, or the node refuses it — the caller keeps the send as it is.
+   * Review of 129002f: the replacement is signed here and, when `persist` is given, written (hash and fees, with every
+   * earlier version) BEFORE it is broadcast — kept only in memory, a restart left the record naming the replaced hash,
+   * which the node no longer returns, and the send was never re-priced again.
    */
-  private async reprice(record: DispatchRecord, hash: Hex, signal: AbortSignal | undefined, log: Logger): Promise<Hex | null> {
+  private async reprice(record: DispatchRecord, hash: Hex, signal: AbortSignal | undefined, log: Logger, persist?: PersistSentVersions): Promise<Hex | null> {
     const nonce = record.sentNonce;
     if (nonce === undefined || !this.d.wallet?.account) return null;
     const versions = this.sentUnder.get(nonce) ?? [];
     let last: SentVersion | undefined = versions.find((v) => v.hash.toLowerCase() === hash.toLowerCase());
     if (!last) {
-      try {
-        const tx = await this.call("getTransaction", signal, () => this.d.client.getTransaction({ hash }));
-        if (tx.blockNumber !== null || tx.nonce !== nonce || tx.from.toLowerCase() !== this.d.keeper.toLowerCase() || !tx.to) return null;
-        if (tx.maxFeePerGas === undefined || tx.maxPriorityFeePerGas === undefined) return null;
-        last = { hash, key: record.key, to: tx.to, data: tx.input, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas };
-      } catch {
-        return null;
+      // After a restart: the node's copy, looked up by the given hash and then by every one the record persisted,
+      // newest first — the one it still holds is the version to replace.
+      const candidates = [hash, ...this.ownVersions(record, nonce).map((v) => v.hash).reverse(), record.sentTxHash, record.txHash as Hex | undefined].filter((h): h is Hex => typeof h === "string" && /^0x[0-9a-fA-F]{64}$/.test(h));
+      const tried = new Set<string>();
+      for (const h of candidates) {
+        if (tried.has(h.toLowerCase())) continue;
+        tried.add(h.toLowerCase());
+        try {
+          const tx = await this.call("getTransaction", signal, () => this.d.client.getTransaction({ hash: h }));
+          if (tx.blockNumber !== null || tx.nonce !== nonce || tx.from.toLowerCase() !== this.d.keeper.toLowerCase() || !tx.to) continue;
+          if (tx.maxFeePerGas === undefined || tx.maxPriorityFeePerGas === undefined) continue;
+          last = { hash: h, key: record.key, to: tx.to, data: tx.input, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas };
+          break;
+        } catch {
+          continue;
+        }
       }
+      if (!last) return null;
     }
     let baseFee: bigint | null | undefined;
     let now: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
@@ -893,28 +940,56 @@ export class KeeperDispatcher implements Dispatcher {
     if (baseFee === null || baseFee === undefined) return null;
     const tipNow = now.maxPriorityFeePerGas;
     if (last.maxFeePerGas >= baseFee && last.maxPriorityFeePerGas >= tipNow) return null;
-    const tip = tipNow > bump(last.maxPriorityFeePerGas) ? tipNow : bump(last.maxPriorityFeePerGas);
-    let maxFee = now.maxFeePerGas > bump(last.maxFeePerGas) ? now.maxFeePerGas : bump(last.maxFeePerGas);
-    if (maxFee < tip) maxFee = tip;
+    // Over the highest offered under the nonce, not only the held version's (review of 129002f).
+    const known = [last, ...this.feesKnown(record, nonce)];
+    const maxKnown = (pick: (v: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }) => bigint) => known.reduce((a, v) => maxOf(a, pick(v)), 0n);
+    const tip = maxOf(tipNow, bump(maxKnown((v) => v.maxPriorityFeePerGas)));
+    const maxFee = maxOf(maxOf(now.maxFeePerGas, bump(maxKnown((v) => v.maxFeePerGas))), tip);
     const cap = this.d.config.repriceMaxFeePerGasWei;
     if (cap !== undefined && maxFee > cap) {
       log.error("a send priced out by the market cannot be re-priced inside the keeper's fee cap — it stays unmined", { nonce, hash, baseFee: baseFee.toString(), wouldOffer: maxFee.toString(), cap: cap.toString() });
       return null;
     }
-    let next: Hex;
+    const held = last;
+    let raw: Hex;
     try {
-      next = await this.serialised(() =>
-        this.call("sendTransaction(reprice)", signal, () =>
-          this.d.wallet.sendTransaction({ to: last!.to, data: last!.data, nonce, gas: last!.gas, type: "eip1559", maxFeePerGas: maxFee, maxPriorityFeePerGas: tip, account: this.d.wallet.account, chain: this.d.wallet.chain } as never)
-        )
-      );
+      raw = (await this.call("signTransaction(reprice)", signal, () =>
+        this.d.wallet.signTransaction({ to: held.to, data: held.data, value: 0n, nonce, gas: held.gas, type: "eip1559", maxFeePerGas: maxFee, maxPriorityFeePerGas: tip, account: this.d.wallet.account, chain: this.d.wallet.chain } as never)
+      )) as Hex;
     } catch (e) {
       log.warn("re-pricing a stuck send failed — it is kept as it is", { nonce, hash, error: errMsg(e) });
       return null;
     }
-    this.sentUnder.set(nonce, [...versions.filter((v) => v.hash.toLowerCase() !== last!.hash.toLowerCase()), last, { hash: next, key: record.key, to: last.to, data: last.data, gas: last.gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }]);
-    log.warn("re-priced a send the market had priced out — same nonce, same call", { nonce, was: hash, now: next, baseFee: baseFee.toString(), oldMaxFee: last.maxFeePerGas.toString(), maxFee: maxFee.toString(), tip: tip.toString() });
-    return next;
+    const version: SentVersion = { hash: keccak256(raw), key: record.key, to: held.to, data: held.data, gas: held.gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
+    if (persist) {
+      const own = this.ownVersions(record, nonce);
+      const all = own.some((v) => v.hash.toLowerCase() === held.hash.toLowerCase()) ? own : [...own, persisted(held)];
+      try {
+        await persist({ nonce, txHash: version.hash, versions: [...all, persisted(version)] });
+      } catch (e) {
+        log.warn("could not persist a re-priced version before its broadcast — not sent; the send is kept as it is", { nonce, hash, error: errMsg(e) });
+        return null;
+      }
+    }
+    try {
+      await this.serialised(async () => {
+        const before = this.sentUnder.get(nonce) ?? versions;
+        const withHeld = before.some((v) => v.hash.toLowerCase() === held.hash.toLowerCase()) ? before : [...before, held];
+        // Before the node answers (a lost answer may still have been relayed), as `broadcastExec`.
+        this.sentUnder.set(nonce, [...withHeld, version]);
+        try {
+          await this.call("sendRawTransaction(reprice)", signal, () => this.d.wallet.sendRawTransaction({ serializedTransaction: raw } as never));
+        } catch (e) {
+          if (NONCE_OUT_ANSWER.test(errMsg(e)) || (e instanceof BaseError && NONCE_OUT_ANSWER.test(e.details ?? ""))) this.sentUnder.set(nonce, withHeld);
+          throw e;
+        }
+      });
+    } catch (e) {
+      log.warn("re-pricing a stuck send failed — it is kept as it is", { nonce, hash, error: errMsg(e) });
+      return null;
+    }
+    log.warn("re-priced a send the market had priced out — same nonce, same call", { nonce, was: hash, now: version.hash, baseFee: baseFee.toString(), oldMaxFee: held.maxFeePerGas.toString(), maxFee: maxFee.toString(), tip: tip.toString() });
+    return version.hash;
   }
 
   /** Chain time; falls back to the host clock only when the head cannot be read. */
@@ -964,7 +1039,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
 
     // 0. A replay of a record whose send may already be out (M-2) — before the world is read.
-    const inFlight = await this.replayGuard(record, signal, log);
+    const inFlight = await this.replayGuard(record, signal, log, intent.persistVersions);
     if (inFlight) return inFlight;
 
     // 1. World check.
@@ -1129,7 +1204,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     if (intent.persistBeforeSend) {
       try {
-        await intent.persistBeforeSend({ nonce, txHash: prepared.version.hash, closeIds: plan.closeIds, venueBooks, leftOver: plan.leftOver });
+        await intent.persistBeforeSend({ nonce, txHash: prepared.version.hash, versions: [...this.ownVersions(record, nonce), persisted(prepared.version)], closeIds: plan.closeIds, venueBooks, leftOver: plan.leftOver });
       } catch (e) {
         // Without the pre-send record a crash could replay the action: fail closed.
         return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${errMsg(e)}` };
@@ -1215,7 +1290,7 @@ export class KeeperDispatcher implements Dispatcher {
     const nowS = await this.chainNowS(signal);
 
     // 2b. A replay of a burn that may already be out (M-2) — before the LP state is read.
-    const inFlight = await this.replayGuard(record, signal, log);
+    const inFlight = await this.replayGuard(record, signal, log, intent.persistVersions);
     if (inFlight) return inFlight;
 
     // 2c. RT-20261126-35 (Next up 61): a burn whose send answer was lost (the nonce was persisted, no bridge was
@@ -1308,7 +1383,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     if (intent.persistBeforeSend) {
       try {
-        await intent.persistBeforeSend({ nonce, txHash: prepared.version.hash, closeIds: plan.closeIds, leftOver: plan.leftOver });
+        await intent.persistBeforeSend({ nonce, txHash: prepared.version.hash, versions: [...this.ownVersions(record, nonce), persisted(prepared.version)], closeIds: plan.closeIds, leftOver: plan.leftOver });
       } catch (e) {
         return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${errMsg(e)}` };
       }
@@ -1408,7 +1483,7 @@ export class KeeperDispatcher implements Dispatcher {
     return true;
   }
 
-  async confirmBurn(record: DispatchRecord, signal?: AbortSignal): Promise<BurnResult> {
+  async confirmBurn(record: DispatchRecord, signal?: AbortSignal, opts?: ConfirmOptions): Promise<BurnResult> {
     // A Solana record carries the Base hash in `bridge.burnTxHash` (its `txHash` is Solana-shaped); a Base record in `txHash`.
     const sentHash = (record.bridge?.burnTxHash ?? record.txHash) as Hex | undefined;
     if (!sentHash) return { status: "FAILED", error: "confirmBurn called without a Base transaction hash" };
@@ -1456,7 +1531,7 @@ export class KeeperDispatcher implements Dispatcher {
       if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
       if (v.kind === "out") {
         // RT-20261126-34: a burn the market priced out is re-sent at its nonce; the crossing follows the new hash.
-        const next = await this.reprice(record, hash, signal, this.d.log.child({ account: record.account, key: record.key }));
+        const next = await this.reprice(record, hash, signal, this.d.log.child({ account: record.account, key: record.key }), opts?.persistVersions);
         if (next) return { status: "SENT", txHash: next, ...(record.bridge ? { bridge: { ...(record.bridge as BridgeInfo), burnTxHash: next } } : {}) };
         return { status: "SENT", txHash: hash };
       }
@@ -1495,7 +1570,7 @@ export class KeeperDispatcher implements Dispatcher {
     return { status: "CONFIRMED", txHash: hash, note, bridge };
   }
 
-  async confirm(record: DispatchRecord, signal?: AbortSignal): Promise<DispatchResult> {
+  async confirm(record: DispatchRecord, signal?: AbortSignal, opts?: ConfirmOptions): Promise<DispatchResult> {
     if (!record.txHash) return { status: "FAILED", error: "confirm called without txHash" };
     const sentHash: Hex = record.txHash;
     let minedHash: Hex = sentHash;
@@ -1519,7 +1594,7 @@ export class KeeperDispatcher implements Dispatcher {
       if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
       if (v.kind === "out") {
         // RT-20261126-34: a send the market priced out holds every later keeper nonce behind it: re-price it in place.
-        const next = await this.reprice(record, sentHash, signal, this.d.log.child({ account: record.account, key: record.key }));
+        const next = await this.reprice(record, sentHash, signal, this.d.log.child({ account: record.account, key: record.key }), opts?.persistVersions);
         return { status: "SENT", txHash: next ?? sentHash };
       }
       receipt = v.receipt;

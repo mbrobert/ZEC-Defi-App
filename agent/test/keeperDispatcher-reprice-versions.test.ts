@@ -7,6 +7,10 @@
  *
  * Finding 1: on such a node the replay guard reads "never reached the node" and re-plans; the re-send at the same nonce
  * went out at viem's current fees, not raised over the held version — "underpriced" for ever, an uncounted wait.
+ *
+ * Finding 2: a re-price wrote its new hash only to memory; the record kept the replaced hash, which the node no longer
+ * returns, so after a restart the send was never re-priced again. Each version (hash and fees) is now persisted
+ * before its broadcast, and a restarted process looks the held version up by every persisted hash.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -16,7 +20,7 @@ import { base } from "viem/chains";
 import { ladderFor } from "@zyo/shared";
 import { GRANT_SELECTORS } from "../src/abi/oilskin.js";
 import { KeeperDispatcher } from "../src/dispatch/keeperDispatcher.js";
-import type { DispatchRecord } from "../src/store/keeperStore.js";
+import { StoreError, emptyState, validateState, type DispatchRecord, type SentVersionRecord } from "../src/store/keeperStore.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
 import { Logger, memorySink } from "../src/log.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
@@ -165,5 +169,123 @@ describe("RT-20261126-34 review: a re-send at a nonce whose earlier version is k
     r.seq.clear(); // the sequencer dropped it
     const res = await d.dispatch({ record: { ...rec, status: "FAILED" }, valuation: await r.valuation(), persistBeforeSend: persist });
     assert.equal(res.status, "SENT", JSON.stringify(res));
+  });
+});
+
+/** The store's copy of the record, written by the dispatcher's two pre-broadcast hooks as the monitors write it. */
+function store(initial: DispatchRecord) {
+  const st = { rec: initial, writes: [] as { txHash: Hex; versions: SentVersionRecord[] }[] };
+  const persistBeforeSend = async (i: { nonce?: number; txHash?: Hex; versions?: SentVersionRecord[] }) => {
+    st.rec = { ...st.rec, sentNonce: i.nonce, sentTxHash: i.txHash, ...(i.versions ? { sentVersions: i.versions } : {}) };
+    if (i.txHash) st.writes.push({ txHash: i.txHash, versions: i.versions ?? [] });
+  };
+  const persistVersions = async (i: { nonce: number; txHash: Hex; versions: SentVersionRecord[] }) => {
+    st.rec = { ...st.rec, sentNonce: i.nonce, sentTxHash: i.txHash, sentVersions: i.versions };
+    st.writes.push({ txHash: i.txHash, versions: i.versions });
+  };
+  return { st, persistBeforeSend, persistVersions };
+}
+
+describe("RT-20261126-34 review: every version of a send is persisted before its broadcast", () => {
+  it("the first send's pre-send write carries its version (hash and fees)", async () => {
+    const r = rig({ poolVisible: true });
+    const s = store(record());
+    const res = await r.dispatcher().dispatch({ record: s.st.rec, valuation: await r.valuation(), persistBeforeSend: s.persistBeforeSend });
+    assert.equal(res.status, "SENT");
+    const held = r.heldAt(0)!;
+    assert.deepEqual(s.st.rec.sentVersions, [{ hash: held.hash, maxFeePerGas: held.maxFeePerGas!.toString(), maxPriorityFeePerGas: held.maxPriorityFeePerGas!.toString() }]);
+  });
+
+  it("a re-price is persisted before it is broadcast, and a restarted process re-prices the version the node holds (the reviewer's repro)", async () => {
+    const r = rig({ poolVisible: true });
+    const s = store(record());
+    r.answer.lose = true;
+    await r.dispatcher().dispatch({ record: s.st.rec, valuation: await r.valuation(), persistBeforeSend: s.persistBeforeSend });
+    const h1 = r.heldAt(0)!;
+    // same process: re-priced to H2, written before the node saw it
+    const d = r.dispatcher();
+    // (a fresh dispatcher has nothing in memory: the in-process case is the next one, on `d`)
+    r.chain.gasPrice *= 3n;
+    const seenAtWrite: (Hex | null)[] = [];
+    const persistVersions = async (i: { nonce: number; txHash: Hex; versions: SentVersionRecord[] }) => {
+      seenAtWrite.push(r.heldAt(0)?.hash ?? null);
+      await s.persistVersions(i);
+    };
+    const a = await d.dispatch({ record: { ...s.st.rec, status: "FAILED" }, valuation: null, persistVersions });
+    assert.equal((a as { waiting?: boolean }).waiting, true, JSON.stringify(a));
+    const h2 = r.heldAt(0)!;
+    assert.notEqual(h2.hash, h1.hash, "re-priced");
+    assert.equal(s.st.rec.sentTxHash, h2.hash, "the record names the version the node now holds");
+    assert.deepEqual(seenAtWrite, [h1.hash], "written while the node still held the version it replaces");
+    assert.deepEqual(s.st.rec.sentVersions!.map((v) => v.hash), [h1.hash, h2.hash]);
+    // the base fee rises again; a new process, nothing in memory
+    r.chain.gasPrice *= 3n;
+    const b = await r.dispatcher().dispatch({ record: { ...s.st.rec, status: "FAILED" }, valuation: null, persistVersions: s.persistVersions });
+    assert.equal((b as { waiting?: boolean }).waiting, true, JSON.stringify(b));
+    const h3 = r.heldAt(0)!;
+    assert.notEqual(h3.hash, h2.hash, `re-priced after the restart: ${JSON.stringify(b)}`);
+    assert.ok(h3.maxFeePerGas! >= r.chain.gasPrice, "includable");
+    assert.ok(h3.maxFeePerGas! * 10n >= h2.maxFeePerGas! * 11n && h3.maxPriorityFeePerGas! * 10n >= h2.maxPriorityFeePerGas! * 11n, "≥ 110 % of the held version");
+    assert.equal(s.st.rec.sentTxHash, h3.hash);
+    assert.equal(r.log.length, 0, r.log.join(" | "));
+  });
+
+  it("a pool-less node after a restart: the re-send is priced over the fees the record persisted", async () => {
+    const r = rig({ poolVisible: false });
+    const s = store(record());
+    r.answer.lose = true;
+    await r.dispatcher().dispatch({ record: s.st.rec, valuation: await r.valuation(), persistBeforeSend: s.persistBeforeSend });
+    const h1 = r.heldAt(0)!;
+    r.chain.gasPrice *= 3n;
+    const res = await r.dispatcher().dispatch({ record: { ...s.st.rec, status: "FAILED" }, valuation: await r.valuation(), persistBeforeSend: s.persistBeforeSend, persistVersions: s.persistVersions });
+    assert.equal(res.status, "SENT", `${JSON.stringify(res)} · ${r.log.join(" | ")}`);
+    const h2 = r.heldAt(0)!;
+    assert.notEqual(h2.hash, h1.hash);
+    assert.ok(h2.maxFeePerGas! >= r.chain.gasPrice);
+    assert.deepEqual(s.st.rec.sentVersions!.map((v) => v.hash), [h1.hash, h2.hash], "the new version is written with the earlier one");
+  });
+
+  it("a re-price whose pre-broadcast write fails is not broadcast", async () => {
+    const r = rig({ poolVisible: true });
+    const s = store(record());
+    r.answer.lose = true;
+    await r.dispatcher().dispatch({ record: s.st.rec, valuation: await r.valuation(), persistBeforeSend: s.persistBeforeSend });
+    const h1 = r.heldAt(0)!;
+    r.chain.gasPrice *= 3n;
+    const res = await r.dispatcher().dispatch({ record: { ...s.st.rec, status: "FAILED" }, valuation: null, persistVersions: async () => { throw new Error("disk full"); } });
+    assert.equal((res as { waiting?: boolean }).waiting, true, JSON.stringify(res));
+    assert.equal(r.heldAt(0)!.hash, h1.hash, "nothing was broadcast");
+  });
+
+  it("confirm's re-price of a SENT record is persisted before its broadcast too", async () => {
+    const r = rig({ poolVisible: true });
+    const s = store(record());
+    const sent = await r.dispatcher().dispatch({ record: s.st.rec, valuation: await r.valuation(), persistBeforeSend: s.persistBeforeSend });
+    assert.equal(sent.status, "SENT");
+    const h1 = r.heldAt(0)!;
+    r.chain.gasPrice *= 3n;
+    const rec = { ...s.st.rec, status: "SENT" as const, txHash: h1.hash };
+    const res = await r.dispatcher().confirm(rec, undefined, { persistVersions: s.persistVersions });
+    assert.equal(res.status, "SENT");
+    const h2 = r.heldAt(0)!;
+    assert.notEqual(h2.hash, h1.hash);
+    assert.equal("txHash" in res && res.txHash, h2.hash);
+    assert.equal(s.st.rec.sentTxHash, h2.hash);
+    assert.deepEqual(s.st.rec.sentVersions!.map((v) => v.hash), [h1.hash, h2.hash]);
+  });
+
+  it("the store refuses a malformed sentVersions", () => {
+    const ACC = ("0x" + "a1".repeat(20)) as `0x${string}`;
+    const H = "0x" + "cd".repeat(32);
+    const doc = (sentVersions: unknown) => ({
+      ...(emptyState() as unknown as Record<string, unknown>),
+      counters: { tick: 0, episode: 5, dispatchSeq: 5 },
+      accounts: [],
+      dispatches: [{ key: `${ACC}:1:1:repay`, account: ACC, episode: 1, seq: 1, action: "repay", rung: "repay", hf: 1.2, status: "FAILED", attempts: 1, createdAt: "x", updatedAt: "x", sentNonce: 0, sentVersions }],
+    });
+    for (const bad of [{}, [{ hash: "0x12", maxFeePerGas: "1", maxPriorityFeePerGas: "1" }], [{ hash: H, maxFeePerGas: 1, maxPriorityFeePerGas: "1" }], [{ hash: H, maxFeePerGas: "1", maxPriorityFeePerGas: "-1" }], [null]]) {
+      assert.throws(() => validateState(doc(bad)), (e: unknown) => e instanceof StoreError && /sentVersions/.test((e as Error).message), `accepted ${JSON.stringify(bad)}`);
+    }
+    validateState(doc([{ hash: H, maxFeePerGas: "1201000", maxPriorityFeePerGas: "1000" }]));
   });
 });

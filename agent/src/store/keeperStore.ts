@@ -207,6 +207,13 @@ export const DISPATCH_STATUSES: readonly DispatchStatus[] = [
   "ABANDONED",
 ];
 
+/** One version of a keeper send under a nonce, as persisted (review of 129002f, RT-20261126-34): fees in wei, decimal. */
+export interface SentVersionRecord {
+  hash: `0x${string}`;
+  maxFeePerGas: string;
+  maxPriorityFeePerGas: string;
+}
+
 export interface DispatchRecord<Id extends string = Address, Tx extends string = Hex> {
   /** `${account}:${episode}:${seq}:${action}` */
   key: string;
@@ -235,6 +242,13 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
    * cedb472): a send whose answer was lost is still known by hash, so the replay guard can re-price it at its nonce.
    */
   sentTxHash?: `0x${string}`;
+  /**
+   * Every version signed under `sentNonce` for this record, oldest first — its hash and the fees it offered — each
+   * persisted BEFORE its broadcast (review of 129002f, RT-20261126-34). After a restart the held version is looked up
+   * by every persisted hash, a re-send at the nonce is priced over the highest fees persisted (a node that keeps nothing
+   * in its own pool shows none of them), and a receipt of any version is this record's. `sentTxHash` is the last.
+   */
+  sentVersions?: SentVersionRecord[];
   /** Ids the plan intended to close, persisted with the key. */
   closeIds?: string[];
   /**
@@ -595,6 +609,14 @@ export function validateState<Id extends string = Address, Tx extends string = H
     if (!isNonNegInt(d.attempts)) throw new StoreError(`dispatch ${d.key}: attempts malformed`);
     if (d.closeLeftOver !== undefined && !isNonNegInt(d.closeLeftOver)) throw new StoreError(`dispatch ${d.key}: closeLeftOver malformed`);
     if (d.sentTxHash !== undefined && !(typeof d.sentTxHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(d.sentTxHash))) throw new StoreError(`dispatch ${d.key}: sentTxHash malformed`);
+    if (d.sentVersions !== undefined) {
+      const ok =
+        Array.isArray(d.sentVersions) &&
+        d.sentVersions.every(
+          (v) => !!v && typeof v === "object" && typeof v.hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(v.hash) && typeof v.maxFeePerGas === "string" && /^\d{1,78}$/.test(v.maxFeePerGas) && typeof v.maxPriorityFeePerGas === "string" && /^\d{1,78}$/.test(v.maxPriorityFeePerGas)
+        );
+      if (!ok) throw new StoreError(`dispatch ${d.key}: sentVersions malformed`);
+    }
     if (d.disarmHf !== undefined && !(typeof d.disarmHf === "number" && Number.isFinite(d.disarmHf) && d.disarmHf > 0)) {
       throw new StoreError(`dispatch ${d.key}: disarmHf malformed`);
     }
@@ -1464,7 +1486,7 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
 
   updateDispatch(
     key: string,
-    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "sentTxHash" | "closeIds" | "closeLeftOver" | "venueBooks" | "stalls" | "waitingSince">>,
+    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "sentTxHash" | "sentVersions" | "closeIds" | "closeLeftOver" | "venueBooks" | "stalls" | "waitingSince">>,
     now: Date
   ): Promise<DispatchRecord<Id, Tx>> {
     return this.mutate((s) => {

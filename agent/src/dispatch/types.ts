@@ -1,5 +1,5 @@
 import type { Valuation } from "../engine/valuation.js";
-import type { DispatchRecord, VenueBook } from "../store/keeperStore.js";
+import type { DispatchRecord, SentVersionRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 
 export type OkValuation = Extract<Valuation, { kind: "OK" }>;
@@ -10,6 +10,19 @@ export interface GrantSnapshot {
   active: boolean;
   allowCallback: boolean;
   expiry: number;
+}
+
+/**
+ * Review of 129002f (RT-20261126-34): write a new version of a record's send — `sentNonce`, `sentTxHash` (the new
+ * hash) and `sentVersions` (every version under the nonce, the new one last) — BEFORE it is broadcast. A version kept
+ * only in memory was lost on a restart: the replaced hash then read as nothing, and the send was never re-priced again.
+ * Rejecting keeps the version unsent.
+ */
+export type PersistSentVersions = (info: { nonce: number; txHash: `0x${string}`; versions: SentVersionRecord[] }) => Promise<void>;
+
+/** What `confirm` may persist on the way (a re-priced version of the send, before its broadcast). */
+export interface ConfirmOptions {
+  persistVersions?: PersistSentVersions;
 }
 
 export interface DispatchIntent {
@@ -23,7 +36,9 @@ export interface DispatchIntent {
    * (audit C-MED-1). Rejecting here fails the dispatch closed. `leftOver` is how many ids the rung wanted that
    * this transaction leaves out (`MAX_CLOSE_IDS_PER_TX`): the monitor re-arms a capped rung on it (Next up 107).
    */
-  persistBeforeSend?: (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void>;
+  persistBeforeSend?: (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void>;
+  /** A re-priced version of the record's send, persisted BEFORE it is broadcast (`PersistSentVersions`). */
+  persistVersions?: PersistSentVersions;
   /** Surface the on-chain grant (expiry included) to the caller for the store. */
   onGrantRead?: (g: GrantSnapshot) => void;
   /**
@@ -151,7 +166,9 @@ export interface BurnIntent {
   maxFeeBps: number;
   /** 1000 = Fast Transfer, 2000 = Standard. */
   minFinalityThreshold: number;
-  persistBeforeSend?: (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
+  persistBeforeSend?: (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
+  /** A re-priced version of the burn, persisted BEFORE it is broadcast (`PersistSentVersions`). */
+  persistVersions?: PersistSentVersions;
   onGrantRead?: (g: GrantSnapshot) => void;
   /**
    * RT-20261124-12 (Next up 40): wall-clock ms after which a send still queued behind others is not broadcast — the
@@ -175,7 +192,7 @@ export interface Dispatcher {
    */
   dispatch(intent: DispatchIntent, signal?: AbortSignal): Promise<DispatchResult>;
   /** Check on a previously SENT transaction. */
-  confirm(record: DispatchRecord, signal?: AbortSignal): Promise<DispatchResult>;
+  confirm(record: DispatchRecord, signal?: AbortSignal, opts?: ConfirmOptions): Promise<DispatchResult>;
   /** "observe-only" when this process holds no keeper key (K-8, Next up 49); absent or "keeper" otherwise. */
   readonly mode?: "keeper" | "observe-only";
   /**

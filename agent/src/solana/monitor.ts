@@ -21,7 +21,8 @@ import { stepLadder, validateLadder, type LadderRung, type LadderState } from ".
 import type { Logger } from "../log.js";
 import { eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js";
 import { AbortedError, DeadlineError, withDeadline } from "../services/deadline.js";
-import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord } from "../store/keeperStore.js";
+import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord, type SentVersionRecord } from "../store/keeperStore.js";
+import type { PersistSentVersions } from "../dispatch/types.js";
 import type { TickHandle } from "../watchdog.js";
 import type { SolanaDispatcher, SolanaDispatchIntent, SolanaDispatchResult } from "./dispatcher.js";
 import type { PairView } from "./pair.js";
@@ -402,7 +403,7 @@ export class SolanaMonitor {
       let result: SolanaDispatchResult;
       try {
         result = await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
-          rec.status === "SENT" || crossing ? this.d.dispatcher.confirm(rec, handle.signal) : this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal)
+          rec.status === "SENT" || crossing ? this.d.dispatcher.confirm(rec, handle.signal, { persistBaseVersions: this.preVersionBurn(rec) }) : this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal)
         );
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
@@ -700,6 +701,7 @@ export class SolanaMonitor {
       owner: this.d.store.getAccount(record.account)?.owner,
       persistBeforeSend: this.preSend(record),
       persistBeforeBurn: this.preSendBurn(record),
+      persistBaseVersions: this.preVersionBurn(record),
       onGrantRead: (g) => {
         void this.bookkeep(record.account, { grant: { target: record.account, selector: `rungs:${g.allowedRungs.toString(2)}`, active: g.live, allowCallback: true, expiry: g.expiry, checkedAt: this.now().toISOString() } }, l);
       },
@@ -710,10 +712,17 @@ export class SolanaMonitor {
     };
   }
 
-  /** The Base twin of `preSend`: the Base keeper's nonce and the ids the burn closes, on disk before the broadcast. */
-  private preSendBurn(rec: Disp): (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
+  /** Review of 129002f (RT-20261126-34): a re-priced version of the record's Base burn, on disk before its broadcast. */
+  private preVersionBurn(rec: Disp): PersistSentVersions {
     return async (info) => {
-      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, sentTxHash: info.txHash, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0 }, this.now());
+      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, sentTxHash: info.txHash, sentVersions: info.versions }, this.now());
+    };
+  }
+
+  /** The Base twin of `preSend`: the Base keeper's nonce and the ids the burn closes, on disk before the broadcast. */
+  private preSendBurn(rec: Disp): (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
+    return async (info) => {
+      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, sentTxHash: info.txHash, ...(info.versions ? { sentVersions: info.versions } : {}), closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0 }, this.now());
     };
   }
 

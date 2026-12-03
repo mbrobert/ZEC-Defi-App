@@ -19,11 +19,11 @@
 import { ComputeBudgetProgram, Connection, Keypair, PACKET_DATA_SIZE, PublicKey, Transaction, TransactionMessage, VersionedTransaction, sendAndConfirmRawTransaction, type AddressLookupTableAccount, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_REFUSAL, OBSERVE_ONLY_SENT_NOTE } from "../dispatch/observeOnly.js";
 import { CCTP_DOMAINS, HF_LADDER, MIN_LADDER_ENTRY_HF, decodeCctpBurnMessageV2, ladderBpsFor } from "@zyo/shared";
-import type { DispatchRecord } from "../store/keeperStore.js";
+import type { DispatchRecord, SentVersionRecord } from "../store/keeperStore.js";
 import type { Logger } from "../log.js";
 import { eventNow, type Notifier } from "../notify/notifier.js";
 import { AbortedError, withDeadline } from "../services/deadline.js";
-import type { BridgeInfo, BurnResult } from "../dispatch/types.js";
+import type { BridgeInfo, BurnResult, PersistSentVersions } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
 import { PK, REPAY_ALL_IDLE, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone } from "./layouts.js";
 import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js";
@@ -89,7 +89,9 @@ export interface SolanaDispatchIntent {
    * the store write then shows on resume as "a burn may already be out", and the re-dispatch re-sizes against
    * the LP state the first burn left rather than closing another slice (2026-09-25).
    */
-  persistBeforeBurn?: (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
+  persistBeforeBurn?: (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
+  /** A re-priced version of the Base burn, on disk before its broadcast (review of 129002f, RT-20261126-34). */
+  persistBaseVersions?: PersistSentVersions;
 }
 
 /**
@@ -107,16 +109,18 @@ export interface BaseBurner {
       usdcNeeded: bigint;
       action: "burn-derisk" | "burn-emergency";
       /** Forwarded to the Base dispatcher's own pre-send write; absent = nothing is persisted before the broadcast. */
-      persistBeforeSend?: (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
+      persistBeforeSend?: (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
+      /** Forwarded to the Base dispatcher: a re-priced version of the burn, persisted before its broadcast. */
+      persistVersions?: PersistSentVersions;
     },
     signal?: AbortSignal
   ): Promise<BurnResult>;
-  confirm(record: SolanaDispatchRecord, signal?: AbortSignal): Promise<BurnResult>;
+  confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult>;
 }
 
 export interface SolanaDispatcher {
   dispatch(intent: SolanaDispatchIntent, signal?: AbortSignal): Promise<SolanaDispatchResult>;
-  confirm(record: SolanaDispatchRecord, signal?: AbortSignal): Promise<SolanaDispatchResult>;
+  confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistBaseVersions?: PersistSentVersions }): Promise<SolanaDispatchResult>;
   /** "observe-only" when this process holds no KEEPER_SOLANA_KEYPAIR (K-8, Next up 54). */
   readonly mode?: "keeper" | "observe-only";
 }
@@ -289,7 +293,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       // mask. A rung the owner excluded is not taken on Base either (AUDIT-2026-09-25 CC-3).
       if ((grant.allowedRungs & (1 << rungIx)) === 0) return { status: "REFUSED", permanent: true, reason: `rung ${rungIx} not allowed by the grant — the Base leg is not taken for a rung the owner excluded` };
       const r = await this.d.baseBurner!.dispatch(
-        { record, baseAccount: pair.baseAccount, expectedRecipient: pair.expectedRecipient, usdcNeeded: needed, action: record.action === "emergency-unwind" ? "burn-emergency" : "burn-derisk", persistBeforeSend: intent.persistBeforeBurn },
+        { record, baseAccount: pair.baseAccount, expectedRecipient: pair.expectedRecipient, usdcNeeded: needed, action: record.action === "emergency-unwind" ? "burn-emergency" : "burn-derisk", persistBeforeSend: intent.persistBeforeBurn, persistVersions: intent.persistBaseVersions },
         signal
       );
       if (r.status !== "REFUSED") return this.mapBurn(r);
@@ -528,13 +532,13 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
    *   attested       → the delivery on Solana; a nonce Circle already recorded means someone else delivered it
    *   delivered      → done as a bridge; the rung then fires again and the Solana repay answers it
    */
-  private async advanceBridge(record: SolanaDispatchRecord, signal?: AbortSignal): Promise<SolanaDispatchResult> {
+  private async advanceBridge(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistBaseVersions?: PersistSentVersions }): Promise<SolanaDispatchResult> {
     const b = record.bridge!;
     const log = this.d.log.child({ key: record.key, account: record.account, stage: b.stage });
 
     if (b.stage === "burn-sent") {
       if (!this.d.baseBurner) return { status: "FAILED", error: "a Base burn record with no Base burner to confirm it" };
-      const r = await this.d.baseBurner.confirm(record, signal);
+      const r = await this.d.baseBurner.confirm(record, signal, { persistVersions: opts?.persistBaseVersions });
       if (r.status === "FAILED" && r.notSent) {
         // RT-20261126-28 / a burn replaced by the safe head: nothing left Base, so nothing is undelivered. The crossing is
         // closed; a final revert stays permanent (Next up 50's rule: the rung ends), anything else an ordinary failure.
@@ -824,9 +828,9 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     return this.feeAta;
   }
 
-  async confirm(record: SolanaDispatchRecord, signal?: AbortSignal): Promise<SolanaDispatchResult> {
+  async confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistBaseVersions?: PersistSentVersions }): Promise<SolanaDispatchResult> {
     if (!record.txHash && !record.bridge) return { status: "FAILED", error: "no signature on the record" };
-    if (record.bridge) return this.advanceBridge(record, signal);
+    if (record.bridge) return this.advanceBridge(record, signal, opts);
     const signature = record.txHash!;
     const st = await withDeadline("getSignatureStatuses", this.d.confirmTimeoutMs, signal, () => this.d.connection.getSignatureStatuses([signature], { searchTransactionHistory: true }));
     const v = st.value[0];

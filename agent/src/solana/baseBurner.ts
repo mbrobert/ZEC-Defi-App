@@ -20,7 +20,7 @@
  * process holds two keys is the founder's call (`CROSSCHAIN-RUNBOOK-2026-09-13.md` §4).
  */
 import { CCTP_DOMAINS, chooseCctpFinality, type CctpFinalityPolicy } from "@zyo/shared";
-import type { BurnIntent, BurnResult } from "../dispatch/types.js";
+import type { BurnIntent, BurnResult, PersistSentVersions } from "../dispatch/types.js";
 import type { Logger } from "../log.js";
 import type { DispatchRecord } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
@@ -30,7 +30,7 @@ import type { BaseBurner, SolanaDispatchRecord } from "./dispatcher.js";
 /** The two calls of the Base dispatcher this adapter needs — `KeeperDispatcher` satisfies it; a test fakes it. */
 export interface BurnDispatcherLike {
   dispatchBurn(intent: BurnIntent, signal?: AbortSignal): Promise<BurnResult>;
-  confirmBurn(record: DispatchRecord, signal?: AbortSignal): Promise<BurnResult>;
+  confirmBurn(record: DispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult>;
 }
 
 export interface KeeperBaseBurnerDeps {
@@ -100,6 +100,7 @@ export class KeeperBaseBurner implements BaseBurner {
       maxFeeBps: choice.maxFeeBps,
       minFinalityThreshold: choice.minFinalityThreshold,
       persistBeforeSend: input.persistBeforeSend,
+      persistVersions: input.persistVersions,
     };
     const r = await this.d.base.dispatchBurn(intent, signal);
     // Whatever came back with a bridge record carries the account and the finality it was sent with.
@@ -107,7 +108,7 @@ export class KeeperBaseBurner implements BaseBurner {
     return r;
   }
 
-  async confirm(record: SolanaDispatchRecord, signal?: AbortSignal): Promise<BurnResult> {
+  async confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult> {
     const b = record.bridge;
     if (!b) return { status: "FAILED", error: "confirm asked for a record with no bridge stage" };
     const baseAccount = b.baseAccount;
@@ -116,7 +117,7 @@ export class KeeperBaseBurner implements BaseBurner {
       // judged (its events are matched on the Base account) and no retry changes that.
       return { status: "REFUSED", permanent: true, reason: "the bridge record carries no Base account — the receipt cannot be judged, and no retry changes that; deliver by hand from the burn hash (CROSSCHAIN-RUNBOOK §3)" };
     }
-    const r = await this.d.base.confirmBurn(toBaseRecord(record, baseAccount as Address), signal);
+    const r = await this.d.base.confirmBurn(toBaseRecord(record, baseAccount as Address), signal, opts);
     if ("bridge" in r && r.bridge) return { ...r, bridge: { ...b, ...r.bridge } };
     return r;
   }

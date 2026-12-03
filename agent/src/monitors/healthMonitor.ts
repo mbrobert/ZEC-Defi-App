@@ -1,6 +1,6 @@
 import { ladderFor, MIN_LADDER_ENTRY_HF } from "@zyo/shared";
 import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE, refusedByObserveOnly } from "../dispatch/observeOnly.js";
-import { KEEPER_TWAP_WINDOW_S, type Dispatcher, type DispatchResult } from "../dispatch/types.js";
+import { KEEPER_TWAP_WINDOW_S, type Dispatcher, type DispatchResult, type PersistSentVersions } from "../dispatch/types.js";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import { type Valuation } from "../engine/valuation.js";
 import type { Logger } from "../log.js";
@@ -15,7 +15,7 @@ import { isKnownRefusal, type GuardCheck } from "../services/entryGuard.js";
 import { AbortedError, DeadlineError, mapBounded, withDeadline } from "../services/deadline.js";
 import type { VenueReader } from "../services/venues.js";
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord } from "../store/keeperStore.js";
-import type { VenueBook } from "../store/keeperStore.js";
+import type { SentVersionRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
 import { changes, DEFAULT_COLD_PER_TICK, HotColdState, scheduleAccounts } from "./hotCold.js";
@@ -688,8 +688,8 @@ export class HealthMonitor {
       try {
         result = await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
           rec.status === "SENT" && rec.txHash
-            ? this.d.dispatcher.confirm(rec, handle.signal)
-            : this.d.dispatcher.dispatch({ record: rec, valuation: null, persistBeforeSend: this.preSend(rec), sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs }, handle.signal)
+            ? this.d.dispatcher.confirm(rec, handle.signal, { persistVersions: this.preVersion(rec) })
+            : this.d.dispatcher.dispatch({ record: rec, valuation: null, persistBeforeSend: this.preSend(rec), persistVersions: this.preVersion(rec), sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs }, handle.signal)
         );
       } catch (e) {
         if (e instanceof DeadlineError) {
@@ -805,11 +805,18 @@ export class HealthMonitor {
     }
   }
 
-  private preSend(rec: DispatchRecord): (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void> {
+  /** Review of 129002f (RT-20261126-34): a re-priced version of the record's send, on disk before its broadcast. */
+  private preVersion(rec: DispatchRecord): PersistSentVersions {
+    return async (info) => {
+      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, sentTxHash: info.txHash, sentVersions: info.versions }, this.now());
+    };
+  }
+
+  private preSend(rec: DispatchRecord): (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void> {
     return async (info) => {
       await this.d.store.updateDispatch(
         rec.key,
-        { sentNonce: info.nonce, sentTxHash: info.txHash, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0, ...(info.venueBooks ? { venueBooks: info.venueBooks } : {}) },
+        { sentNonce: info.nonce, sentTxHash: info.txHash, ...(info.versions ? { sentVersions: info.versions } : {}), closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0, ...(info.venueBooks ? { venueBooks: info.venueBooks } : {}) },
         this.now()
       );
     };
@@ -1093,6 +1100,7 @@ export class HealthMonitor {
           record,
           valuation: okValuation,
           persistBeforeSend: this.preSend(record),
+          persistVersions: this.preVersion(record),
           // RT-20261124-12 (Next up 40): a send still queued behind others past this tick's deadline is not broadcast.
           sendByMs: this.now().getTime() + this.d.config.dispatchDeadlineMs,
           // The grant (expiry included) is SURFACED, not discarded: a dashboard
