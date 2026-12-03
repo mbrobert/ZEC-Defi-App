@@ -82,7 +82,7 @@ export type DispatchResult =
    * `escalateNow` (Next up 10): a waiting refusal a person must hear at once — the router's health gate holds a rung
    * the keeper judges fired because the venue's oracle is the optimist; time alone may not clear it before liquidation.
    */
-  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean; escalateNow?: boolean; waitCapS?: number }
+  | { status: "REFUSED"; reason: string; permanent?: boolean; waiting?: boolean; escalateNow?: boolean; waitCapS?: number; heldBy?: string }
   | { status: "SUPERSEDED"; reason: string }
   /** `permanent` (Next up 50): a burn receipt that burned nothing — reverted, or no router BurnedToSolana — ends the crossing. */
   /**

@@ -1363,3 +1363,23 @@ export async function readHoldCloseNeeds(client: ReadClient, registry: Address, 
     warnings,
   };
 }
+
+
+/**
+ * Next up 44 (RT-20261124-7): every lending contract a keeper's unwind would run for `asset` — the registry's current
+ * venue first, then each previous one (the router's `_exitVenues`, deduplicated). The owner reads this list before
+ * allowing the keeper on the asset again; the router binds the keeper to exactly the list it records then. Throws when
+ * the registry does not answer: a list that could not be read is never shown as complete.
+ */
+export async function readExitVenues(client: ReadClient, registry: Address, asset: Address): Promise<Address[]> {
+  const cur = await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [asset] });
+  const prev = await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "previousVenues", args: [asset] });
+  if (typeof cur !== "string" || !Array.isArray(prev)) throw new Error("the registry did not answer with this collateral's lending contracts");
+  if (isZeroAddress(cur)) throw new Error("this collateral has no lending contract in the registry");
+  const out: Address[] = [cur as Address];
+  for (const p of prev as string[]) {
+    if (typeof p !== "string" || isZeroAddress(p)) continue;
+    if (!out.some((x) => x.toLowerCase() === p.toLowerCase())) out.push(p as Address);
+  }
+  return out;
+}

@@ -88,6 +88,11 @@ contract InvariantsTest is Fixture {
         targetSelector(FuzzSelector({addr: address(handler), selectors: sel}));
     }
 
+    /// Next up 44 (RT-20261124-7): after every accepted venue change the keeper is refused until the owner allows again.
+    function invariant_keeperPausedAfterEveryVenueChange() public view {
+        assertEq(handler.g_keeperRanRightAfterSwitch(), 0, "a keeper ran a changed venue list the owner never allowed");
+    }
+
     function invariant_userCanAlwaysExitViaExec() public view {
         assertFalse(handler.g_exitProbeFailed(), "raw owner exit failed in some state");
     }

@@ -485,14 +485,16 @@ contract StrategyRouter is Peripheral {
         if (p.deadline < block.timestamp) revert Expired(p.deadline);
         address account = msg.sender;
         bool keeper = _onKeeperPath(account);
-        if (keeper && !keeperAssetAllowed[account][p.collateralAsset]) {
-            revert KeeperAssetNotAllowed(account, p.collateralAsset);
-        }
         // Every venue the registry has ever named for this asset, current pointer first. The REPAY
         // leg visits all of them the account owes (`_repayAcross`); the WITHDRAW leg visits all of
         // them holding the account's collateral (`_withdrawAcross`); the refusal through a venue
         // that is off is decided on the first one holding the account's position — as before.
         address[] memory venues = _exitVenues(p.collateralAsset);
+        // RT-20261124-7 (Next up 44): a keeper runs only the venue list the owner allowed — any accepted change to it
+        // (a new venue, a swap and back, a removal) refuses the keeper until the owner allows the asset again.
+        if (keeper && keeperVenuesHash[account][p.collateralAsset] != keccak256(abi.encode(venues))) {
+            revert KeeperAssetNotAllowed(account, p.collateralAsset);
+        }
         ICollateralVenue venue = _exitVenueFor(venues, p.collateralAsset, account);
         // Next up 10: a keeper closes LP only below the repay rung's disarm. A repay-only keeper call (no ids) pays
         // the account's own debt from its own USDC and is not gated; the owner is never gated.
@@ -620,7 +622,13 @@ contract StrategyRouter is Peripheral {
     ///         owner (`setKeeperAsset`, through the account) and, for convenience, by the owner's own opens through
     ///         this router. An asset the owner never allowed is refused to a keeper by name; the owner's own calls
     ///         are not bound by it. A position opened directly on a venue needs the owner to allow its asset once.
+    ///         Since Next up 44 (RT-20261124-7) this bool alone does NOT decide: a keeper's `unwind` is bound to
+    ///         `keeperVenuesHash`, the asset's exit-venue list as it stood when the owner allowed it.
     mapping(address account => mapping(address asset => bool)) public keeperAssetAllowed;
+    /// @dev account => asset => keccak256 of `_exitVenues(asset)` when the owner allowed it (zero = never, or revoked).
+    ///      Set by `setKeeperAsset(asset, true)`; an owner open records it only when none is recorded (founder,
+    ///      2026-12-01: an open never accepts a changed list for the keeper). Internal: a getter does not fit EIP-170.
+    mapping(address account => mapping(address asset => bytes32)) internal keeperVenuesHash;
 
     // ------------------------------------------------------ cross-chain (BUILD-PLAN D6 / A5)
 
@@ -635,6 +643,7 @@ contract StrategyRouter is Peripheral {
         if (_onKeeperPath(msg.sender)) revert KeeperCannotSetAsset(msg.sender);
         if (asset == address(0)) revert ZeroAddress();
         keeperAssetAllowed[msg.sender][asset] = allowed;
+        keeperVenuesHash[msg.sender][asset] = allowed ? keccak256(abi.encode(_exitVenues(asset))) : bytes32(0);
         emit KeeperAssetSet(msg.sender, asset, allowed);
     }
 
@@ -1203,8 +1212,11 @@ contract StrategyRouter is Peripheral {
     /// @dev The owner opening on an asset through this router is the owner choosing it; a keeper cannot widen
     ///      what it may name this way (a keeper does not open).
     function _allowOnOwnerOpen(address account, address asset) internal {
-        if (keeperAssetAllowed[account][asset] || _onKeeperPath(account)) return;
+        // Next up 44: records the list only when none is recorded — after a venue change, only an explicit
+        // `setKeeperAsset` re-consents (an open could otherwise accept a hostile venue left in `previousVenues`).
+        if (keeperVenuesHash[account][asset] != bytes32(0) || _onKeeperPath(account)) return;
         keeperAssetAllowed[account][asset] = true;
+        keeperVenuesHash[account][asset] = keccak256(abi.encode(_exitVenues(asset)));
         emit KeeperAssetSet(account, asset, true);
     }
 

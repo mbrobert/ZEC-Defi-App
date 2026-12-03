@@ -1329,7 +1329,7 @@ export class HealthMonitor {
         // once per dispatch record: the hold is told at once, not on every tick it lasts
         if (!this.heldByGateTold.has(record.key)) {
           this.heldByGateTold.add(record.key);
-          await this.escalate(record.account, [`dispatch ${record.key} is held by the router's health gate: ${result.reason}${untrackedNote}`], record.attempts);
+          await this.escalate(record.account, [`dispatch ${record.key} is held ${result.heldBy ?? "by the router's health gate"}: ${result.reason}${result.heldBy ? "" : untrackedNote}`], record.attempts);
         }
       } else if (waitedS >= 2 * KEEPER_TWAP_WINDOW_S) {
         await this.escalate(record.account, [`dispatch ${record.key} has waited ${waitedS} s on a guard that holds the keeper's LP close: ${result.reason}${untrackedNote}`], record.attempts);

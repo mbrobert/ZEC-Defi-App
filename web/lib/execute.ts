@@ -30,6 +30,7 @@ import {
   type HoldCloseInput,
   encodeOpenWrite,
   encodeRevokeAllWrite,
+  encodeKeeperAssetWrite,
   encodeUnwindWrite,
   permitTypedData,
   type ClaimPlanInput,
@@ -43,7 +44,7 @@ import {
   UNWIND_SELECTOR,
 } from "./plan";
 import { MAX_QUOTE_DIVERGENCE, poolPriceToken0InToken1, QuoteRefused, quoteUnwindSwap } from "./quote";
-import { readKeeperGrant, readLpEntries, safeMulticall, type AccountRead, type MarketRead, type ReadClient } from "./reads";
+import { readExitVenues, readKeeperGrant, readLpEntries, safeMulticall, type AccountRead, type MarketRead, type ReadClient } from "./reads";
 import { grantCoversOpen, mergeGrantLines, sizingBasisOf, sizingChanged, type KeeperGrantRead, type SizingBasis } from "./keeper";
 import { AERODROME_CLPOOL_ABI } from "./abi/oilskin";
 import { bandFromSqrtPrice, priceFromSqrtPriceX96, type PriceBand } from "./tickmath";
@@ -748,6 +749,30 @@ export async function runClaim(ctx: RunContext, input: ClaimPlanInput, enginePoo
 }
 
 /** The kill switch: account.revokeAll() — every grant on the account, gone. */
+/**
+ * Next up 44: allow the keeper on `asset` again. The registry's list is read again before the prompt; if it is not the
+ * list the owner was shown, nothing is signed (the router would bind the keeper to a list the owner never read).
+ */
+export async function runKeeperAsset(
+  ctx: RunContext,
+  i: { account: Address; router: Address; registry: Address; asset: Address; shown: readonly Address[] },
+  emit: Emit,
+): Promise<Hex | null> {
+  let now: Address[];
+  try {
+    now = await readExitVenues(ctx.read, i.registry, i.asset);
+  } catch (e) {
+    emit({ type: "blocked", step: 1, reason: `The lending contracts could not be read again, so nothing was signed: ${(e as Error).message}. Try again in a minute.` });
+    return null;
+  }
+  const same = now.length === i.shown.length && now.every((v, n) => v.toLowerCase() === i.shown[n]!.toLowerCase());
+  if (!same) {
+    emit({ type: "blocked", step: 1, reason: "The registry's lending contracts for this collateral changed since you read them, so nothing was signed. Read the new list and try again." });
+    return null;
+  }
+  return guardedWrite(ctx, 1, encodeKeeperAssetWrite(i.account, i.router, i.asset), emit);
+}
+
 export async function runRevokeAll(ctx: RunContext, account: Address, emit: Emit): Promise<Hex | null> {
   return guardedWrite(ctx, 1, encodeRevokeAllWrite(account), emit);
 }

@@ -1272,7 +1272,13 @@ and exit. The web renders a live pending-venue banner from `pendingVenue`,
 naming the asset, the proposed contract and the date, and a standing
 `operator-powers` disclosure states the powers plainly. The registry is handed
 over with `Ownable2Step` and the deploy script requires `REGISTRY_OWNER` on
-mainnet.
+mainnet. Since 2026-12-02 (Next up 44, RT-20261124-7) the keeper is bound to
+the list of lending contracts the owner allowed for each collateral: after any
+accepted change to that list it is refused on that collateral until the owner
+allows it again on the dashboard, having read every contract it would run. An
+open does not re-allow it. So an accepted venue change can no longer drain an
+account through the keeper's routine repay; the OWNER's own unwind still runs
+the new list, which is why the banner says to close before the date.
 
 **Does not — and this is the honest statement.** The registry owner can still:
 

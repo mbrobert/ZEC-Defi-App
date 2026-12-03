@@ -88,6 +88,18 @@ contract VenueSwitchRegressionTest is Fixture {
         );
     }
 
+    /// Next up 44 (RT-20261124-7): after a venue change the keeper is refused on the asset until the owner allows it
+    /// again under the new list; then M-HIGH-1's keeper repay works as before.
+    function _keeperPausedThenOwnerAllows(address asset) internal {
+        StrategyRouter.UnwindParams memory probe = _keeperUnwind(new uint256[](0));
+        probe.collateralAsset = asset;
+        vm.prank(keeper);
+        vm.expectRevert(abi.encodeWithSelector(StrategyRouter.KeeperAssetNotAllowed.selector, address(acct), asset));
+        acct.execAsKeeper(_one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (probe)))));
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (asset, true)));
+    }
+
     function _switchToAave(address asset) internal {
         address feed = registry.config(asset).priceFeed;
         vm.prank(registryOwner);
@@ -105,6 +117,7 @@ contract VenueSwitchRegressionTest is Fixture {
     function test_FIX_M1_keeperUnwindRepaysTheAavePositionAfterTheSwitch() public {
         _openOnAaveAndGrant();
         _switchToMorpho(address(cbbtc));
+        _keeperPausedThenOwnerAllows(address(cbbtc)); // Next up 44: the owner allows the keeper under the new list
         assertEq(registry.venueOf(address(cbbtc)), address(morphoVenue), "the registry now points at Morpho");
 
         // cbBTC falls: 50,000 × 0.78 / 30,000 = HF 1.30, below the repay rung.
@@ -149,6 +162,7 @@ contract VenueSwitchRegressionTest is Fixture {
             keeper, _perm(address(router), StrategyRouter.unwind.selector, _limits1(address(usdc), 2 * BORROW), 0)
         );
         _switchToMorpho(address(cbbtc));
+        _keeperPausedThenOwnerAllows(address(cbbtc)); // Next up 44: the owner allows the keeper under the new list
         aave.setReserve(address(cbbtc), CBBTC_LTV, CBBTC_LT, 750, true, true, 50_000e8, RATE_CBBTC_RAY);
 
         uint256[] memory ids = new uint256[](1);
@@ -259,6 +273,7 @@ contract VenueSwitchRegressionTest is Fixture {
         // cbBTC falls on Aave: 50,000 × 0.78 / 30,000 = HF 1.30, below the repay rung.
         aave.setReserve(address(cbbtc), CBBTC_LTV, CBBTC_LT, 750, true, true, 50_000e8, RATE_CBBTC_RAY);
         assertLt(aaveVenue.healthFactor(address(acct)), 1.35e18);
+        _keeperPausedThenOwnerAllows(address(cbbtc)); // Next up 44: the owner allows the keeper under the new list
     }
 
     /// The account owes a lot on the previous venue (Aave, HF 1.30) and a little on the current one
@@ -272,6 +287,7 @@ contract VenueSwitchRegressionTest is Fixture {
         aave.setReserve(address(cbbtc), CBBTC_LTV, CBBTC_LT, 750, true, true, 50_000e8, RATE_CBBTC_RAY);
         assertLt(aaveVenue.healthFactor(address(acct)), 1.35e18, "Aave is the book in trouble");
         assertGt(morphoVenue.healthFactor(address(acct)), 10e18, "Morpho is the healthy book");
+        _keeperPausedThenOwnerAllows(address(cbbtc)); // Next up 44: the owner allows the keeper under the new list
     }
 
     function _keeperRepay(uint256 repayAmount) internal returns (uint256 repaid) {
@@ -472,6 +488,7 @@ contract VenueSwitchRegressionTest is Fixture {
     function test_FIX_M1q_theKeeperGrantAndSelectorAreUnchanged() public {
         _openOnAaveAndGrant();
         _switchToMorpho(address(cbbtc));
+        _keeperPausedThenOwnerAllows(address(cbbtc)); // Next up 44: the owner allows the keeper under the new list
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.openBorrowOnly, (_borrowOnly(ONE_CBBTC, 10_000e6, 3))));
         aave.setReserve(address(cbbtc), CBBTC_LTV, CBBTC_LT, 750, true, true, 50_000e8, RATE_CBBTC_RAY);
         uint256 repaid = _keeperRepay(type(uint256).max);

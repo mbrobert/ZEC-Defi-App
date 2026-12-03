@@ -85,6 +85,8 @@ contract Handler is Test {
     /// Registry venue switches (cbBTC: Aave ↔ Morpho) performed, so the exit probes above are
     /// proved against a moved pointer and not only against the venue every position sits on.
     uint256 public g_switches;
+    /// Next up 44: a keeper unwind that went through right after a venue change, before the owner re-allowed (must stay 0).
+    uint256 public g_keeperRanRightAfterSwitch;
     /// (d) above: WETH's own pointer moves, counted apart from cbBTC's so a run can show it happened.
     uint256 public g_switchesWeth;
     /// (h) above: how many closeMany calls met a refusing position manager.
@@ -516,6 +518,23 @@ contract Handler is Test {
         vm.prank(registryOwner);
         registry.acceptVenue(address(cbbtc));
         g_switches++;
+        // Next up 44 (RT-20261124-7): straight after the change the keeper is refused on cbBTC...
+        StrategyRouter.UnwindParams memory probe = StrategyRouter.UnwindParams({
+            collateralAsset: address(cbbtc),
+            positionIds: new uint256[](0),
+            band: _bandDirect(),
+            swap: _directSwapQuote(),
+            repayAmount: 1,
+            withdrawAmount: 0,
+            deadline: block.timestamp + 1
+        });
+        Call[] memory calls = new Call[](1);
+        calls[0] = Call(address(router), 0, abi.encodeCall(StrategyRouter.unwind, (probe)), true);
+        vm.prank(keeper);
+        (bool ran,) = address(acct).call(abi.encodeCall(OilskinAccount.execAsKeeper, (calls)));
+        if (ran) g_keeperRanRightAfterSwitch++;
+        // ...until the owner allows it again under the new list, so the keeper's handlers stay live.
+        _execPlain(address(router), abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
     }
 
     /// The product's own Close, under a snapshot: `unwind(ids, repay max)` must reach the account's

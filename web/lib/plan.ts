@@ -108,7 +108,7 @@ export interface WriteSpec {
 
 export interface PlannedCall {
   step: number;
-  kind: "approve" | "permit-signature" | "open" | "unwind" | "claim" | "grant" | "revoke" | "topup" | "sweep";
+  kind: "approve" | "permit-signature" | "open" | "unwind" | "claim" | "grant" | "revoke" | "topup" | "sweep" | "keeper-asset";
   /** What the wallet will show: a transaction (costs gas) or a signature (free, no transaction). */
   wallet: "transaction" | "signature";
   title: string;
@@ -1058,6 +1058,41 @@ export function encodeGrantWrite(i: GrantPlanInput): WriteSpec {
     },
   ] as const;
   return { address: i.account, abi: ACCOUNT_ABI, functionName: "grant", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "grant", args }) };
+}
+
+/**
+ * Next up 44 (RT-20261124-7): allow the keeper to act on `symbol` again, bound to the lending contracts shown. After the
+ * registry changes a collateral's contracts the router refuses the keeper on it until the owner signs this, having read
+ * every contract the keeper's repay would run.
+ */
+export function buildKeeperAssetPlan(i: { account: Address | null; deployment: Deployment | null; symbol: string; asset: Address; venues: readonly Address[] }): PlannedCall[] {
+  const d = i.deployment;
+  return [
+    {
+      step: 1,
+      kind: "keeper-asset",
+      wallet: "transaction",
+      title: `Keep the keeper on ${i.symbol} under these lending contracts`,
+      plain: `One transaction that lets the keeper repay, de-risk or close your ${i.symbol} position again, running only the ${i.venues.length} lending contract${i.venues.length === 1 ? "" : "s"} listed below. If the registry changes them again, the keeper stops on ${i.symbol} until you allow it again.`,
+      to: i.account,
+      toLabel: `your Oilskin account (${i.account ? short(i.account) : "…"}), calling the Oilskin router`,
+      functionName: "exec → setKeeperAsset",
+      args: [
+        { name: "collateral", value: `${i.symbol} (${short(i.asset)})` },
+        ...i.venues.map((v, n) => ({ name: n === 0 ? "current lending contract" : `previous lending contract ${n}`, value: v })),
+      ],
+      note: "router.setKeeperAsset(asset, true) records the hash of this exact list; a keeper's unwind on this collateral is refused whenever the registry's list differs from it.",
+      required: true,
+      encodable: !!i.account && !!d && !d.demo && i.venues.length > 0,
+    },
+  ];
+}
+
+/** account.exec(router, 0, setKeeperAsset(asset, true)) — Next up 44. */
+export function encodeKeeperAssetWrite(account: Address, router: Address, asset: Address): WriteSpec {
+  const inner = encodeFunctionData({ abi: ROUTER_ABI, functionName: "setKeeperAsset", args: [asset, true] });
+  const args = [router, 0n, inner] as const;
+  return { address: account, abi: ACCOUNT_ABI, functionName: "exec", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "exec", args }) };
 }
 
 /** account.revokeAll() — the one-button kill switch shown beside the grant. */

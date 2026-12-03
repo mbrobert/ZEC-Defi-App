@@ -11,10 +11,10 @@ import { useMode } from "@/lib/mode";
 import { DEMO_ACCOUNT, DEMO_ACCOUNT_STATE, DEMO_SNAPSHOT_AT } from "@/lib/demo";
 import { accountHf, collateralTotals, currentLtvBps, hfBand, liveLiquidationPrice } from "@/lib/math";
 import { chainRowsToShow, fromDemo, lpUnreadableNote, mergePositions, type PositionView } from "@/lib/positions";
-import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
+import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildKeeperAssetPlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { quoteErrorView, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
-import { cbZecCapNeeded, cbZecGrantPriceUsd, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runKeeperAsset, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
 import { cbzecPins } from "@/lib/env";
 import { fmtAgo, fmtAmount, fmtHf, fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import StatTile from "@/components/StatTile";
@@ -29,13 +29,13 @@ import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
 import { grantDebtUsd, grantSizingComplete, mergeGrantLines, sizingBasisOf, sizingChanged } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
-import { collateralPriceUsd, debtSumUnproven, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
+import { collateralPriceUsd, debtSumUnproven, readExitVenues, readHoldCloseNeeds, readKeeperGrant } from "@/lib/reads";
 import { readCbZecExit } from "@/lib/cbzec";
 import ZecExitStep from "@/components/ZecExitStep";
 import { runBaseExit } from "@/lib/exit";
 
-const ACTION_TITLE = { claim: "Claim rewards", unwind: "Close position", "hold-close": "Close the loan", grant: "Keeper protection", revoke: "Revoke every permission" } as const;
-const ACTION_DONE_TITLE = { claim: "Rewards sent to your wallet", unwind: "Position closed", "hold-close": "Loan closed", grant: "Keeper protection granted", revoke: "Every permission revoked" } as const;
+const ACTION_TITLE = { claim: "Claim rewards", unwind: "Close position", "hold-close": "Close the loan", grant: "Keeper protection", revoke: "Revoke every permission", "keeper-asset": "Keep the keeper on this collateral" } as const;
+const ACTION_DONE_TITLE = { claim: "Rewards sent to your wallet", unwind: "Position closed", "hold-close": "Loan closed", grant: "Keeper protection granted", revoke: "Every permission revoked", "keeper-asset": "The keeper may act on this collateral again" } as const;
 // FS-2: the Close that kept the collateral (the chain refused to return it in the same transaction).
 const UNWIND_DONE_KEPT =
   "The LP position was closed and what it returned went to your loan. No collateral was withdrawn: it stays at the lending venue, backing whatever is still owed.";
@@ -45,6 +45,7 @@ const ACTION_DONE_BODY = {
   "hold-close": "The loan was repaid and the collateral moved to your wallet, with any USDC left over. If the last step failed, your loan stays repaid and the coins wait in your Oilskin account: keep this panel open and press Try again — with nothing owed it only moves them.",
   grant: "The keeper may now reduce or close your positions, within the daily budgets shown, until the expiry shown. You can revoke it at any time.",
   revoke: "Every permission is cancelled. Nobody but your wallet can act on your account, so nobody will act for you if your health factor falls.",
+  "keeper-asset": "The keeper may repay, de-risk or close on this collateral again, running only the lending contracts you read. If the registry changes them again, it stops until you allow it again.",
 } as const;
 
 type Action =
@@ -52,6 +53,8 @@ type Action =
   | { kind: "grant" | "revoke"; position?: undefined; collateral?: undefined }
   /** Next up 1b: close a borrow-only loan (no LP) for one collateral asset. */
   | { kind: "hold-close"; position?: undefined; collateral: CollateralSymbol }
+  /** Next up 44: allow the keeper on a collateral again, bound to the lending contracts read and shown. */
+  | { kind: "keeper-asset"; position?: undefined; collateral: CollateralSymbol; venues: Address[] }
   | null;
 
 export default function DashboardPage() {
@@ -74,6 +77,7 @@ export default function DashboardPage() {
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const { grant, refetch: refetchGrant } = useKeeperGrant(s.mode === "demo" ? DEMO_ACCOUNT : (account?.account ?? null), deployment);
   const pendingVenues = usePendingVenues(deployment);
+  const [keeperAssetError, setKeeperAssetError] = useState<string | null>(null);
   const publicClient = usePublicClient({ chainId: CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
   const { signTypedDataAsync } = useSignTypedData();
@@ -282,6 +286,7 @@ export default function DashboardPage() {
     if (!action) return [];
     if (action.kind === "grant") return buildGrantPlan({ deployment, account: view.accountAddr, collateral: primary?.symbol ?? "cbBTC", nowSeconds: Math.floor(Date.now() / 1000) });
     if (action.kind === "revoke") return buildRevokeAllPlan({ account: view.accountAddr, deployment });
+    if (action.kind === "keeper-asset") return buildKeeperAssetPlan({ account: view.accountAddr, deployment, symbol: action.collateral, asset: BASE_TOKENS[action.collateral].address as Address, venues: action.venues });
     if (action.kind === "hold-close") return holdInput ? buildHoldClosePlan(holdInput) : [];
     const p = action.position!;
     const ids = p.positionId !== undefined ? [p.positionId] : [];
@@ -362,6 +367,10 @@ export default function DashboardPage() {
     const c = ctx();
     if (!action || !c || !view.accountAddr || !deployment) return null;
 
+    if (action.kind === "keeper-asset") {
+      const hash = await runKeeperAsset(c, { account: view.accountAddr, router: deployment.router, registry: deployment.registry, asset: BASE_TOKENS[action.collateral].address as Address, shown: action.venues }, emit);
+      return hash ? { account: view.accountAddr } : null;
+    }
     if (action.kind === "revoke") {
       const hash = await runRevokeAll(c, view.accountAddr, emit);
       if (hash) refetchGrant();
@@ -554,7 +563,7 @@ export default function DashboardPage() {
       {pendingVenues.length > 0 && (
         <div className="note note-warn" role="alert" data-testid="pending-venue">
           <b className="text-oil-ink">A lending contract change has been announced:</b>{" "}
-          {pendingVenues.map((p) => `${p.asset} to ${p.proposedVenue.slice(0, 6)}…${p.proposedVenue.slice(-4)} on ${new Date(p.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. If you do not want to be in the new contract, close the position or revoke your keeper permission before then.
+          {pendingVenues.map((p) => `${p.asset} to ${p.proposedVenue.slice(0, 6)}…${p.proposedVenue.slice(-4)} on ${new Date(p.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. If you do not want to be in the new contract, close the position before then. Once a change takes effect, the keeper stops acting on that collateral until you allow it again below, after reading every contract it would run.
         </div>
       )}
 
@@ -667,6 +676,40 @@ export default function DashboardPage() {
                 livePoolTokens={livePoolTokens}
                 ladder={ladder}
               />
+
+              {s.mode === "live" && deployment && !deployment.demo && view.holdings.length > 0 && (
+                <div className="card p-5 text-[13.5px]" data-testid="keeper-assets">
+                  <div className="font-semibold">The keeper on each collateral</div>
+                  <p className="mt-1 text-oil-ink3">
+                    The keeper acts on a collateral only under the lending contracts you allowed. After the registry changes them, it stops on that
+                    collateral until you allow it again — you will see every contract it would run before you sign.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {[...new Set(view.holdings.map((h) => h.symbol))].map((sym) => (
+                      <button
+                        key={sym}
+                        className="btn-ghost"
+                        disabled={!!action}
+                        data-testid={`keeper-asset-${sym}`}
+                        onClick={async () => {
+                          const c = ctx();
+                          if (!c) return;
+                          setKeeperAssetError(null);
+                          try {
+                            const venues = await readExitVenues(c.read, deployment.registry, BASE_TOKENS[sym as CollateralSymbol].address as Address);
+                            setAction({ kind: "keeper-asset", collateral: sym as CollateralSymbol, venues });
+                          } catch (e) {
+                            setKeeperAssetError((e as Error).message);
+                          }
+                        }}
+                      >
+                        Keep the keeper on {sym}
+                      </button>
+                    ))}
+                  </div>
+                  {keeperAssetError && <p className="mt-2 text-status-warn">The lending contracts could not be read, so nothing can be signed yet: {keeperAssetError}.</p>}
+                </div>
+              )}
 
               {view.lpUnreadable && (
                 <div className="card p-5 text-[13.5px]" role="alert">

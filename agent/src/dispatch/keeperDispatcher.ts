@@ -126,10 +126,23 @@ export interface KeeperDispatcherDeps {
 const GRANT_ERRORS = new Set(["NotGranted", "TokenNotBudgeted", "TokenBudgetExceeded", "ValueBudgetExceeded"]);
 /**
  * Reverts that mean "the grant is wrong", not "the market moved": refused PERMANENTLY, which escalates
- * grant-misconfigured to the owner once. `KeeperAssetNotAllowed` (AUDIT-2026-11-22, keeper asset binding) is one —
- * the owner has not allowed the keeper's unwind to name this collateral asset, and no retry can change that.
+ * grant-misconfigured to the owner once. (`KeeperAssetNotAllowed` left this set with Next up 44: since the router binds
+ * the keeper to the venue list the owner allowed, a registry migration makes it routine and the owner can clear it —
+ * it is a waiting refusal told at once, so no rung is abandoned and protection resumes when the owner allows again.)
  */
-const CONFIG_ERRORS = new Set(["NotActivePeripheral", "CallbackNotPermitted", "UnbudgetableSelector", "KeeperAssetNotAllowed"]);
+const CONFIG_ERRORS = new Set(["NotActivePeripheral", "CallbackNotPermitted", "UnbudgetableSelector"]);
+
+/** Next up 44: the owner has not allowed this collateral for the keeper, or its lending contracts changed since. */
+export function keeperAssetHold(rv: { name: string; args: readonly unknown[] } | null): DispatchResult | null {
+  if (rv?.name !== "KeeperAssetNotAllowed") return null;
+  return {
+    status: "REFUSED",
+    waiting: true,
+    escalateNow: true,
+    heldBy: "until the owner allows the keeper on this collateral",
+    reason: `the owner has not allowed the keeper to act on this collateral, or its lending contracts changed since they did (${rv.args.join(",")}). Only the owner can allow it again — on the dashboard, "Keep the keeper on" this collateral, after reading the contracts it lists. The keeper tries again every tick and acts as soon as they do`,
+  };
+}
 
 /**
  * ABI used for execAsKeeper simulation/sending: the account's functions plus
@@ -786,6 +799,8 @@ export class KeeperDispatcher implements Dispatcher {
     } catch (e) {
       const rv = revertName(e);
       if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `simulation reverted ${rv.name}(${rv.args.join(",")})` };
+      const assetHold = keeperAssetHold(rv);
+      if (assetHold) return assetHold;
       if (rv && CONFIG_ERRORS.has(rv.name)) {
         return { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}(${rv.args.join(",")}) — mis-issued grant` };
       }

@@ -1,4 +1,5 @@
 import { describe, it, before, after } from "node:test";
+import { keeperAssetHold } from "../src/dispatch/keeperDispatcher.js";
 import { MAX_CLOSE_IDS_PER_TX } from "../src/dispatch/policy.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -631,6 +632,28 @@ describe("health monitor — idempotency across crash-restart", () => {
     assert.equal(r.store.getDispatch(key)?.attempts, 0, "a hold is not an attempt");
     const told = r.escalations.filter((e) => /is held by the router's health gate/.test(e.reasons[0]!));
     assert.equal(told.length, 1, `told at once, and once: ${JSON.stringify(r.escalations)}`);
+    await r.store.close();
+  });
+
+  it("Next up 44: the keeper paused on a collateral (KeeperAssetNotAllowed) is told at once, names the owner's allow, and never abandons a rung — the last resort included", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0)); // under the last resort
+    const hold = keeperAssetHold({ name: "KeeperAssetNotAllowed", args: [ACCOUNT_A, "0xcb"] })!;
+    assert.equal(hold.status, "REFUSED");
+    assert.notEqual((hold as { permanent?: boolean }).permanent, true);
+    r.dispatcher.default = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : hold);
+    for (let i = 0; i < 6; i++) await r.tick();
+    const recs = r.store.listDispatches({ account: ACCOUNT_A });
+    assert.ok(recs.length > 0);
+    assert.ok(!recs.some((d) => d.status === "ABANDONED"), JSON.stringify(recs.map((d) => [d.rung, d.status])));
+    const told = r.escalations.filter((e) => /is held until the owner allows the keeper on this collateral/.test(e.reasons[0]!));
+    assert.ok(told.length >= 1, JSON.stringify(r.escalations));
+    assert.doesNotMatch(told[0]!.reasons[0]!, /health gate|mis-issued grant/);
+    // the owner allows it again: the same rung goes through on the next tick
+    r.dispatcher.default = (i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "CONFIRMED", txHash: ("0x" + "12".repeat(32)) as `0x${string}` });
+    await r.tick();
+    assert.ok(r.store.listDispatches({ account: ACCOUNT_A }).some((d) => d.status === "CONFIRMED"));
     await r.store.close();
   });
 

@@ -1693,6 +1693,24 @@ export const STRATEGY_ROUTER_ABI = [
   },
   {
     "type": "function",
+    "name": "setKeeperAsset",
+    "inputs": [
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "allowed",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "setSolanaRecipient",
     "inputs": [
       {
@@ -7449,6 +7467,7 @@ export const SELECTORS = {
     "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256))": "0x16e05d79",
     "openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": "0x3c2639d6",
     "openLpOnly((uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": "0x7d24b87e",
+    "setKeeperAsset(address,bool)": "0x57b8b06e",
     "setSolanaRecipient(bytes32)": "0xf182211c",
     "solanaRecipient(address)": "0x1986f661",
     "sweep(address[])": "0x780469bb",
