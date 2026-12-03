@@ -49,6 +49,12 @@ export interface PerpsVenueParams {
   maxLeverage: number;
   /** Tier-0 maintenance margin rate, bps — `maintenanceMarginRateBps(maxLeverage)` (ZEC: 500). */
   mmrBps: number;
+  /**
+   * The market's margin table at startup (`perpAssetInfo`; ZEC: 52, "tiered 10x (2)"). `mmrBps` is tier 0 of THIS
+   * table: a different id later means Hyperliquid re-tiered the market and that rate may no longer apply, so P1 refuses
+   * to value the position (RT-20261127-16). Not a venue immutable — read from the precompile, not the venue.
+   */
+  marginTableId: number;
   usdcTokenIndex: number;
   usdcWeiDecimals: number;
   usdcEvmDecimals: number;
@@ -222,12 +228,21 @@ export class PerpsReader {
       read("MAX_NOTIONAL_E6"),
       read("DEFAULT_RESERVE_MULTIPLE_BPS"),
     ]);
+    // The margin table the tier-0 rate below belongs to, read once beside the immutables (an unreadable answer stops startup).
+    const info = await this.dl(
+      "perpAssetInfo(0x80a)",
+      () => this.client.call({ to: HYPERCORE_PRECOMPILES.perpAssetInfo, data: encodePrecompileInput.perpAssetInfo(Number(perpAsset)) }),
+      signal
+    );
+    if (!info.data) throw new PrecompileDecodeError("perpAssetInfo(0x80a)", "empty answer");
+    const { marginTableId } = decodePerpAssetInfo(info.data);
     const p: PerpsVenueParams = {
       venue: this.venue,
       perpAsset: Number(perpAsset),
       szDecimals: Number(szDecimals),
       maxLeverage: Number(maxLeverage),
       mmrBps: maintenanceMarginRateBps(Number(maxLeverage)),
+      marginTableId,
       usdcTokenIndex: Number(usdcTokenIndex),
       usdcWeiDecimals: Number(usdcWeiDecimals),
       usdcEvmDecimals: Number(usdcEvmDecimals),

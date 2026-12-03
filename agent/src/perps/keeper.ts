@@ -59,6 +59,7 @@ export function checkVenueAgainstFacts(p: PerpsVenueParams, chainId: number): st
   if (p.perpAsset !== HYPERLIQUID.zec.index) diffs.push(`PERP_ASSET ${p.perpAsset} ≠ the facts' ZEC index ${HYPERLIQUID.zec.index}`);
   if (p.szDecimals !== HYPERLIQUID.zec.szDecimals) diffs.push(`SZ_DECIMALS ${p.szDecimals} ≠ ${HYPERLIQUID.zec.szDecimals}`);
   if (p.maxLeverage !== HYPERLIQUID.zec.maxLeverage) diffs.push(`MAX_LEVERAGE ${p.maxLeverage} ≠ ${HYPERLIQUID.zec.maxLeverage}`);
+  if (p.marginTableId !== HYPERLIQUID.zec.marginTableId) diffs.push(`margin table ${p.marginTableId} ≠ ${HYPERLIQUID.zec.marginTableId} (perpAssetInfo; the tier-0 maintenance rate is the facts' table's)`);
   if (p.usdcTokenIndex !== HYPERLIQUID.usdc.tokenIndex) diffs.push(`USDC_TOKEN_INDEX ${p.usdcTokenIndex} ≠ ${HYPERLIQUID.usdc.tokenIndex}`);
   if (p.usdcWeiDecimals !== HYPERLIQUID.usdc.weiDecimals) diffs.push(`USDC_WEI_DECIMALS ${p.usdcWeiDecimals} ≠ ${HYPERLIQUID.usdc.weiDecimals}`);
   if (p.usdcEvmDecimals !== HYPERLIQUID.usdc.evmDecimals) diffs.push(`USDC_EVM_DECIMALS ${p.usdcEvmDecimals} ≠ ${HYPERLIQUID.usdc.evmDecimals}`);

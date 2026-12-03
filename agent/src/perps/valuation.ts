@@ -104,6 +104,9 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   if (s.assetInfo.szDecimals !== params.szDecimals || s.assetInfo.maxLeverage !== params.maxLeverage) {
     reasons.push(`P1 venue parameters moved: szDecimals ${s.assetInfo.szDecimals} / maxLeverage ${s.assetInfo.maxLeverage} versus the deployed ${params.szDecimals} / ${params.maxLeverage} (protect would revert VenueParamsChanged)`);
   }
+  if (s.assetInfo.marginTableId !== params.marginTableId) {
+    reasons.push(`P1 the market moved to margin table ${s.assetInfo.marginTableId} from ${params.marginTableId} (read at startup): the maintenance rate ${params.mmrBps} bps is tier 0 of the old table and may no longer apply`);
+  }
   if (s.assetInfo.onlyIsolated) reasons.push("P1 the venue marks this market isolated-only; the cross-margin rule does not apply");
 
   // P2 mark versus oracle, the venue's own bound

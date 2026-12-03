@@ -60,6 +60,7 @@ export const PARAMS: PerpsVenueParams = {
   szDecimals: SZ_DEC,
   maxLeverage: MAX_LEV,
   mmrBps: MMR,
+  marginTableId: 52,
   usdcTokenIndex: 0,
   usdcWeiDecimals: 8,
   usdcEvmDecimals: 6,
@@ -93,7 +94,7 @@ export interface SceneOpts {
   nowS?: bigint;
   isolated?: boolean;
   leverage?: number;
-  assetInfo?: Partial<{ szDecimals: number; maxLeverage: number; onlyIsolated: boolean }>;
+  assetInfo?: Partial<{ marginTableId: number; szDecimals: number; maxLeverage: number; onlyIsolated: boolean }>;
   readFailures?: { what: string; reason: string }[];
   missing?: ("position" | "summary" | "markRaw" | "spot")[];
 }
@@ -188,6 +189,8 @@ export interface PendingAction {
 }
 
 export interface FakeAssetInfo {
+  /** ZEC's table 52 unless a test re-tiers the market (RT-20261127-16). */
+  marginTableId?: number;
   szDecimals: number;
   maxLeverage: number;
   onlyIsolated: boolean;
@@ -308,7 +311,7 @@ export class FakeHyperEvm {
       case "oraclePx":
         return encodeAbiParameters([{ type: "uint64" }], [this.oracle]);
       case "perpAssetInfo":
-        return encodeAbiParameters([{ type: "tuple", components: [{ type: "string" }, { type: "uint32" }, { type: "uint8" }, { type: "uint8" }, { type: "bool" }] }], [["ZEC", 52, this.assetInfo.szDecimals, this.assetInfo.maxLeverage, this.assetInfo.onlyIsolated]]);
+        return encodeAbiParameters([{ type: "tuple", components: [{ type: "string" }, { type: "uint32" }, { type: "uint8" }, { type: "uint8" }, { type: "bool" }] }], [["ZEC", this.assetInfo.marginTableId ?? 52, this.assetInfo.szDecimals, this.assetInfo.maxLeverage, this.assetInfo.onlyIsolated]]);
       case "accountMarginSummary": {
         const [, user] = decodeAbiParameters([{ type: "uint32" }, { type: "address" }], data);
         const a = this.accounts.get(user.toLowerCase());
