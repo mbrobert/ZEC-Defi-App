@@ -10,8 +10,12 @@
  *                   (0 = the keeper pays fair value; the grant's allowance is headroom, never profit by
  *                   default), sized so that afterwards HF ≥ disarm AND Kamino's LTV cap lets the withdraw
  *                   happen at all (`SOLANA-ARCHITECTURE.md` §3);
+ *   • repay-only, short — no sale can be made (keeper capital short, no sale allowed, a price check clear…) but the
+ *                   Account holds idle USDC: ALL of it is repaid (or the repay budget's remainder), which the program
+ *                   accepts though HF stays under the disarm level (RT-20261127-5: the cross-chain reserve is sized
+ *                   to the rung exactly, so this is how it is ever used);
  *   • refused     — a bound the keeper cannot move binds (no live grant, the rung not allowed, keeper capital
- *                   short of what a sale needs), or a sale is needed while a klend price check is clear on the ZEC
+ *                   short of what a sale needs, with no idle USDC), or a sale is needed while a klend price check is clear on the ZEC
  *                   reserve or the obligation (`saleAllowed` false: a ZEC or USDC TWAP lagging spot — RT-20261126-21,
  *                   Next up 133; a wait, not permanent). A grant budget that binds is NOT a refusal: the program
  *                   accepts an action that exhausts a budget, so the plan clamps to it and says so.
@@ -123,16 +127,27 @@ export function planProtect(i: PlanInput): ProtectPlan {
     return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repay), note };
   }
 
+  // ---- RT-20261127-5: idle USDC short of the need is still repaid — ALL of it (or the repay budget's remainder, when
+  //      that is smaller). The program accepts a plain repay that leaves the Account with no USDC, or exhausts the repay
+  //      budget, though HF stays under the disarm level (`protection_effective`). The cross-chain reserve is sized to
+  //      lift HF from exactly the repay rung, which fires only below it, so without this it never answered the rung it
+  //      exists for: the plan fell through to a sale the default keeper capital of 0 cannot fund, and was abandoned.
+  //      Used wherever a sale is not planned; the rest of the fall is the next rung's (the de-risk rung crosses a chain
+  //      for a linked pair, or sells).
+  const spendAllIdle = (why: string): ProtectPlan | null => {
+    if (v.idleUsdc <= 0n || i.grant.repayLeft <= 0n) return null;
+    const repayUsdc = minBig(v.idleUsdc, i.grant.repayLeft);
+    const repaid = Number(repayUsdc) / USDC_UNIT;
+    const bound = repayUsdc === v.idleUsdc ? "all the Account's idle USDC" : "the repay budget binds: its remainder";
+    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `${why}; ${bound} repaid: ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed for the disarm level (RT-20261127-5)` };
+  };
+  const refuseOrSpendIdle = (reason: string): ProtectPlan => spendAllIdle(reason) ?? { kind: "refused", reason, permanent: false };
+
   // ---- no sale while a klend price check is clear (RT-20261126-21, Next up 37): the program refuses a sale unless all
-  //      six bits are set. Idle USDC short of the need is repaid only when it exhausts the repay budget — the program
-  //      refuses a repay that neither reaches the disarm level nor exhausts the budget (ProtectionIneffective; review of
-  //      Next up 37, M-1) — otherwise the rung waits for every check, not counted as a failure.
+  //      six bits are set. Idle USDC short of the need is repaid in full (above); with none, the rung waits for every
+  //      check, not counted as a failure.
   if (!v.saleAllowed) {
-    if (i.grant.repayLeft > 0n && v.idleUsdc >= i.grant.repayLeft) {
-      const repaid = Number(i.grant.repayLeft) / USDC_UNIT;
-      return { kind: "repay-only", rungId: i.rung.id, repayUsdc: i.grant.repayLeft, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `no sale while a klend price check is clear (a ZEC or USDC TWAP lags spot): the repay budget binds, ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC repaid from idle` };
-    }
-    return { kind: "refused", reason: `a sale needs every klend price check, and the ZEC reserve's or the obligation's price status (the USDC reserve's, which it carries) lacks a TWAP or heuristic bit; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`, permanent: false };
+    return refuseOrSpendIdle(`a sale needs every klend price check, and the ZEC reserve's or the obligation's price status (the USDC reserve's, which it carries) lacks a TWAP or heuristic bit; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`);
   }
 
   // ---- sale: idle first, then the keeper pays X for Y ZEC at P × (1 − d)
@@ -149,9 +164,9 @@ export function planProtect(i: PlanInput): ProtectPlan {
   const sellLeft = Number(i.grant.sellLeft) / ZEC_UNIT;
   const keeperCash = Number(i.keeperUsdc) / USDC_UNIT;
   let note: string | undefined;
-  if (Y > C) return { kind: "refused", reason: `a sale of ${Y.toFixed(4)} ZEC exceeds the ${C.toFixed(4)} ZEC of collateral — the position cannot reach the disarm level`, permanent: false };
-  if (!i.grant.sellAllowed) return { kind: "refused", reason: "the grant allows no sale — the owner chose repay-only — and idle USDC cannot reach the disarm level; only the owner can add USDC, repay or close", permanent: false };
-  if (sellLeft <= 0) return { kind: "refused", reason: "sell budget for this period is exhausted and idle USDC cannot reach the disarm level", permanent: false };
+  if (Y > C) return refuseOrSpendIdle(`a sale of ${Y.toFixed(4)} ZEC exceeds the ${C.toFixed(4)} ZEC of collateral — the position cannot reach the disarm level`);
+  if (!i.grant.sellAllowed) return refuseOrSpendIdle("the grant allows no sale — the owner chose repay-only — and idle USDC cannot reach the disarm level; only the owner can add USDC, repay or close");
+  if (sellLeft <= 0) return refuseOrSpendIdle("sell budget for this period is exhausted and idle USDC cannot reach the disarm level");
   if (Y > sellLeft) {
     note = `sell budget binds: ${sellLeft.toFixed(4)} of ${Y.toFixed(4)} ZEC (the program accepts an exhausted budget)`;
     Y = sellLeft;
@@ -163,14 +178,14 @@ export function planProtect(i: PlanInput): ProtectPlan {
     X = Math.max(0, repayRoom);
     Y = X / (P * (1 - d));
   }
-  if (X > keeperCash) return { kind: "refused", reason: `keeper capital short: the sale needs ${X.toFixed(2)} USDC, the keeper has ${keeperCash.toFixed(2)}`, permanent: false };
-  if (!(Y > 0) || !(X > 0)) return { kind: "refused", reason: "nothing to sell after the bounds", permanent: false };
+  if (X > keeperCash) return refuseOrSpendIdle(`keeper capital short: the sale needs ${X.toFixed(2)} USDC, the keeper has ${keeperCash.toFixed(2)}`);
+  if (!(Y > 0) || !(X > 0)) return refuseOrSpendIdle("nothing to sell after the bounds");
   const sellZec = BigInt(Math.floor(Y * ZEC_UNIT));
   // In base units (M-1): the idle part is never more than the Account holds nor the budget allows, and the
   // keeper's part never more than the budget's remainder nor the keeper's own USDC.
   const r1Units = minBig(v.idleUsdc, i.grant.repayLeft);
   const keeperUsdcIn = minBig(BigInt(Math.ceil(X * USDC_UNIT)), i.grant.repayLeft - r1Units, i.keeperUsdc);
-  if (keeperUsdcIn <= 0n) return { kind: "refused", reason: "nothing to sell after the bounds", permanent: false };
+  if (keeperUsdcIn <= 0n) return refuseOrSpendIdle("nothing to sell after the bounds");
   const repayUsdc = r1Units + keeperUsdcIn;
   return { kind: "sale", rungId: i.rung.id, repayUsdc, keeperUsdcIn, sellZec, expectedHf: hfAfter(C - Y, P, LT, Dp - X), note };
 }

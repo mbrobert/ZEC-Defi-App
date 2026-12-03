@@ -68,15 +68,18 @@ test("planProtect with a TWAP bit clear: enough idle USDC → the same repay-onl
   assert.deepEqual(a, b);
 });
 
-test("planProtect with a TWAP bit clear: idle short → never a sale; a repay only when it exhausts the budget, else a wait", () => {
+test("planProtect with a TWAP bit clear: idle short → never a sale; all the idle USDC repaid (RT-20261127-5), else a wait", () => {
   const withSale = planProtect(input(ok(P, 50, true)));
   assert.equal(withSale.kind, "sale", "control: all six bits → today's sale");
-  // 50 USDC idle against a 5,000 budget: the program would refuse it as ineffective (review of Next up 37, M-1).
+  // 50 USDC idle against a 5,000 budget: until RT-20261127-5 the program refused it as ineffective (review of Next up
+  // 37, M-1) and the rung waited; it now accepts a plain repay that leaves the Account with no USDC, so all 50 go.
   const short = planProtect(input(ok(P, 50, false)));
-  assert.equal(short.kind, "refused");
-  if (short.kind === "refused") {
-    assert.equal(short.permanent, false);
-    assert.match(short.reason, /a sale needs every klend price check/);
+  assert.equal(short.kind, "repay-only");
+  if (short.kind === "repay-only") {
+    assert.equal(short.repayUsdc, 50n * USDC);
+    assert.equal(short.sellZec, 0n);
+    assert.match(short.note ?? "", /a sale needs every klend price check/);
+    assert.match(short.note ?? "", /all the Account's idle USDC repaid/);
   }
   // Idle reaches a binding budget: the budget is repaid (the program accepts an exhausted budget).
   const binding = planProtect({ ...input(ok(P, 50, false)), grant: { ...input(ok(P, 50, false)).grant, repayLeft: 40n * USDC } });

@@ -21,10 +21,10 @@
 //! What the chain checks that Base decides off-chain: the grant is live and the rung is allowed; the budgets
 //! are charged from the ARGUMENTS before any CPI; the refreshed health factor is actually below the named
 //! rung, and the named rung is the most severe crossed rung the grant allows; and afterwards the health
-//! factor reached the rung's disarm level or a budget is exhausted — an action that changed nothing cannot
-//! succeed. Collateral leaves Kamino only into the Account's own token account, and leaves that account for
-//! the keeper's only in the amount Kamino released, paid for by money this instruction itself received from
-//! the keeper. Nothing is ever left delegated.
+//! factor reached the rung's disarm level or a budget is exhausted, or a plain repay spent all the Account's idle
+//! USDC (RT-20261127-5) — an action that changed nothing cannot succeed. Collateral leaves Kamino only into the
+//! Account's own token account, and leaves that account for the keeper's only in the amount Kamino released, paid
+//! for by money this instruction itself received from the keeper. Nothing is ever left delegated.
 
 use crate::errors::OilskinError;
 use crate::events::KeeperProtected;
@@ -157,6 +157,24 @@ fn check_sale_price(
 /// impossibly, more). Pure, so the refund rule can be tested.
 fn unused_repay(asked: u64, repaid: u64) -> u64 {
     asked.saturating_sub(repaid)
+}
+
+/// The outcome check (step 6): the action reached the rung's disarm level, or exhausted a budget, or — a plain repay
+/// only (`sell_zec == 0`) — spent every unit of the Account's idle USDC (`idle_left` = what the Account holds after the
+/// repay). Without the last, the cross-chain reserve could never answer the repay rung it exists for: it is sized to lift
+/// HF from exactly the rung to its disarm level, the rung fires only strictly below it, so the need always exceeds it
+/// and the repay was refused as ineffective while the reserve sat unused (RT-20261127-5). A sale gets no such pass: a
+/// sale that changed nothing is still refused. A repay of nothing is refused earlier (`ZeroAmount`).
+fn protection_effective(
+    hf_after: u64,
+    disarm_hf_bps: u64,
+    repay_exhausted: bool,
+    sell_zec: u64,
+    sell_exhausted: bool,
+    repay_usdc: u64,
+    idle_left: u64,
+) -> bool {
+    hf_after >= disarm_hf_bps || repay_exhausted || (sell_zec > 0 && sell_exhausted) || (sell_zec == 0 && repay_usdc > 0 && idle_left == 0)
 }
 
 /// cToken units to withdraw for `sell_zec` ZEC base units at the reserve's exchange rate (liquidity_total ÷
@@ -296,6 +314,9 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
         kamino::refresh_after(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     }
     let repay_exhausted = grant.repay_usdc_spent >= grant.repay_usdc_per_period;
+    // RT-20261127-5: a plain repay that leaves the Account with no USDC at all used everything the owner kept on Solana
+    // for this (the cross-chain reserve is sized to lift HF from exactly the repay rung, which fires only below it).
+    let idle_left = ctx.accounts.account_usdc.amount;
 
     // 5. Then withdraw what that payment earned, and pay exactly that to the keeper's own ZEC account.
     let mut sold_zec = 0u64;
@@ -335,7 +356,8 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
         kamino::refresh_after(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     }
 
-    // 6. The action must have worked: disarm level reached, or a budget exhausted, or nothing left to protect.
+    // 6. The action must have worked: disarm level reached, or a budget exhausted, or nothing left to protect, or (a
+    //    plain repay) all the Account's idle USDC spent.
     let hf_after = if kamino::obligation_is_open(&ctx.accounts.obligation)? {
         let after = kamino::read_obligation(&ctx.accounts.obligation, clock.slot)?;
         health::hf_bps(&after)?
@@ -343,7 +365,7 @@ pub fn handler<'info>(ctx: Context<'info, KeeperProtect<'info>>, rung_id: u8, re
         health::HF_NO_DEBT
     };
     require!(
-        hf_after >= rung.disarm_hf_bps || repay_exhausted || (sell_zec > 0 && sell_exhausted),
+        protection_effective(hf_after, rung.disarm_hf_bps, repay_exhausted, sell_zec, sell_exhausted, repay_usdc, idle_left),
         OilskinError::ProtectionIneffective
     );
 
@@ -506,6 +528,21 @@ mod tests {
     /// klend's collateral → liquidity conversion as the program models it: floor(ctokens × L ÷ S).
     fn liquidity_for(ctokens: u64, liquidity_total: u128, supply: u64) -> u64 {
         ((ctokens as u128) * liquidity_total / (supply as u128)) as u64
+    }
+
+    #[test]
+    fn rt_20261127_5_a_plain_repay_that_spends_every_idle_unit_is_effective_a_sale_or_a_partial_repay_is_not() {
+        // The reserve on the 1.625 entry's ladder lifts HF from 1.40 to 1.46 exactly; the rung fires below 1.40, so HF
+        // lands short of the disarm level: accepted only because the Account has nothing left.
+        assert!(protection_effective(14_599, 14_600, false, 0, false, 164_383_562, 0), "the whole reserve, HF short of disarm");
+        assert!(!protection_effective(14_599, 14_600, false, 0, false, 164_383_561, 1), "one unit kept back: still ineffective");
+        assert!(!protection_effective(14_599, 14_600, false, 0, false, 0, 0), "nothing repaid");
+        assert!(!protection_effective(14_599, 14_600, false, 100_000_000, false, 164_383_562, 0), "a sale gets no such pass");
+        // unchanged: the disarm level, an exhausted repay budget, a sale that exhausts the sell budget
+        assert!(protection_effective(14_600, 14_600, false, 0, false, 1, 5));
+        assert!(protection_effective(13_000, 14_600, true, 0, false, 1, 5));
+        assert!(protection_effective(13_000, 14_600, false, 1, true, 1, 5));
+        assert!(!protection_effective(13_000, 14_600, false, 0, true, 1, 5), "an exhausted SELL budget does not excuse a repay");
     }
 
     #[test]

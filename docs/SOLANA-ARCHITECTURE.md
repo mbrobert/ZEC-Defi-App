@@ -231,7 +231,11 @@ Checks, in order, each a named error:
    (`SaleBelowFloor`), then transfer the delta, PDA-signed, into `keeper_zec` (a ZEC token account the keeper
    owns). No SPL approval is ever made.
 7. **Outcome check:** HF after ≥ `LADDER[rung_id].disarm_hf_bps`, **or** the repay budget is now exhausted,
-   **or** (on a sale) the sell budget is — otherwise `ProtectionIneffective`: an action that changed nothing
+   **or** (on a sale) the sell budget is, **or** (a plain repay, `sell_zec = 0`) it left the Account's USDC token
+   account empty — all the idle USDC went to the debt (RT-20261127-5: the cross-chain reserve is sized to lift HF from
+   exactly the repay rung, which fires only below it, so it never reaches the disarm level on its own; a donation landing
+   first leaves a remainder and costs the keeper one refused tick, and the next tick repays the donation too) —
+   otherwise `ProtectionIneffective`: an action that changed nothing
    cannot be recorded as a success (Base's "a confirmed action that did not clear its rung re-arms it" becomes
    a chain-level refusal).
 8. Event `KeeperProtected { account, keeper, rung, repaid_usdc, sold_zec, hf_before_bps, hf_after_bps }`.
