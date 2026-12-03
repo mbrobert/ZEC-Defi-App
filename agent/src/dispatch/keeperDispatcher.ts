@@ -3,6 +3,7 @@ import {
   ContractFunctionRevertedError,
   ContractFunctionZeroDataError,
   decodeFunctionResult,
+  encodeFunctionData,
   formatUnits,
   parseEventLogs,
   type Account,
@@ -113,6 +114,12 @@ export interface KeeperDispatcherDeps {
     maxValueProbes: number;
     /** Warn/escalate when the grant expires within this many seconds. */
     grantExpiryWarnS: number;
+    /**
+     * RT-20261126-34: the most a re-priced send may offer per gas (max fee, wei). A replacement that would need more is
+     * not sent, and the unmined send goes on being told every `waitingEscalateS`. Absent = no cap (a founder's number
+     * to set; the audit gives none).
+     */
+    repriceMaxFeePerGasWei?: bigint;
   };
   now?: () => Date;
   notifier?: Notifier;
@@ -566,6 +573,16 @@ export function usdcNeededFor(v: OkValuation, targetHf: number, usdc: Address): 
   return needed > row.amount ? row.amount : needed;
 }
 
+/** RT-20261126-34: one version of a keeper send under a nonce (see `KeeperDispatcher.sentUnder`). */
+interface SentVersion {
+  hash: Hex;
+  to: Address;
+  data: Hex;
+  gas: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}
+
 export class KeeperDispatcher implements Dispatcher {
   private readonly now: () => Date;
   private readonly decimalsCache = new Map<string, number>();
@@ -576,6 +593,13 @@ export class KeeperDispatcher implements Dispatcher {
   constructor(private readonly d: KeeperDispatcherDeps) {
     this.now = d.now ?? (() => new Date());
   }
+
+  /**
+   * RT-20261126-34: what this process broadcast under each keeper nonce, oldest first — the hash, the call and the
+   * fees it offered — so a send priced under a base fee that then rose can be re-sent at the same nonce, and a
+   * receipt of any version of it is found. In memory: after a restart the node's copy of the transaction is read.
+   */
+  private readonly sentUnder = new Map<number, SentVersion[]>();
 
   /** RT-20261124-12 (Next up 40): the queue the nonce-read-to-broadcast sections run through, one at a time. */
   private sendQueue: Promise<unknown> = Promise.resolve();
@@ -655,6 +679,21 @@ export class KeeperDispatcher implements Dispatcher {
         return { kind: "out" };
       }
       if (again) return { kind: "receipt", receipt: again };
+      // RT-20261126-34: a re-priced send has earlier versions under the same nonce, and the one that mined may be any.
+      for (const v of this.sentUnder.get(sent) ?? []) {
+        if (v.hash.toLowerCase() === hash.toLowerCase()) continue;
+        try {
+          const r = await this.call("getTransactionReceipt(version)", signal, () =>
+            this.d.client.getTransactionReceipt({ hash: v.hash }).catch((e: unknown) => {
+              if (e instanceof BaseError && /not be found|not found/i.test(e.shortMessage)) return null;
+              throw e;
+            })
+          );
+          if (r) return { kind: "receipt", receipt: r };
+        } catch {
+          return { kind: "out" };
+        }
+      }
       // Final only by the SAFE head (review of Next up 42, H1): load-balanced nodes disagree, and a burn judged replaced
       // on a lagging receipt read — then mined — would leave its crossing closed and its USDC undelivered.
       let safe = -1;
@@ -673,6 +712,99 @@ export class KeeperDispatcher implements Dispatcher {
   /** The keeper's pending nonce, which every send is pinned to and persisted with (M-2). Throws if unreadable. */
   private pendingNonce(signal?: AbortSignal): Promise<number> {
     return this.call("getTransactionCount", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "pending" }));
+  }
+
+  /** The fees viem's own default would offer now (max fee = 1.2 × the latest base fee + the node's suggested tip). */
+  private fees(signal?: AbortSignal): Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }> {
+    return this.call("estimateFeesPerGas", signal, () => this.d.client.estimateFeesPerGas({ chain: this.d.wallet.chain, type: "eip1559" } as never) as Promise<{ maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }>);
+  }
+
+  /**
+   * RT-20261126-34: broadcast `execAsKeeper(calls)` from the keeper under `nonce`, with its gas limit and fees fixed
+   * here (the same numbers viem's own default would pick), and remember the version so it can be re-priced.
+   */
+  private async sendExec(account: Address, calls: readonly { target: Address; value: bigint; data: Hex; callback: boolean }[], nonce: number, signal?: AbortSignal): Promise<Hex> {
+    const fees = await this.fees(signal);
+    const gas = await this.call("estimateGas", signal, () =>
+      this.d.client.estimateContractGas({ address: account, abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls], account: this.d.wallet.account, nonce } as never)
+    );
+    const hash = await this.call("sendTransaction", signal, () =>
+      this.d.wallet.writeContract({
+        address: account,
+        abi: keeperExecAbi,
+        functionName: "execAsKeeper",
+        args: [calls],
+        nonce,
+        gas,
+        type: "eip1559",
+        maxFeePerGas: fees.maxFeePerGas,
+        maxPriorityFeePerGas: fees.maxPriorityFeePerGas,
+        account: this.d.wallet.account,
+        chain: this.d.wallet.chain,
+      } as never)
+    );
+    const data = encodeFunctionData({ abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls] as never });
+    this.sentUnder.set(nonce, [{ hash, to: account, data, gas, ...fees }]);
+    return hash;
+  }
+
+  /**
+   * RT-20261126-34: a send still unmined under its nonce that the market has priced out — its max fee under the
+   * latest base fee, or its tip under the node's suggestion — is re-sent at the SAME nonce, same call and gas limit,
+   * at viem's fees for now, raised to at least 110 % of what it offered (the node's replacement rule: go-ethereum's
+   * txpool `PriceBump`, 10). Only one version can ever mine. Returns the new hash, or null when it is not stuck, its
+   * version cannot be told to be ours (after a restart the node's own copy must name the keeper and the nonce), the
+   * replacement would pass `repriceMaxFeePerGasWei`, or the node refuses it — the caller keeps the send as it is.
+   */
+  private async reprice(record: DispatchRecord, hash: Hex, signal: AbortSignal | undefined, log: Logger): Promise<Hex | null> {
+    const nonce = record.sentNonce;
+    if (nonce === undefined || !this.d.wallet?.account) return null;
+    const versions = this.sentUnder.get(nonce) ?? [];
+    let last: SentVersion | undefined = versions.find((v) => v.hash.toLowerCase() === hash.toLowerCase());
+    if (!last) {
+      try {
+        const tx = await this.call("getTransaction", signal, () => this.d.client.getTransaction({ hash }));
+        if (tx.blockNumber !== null || tx.nonce !== nonce || tx.from.toLowerCase() !== this.d.keeper.toLowerCase() || !tx.to) return null;
+        if (tx.maxFeePerGas === undefined || tx.maxPriorityFeePerGas === undefined) return null;
+        last = { hash, to: tx.to, data: tx.input, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas };
+      } catch {
+        return null;
+      }
+    }
+    let baseFee: bigint | null | undefined;
+    let now: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
+    try {
+      baseFee = (await this.call("getBlock(latest)", signal, () => this.d.client.getBlock({ blockTag: "latest" }))).baseFeePerGas;
+      now = await this.fees(signal);
+    } catch {
+      return null;
+    }
+    if (baseFee === null || baseFee === undefined) return null;
+    const tipNow = now.maxPriorityFeePerGas;
+    if (last.maxFeePerGas >= baseFee && last.maxPriorityFeePerGas >= tipNow) return null;
+    const bump = (x: bigint) => x + (x + 9n) / 10n;
+    const tip = tipNow > bump(last.maxPriorityFeePerGas) ? tipNow : bump(last.maxPriorityFeePerGas);
+    let maxFee = now.maxFeePerGas > bump(last.maxFeePerGas) ? now.maxFeePerGas : bump(last.maxFeePerGas);
+    if (maxFee < tip) maxFee = tip;
+    const cap = this.d.config.repriceMaxFeePerGasWei;
+    if (cap !== undefined && maxFee > cap) {
+      log.error("a send priced out by the market cannot be re-priced inside the keeper's fee cap — it stays unmined", { nonce, hash, baseFee: baseFee.toString(), wouldOffer: maxFee.toString(), cap: cap.toString() });
+      return null;
+    }
+    let next: Hex;
+    try {
+      next = await this.serialised(() =>
+        this.call("sendTransaction(reprice)", signal, () =>
+          this.d.wallet.sendTransaction({ to: last!.to, data: last!.data, nonce, gas: last!.gas, type: "eip1559", maxFeePerGas: maxFee, maxPriorityFeePerGas: tip, account: this.d.wallet.account, chain: this.d.wallet.chain } as never)
+        )
+      );
+    } catch (e) {
+      log.warn("re-pricing a stuck send failed — it is kept as it is", { nonce, hash, error: errMsg(e) });
+      return null;
+    }
+    this.sentUnder.set(nonce, [...versions.filter((v) => v.hash.toLowerCase() !== last!.hash.toLowerCase()), last, { hash: next, to: last.to, data: last.data, gas: last.gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }]);
+    log.warn("re-priced a send the market had priced out — same nonce, same call", { nonce, was: hash, now: next, baseFee: baseFee.toString(), oldMaxFee: last.maxFeePerGas.toString(), maxFee: maxFee.toString(), tip: tip.toString() });
+    return next;
   }
 
   /** Chain time; falls back to the host clock only when the head cannot be read. */
@@ -901,17 +1033,7 @@ export class KeeperDispatcher implements Dispatcher {
     });
     let txHash: Hex;
     try {
-      txHash = await this.call("sendTransaction", signal, () =>
-        this.d.wallet.writeContract({
-          address: account,
-          abi: keeperExecAbi,
-          functionName: "execAsKeeper",
-          args: [calls],
-          nonce,
-          account: this.d.wallet.account,
-          chain: this.d.wallet.chain,
-        })
-      );
+      txHash = await this.sendExec(account, calls, nonce, signal);
     } catch (e) {
       const rv = revertName(e);
       if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `send reverted ${rv.name}` };
@@ -1051,9 +1173,7 @@ export class KeeperDispatcher implements Dispatcher {
     log.warn("sending execAsKeeper (closeLpAndBurn)", { closeIds: plan.closeIds.map(String), calls: calls.length, usdcNeeded: intent.usdcNeeded?.toString() ?? null, expectedProceedsUsdc: plan.expectedProceedsUsdc?.toString() ?? null, recipient, nonce });
     let txHash: Hex;
     try {
-      txHash = await this.call("sendTransaction", signal, () =>
-        this.d.wallet.writeContract({ address: account, abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls], nonce, account: this.d.wallet.account, chain: this.d.wallet.chain })
-      );
+      txHash = await this.sendExec(account, calls, nonce, signal);
     } catch (e) {
       const rv = revertName(e);
       if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `send reverted ${rv.name}` };
@@ -1107,8 +1227,9 @@ export class KeeperDispatcher implements Dispatcher {
 
   async confirmBurn(record: DispatchRecord, signal?: AbortSignal): Promise<BurnResult> {
     // A Solana record carries the Base hash in `bridge.burnTxHash` (its `txHash` is Solana-shaped); a Base record in `txHash`.
-    const hash = (record.bridge?.burnTxHash ?? record.txHash) as Hex | undefined;
-    if (!hash) return { status: "FAILED", error: "confirmBurn called without a Base transaction hash" };
+    const sentHash = (record.bridge?.burnTxHash ?? record.txHash) as Hex | undefined;
+    if (!sentHash) return { status: "FAILED", error: "confirmBurn called without a Base transaction hash" };
+    let hash: Hex = sentHash;
     let receipt;
     try {
       receipt = await this.call("getTransactionReceipt", signal, () =>
@@ -1125,8 +1246,14 @@ export class KeeperDispatcher implements Dispatcher {
       // answering SENT for ever left the burn silently gone.
       const v = await this.unminedVerdict(record, hash, signal);
       if (v.kind === "dead") return { status: "FAILED", waiting: true, ...(v.final ? { notSent: true } : {}), error: v.why };
-      if (v.kind === "out") return { status: "SENT", txHash: hash };
+      if (v.kind === "out") {
+        // RT-20261126-34: a burn the market priced out is re-sent at its nonce; the crossing follows the new hash.
+        const next = await this.reprice(record, hash, signal, this.d.log.child({ account: record.account, key: record.key }));
+        if (next) return { status: "SENT", txHash: next, ...(record.bridge ? { bridge: { ...(record.bridge as BridgeInfo), burnTxHash: next } } : {}) };
+        return { status: "SENT", txHash: hash };
+      }
       receipt = v.receipt;
+      hash = receipt.transactionHash; // the version that mined (RT-20261126-34: an earlier one, if a re-price lost the race)
     }
     // Next up 50: a burn that burned nothing is final — nothing left the account, so nothing is in flight to deliver —
     // but only once its block is at or below the chain's safe head and still canonical (review: a receipt read at the
@@ -1162,10 +1289,12 @@ export class KeeperDispatcher implements Dispatcher {
 
   async confirm(record: DispatchRecord, signal?: AbortSignal): Promise<DispatchResult> {
     if (!record.txHash) return { status: "FAILED", error: "confirm called without txHash" };
+    const sentHash: Hex = record.txHash;
+    let minedHash: Hex = sentHash;
     let receipt;
     try {
       receipt = await this.call("getTransactionReceipt", signal, () =>
-        this.d.client.getTransactionReceipt({ hash: record.txHash! }).catch((e: unknown) => {
+        this.d.client.getTransactionReceipt({ hash: sentHash }).catch((e: unknown) => {
           // viem throws TransactionReceiptNotFoundError while pending.
           if (e instanceof BaseError && /not be found|not found/i.test(e.shortMessage)) return null;
           throw e;
@@ -1178,10 +1307,16 @@ export class KeeperDispatcher implements Dispatcher {
       // RT-20261124-11 (Next up 40, PK-2 ported): still pending keeps SENT — but a send the node forgot (pending ≤ its
       // nonce) or whose nonce another transaction took (latest > its nonce, still no receipt) never mines, and answering
       // SENT for ever left the emergency unwind silently gone. Those are a re-plan, not an attempt.
-      const v = await this.unminedVerdict(record, record.txHash, signal);
+      const v = await this.unminedVerdict(record, sentHash, signal);
       if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
-      if (v.kind === "out") return { status: "SENT", txHash: record.txHash };
+      if (v.kind === "out") {
+        // RT-20261126-34: a send the market priced out holds every later keeper nonce behind it: re-price it in place.
+        const next = await this.reprice(record, sentHash, signal, this.d.log.child({ account: record.account, key: record.key }));
+        return { status: "SENT", txHash: next ?? sentHash };
+      }
       receipt = v.receipt;
+      // RT-20261126-34: the version that mined — an earlier one, if a re-price lost the race — is the one confirmed.
+      minedHash = receipt.transactionHash;
     }
     if (receipt.status === "success") {
       // A successful transaction is not a successful PROTECTION. The router's
@@ -1195,10 +1330,10 @@ export class KeeperDispatcher implements Dispatcher {
       if (moved.events === 0) {
         return {
           status: "FAILED",
-          error: `transaction ${record.txHash} succeeded but its receipt carries no LeveragedLpUnwound for this account — cannot confirm that anything moved`,
+          error: `transaction ${minedHash} succeeded but its receipt carries no LeveragedLpUnwound for this account — cannot confirm that anything moved`,
         };
       }
-      if (moved.repaid === 0n) return { status: "FAILED", error: repaidNothingError(record.txHash ?? "?", moved) };
+      if (moved.repaid === 0n) return { status: "FAILED", error: repaidNothingError(minedHash, moved) };
       // The total says something was repaid; the router's `VenueRepaid` events say WHERE. Every
       // venue the account still owes USDC on must be among them, or the repay landed on another
       // book than the one that fired the rung — dust collateral or a small healthy debt on the
@@ -1210,7 +1345,7 @@ export class KeeperDispatcher implements Dispatcher {
         return {
           status: "FAILED",
           error:
-            `transaction ${record.txHash} succeeded and repaid ${moved.repaid}, but the registry's venues could not be re-read to prove ` +
+            `transaction ${minedHash} succeeded and repaid ${moved.repaid}, but the registry's venues could not be re-read to prove ` +
             `no debt was left untouched (${where.unreadable}) — not confirming what cannot be verified`,
         };
       }
@@ -1224,13 +1359,13 @@ export class KeeperDispatcher implements Dispatcher {
         if (!verdict.honest) {
           return {
             status: "FAILED",
-            error: `transaction ${record.txHash} succeeded and repaid ${moved.repaid} (${reached}) but left USDC debt untouched on ${left}: ${verdict.why}`,
+            error: `transaction ${minedHash} succeeded and repaid ${moved.repaid} (${reached}) but left USDC debt untouched on ${left}: ${verdict.why}`,
           };
         }
-        return { status: "CONFIRMED", txHash: record.txHash, note: [verdict.note, keptNotes(moved)].filter((n): n is string => !!n).join(" · ") || undefined };
+        return { status: "CONFIRMED", txHash: minedHash, note: [verdict.note, keptNotes(moved)].filter((n): n is string => !!n).join(" · ") || undefined };
       }
       const kept = keptNotes(moved);
-      return kept ? { status: "CONFIRMED", txHash: record.txHash, note: kept } : { status: "CONFIRMED", txHash: record.txHash };
+      return kept ? { status: "CONFIRMED", txHash: minedHash, note: kept } : { status: "CONFIRMED", txHash: minedHash };
     }
 
     // A revert on chain after a clean simulation is usually the grant or a
@@ -1243,13 +1378,13 @@ export class KeeperDispatcher implements Dispatcher {
         return {
           status: "REFUSED",
           permanent: true,
-          reason: `transaction reverted on-chain (${record.txHash}) and the grant is ${grant.active ? "not callback-enabled" : "no longer active"} — the owner must re-grant`,
+          reason: `transaction reverted on-chain (${minedHash}) and the grant is ${grant.active ? "not callback-enabled" : "no longer active"} — the owner must re-grant`,
         };
       }
     } catch {
       /* fall through to FAILED */
     }
-    return { status: "FAILED", error: `transaction reverted on-chain (${record.txHash})` };
+    return { status: "FAILED", error: `transaction reverted on-chain (${minedHash})` };
   }
 
   // ---- internals ----------------------------------------------------------
