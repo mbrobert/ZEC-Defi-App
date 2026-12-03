@@ -34,7 +34,14 @@ describe("RT-20261129-10: the burn's fee bound and the dust order", () => {
 
   it("for every expected burn and every fee bps, the bound is within the router's cap for that burn", () => {
     for (const bps of [0, 1, 2, 13, 50, 100]) {
-      for (const v of [1n, 3n, 54n, 99n, 100n, 101n, 9_999n, 10_000n, 1_234_567n, 50_000_000_000n]) {
+      // RT-20261126-20 (triage bypass a79f537): a plan whose only closable value is a probed id too small to carry any
+      // fee (under 100 units) is no longer a burn at all — it is NOTHING, and the Solana side answers. These values were
+      // pinned as CALLS when the floor covered only idle-only plans; they are pinned as NOTHING below instead.
+      for (const v of [1n, 3n, 54n, 99n]) {
+        const plan = planBurn({ account: ACCOUNT_A, action: "burn-emergency", router: ROUTER, positions: [{ id: 1n, poolId: POOL, valueUsdc: v }], pools: pools(), idleUsdc: 0n, usdcNeeded: null, maxFeeBps: bps, minFinalityThreshold: 1000, bandToleranceBps: 100, nowS: 1_800_000_000n, txDeadlineS: 120 });
+        assert.equal(plan.kind, "NOTHING", `bps ${bps}, dust ${v}`);
+      }
+      for (const v of [100n, 101n, 9_999n, 10_000n, 1_234_567n, 50_000_000_000n]) {
         const [fee] = maxFees([{ id: 1n, poolId: POOL, valueUsdc: v }], bps);
         assert.ok(fee! <= routerFeeCap(v), `bps ${bps}, expected ${v}: fee ${fee} over the router's cap ${routerFeeCap(v)}`);
       }

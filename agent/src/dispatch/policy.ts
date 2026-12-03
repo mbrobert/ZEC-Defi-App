@@ -473,39 +473,53 @@ export function planBurn(input: BurnPlanInput): Plan {
   if (selection.ids.length === 0 && input.idleUsdc === 0n) {
     return { kind: "NOTHING", reason: "no LP value to close and no idle USDC to burn — only the owner can add USDC on Base" };
   }
-  // RT-20261126-20: an idle-only burn opens a crossing, and while it is in flight every later firing of the rung waits
-  // on it (bridgeDecision) — so one that cannot answer the rung is worse than none. With nothing to close it is planned
-  // only when the idle USDC covers at least TOPUP_SKIP_COVER_BPS (D29, 95 %) of what delivers the need after Circle's
-  // fee, or, with no need given, when it can carry a fee under the router's cap at all (`unfeeable`, the rule dust ids
-  // already follow). Anything less is NOTHING: the Base leg is refused and the Solana side answers the rung (reserve,
-  // keeper-funded sale) the same tick (CC-2). A stranger's 1-unit donation, or a close's dust, no longer turns the rung
-  // into a crossing of dust.
-  // Review of 935d258: the full grossed-up need as the floor left 99 % of it unused on Base whenever the Solana side
-  // had no reserve and no sale allowance. D29 is the founder's line for this same question — is USDC the Account already
-  // holds near enough to a rung's need to be the answer rather than another route (there, a crossing or a ZEC sale;
-  // here, the reserve or a sale) — so it is reused, not a new number: a donation that opens a crossing must be nearly
-  // the whole need, and delivering it is then most of the repay.
-  if (selection.ids.length === 0) {
-    if (grossNeeded !== null && input.idleUsdc * BPS < grossNeeded * BigInt(TOPUP_SKIP_COVER_BPS)) {
-      return { kind: "NOTHING", reason: `no LP value to close, and the ${input.idleUsdc} idle USDC base units on Base cover under ${TOPUP_SKIP_COVER_BPS / 100} % of the ${grossNeeded} that delivers the ${input.usdcNeeded} the rung needs after Circle's fee — not worth a crossing; the Solana side answers` };
-    }
-    if (grossNeeded === null && unfeeable(input.idleUsdc)) {
-      return { kind: "NOTHING", reason: `no LP value to close, and ${input.idleUsdc} idle USDC base units is too little to carry any fee under the router's cap — not worth a crossing` };
-    }
-  }
   const byPool = new Map<Hex, bigint[]>();
   const poolValue = new Map<Hex, bigint>();
+  /** What each pool's selected ids are KNOWN to return that can carry a fee: dust and 0 add nothing (RT-20261126-20). */
+  const poolFeeable = new Map<Hex, bigint>();
+  const poolUnprobed = new Set<Hex>();
   for (const p of selection.ids) {
     const arr = byPool.get(p.poolId) ?? [];
     arr.push(p.id);
     byPool.set(p.poolId, arr);
     poolValue.set(p.poolId, (poolValue.get(p.poolId) ?? 0n) + (p.valueUsdc ?? 0n));
+    const feeable = p.valueUsdc !== null && p.valueUsdc > 0n && !unfeeable(p.valueUsdc) ? p.valueUsdc : 0n;
+    poolFeeable.set(p.poolId, (poolFeeable.get(p.poolId) ?? 0n) + feeable);
+    if (p.valueUsdc === null) poolUnprobed.add(p.poolId);
   }
   const pools = [...byPool.keys()].sort((a, b) => {
     const av = poolValue.get(a) ?? 0n;
     const bv = poolValue.get(b) ?? 0n;
     return bv > av ? 1 : bv < av ? -1 : 0;
   });
+  // RT-20261126-20: a burn opens a crossing, and while it is in flight every later firing of the rung waits on it
+  // (bridgeDecision) — so one that cannot answer the rung is worse than none. A burn with no LP value to close is
+  // planned only when the idle USDC covers at least TOPUP_SKIP_COVER_BPS (D29, 95 %) of what delivers the need after
+  // Circle's fee, or, with no need given, when it can carry a fee under the router's cap at all (`unfeeable`). Anything
+  // less is NOTHING: the Base leg is refused and the Solana side answers the rung (reserve, keeper-funded sale) the same
+  // tick (CC-2).
+  // Review of 935d258: the full grossed-up need as the floor left 99 % of it unused on Base whenever the Solana side
+  // had no reserve and no sale allowance. D29 is the founder's line for this same question — is USDC the Account already
+  // holds near enough to a rung's need to be the answer rather than another route (there, a crossing or a ZEC sale;
+  // here, the reserve or a sale) — so it is reused, not a new number.
+  // Triage bypass a79f537: "no LP value" meant "no ids selected", so a stranger's dust LP NFT sent to an LP-less account
+  // was selected, burned with maxFee 0 and became the crossing. It now means no value KNOWN to carry a fee in the pool
+  // this transaction closes (one pool per transaction, RT-20261126-27): an id probed too small to carry any fee under
+  // the router's cap (`unfeeable`) or at 0 adds nothing, and a plan whose only closable value is that is held to the
+  // idle-only rule. An unprobed id is not nothing — it may be the real position behind a spent probe budget (8124add)
+  // and it is exactly the burn path's value probe — so it keeps the plan, as does any id known to carry a fee: a real
+  // position smaller than the need still crosses (Next up 107, RT-20261126-27's later pools).
+  const burnPool = pools[0];
+  const dustOnly = burnPool !== undefined && (poolFeeable.get(burnPool) ?? 0n) === 0n && !poolUnprobed.has(burnPool);
+  if (burnPool === undefined || dustOnly) {
+    const lp = dustOnly ? `only dust or zero-valued LP ids to close (pool ${burnPool}: ${byPool.get(burnPool)!.join(", ")}), and` : "no LP value to close, and";
+    if (grossNeeded !== null && input.idleUsdc * BPS < grossNeeded * BigInt(TOPUP_SKIP_COVER_BPS)) {
+      return { kind: "NOTHING", reason: `${lp} the ${input.idleUsdc} idle USDC base units on Base cover under ${TOPUP_SKIP_COVER_BPS / 100} % of the ${grossNeeded} that delivers the ${input.usdcNeeded} the rung needs after Circle's fee — not worth a crossing; the Solana side answers` };
+    }
+    if (grossNeeded === null && (input.idleUsdc === 0n || unfeeable(input.idleUsdc))) {
+      return { kind: "NOTHING", reason: `${lp} ${input.idleUsdc} idle USDC base units is too little to carry any fee under the router's cap — not worth a crossing` };
+    }
+  }
   const deadline = input.nowS + BigInt(input.txDeadlineS);
   // KB-1 (AUDIT-2026-11-22). The router checks `maxFee` against EACH call's own burn (`burnAmount = max` burns
   // the balance that call leaves: the idle USDC and the first pool's proceeds in the first call, one pool's in
