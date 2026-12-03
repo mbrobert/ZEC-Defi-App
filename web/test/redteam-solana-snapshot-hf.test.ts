@@ -21,7 +21,8 @@ const WEB = join(__dirname, "..");
 async function renderCard(viewSource: "demo" | "live") {
   const { default: SolanaPositionCard } = await import("../components/solana/SolanaPositionCard");
   const { demoSolanaBorrow } = await import("../lib/solana/yield");
-  const view = { ...demoSolanaBorrow(), source: viewSource } as ReturnType<typeof demoSolanaBorrow>;
+  // Setup (RT-20261127-19 fix): a live view is also fresh — not flagged stale, sampled now — as the card now requires.
+  const view = { ...demoSolanaBorrow(), source: viewSource, ...(viewSource === "live" ? { stale: false, sampledAt: new Date().toISOString() } : {}) } as ReturnType<typeof demoSolanaBorrow>;
   const token = { exists: true, amount: 0n } as never;
   // A live holder: 10 ZEC on Kamino, 3,000 USDC borrowed (inputs of the scenario, not market readings).
   const position = {

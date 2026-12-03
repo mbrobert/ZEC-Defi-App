@@ -7,6 +7,7 @@ import { grantRemaining, type SolanaPosition } from "@/lib/solana/reads";
 import type { SolanaBorrowView } from "@/lib/solana/yield";
 import { fromUnits } from "@/lib/solana/plan";
 import { explorerAccount } from "@/lib/solana/env";
+import { canSignWithView } from "@/lib/solana/sign-gate";
 import { solanaRungPlain } from "@/components/solana/wizard/HfStep";
 import { MagicCard } from "@/components/magicui/MagicCard";
 import Chip from "@/components/Chip";
@@ -16,14 +17,16 @@ import Chip from "@/components/Chip";
  * of Kamino (ZEC price and liquidation threshold), the price at which liquidation begins, the ladder the keeper runs
  * today, the grant's state, and the two things only the owner can do — close everything, revoke the keeper. A view
  * that is not live (the demo snapshot, an unavailable read) prices nothing: this card only ever shows a real loan,
- * so its health factor reads "unreadable" rather than a number from another day (RT-20261127-50).
+ * so its health factor reads "unreadable" rather than a number from another day (RT-20261127-50). Nor does a live view
+ * the service flagged stale or one older than the sign gate's window (RT-20261127-19): react-query keeps the last view
+ * on screen while a tab sits in the background, so its age is measured on a clock read at render, not on `nowS`.
  */
 export default function SolanaPositionCard({ position, view, nowS, onClose, onRevoke, busy, resize }: { position: SolanaPosition; view: SolanaBorrowView; nowS: number; onClose: () => void; onRevoke: () => void; busy: boolean; resize?: { sentence: string; onResize: () => void; keeperMaySell: boolean; onKeeperMaySell?: (v: boolean) => void } | null }) {
   const p = position;
   const collateralZec = fromUnits(p.collateralZecUnits, 8);
   const debtUsdc = fromUnits(p.debtUsdcUnits, 6);
   const idleUsdc = fromUnits(p.accountUsdc.amount, 6);
-  const live = view.source === "live";
+  const live = canSignWithView(view, "live", Date.now());
   const price = live ? view.zecPriceUsd : null;
   const lt = live ? view.liquidationThresholdBps : null;
   const hf = price !== null && lt !== null && debtUsdc > 0 ? (collateralZec * price * lt) / 10_000 / (debtUsdc * (view.usdcPriceUsd ?? 1)) : null;
