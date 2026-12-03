@@ -2,7 +2,7 @@
 // The web's Solana encoders read this and nothing else; test/solana-idl.test.ts fails on drift from the committed IDL.
 export const OILSKIN_SOLANA_IDL = {
   "address": "Gw2UE3MixYgA8c7nLZC9UF2z3z5dWfzrFW7ESmi5Scog",
-  "sha256": "5460806f85943ec4659511501316afb25494887c050bb471d33a696929b390a3",
+  "sha256": "cc4aabb010af70a242dba5730f3e4cba7ea67e3f5d6b78bf6fec38ec22810259",
   "instructions": {
     "borrow": {
       "discriminator": [
@@ -196,7 +196,7 @@ export const OILSKIN_SOLANA_IDL = {
       "accounts": [
         {
           "name": "owner",
-          "writable": false,
+          "writable": true,
           "signer": true,
           "address": null,
           "optional": false
@@ -1608,7 +1608,7 @@ export const OILSKIN_SOLANA_IDL = {
       "accounts": [
         {
           "name": "owner",
-          "writable": false,
+          "writable": true,
           "signer": true,
           "address": null,
           "optional": false

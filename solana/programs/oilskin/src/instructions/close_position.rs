@@ -7,12 +7,14 @@ use crate::events::PositionClosed;
 use crate::health;
 use crate::instructions::kamino_ctx::*;
 use crate::kamino;
-use crate::state::{UserAccount, ACCOUNT_SEED};
+use crate::state::{sweep_excess_lamports, UserAccount, ACCOUNT_SEED};
 use anchor_lang::prelude::*;
 use anchor_spl::token::TokenAccount;
 
 #[derive(Accounts)]
 pub struct ClosePosition<'info> {
+    /// Writable: the obligation's rent klend refunds to the Account PDA on the close goes on to it (RT-20261126-26).
+    #[account(mut)]
     pub owner: Signer<'info>,
     #[account(mut, seeds = [ACCOUNT_SEED, owner.key().as_ref()], bump = account.bump, has_one = owner @ OilskinError::NotOwner)]
     pub account: Account<'info, UserAccount>,
@@ -39,6 +41,7 @@ pub fn handler<'info>(ctx: Context<'info, ClosePosition<'info>>) -> Result<()> {
         // record must still go, or the next borrow would be judged against a ladder from a position
         // that no longer exists (D9).
         ctx.accounts.account.entry_hf_bps = 0;
+        sweep_excess_lamports(&ctx.accounts.account.to_account_info(), &ctx.accounts.owner.to_account_info())?;
         emit!(PositionClosed { account: ctx.accounts.account.key() });
         return Ok(());
     }
@@ -62,6 +65,8 @@ pub fn handler<'info>(ctx: Context<'info, ClosePosition<'info>>) -> Result<()> {
     // D9: the position is gone, so there is no entry to derive a ladder from. The next borrow
     // writes a fresh one; until then `ladder_for_recorded(0)` is the registry floor's ladder.
     ctx.accounts.account.entry_hf_bps = 0;
+    // RT-20261126-26: klend closed the emptied obligation and refunded its rent to the PDA; the wallet paid it.
+    sweep_excess_lamports(&ctx.accounts.account.to_account_info(), &ctx.accounts.owner.to_account_info())?;
     emit!(PositionClosed { account: ctx.accounts.account.key() });
     Ok(())
 }

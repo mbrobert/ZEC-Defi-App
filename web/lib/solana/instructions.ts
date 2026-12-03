@@ -108,14 +108,16 @@ export function ixRepay(k: AccountKeys, amountUsdc: bigint, usdcFarm: FarmSlot, 
   return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(usdcFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("repay"), u64le(amountUsdc)) });
 }
 
+// The owner is writable on `withdraw` and `close_position`: the obligation rent klend refunds to the Account PDA on a
+// close is handed on to the wallet in the same instruction (RT-20261126-26).
 export function ixWithdraw(k: AccountKeys, collateralAmount: bigint, zecFarm: FarmSlot, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), ...kaminoMetas(oracles), ...farmPairMetas(zecFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("withdraw"), u64le(collateralAmount)) });
+  return new TransactionInstruction({ programId: k.program, keys: [w(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), ...kaminoMetas(oracles), ...farmPairMetas(zecFarm, k.program), ...oracleAccounts(oracles).remaining], data: concat(disc("withdraw"), u64le(collateralAmount)) });
 }
 
 export function ixClosePosition(k: AccountKeys, farms: { zec: FarmSlot; usdc: FarmSlot }, oracles: ReserveOracles): TransactionInstruction {
   const d = derived(k);
-  return new TransactionInstruction({ programId: k.program, keys: [ro(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(farms.zec, k.program), ...farmPairMetas(farms.usdc, k.program), ...oracleAccounts(oracles).remaining], data: disc("close_position") });
+  return new TransactionInstruction({ programId: k.program, keys: [w(k.owner, true), w(k.account), w(d.obligation), w(d.accountZec), w(d.accountUsdc), ...kaminoMetas(oracles), ...farmPairMetas(farms.zec, k.program), ...farmPairMetas(farms.usdc, k.program), ...oracleAccounts(oracles).remaining], data: disc("close_position") });
 }
 
 /** Move `amount` of `mint` from the Account's token account to the owner's wallet (owner-only). */

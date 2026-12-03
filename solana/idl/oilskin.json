@@ -392,6 +392,10 @@
       "accounts": [
         {
           "name": "owner",
+          "docs": [
+            "Writable: the obligation's rent klend refunds to the Account PDA on the close goes on to it (RT-20261126-26)."
+          ],
+          "writable": true,
           "signer": true,
           "relations": [
             "account"
@@ -3711,6 +3715,11 @@
       "accounts": [
         {
           "name": "owner",
+          "docs": [
+            "Writable: a full withdraw lets klend close the obligation and refund its rent to the Account PDA, which goes on",
+            "to the wallet that paid it (RT-20261126-26)."
+          ],
+          "writable": true,
           "signer": true,
           "relations": [
             "account"

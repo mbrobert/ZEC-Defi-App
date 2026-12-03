@@ -4,7 +4,7 @@ use crate::errors::OilskinError;
 use crate::events::Deposited;
 use crate::instructions::kamino_ctx::*;
 use crate::kamino;
-use crate::state::{UserAccount, ACCOUNT_SEED};
+use crate::state::{sweep_excess_lamports, UserAccount, ACCOUNT_SEED};
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
 use anchor_spl::token::{self, Token, TokenAccount, Transfer};
@@ -92,6 +92,8 @@ pub fn handler<'info>(ctx: Context<'info, Deposit<'info>>, amount_zec: u64) -> R
     kamino::refresh_all(k, &ctx.accounts.obligation, ctx.remaining_accounts)?;
     kamino::deposit(k, &ctx.accounts.zec_farm, zec_farm, &ctx.accounts.account.to_account_info(), &ctx.accounts.obligation, &ctx.accounts.account_zec.to_account_info(), amount_zec, seeds)?;
 
+    // RT-20261126-26: anything a closed obligation refunded to the PDA (from a path that could not sweep it) goes home.
+    sweep_excess_lamports(&ctx.accounts.account.to_account_info(), &ctx.accounts.owner.to_account_info())?;
     emit!(Deposited { account: ctx.accounts.account.key(), amount_zec });
     Ok(())
 }

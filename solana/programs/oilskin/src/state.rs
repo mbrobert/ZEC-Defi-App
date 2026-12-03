@@ -96,9 +96,39 @@ impl Grant {
     }
 }
 
+/// Lamports above `rent_minimum` — what an account holds that it does not need to stay rent-exempt. Pure, for the test.
+pub fn excess_lamports(balance: u64, rent_minimum: u64) -> u64 {
+    balance.saturating_sub(rent_minimum)
+}
+
+/// RT-20261126-26: hands back to the owner's wallet every lamport the Account PDA holds above its own rent-exempt
+/// minimum. klend closes an emptied obligation and refunds its rent (≈ 0.024 SOL) to the obligation's OWNER, which is
+/// this PDA — though the wallet paid it, at `init_account` or at `deposit`'s re-create — and nothing else ever moves
+/// lamports out of the PDA, so each close-and-reopen stranded one obligation's rent there. Called by every owner
+/// instruction that can see the obligation closed (`withdraw`, `close_position`) or re-creates it (`deposit`), so a
+/// refund from any path (a keeper's protect too, or a stranger's donation) reaches the owner at the owner's next one.
+/// The PDA is this program's, so it may debit it directly; `owner` must be writable. Returns the lamports moved.
+pub fn sweep_excess_lamports<'info>(account: &AccountInfo<'info>, owner: &AccountInfo<'info>) -> Result<u64> {
+    let minimum = Rent::get()?.minimum_balance(account.data_len());
+    let excess = excess_lamports(account.lamports(), minimum);
+    if excess > 0 {
+        **account.try_borrow_mut_lamports()? -= excess;
+        **owner.try_borrow_mut_lamports()? = owner.lamports().checked_add(excess).ok_or(crate::errors::OilskinError::HealthOverflow)?;
+    }
+    Ok(excess)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rt_20261126_26_only_what_lies_above_the_rent_exempt_minimum_is_swept() {
+        // The red team's measure: one obligation's rent (24,165,120) stranded above the PDA's minimum (1,962,720).
+        assert_eq!(excess_lamports(26_127_840, 1_962_720), 24_165_120);
+        assert_eq!(excess_lamports(1_962_720, 1_962_720), 0, "at the minimum: nothing moves");
+        assert_eq!(excess_lamports(1_000, 1_962_720), 0, "below it (cannot happen for a live account): never an underflow");
+    }
 
     fn grant(period_secs: u64, start: i64) -> Grant {
         Grant {
