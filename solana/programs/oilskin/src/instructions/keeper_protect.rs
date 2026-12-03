@@ -635,7 +635,7 @@ mod tests {
     #[test]
     fn rt_20261127_15_a_discounted_sale_needs_idle_short_of_the_disarm_level() {
         let sf = |usd: u128| usd * crate::health::SF_ONE;
-        // 10 ZEC at $615.32 (LT 65 %) against 4,000 USDC: HF 0.99999 × 1.40 — just under the repay rung of a 1.625 entry.
+        // 10 ZEC at $861.38 (LT 65 %) against 4,000 USDC: HF 1.39975 — just under the repay rung of a 1.625 entry.
         let (unhealthy, debt) = (sf(5_599), sf(4_000));
         // idle of 200 USDC at $1, borrow factor 100 %: (4,000 − 200) × 1.46 = 5,548 ≤ 5,599 → reaches the 1.46 disarm level
         let idle = usdc_debt_value_sf(200_000_000, sf(1), 6, 100);
