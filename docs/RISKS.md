@@ -641,7 +641,12 @@ nothing a keeper does to the pool opens the gate. What that leaves, stated plain
 - **The record can be stale.** An owner who borrows more directly on a venue,
   without an action that re-records (D9), keeps the old ladder; a stolen key can
   close that account's LP at the old ladder's disarm. One record per account is
-  measured on one venue (RT-20261126-19, Next up 36).
+  the account's worst book across every venue it owes on (RT-20261126-19, Next up
+  36). A book that owes but cannot be read (its oracle reverts, so its HF reads 0)
+  is not in that reading: while it is unread, an open or owner repay elsewhere may
+  lower the record but never lift it (since 2026-12-03, the bypass of
+  RT-20261126-19); the next open or owner re-record with every book readable
+  takes the worst book again.
 - **A dust market inside a Morpho venue that also owes for real** reads that venue's
   worst market, so a dust market with a sliver of collateral can open the gate for
   the whole venue. The owner's own partial repays leave such a market; no outsider

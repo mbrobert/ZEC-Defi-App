@@ -563,13 +563,16 @@ contract StrategyRouter is Peripheral {
     ///      that still owes (RT-20261126-19).
     function _rerecordEntryHf(address account) internal {
         if (IOilskinAccount(account).keeperActor() != address(0)) return;
-        (uint256 recorded, address owingVenue,) = _walkAccount(account);
-        if (recorded == type(uint256).max) {
-            // Nothing READABLE owes. A book that owes but cannot be read (HF 0 from a reverting oracle, a debt view that
-            // fails while collateral is held) keeps the record as it is: cleared, the keeper would run the floor's
-            // ladder on that book once it reads again (review of Next up 36, M-2).
-            if (owingVenue != address(0)) return;
-            recorded = 0;
+        (uint256 recorded,,, bool blind) = _walkAccount(account);
+        if (blind) {
+            // A book owes but cannot be read (HF 0 from a reverting oracle, a debt view that fails while collateral is
+            // held): the record may fall, never rise. Cleared, the keeper would run the floor's ladder on that book once
+            // it reads again (review of Next up 36, M-2); lifted by a readable book's repay, it would run that book's
+            // ladder on the unread one (bypass of RT-20261126-19).
+            uint256 old = entryHfWad[account];
+            if (old < recorded) recorded = old;
+        } else if (recorded == type(uint256).max) {
+            recorded = 0; // nothing owes anywhere
         }
         if (recorded == entryHfWad[account]) return;
         entryHfWad[account] = recorded;
@@ -901,8 +904,11 @@ contract StrategyRouter is Peripheral {
         if (_onKeeperPath(account)) revert KeeperCannotBorrow(account);
         // The record is the account's worst book, this venue's reading included: a second open on another venue must
         // not lift the ladder above a book that already owes lower (RT-20261126-19). The return value stays this venue's.
-        (uint256 recorded,,) = _walkAccount(account);
+        (uint256 recorded,,, bool blind) = _walkAccount(account);
         if (healthFactor < recorded) recorded = healthFactor;
+        // An owing book the walk cannot read is not in `recorded`: the open may lower the record, never lift it above
+        // that book's (bypass of RT-20261126-19).
+        if (blind && entryHfWad[account] < recorded) recorded = entryHfWad[account];
         entryHfWad[account] = recorded;
         emit EntryHfRecorded(account, recorded);
     }
@@ -1435,16 +1441,20 @@ contract StrategyRouter is Peripheral {
     ///      there: a keeper burn is never allowed on a debt it cannot see, and a broken venue the account never used does
     ///      not switch it off. The walk is `_walkAccount`'s, shared with the entry record (Next up 36).
     function _requireNoBaseDebt(address account) internal view {
-        (, address v, uint256 owed) = _walkAccount(account);
+        (, address v, uint256 owed,) = _walkAccount(account);
         if (v != address(0)) revert KeeperBurnWithBaseDebt(account, v, owed);
     }
 
     /// @dev One walk over every venue any registered asset names now or ever did (`venueOf` + `previousVenues`; zero
     ///      while a registration waits). It returns
     ///      - `worst`: the lowest HF by the gate's rule (`_gateHealthFactor`) — a venue whose debt or HF cannot be read,
-    ///        that reads HF 0 or that owes only dust is skipped; max when nothing owes (RT-20261126-19);
+    ///        that reads HF 0 or that owes only dust is skipped; max when nothing readable owes (RT-20261126-19);
     ///      - `owingVenue`/`owing`: the first venue owing more than dust, for `_requireNoBaseDebt` (Next up 10). A debt
-    ///        that cannot be read counts as owing (`owing` = max) unless the account holds none of that asset there.
+    ///        that cannot be read counts as owing (`owing` = max) unless the account holds none of that asset there;
+    ///      - `blind`: a venue owes more than dust, or holds the account's collateral while its debt cannot be read, and its
+    ///        HF could not be read (or reads 0), so `worst` does not cover that book; the record's writers then never lift
+    ///        it (bypass of RT-20261126-19). A venue whose debt AND collateral views both fail (one answering junk) is
+    ///        not a book anyone can read or open on: owing for the burn gate, skipped for the record, as before.
     ///      A venue two assets share is read twice (neither answer changes). Reads are raw staticcalls that copy at most
     ///      32 bytes (`_viewWord`), never `try`: this runs in every open and the owner's exit, and a venue answering short
     ///      data would revert a `try` past its catch, one answering a huge payload would exhaust memory. Not guarded: a
@@ -1456,7 +1466,7 @@ contract StrategyRouter is Peripheral {
     function _walkAccount(address account)
         internal
         view
-        returns (uint256 worst, address owingVenue, uint256 owing)
+        returns (uint256 worst, address owingVenue, uint256 owing, bool blind)
     {
         worst = type(uint256).max;
         address[] memory assets_ = REGISTRY.assets();
@@ -1467,18 +1477,22 @@ contract StrategyRouter is Peripheral {
                 address v = i == 0 ? REGISTRY.venueOf(asset) : previous[i - 1];
                 if (v == address(0)) continue;
                 (bool ok, uint256 owed) = _viewWord(v, abi.encodeCall(ICollateralVenue.debt, (account, USDC)));
+                bool read = true;
                 if (!ok) {
-                    (bool read, uint256 held) =
-                        _viewWord(v, abi.encodeCall(ICollateralVenue.collateral, (account, asset)));
+                    uint256 held;
+                    (read, held) = _viewWord(v, abi.encodeCall(ICollateralVenue.collateral, (account, asset)));
                     if (read && held == 0) continue;
                     owed = type(uint256).max;
                 }
                 if (LoanDust.isDust(owed)) continue;
                 if (owingVenue == address(0)) (owingVenue, owing) = (v, owed);
-                if (!ok) continue;
                 uint256 hf;
-                (ok, hf) = _viewWord(v, abi.encodeCall(ICollateralVenue.healthFactor, (account)));
-                if (ok && hf != 0 && hf < worst) worst = hf;
+                if (ok) (ok, hf) = _viewWord(v, abi.encodeCall(ICollateralVenue.healthFactor, (account)));
+                if (ok && hf != 0) {
+                    if (hf < worst) worst = hf;
+                } else if (read) {
+                    blind = true;
+                }
             }
         }
     }
