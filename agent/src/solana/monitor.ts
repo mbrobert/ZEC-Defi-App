@@ -711,9 +711,9 @@ export class SolanaMonitor {
   }
 
   /** The Base twin of `preSend`: the Base keeper's nonce and the ids the burn closes, on disk before the broadcast. */
-  private preSendBurn(rec: Disp): (info: { nonce?: number; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
+  private preSendBurn(rec: Disp): (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
     return async (info) => {
-      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0 }, this.now());
+      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, sentTxHash: info.txHash, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0 }, this.now());
     };
   }
 

@@ -805,11 +805,11 @@ export class HealthMonitor {
     }
   }
 
-  private preSend(rec: DispatchRecord): (info: { nonce?: number; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void> {
+  private preSend(rec: DispatchRecord): (info: { nonce?: number; txHash?: `0x${string}`; closeIds: bigint[]; venueBooks?: VenueBook[]; leftOver?: number }) => Promise<void> {
     return async (info) => {
       await this.d.store.updateDispatch(
         rec.key,
-        { sentNonce: info.nonce, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0, ...(info.venueBooks ? { venueBooks: info.venueBooks } : {}) },
+        { sentNonce: info.nonce, sentTxHash: info.txHash, closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0, ...(info.venueBooks ? { venueBooks: info.venueBooks } : {}) },
         this.now()
       );
     };

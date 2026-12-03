@@ -230,6 +230,11 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
    * blindly taking another fraction.
    */
   sentNonce?: number;
+  /**
+   * The hash of the send signed for `sentNonce`, persisted with it BEFORE the broadcast (RT-20261126-34, triage bypass
+   * cedb472): a send whose answer was lost is still known by hash, so the replay guard can re-price it at its nonce.
+   */
+  sentTxHash?: `0x${string}`;
   /** Ids the plan intended to close, persisted with the key. */
   closeIds?: string[];
   /**
@@ -589,6 +594,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
     }
     if (!isNonNegInt(d.attempts)) throw new StoreError(`dispatch ${d.key}: attempts malformed`);
     if (d.closeLeftOver !== undefined && !isNonNegInt(d.closeLeftOver)) throw new StoreError(`dispatch ${d.key}: closeLeftOver malformed`);
+    if (d.sentTxHash !== undefined && !(typeof d.sentTxHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(d.sentTxHash))) throw new StoreError(`dispatch ${d.key}: sentTxHash malformed`);
     if (d.disarmHf !== undefined && !(typeof d.disarmHf === "number" && Number.isFinite(d.disarmHf) && d.disarmHf > 0)) {
       throw new StoreError(`dispatch ${d.key}: disarmHf malformed`);
     }
@@ -1458,7 +1464,7 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
 
   updateDispatch(
     key: string,
-    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "closeIds" | "closeLeftOver" | "venueBooks" | "stalls" | "waitingSince">>,
+    patch: Partial<Pick<DispatchRecord<Id, Tx>, "status" | "txHash" | "attempts" | "error" | "sentNonce" | "sentTxHash" | "closeIds" | "closeLeftOver" | "venueBooks" | "stalls" | "waitingSince">>,
     now: Date
   ): Promise<DispatchRecord<Id, Tx>> {
     return this.mutate((s) => {

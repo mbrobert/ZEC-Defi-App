@@ -6,6 +6,7 @@ import {
   encodeFunctionData,
   formatUnits,
   getAbiItem,
+  keccak256,
   parseEventLogs,
   type Account,
   type Chain,
@@ -603,6 +604,28 @@ interface SentVersion {
   maxPriorityFeePerGas: bigint;
 }
 
+/** RT-20261126-34 (triage bypass cedb472): a keeper send signed here, its hash known before it is broadcast. */
+interface PreparedSend {
+  nonce: number;
+  raw: Hex;
+  version: SentVersion;
+}
+
+/**
+ * The node's answers that say the nonce already has a send out, or is used (verifier of RT-20261126-33): "already known",
+ * "nonce too low", "replacement transaction underpriced" (go-ethereum's txpool wording; op-geth forwards it). Base's
+ * public node keeps nothing in its own pool, so a send still waiting at the sequencer reads as "dropped" and a re-send
+ * goes out at its nonce; this is what that re-send is answered. Not a failed attempt: the send under that nonce is out
+ * (or mined), and only it mining — or the next re-plan — clears it.
+ */
+export const NONCE_OUT_ANSWER = /already known|nonce too low|replacement transaction underpriced/i;
+export class NonceOutAnswer extends Error {
+  constructor(readonly nonce: number, message: string) {
+    super(message);
+    this.name = "NonceOutAnswer";
+  }
+}
+
 export class KeeperDispatcher implements Dispatcher {
   private readonly now: () => Date;
   private readonly decimalsCache = new Map<string, number>();
@@ -663,7 +686,14 @@ export class KeeperDispatcher implements Dispatcher {
       return null;
     }
     if (pending > sent) {
-      return { status: "FAILED", waiting: true, error: `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — waiting for it rather than sending a second` };
+      // RT-20261126-34 (triage bypass cedb472): a send whose answer was lost is still the keeper's — its hash was known
+      // before the broadcast (signed here; kept in memory and persisted with the nonce) — so a base fee that rose past
+      // it is answered by re-pricing it at the SAME nonce (`reprice`: ≥ 110 % of what it offered, viem's fees for now),
+      // never by waiting on it for ever while every later keeper nonce queues behind it. Still a wait: only its mining
+      // clears the nonce.
+      const known = (this.sentUnder.get(sent) ?? []).at(-1)?.hash ?? record.sentTxHash;
+      const next = known ? await this.reprice(record, known as Hex, signal, log) : null;
+      return { status: "FAILED", waiting: true, error: `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — ${next ? `re-priced as ${next}, ` : ""}waiting for it rather than sending a second` };
     }
     log.warn("the persisted pre-send nonce never reached the node — the replay is pinned to it", { sentNonce: sent, pending });
     return null;
@@ -740,20 +770,21 @@ export class KeeperDispatcher implements Dispatcher {
   }
 
   /**
-   * RT-20261126-34: broadcast `execAsKeeper(calls)` from the keeper under `nonce`, with its gas limit and fees fixed
-   * here (the same numbers viem's own default would pick), and remember the version so it can be re-priced.
+   * RT-20261126-34: `execAsKeeper(calls)` from the keeper under `nonce`, with its gas limit and fees fixed here (the same
+   * numbers viem's own default would pick), SIGNED here (triage bypass cedb472) — so its hash is known, and persisted
+   * with the nonce, before it is broadcast. A send whose answer is lost is then still one the keeper can re-price.
    */
-  private async sendExec(account: Address, calls: readonly { target: Address; value: bigint; data: Hex; callback: boolean }[], nonce: number, signal?: AbortSignal): Promise<Hex> {
+  private async prepareExec(account: Address, calls: readonly { target: Address; value: bigint; data: Hex; callback: boolean }[], nonce: number, signal?: AbortSignal): Promise<PreparedSend> {
     const fees = await this.fees(signal);
     const gas = await this.call("estimateGas", signal, () =>
       this.d.client.estimateContractGas({ address: account, abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls], account: this.d.wallet.account, nonce } as never)
     );
-    const hash = await this.call("sendTransaction", signal, () =>
-      this.d.wallet.writeContract({
-        address: account,
-        abi: keeperExecAbi,
-        functionName: "execAsKeeper",
-        args: [calls],
+    const data = encodeFunctionData({ abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls] as never });
+    const raw = (await this.call("signTransaction", signal, () =>
+      this.d.wallet.signTransaction({
+        to: account,
+        data,
+        value: 0n,
         nonce,
         gas,
         type: "eip1559",
@@ -762,10 +793,38 @@ export class KeeperDispatcher implements Dispatcher {
         account: this.d.wallet.account,
         chain: this.d.wallet.chain,
       } as never)
-    );
-    const data = encodeFunctionData({ abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls] as never });
-    this.sentUnder.set(nonce, [{ hash, to: account, data, gas, ...fees }]);
-    return hash;
+    )) as Hex;
+    return { nonce, raw, version: { hash: keccak256(raw), to: account, data, gas, ...fees } };
+  }
+
+  /**
+   * Broadcast a prepared send and remember its version (before the node answers: a lost answer may still have been
+   * relayed). A node answer that says the nonce already has a send out or is used (`NONCE_OUT_ANSWER`) throws
+   * `NonceOutAnswer`, and the versions known under that nonce before this one are kept — the one the node holds is
+   * among them, not this refused one.
+   */
+  private async broadcastExec(p: PreparedSend, signal?: AbortSignal): Promise<Hex> {
+    const before = this.sentUnder.get(p.nonce);
+    this.sentUnder.set(p.nonce, [p.version]);
+    try {
+      await this.call("sendRawTransaction", signal, () => this.d.wallet.sendRawTransaction({ serializedTransaction: p.raw } as never));
+    } catch (e) {
+      const m = errMsg(e);
+      if (NONCE_OUT_ANSWER.test(m) || (e instanceof BaseError && NONCE_OUT_ANSWER.test(e.details ?? ""))) {
+        if (before) this.sentUnder.set(p.nonce, before);
+        throw new NonceOutAnswer(p.nonce, `the node says nonce ${p.nonce} already has a send out or is used (${m}) — waiting for it, not counted`);
+      }
+      throw e;
+    }
+    return p.version.hash;
+  }
+
+  /** What a failed prepare or broadcast answers, the same for an unwind and a burn. */
+  private sendFailure(e: unknown): { status: "REFUSED"; reason: string } | { status: "FAILED"; error: string; waiting?: boolean } {
+    if (e instanceof NonceOutAnswer) return { status: "FAILED", waiting: true, error: e.message };
+    const rv = revertName(e);
+    if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `send reverted ${rv.name}` };
+    return { status: "FAILED", error: `send failed: ${errMsg(e)}` };
   }
 
   /**
@@ -1031,9 +1090,15 @@ export class KeeperDispatcher implements Dispatcher {
     } catch (e) {
       return { status: "FAILED", error: `cannot read the keeper's nonce before sending (fail closed): ${errMsg(e)}` };
     }
+    let prepared: PreparedSend;
+    try {
+      prepared = await this.prepareExec(account, calls, nonce, signal);
+    } catch (e) {
+      return this.sendFailure(e);
+    }
     if (intent.persistBeforeSend) {
       try {
-        await intent.persistBeforeSend({ nonce, closeIds: plan.closeIds, venueBooks, leftOver: plan.leftOver });
+        await intent.persistBeforeSend({ nonce, txHash: prepared.version.hash, closeIds: plan.closeIds, venueBooks, leftOver: plan.leftOver });
       } catch (e) {
         // Without the pre-send record a crash could replay the action: fail closed.
         return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${errMsg(e)}` };
@@ -1059,11 +1124,9 @@ export class KeeperDispatcher implements Dispatcher {
     });
     let txHash: Hex;
     try {
-      txHash = await this.sendExec(account, calls, nonce, signal);
+      txHash = await this.broadcastExec(prepared, signal);
     } catch (e) {
-      const rv = revertName(e);
-      if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `send reverted ${rv.name}` };
-      return { status: "FAILED", error: `send failed: ${errMsg(e)}` };
+      return this.sendFailure(e);
     }
     log.info("sent", { txHash });
     return { status: "SENT", txHash };
@@ -1206,9 +1269,15 @@ export class KeeperDispatcher implements Dispatcher {
     } catch (e) {
       return { status: "FAILED", error: `cannot read the keeper's nonce before sending (fail closed): ${errMsg(e)}` };
     }
+    let prepared: PreparedSend;
+    try {
+      prepared = await this.prepareExec(account, calls, nonce, signal);
+    } catch (e) {
+      return this.sendFailure(e);
+    }
     if (intent.persistBeforeSend) {
       try {
-        await intent.persistBeforeSend({ nonce, closeIds: plan.closeIds, leftOver: plan.leftOver });
+        await intent.persistBeforeSend({ nonce, txHash: prepared.version.hash, closeIds: plan.closeIds, leftOver: plan.leftOver });
       } catch (e) {
         return { status: "REFUSED", reason: `could not persist pre-send state (fail closed): ${errMsg(e)}` };
       }
@@ -1219,11 +1288,9 @@ export class KeeperDispatcher implements Dispatcher {
     log.warn("sending execAsKeeper (closeLpAndBurn)", { closeIds: plan.closeIds.map(String), calls: calls.length, usdcNeeded: intent.usdcNeeded?.toString() ?? null, expectedProceedsUsdc: plan.expectedProceedsUsdc?.toString() ?? null, recipient, nonce });
     let txHash: Hex;
     try {
-      txHash = await this.sendExec(account, calls, nonce, signal);
+      txHash = await this.broadcastExec(prepared, signal);
     } catch (e) {
-      const rv = revertName(e);
-      if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `send reverted ${rv.name}` };
-      return { status: "FAILED", error: `send failed: ${errMsg(e)}` };
+      return this.sendFailure(e);
     }
     log.info("sent", { txHash });
     return { status: "SENT", txHash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: txHash, amountUsdc: "0", recipient } };
