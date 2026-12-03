@@ -64,7 +64,23 @@ export interface SolanaReaderOptions {
   deadlineMs: number;
   onProgress?: () => void;
   independent: IndependentPriceSource | null;
+  /** How long one fetched independent price serves every valuation, ms (default `INDEPENDENT_PRICE_REUSE_MS`). */
+  independentReuseMs?: number;
+  /** Host clock for that window, ms (tests). */
+  nowMs?: () => number;
 }
+
+/**
+ * RT-20261127-7, the Solana twin (reopened by the triage verifier, 095ed9d): the independent price was asked for once
+ * per account snapshot, uncached and owing or not. `init_account` is permissionless (rent only) and the monitor values
+ * every UserAccount each tick, so 20 empty accounts made 21 calls a tick and, under the source's rate limit, the real
+ * positions read S4 UNKNOWN. The price is the market's, not the account's (Jupiter's quote answers "now" whatever is
+ * being valued), so it is shared by TIME, as the perps reader's mark is (589b8b6): one fetch serves every valuation,
+ * monitor and dispatcher alike, for this long — at most 12 fetches a minute from this reader however many accounts
+ * there are. A reused price carries its own `atS`, so S4 still judges its true age against `independentMaxAgeS` (120 s
+ * by default); 5 s is well inside that and inside one 30 s health poll.
+ */
+export const INDEPENDENT_PRICE_REUSE_MS = 5_000;
 
 const splAmount = (info: AccountInfo<Buffer> | null): bigint => (info && info.data.length >= 72 ? info.data.readBigUInt64LE(64) : 0n);
 
@@ -191,15 +207,48 @@ export class SolanaReader {
     const slot = BigInt(sim.context.slot);
     const nowS = await this.blockTime(slot, signal);
 
+    // The independent price checks Scope's price of a position: an account with no obligation owes nothing and has
+    // nothing to price (evaluateSolana answers NO_DEBT before any pricing rule), so it costs no call. An obligation is
+    // still priced even with no debt — evaluateSolana reads S4 before it looks at the debt (RT-20261127-7).
     let independent: IndependentPrice | null = null;
-    if (this.opts.independent) {
+    if (this.opts.independent && obligationView) {
       try {
-        independent = await this.dl(`independent price (${this.opts.independent.name})`, () => this.opts.independent!.zecUsd(signal), signal);
+        independent = await this.independentPrice(signal);
       } catch {
         independent = null; // S4 names it
       }
     }
     return { slot, nowS, obligation: obligationView, zecReserve, usdcReserve, scopeZec, scopeUsdc, independent, accountUsdc, accountZec };
+  }
+
+  private independentCache: { startedMs: number; price: Promise<IndependentPrice> } | null = null;
+
+  /**
+   * The independent price, fetched at most once per `INDEPENDENT_PRICE_REUSE_MS` and shared by every valuation in that
+   * window, the fetch in flight included (RT-20261127-7). The shared fetch is bounded by the reader's deadline but
+   * carries no caller's signal — one tick's abort must not fail it for the dispatcher waiting on the same fetch — and
+   * each caller waits on it under its own signal and deadline. A failed fetch (a 429, a timeout) is not kept: the next
+   * valuation asks again rather than every position reading S4 on one transient error.
+   */
+  private independentPrice(signal?: AbortSignal): Promise<IndependentPrice> {
+    const src = this.opts.independent!;
+    const label = `independent price (${src.name})`;
+    const now = (this.opts.nowMs ?? Date.now)();
+    const c = this.independentCache;
+    let price: Promise<IndependentPrice>;
+    // a clock that stepped back is not "still fresh": fetch again
+    if (c && now >= c.startedMs && now - c.startedMs < (this.opts.independentReuseMs ?? INDEPENDENT_PRICE_REUSE_MS)) price = c.price;
+    else {
+      const ac = new AbortController();
+      price = withDeadline(label, this.opts.deadlineMs, undefined, () => src.zecUsd(ac.signal));
+      const entry = { startedMs: now, price };
+      this.independentCache = entry;
+      price.catch(() => {
+        ac.abort(); // a fetch past its deadline stops
+        if (this.independentCache === entry) this.independentCache = null;
+      });
+    }
+    return this.dl(label, () => price, signal);
   }
 
   async tokenBalance(owner: PublicKey, mint: PublicKey, signal?: AbortSignal): Promise<bigint> {
