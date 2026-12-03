@@ -17,7 +17,7 @@ import { maybeSentStep, runSolanaOpen, settleOpenProgress, type OpenProgress, ty
 import { EMPTY_SIGN, type SignState } from "@/components/solana/wizard/SolanaSignStep";
 import { useMode } from "@/lib/mode";
 import { useSolanaBorrowView, useSolanaPosition, useSolanaSession, useZecChainPrice } from "@/lib/solana/hooks";
-import { accountAfterOpen, accountOpenProblem, clampSolanaHf, decideAfterExpiry, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, keeperMaySellFor, openSteps, priorNoSellOf, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
+import { accountAfterOpen, accountOpenProblem, clampSolanaHf, hfAcknowledgmentProblem, decideAfterExpiry, hfForAcknowledgment, existingFromPosition, expectedAfterLanded, fromUnits, keeperMaySellFor, openSteps, priorNoSellOf, planSolanaOpen, positionMoved, resumeBorrowProblem, SolanaReviewAgainError, SOLANA_WIZARD_STEPS, solanaHfBounds, type AccountAfterOpen, type OpenStep, type OpenStepId, type SolanaExistingPosition, type SolanaOpenPlan } from "@/lib/solana/plan";
 import { readSolanaPosition } from "@/lib/solana/reads";
 import { readObligationFarms } from "@/lib/solana/farms";
 import { readReserveOracles } from "@/lib/solana/oracles";
@@ -113,7 +113,7 @@ function SolanaWizard() {
     : step === 1 ? collateralZec > 0 && !!plan
     : step === 2 ? !!plan && (!needsHfAcknowledgment(hfForAcknowledgment(hf, account)) || ackHf)
     : step === 3 ? loopPlan !== null && (loopPlan.kind === "keep" || (ackLoop && loopPlan.allowed))
-    : step === 4 ? ackReview && view.allowed && viewOk && positionProblem === null && accountProblem === null
+    : step === 4 ? ackReview && view.allowed && viewOk && positionProblem === null && accountProblem === null && hfAcknowledgmentProblem(hf, account, ackHf) === null
     : false;
 
   // What the open was reviewed and first signed against (Next up 18): a resume continues THAT open — its plan, its
@@ -242,6 +242,9 @@ function SolanaWizard() {
               </button>
             )}
           </p>
+        )}
+        {step === 4 && accountProblem === null && hfAcknowledgmentProblem(hf, account, ackHf) !== null && (
+          <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-ack-problem">{hfAcknowledgmentProblem(hf, account, ackHf)}</p>
         )}
         {accountProblem !== null && step >= 2 && step <= 4 && (
           <p className="mt-4 text-[13px] text-oil-crit" data-testid="sol-account-problem">{accountProblem}</p>

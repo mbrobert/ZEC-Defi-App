@@ -8,6 +8,7 @@ import { ENTRY_HF_FLOOR, HF_MARKS, ladderFor, MIN_LADDER_ENTRY_HF, type HfRung }
 import type { SolanaBorrowView } from "./yield";
 import type { SolanaPosition } from "./reads";
 import type { Mode } from "../mode";
+import { needsHfAcknowledgment, SHELTERED_MARK } from "../wizard";
 
 /** The five screens (SOLANA-ARCHITECTURE.md §8): one decision each. */
 export const SOLANA_WIZARD_STEPS = ["ZEC", "Amount", "Health factor", "USDC", "Review", "Sign"] as const;
@@ -131,13 +132,24 @@ export function hfForAcknowledgment(entryHf: number, account: AccountAfterOpen |
   return account ? Math.min(entryHf, account.hf) : entryHf;
 }
 /**
+ * The "under Sheltered" tick, re-checked at the review (backfill review of afca338, M-1): the whole loan can first be
+ * known there — a position read that failed at the health-factor step and was retried, or the "review again" bounce —
+ * and a loan under Sheltered must not reach signing unticked. Null when no tick is needed or it was given.
+ */
+export function hfAcknowledgmentProblem(entryHf: number, account: AccountAfterOpen | null | undefined, acknowledged: boolean): string | null {
+  if (acknowledged || !needsHfAcknowledgment(hfForAcknowledgment(entryHf, account))) return null;
+  return `Counting what you already owe, your whole loan would be under the Sheltered health factor of ${SHELTERED_MARK.hf.toFixed(2)}. Go back to the health factor step and tick that you accept the risk before you sign.`;
+}
+/**
  * The borrow the program will refuse, said before anything is signed (review of Next up 19): `borrow.rs` checks the
  * WHOLE loan after the borrow against the entry floor (`EntryHfTooLow`) and the offered loan-to-value cap
  * (`LtvAboveOffer`). Signed anyway, the init, deposit and grant would land and the borrow would not.
  */
 export function accountOpenProblem(account: AccountAfterOpen | null | undefined, view: Pick<SolanaBorrowView, "entryHfFloor" | "ltvCapBps">, borrows: boolean): string | null {
   if (!account || !borrows) return null;
-  const floor = view.entryHfFloor || ENTRY_HF_FLOOR;
+  // `borrow.rs` enforces the shared floor (generated `ENTRY_HF_FLOOR_BPS`): a lower floor from the service must never
+  // pass a borrow the program refuses (backfill review of afca338, L-3).
+  const floor = Math.max(view.entryHfFloor || 0, ENTRY_HF_FLOOR);
   if (account.hf <= 1) return "Your loan on Solana can already be liquidated at today's price, so Oilskin will not add to it. Repay some of it or add ZEC first, from the Solana page.";
   if (account.hf < floor) return `Counting what you already owe, your whole loan would be at a health factor of ${account.hf.toFixed(2)}, under the ${floor.toFixed(2)} entry floor, and the program would refuse the borrow. Borrow less, or deposit without borrowing.`;
   const cap = view.ltvCapBps;

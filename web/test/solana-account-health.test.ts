@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { demoSolanaBorrow } from "../lib/solana/yield";
 import { ladderFor, MIN_LADDER_ENTRY_HF } from "@zyo/shared";
-import { accountAfterOpen, accountOpenProblem, hfForAcknowledgment, openSteps, planSolanaOpen } from "../lib/solana/plan";
+import { accountAfterOpen, accountOpenProblem, hfAcknowledgmentProblem, hfForAcknowledgment, openSteps, planSolanaOpen } from "../lib/solana/plan";
 import { needsHfAcknowledgment } from "../lib/wizard";
 import { liquidationRisk } from "../components/solana/wizard/SolanaReviewStep";
 import { BANNED_WORDS } from "../lib/copy";
@@ -137,4 +137,29 @@ test("the page gates the review on the whole loan and asks the acknowledgment ab
   const HF = readFileSync(join(__dirname, "..", "components", "solana", "wizard", "HfStep.tsx"), "utf8");
   assert.match(HF, /needsHfAcknowledgment\(hfForAcknowledgment\(entryHf, account\)\)/);
   assert.match(HF, /\(account\?\.rungs \?\? plan\.rungs\)\.map/);
+});
+
+// RT-20261128-13 backfill review of afca338 (docs/REVIEW-2026-12-03-moneypath-backfill.md, M-1): the acknowledgment
+// was asked only at the health-factor step. A position that loads late (a failed read retried at the review, or the
+// "review again" bounce) can put the whole loan under Sheltered at step 4 with nothing ticked.
+test("the 'under Sheltered' acknowledgment is re-checked at the review: a whole loan that loads late cannot be signed unticked", () => {
+  const p = plan(); // 1.6: the slice alone never asks for the tick
+  assert.equal(hfAcknowledgmentProblem(p.entryHf, null, false), null, "first open, no tick needed");
+  const a = accountAfterOpen(p, atHf(1.28), 1)!;
+  assert.ok(a.hf > 1.13 && a.hf < 1.55, `whole loan ${a.hf}`);
+  assert.equal(accountOpenProblem(a, { entryHfFloor: 1.13, ltvCapBps: null }, true), null, "above the floor: no refusal");
+  assert.match(hfAcknowledgmentProblem(p.entryHf, a, false)!, /health factor step/);
+  assert.equal(hfAcknowledgmentProblem(p.entryHf, a, true), null, "ticked: fine");
+  for (const w of BANNED_WORDS) assert.ok(!hfAcknowledgmentProblem(p.entryHf, a, false)!.toLowerCase().includes(w.toLowerCase()), w);
+  assert.match(PAGE, /step === 4 \? [^\n]*hfAcknowledgmentProblem\(hf, account, ackHf\) === null/);
+  assert.match(PAGE, /data-testid="sol-ack-problem"/);
+});
+
+// Same review, L-3: the program enforces the shared entry floor; a lower floor from the yield service must not let the
+// web pass a borrow the program refuses after the init, deposit and grant have landed.
+test("the whole-loan floor is never below the shared entry floor the program enforces", () => {
+  const p = plan();
+  const a = accountAfterOpen(p, atHf(1.02), 1)!;
+  assert.ok(a.hf < 1.13 && a.hf > 1, `whole loan ${a.hf}`);
+  assert.match(accountOpenProblem(a, { entryHfFloor: 1.05, ltvCapBps: null }, true)!, /under the 1\.13 entry floor/);
 });
