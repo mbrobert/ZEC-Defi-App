@@ -852,6 +852,12 @@ export class KeeperDispatcher implements Dispatcher {
       return { status: "NOTIFIED" };
     }
 
+    // 0a. RT-20261126-15: the record's action is its rung's — a store edit cannot turn a repay into an unwind of everything.
+    const rungAction = this.d.ladder.find((r) => r.id === record.rung)?.action;
+    if (rungAction !== undefined && record.action !== rungAction) {
+      return { status: "REFUSED", permanent: true, reason: `the record's action "${record.action}" is not its rung's (${record.rung} acts "${rungAction}") — the keeper store was edited, or written by another build; nothing is done on it` };
+    }
+
     // 0. A replay of a record whose send may already be out (M-2) — before the world is read.
     const inFlight = await this.replayGuard(record, signal, log);
     if (inFlight) return inFlight;

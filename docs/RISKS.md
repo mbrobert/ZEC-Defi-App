@@ -709,6 +709,12 @@ Residuals, stated:
   with the reason stored per account — but it is still no protection.
 - One keeper, one store, single-writer lock — no redundancy; a second instance
   is refused until the first's heartbeat goes stale.
+- The store is the keeper's own disk. Someone who can edit it can already stop
+  protection (mark records abandoned, raise `attempts`); a well-formed edit can no
+  longer make the honest Base keeper unwind a healthy account: a resumed record's
+  disarm level is re-derived from the router's entry HF, and a record whose action
+  is not its rung's is refused (RT-20261126-15). When the router cannot be read the
+  stored level is used, as before.
 - Any `UNKNOWN` valuation means **no** automated protection for that account.
 - Budgets are product-policy caps, not derived from the position, and they are
   **per grant, not per account**: two grants listing the same token give the
