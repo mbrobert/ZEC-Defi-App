@@ -822,7 +822,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     }
 
     // RT-20261126-29: Circle encodes an expiration block (a Solana slot here) into the message before signing, and
-    // TokenMessengerMinterV2 refuses MessageExpired once the slot reaches it (VERIFIED-SOLANA-FACTS Addendum 14). Read
+    // TokenMessengerMinterV2 refuses MessageExpired once the slot reaches it (VERIFIED-SOLANA-FACTS Addendum 15). Read
     // after the used-nonce check below, since a delivered message is delivered whatever its expiry.
     let expirationSlot = 0n;
     try {

@@ -103,7 +103,7 @@ export type SolanaValuation =
       /**
        * RT-20261126-38: why klend would refuse the sale's ZEC withdraw whatever its size, or absent. Today one case: the
        * USDC reserve is Obsolete and the ZEC reserve Active — klend's `withdraw_obligation_collateral` refuses
-       * `ObligationInObsoleteReserve` (VERIFIED-SOLANA-FACTS Addendum 13). A repay is unaffected.
+       * `ObligationInObsoleteReserve` (VERIFIED-SOLANA-FACTS Addendum 14). A repay is unaffected.
        */
       saleRefusal?: string;
       /**
@@ -128,7 +128,7 @@ export const DEBT_MATURITY_WARN_S = 7n * 86_400n;
 
 /**
  * RT-20261126-39: klend's liquidation paths that do not need HF < 1 (`get_liquidation_params`, read at klend c3258aa,
- * VERIFIED-SOLANA-FACTS Addendum 15), as far as the snapshot shows them. The LendingMarket's own `autodeleverageEnabled`
+ * VERIFIED-SOLANA-FACTS Addendum 16), as far as the snapshot shows them. The LendingMarket's own `autodeleverageEnabled`
  * gate is not read, so each is said as what Kamino MAY do.
  */
 export function deleveragingReasons(s: SolanaSnapshot): { key: string; text: string }[] {
@@ -171,7 +171,7 @@ export function evaluateSolana(s: SolanaSnapshot, p: SolanaValuationParams): Sol
   if ((s.obligation.priceStatus & PRICE_STATUS_LIQUIDATION_CHECKS) !== PRICE_STATUS_LIQUIDATION_CHECKS) reasons.push(`S2 obligation price status ${s.obligation.priceStatus} lacks a check klend's own liquidation needs (need ${PRICE_STATUS_LIQUIDATION_CHECKS}) — the USDC reserve's price, which the obligation carries`);
   // RT-20261126-38: klend's ReserveStatus is Active (0), Obsolete (1) or Hidden (2). Hidden is a listing flag no
   // instruction reads; Obsolete stops borrows, deposits and rollovers — not a repay, a refresh or klend's liquidation
-  // (VERIFIED-SOLANA-FACTS Addendum 13). Neither stops the keeper's repay, so neither makes the account unvaluable; the
+  // (VERIFIED-SOLANA-FACTS Addendum 14). Neither stops the keeper's repay, so neither makes the account unvaluable; the
   // monitor tells a person once per change. A byte klend has no status for is still refused.
   if (!KNOWN_RESERVE_STATUS.has(s.zecReserve.status)) reasons.push(`S2 ZEC reserve status ${s.zecReserve.status} is not one klend defines (0 Active, 1 Obsolete, 2 Hidden)`);
   if (!KNOWN_RESERVE_STATUS.has(s.usdcReserve.status)) reasons.push(`S2 USDC reserve status ${s.usdcReserve.status} is not one klend defines (0 Active, 1 Obsolete, 2 Hidden)`);

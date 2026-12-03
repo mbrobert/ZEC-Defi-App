@@ -58,7 +58,7 @@ export class CircleAttestationClient {
 
   /**
    * RT-20261126-29: ask Circle to sign a message again — `POST /v2/reattest/{nonce}` (Circle's API reference and technical
-   * guide, read 2026-12-03, VERIFIED-SOLANA-FACTS Addendum 14): "If the burn expires, it must be re-signed", and the
+   * guide, read 2026-12-03, VERIFIED-SOLANA-FACTS Addendum 15): "If the burn expires, it must be re-signed", and the
    * endpoint revives an expired Fast burn "as long as the burn transaction still exists on the source blockchain". No
    * body, no key in the published spec. The answer is advisory: whatever Circle says, the crossing goes back to polling
    * the attestation by nonce, and only an attested message that is not expired is ever delivered.

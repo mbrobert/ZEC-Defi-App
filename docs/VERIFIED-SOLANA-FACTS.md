@@ -917,7 +917,7 @@ borrows it — the keeper's sale and the owner's `withdraw` and `close_position`
 refresh a `_v2` repay or withdraw runs inside klend (`refresh_farms!`, `utils/cpi_refresh_farms`) applies the
 Obsolete check of the standalone instruction; with no farm on either reserve (Addendum 9) it does not arise today.
 
-## Addendum 14 (2026-12-03) · CCTP V2 message expiry on Solana, and Circle's re-attestation (RT-20261126-29)
+## Addendum 15 (2026-12-03) · CCTP V2 message expiry on Solana, and Circle's re-attestation (RT-20261126-29)
 
 | Subject | What was read | Source |
 |---|---|---|
@@ -931,9 +931,9 @@ keeper sends the record's `0x`-hex nonce, and whatever Circle answers it only po
 is ever delivered unless its expiry is ahead of the slot). The technical guide's endpoint table lists `POST /v2/reattest`
 without `{nonce}`; the OpenAPI spec is the more specific. Not run against Circle.
 
-## Addendum 15 (2026-12-03) · klend's deleveraging liquidations and where their inputs sit (RT-20261126-39)
+## Addendum 16 (2026-12-03) · klend's deleveraging liquidations and where their inputs sit (RT-20261126-39)
 
-Read 2026-12-03 from klend at **c3258aa** (as Addendum 13) and klend-sdk 12.0.0's borsh layouts (`Obligation.layout`,
+Read 2026-12-03 from klend at **c3258aa** (as Addendum 14) and klend-sdk 12.0.0's borsh layouts (`Obligation.layout`,
 `Reserve.layout`, `ReserveConfig.layout()`, `ReserveLiquidity.layout()` `offsetOf`, the method of Addendum 2; each
 offset below sits between neighbours Addendum 2 already pinned, and all read 0 on the 2026-09-12 capture).
 

@@ -1665,7 +1665,7 @@ for the keeper paid in cTokens (kZEC) rather than ZEC.
 liquidates not only under HF 1.0 but also an obligation its risk council marked for auto-deleveraging (after the
 market's margin-call period, down to a target LTV, loan-to-value), positions in a reserve whose deposit or borrow limit
 was crossed with auto-deleveraging on, and debt past its reserve's maturity — each at any health factor
-(VERIFIED-SOLANA-FACTS Addendum 15). The ZCASH market has all of them off today (`autodeleverageEnabled` 0, no debt
+(VERIFIED-SOLANA-FACTS Addendum 16). The ZCASH market has all of them off today (`autodeleverageEnabled` 0, no debt
 maturity, the 2026-09-12 read). What is built: the keeper reads the obligation's mark, the USDC reserve's maturity and
 both reserves' limit-crossed times and tells the owner once per state, critically, with what avoids it; the ladder still
 runs on HF, so it does not repay to a deleveraging target by itself (a founder decision if wanted). Not read: the

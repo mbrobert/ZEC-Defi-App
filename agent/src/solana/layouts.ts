@@ -216,7 +216,7 @@ export interface ObligationView {
   /**
    * RT-20261126-39: Kamino's individual auto-deleverage mark — `autodeleverageMarginCallStartedTimestamp` (u64 at 2,336;
    * 0 = not marked) and `autodeleverageTargetLtvPct` (u8 at 2,321), klend-sdk 12.0.0 offsets (VERIFIED-SOLANA-FACTS
-   * Addendum 15). Optional so fixtures that predate it still type (absent = not marked).
+   * Addendum 16). Optional so fixtures that predate it still type (absent = not marked).
    */
   deleverageMarkedAtS?: bigint;
   deleverageTargetLtvPct?: number;
@@ -302,7 +302,7 @@ export interface ReserveView {
    */
   depositWithdrawalCap?: WithdrawalCap;
   /**
-   * RT-20261126-39: klend's deleveraging inputs (klend-sdk 12.0.0 offsets, VERIFIED-SOLANA-FACTS Addendum 15):
+   * RT-20261126-39: klend's deleveraging inputs (klend-sdk 12.0.0 offsets, VERIFIED-SOLANA-FACTS Addendum 16):
    * `config.debtMaturityTimestamp` (u64 at 5,776; 0 = none), `config.autodeleverageEnabled` (u8 at 5,502),
    * `liquidity.depositLimitCrossedTimestamp` / `borrowLimitCrossedTimestamp` (u64 at 280 / 288; 0 = not crossed).
    * Absent = not read (fixtures that predate it).
