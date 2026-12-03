@@ -62,7 +62,8 @@ export default function SolanaPage() {
     try {
       await fn();
     } catch (e) {
-      // a step that failed already says why in its event; one refused before any prompt is said here
+      // a failure on the last line already says why; anything else (a read that threw after a landed step or a
+      // forgiven setup, or before any prompt) is said here
       if (!solanaRunSaidWhy(said.current)) setProblem(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -72,7 +73,7 @@ export default function SolanaPage() {
   const said = useRef<SolanaStepEvent[]>([]);
   const emit = (e: SolanaStepEvent) => {
     // a setup line's progress says nothing about why a later read failed, nor does a setup failure forgiven after it
-    // (review of Next up 29; RT-20261129-3): `solanaRunSaidWhy` decides from the lines in order
+    // (review of Next up 29; RT-20261129-3): `solanaRunSaidWhy` decides from the last line
     said.current = [...said.current, e];
     setEvents((xs) => [...xs, e]);
   };
