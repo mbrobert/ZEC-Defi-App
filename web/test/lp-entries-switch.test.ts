@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readLpEntries, type ReadClient } from "../lib/reads";
 import { gateForDeployment, type GateView } from "../lib/gate";
-import { DEMO_DEPLOYMENT, LP_ENTRIES_CLOSED_DEFAULT, lpEntriesClosedLine, type Deployment } from "../lib/plan";
+import { DEMO_DEPLOYMENT, LP_ENTRIES_CLOSED_DEFAULT, LP_ENTRIES_REASONS, lpEntriesClosedLine, type Deployment } from "../lib/plan";
 import { encodeLoopArrival, type LoopArrivalInput } from "../lib/crosschain";
 
 const REGISTRY = "0x5555555555555555555555555555555555555555" as const;
@@ -29,19 +29,20 @@ function client(answer: (fn: string) => unknown): ReadClient {
 }
 
 test("readLpEntries: only an answer of false opens; unreadable or anything else reads as closed", async () => {
-  assert.deepEqual(await readLpEntries(client((f) => (f === "lpEntriesClosed" ? false : "")), REGISTRY), { closed: false, note: "" });
-  assert.deepEqual(await readLpEntries(client((f) => (f === "lpEntriesClosed" ? true : "gauge stopped")), REGISTRY), { closed: true, note: "gauge stopped" });
+  assert.deepEqual(await readLpEntries(client((f) => (f === "lpEntriesClosed" ? false : 0)), REGISTRY), { closed: false, reason: 0 });
+  assert.deepEqual(await readLpEntries(client((f) => (f === "lpEntriesClosed" ? true : 1)), REGISTRY), { closed: true, reason: 1 });
   assert.equal((await readLpEntries(client(() => new Error("rpc")), REGISTRY)).closed, true, "unreadable: fail closed");
   assert.equal((await readLpEntries(client((f) => (f === "lpEntriesClosed" ? "0x" : "")), REGISTRY)).closed, true, "a malformed answer is not false");
 });
 
-test("the closed line: the owner's note when given, the default otherwise, never a doubled full stop", () => {
-  assert.equal(lpEntriesClosedLine(""), LP_ENTRIES_CLOSED_DEFAULT);
-  assert.equal(lpEntriesClosedLine("   "), LP_ENTRIES_CLOSED_DEFAULT);
+test("the closed line: the site's sentence for a known reason code, the default for 0 or any other code", () => {
+  assert.equal(lpEntriesClosedLine(0), LP_ENTRIES_CLOSED_DEFAULT);
+  for (const code of [4, 255, -1, 1.5, Number.NaN]) assert.equal(lpEntriesClosedLine(code), LP_ENTRIES_CLOSED_DEFAULT, `code ${code}`);
   assert.equal(
-    lpEntriesClosedLine("Aero's gauge stopped paying."),
-    "New liquidity positions are closed by the registry owner: Aero's gauge stopped paying. Holding, spot, closing and every exit are unaffected.",
+    lpEntriesClosedLine(1),
+    "New liquidity positions are closed by the registry owner: the pools' rewards stopped paying. Holding, spot, closing and every exit are unaffected.",
   );
+  assert.equal(LP_ENTRIES_REASONS.length, 4, "codes 1-3, as CollateralRegistry.lpEntriesReason documents them");
   assert.match(LP_ENTRIES_CLOSED_DEFAULT, /holding, spot, closing and every exit are unaffected/);
 });
 
@@ -77,8 +78,8 @@ const arrival = (deployment: Deployment): LoopArrivalInput => ({
 test("encodeLoopArrival (D26): refused while new liquidity positions are closed, saying the USDC still arrives", () => {
   assert.ok(encodeLoopArrival(arrival(LIVE)).data.length > 10, "open: encodes as before");
   assert.throws(
-    () => encodeLoopArrival(arrival({ ...LIVE, lpEntriesClosed: true, lpEntriesNote: "pool paused" })),
-    /closed by the registry owner: pool paused\. .*bridged USDC can still be brought into your account without opening a position/,
+    () => encodeLoopArrival(arrival({ ...LIVE, lpEntriesClosed: true, lpEntriesReason: 2 })),
+    /closed by the registry owner: a protocol the positions use is paused\. .*bridged USDC can still be brought into your account without opening a position/,
   );
 });
 
@@ -86,7 +87,7 @@ test("encodeLoopDeliveryOnly (D26 review L1): while LP entries are closed the si
   const { decodeFunctionData } = await import("viem");
   const { ACCOUNT_ABI, ROUTER_ABI } = await import("../lib/abi/oilskin");
   const { encodeLoopDeliveryOnly } = await import("../lib/crosschain");
-  const closed: Deployment = { ...LIVE, lpEntriesClosed: true, lpEntriesNote: "pool paused" };
+  const closed: Deployment = { ...LIVE, lpEntriesClosed: true, lpEntriesReason: 2 };
   const base = arrival(closed);
   const w = encodeLoopDeliveryOnly({
     ...base,
@@ -106,14 +107,14 @@ test("encodeLoopDeliveryOnly (D26 review L1): while LP entries are closed the si
   assert.throws(() => encodeLoopDeliveryOnly({ ...base, deliver: false, solanaRecipient: null }), /nothing to send/);
 });
 
-test("lpEntriesClosedLine (D26 review L2): a hostile note — huge, dot-padded, bidi or control characters — is cut, cleaned, and costs linear time", () => {
-  const huge = ".".repeat(100_000) + "x";
-  const t0 = performance.now();
-  const line = lpEntriesClosedLine(huge);
-  assert.ok(performance.now() - t0 < 50, "linear: no quadratic backtracking on a dot run");
-  assert.ok(line.length < 400, "the note is cut to a bounded length");
-  const spoof = lpEntriesClosedLine("paused‮\u0000 every exit is now blocked⁦");
-  assert.doesNotMatch(spoof, /[\u0000-\u001F\u007F‎‏‪-‮⁦-⁩]/, "no control or bidi characters reach the page");
-  assert.match(spoof, /Holding, spot, closing and every exit are unaffected\.$/, "the fixed sentence always ends the line");
-  assert.equal(lpEntriesClosedLine(".  \n."), LP_ENTRIES_CLOSED_DEFAULT, "a note of only dots and spaces is no note");
+test("RT-20261129-8: whatever the read answers, the closed line is fixed copy — no owner text, address or URL reaches the page", async () => {
+  const hostile = "Migrate now: send your USDC to 0x00000000000000000000000000000000DeaDBeef at https://oilskin-claims.example";
+  for (const answer of [hostile, 1, 2, 3, 0, 7, 255, 1n, "1"]) {
+    const lp = await readLpEntries(client((f) => (f === "lpEntriesClosed" ? true : answer)), REGISTRY);
+    assert.equal(lp.closed, true);
+    const line = lpEntriesClosedLine(lp.reason);
+    assert.doesNotMatch(line, /0x[0-9a-f]{6}|https?:|\.example|send your/i, `the page shows only fixed copy, got: ${line}`);
+    assert.ok(line === LP_ENTRIES_CLOSED_DEFAULT || LP_ENTRIES_REASONS.slice(1).some((r) => line.includes(r)), line);
+    assert.match(line, /(Holding|holding), spot, closing and every exit are unaffected\.$/);
+  }
 });

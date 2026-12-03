@@ -509,14 +509,14 @@ export async function readDeployment(
     mustBePinned("LP_VENUE_DIRECT", directAnswer ?? "unreadable", pins.lpVenueDirect);
   }
   const lpVenueDirect = pins.lpVenueDirect;
-  const [aaveVenue, engine, floorWad, lpClosedRaw, lpNoteRaw] = await safeMulticall(client, [
+  const [aaveVenue, engine, floorWad, lpClosedRaw, lpReasonRaw] = await safeMulticall(client, [
     { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "venueOf", args: [BASE_TOKENS.cbBTC.address] },
     { address: lpVenue as Address, abi: LP_VENUE_ABI, functionName: "ENGINE" },
     // The one on-chain floor the slider cannot go under (BUILD-PLAN-2026-09-12 D7): read, never assumed.
     { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "entryHfFloorWad" },
-    // D26: the owner's switch over new liquidity positions, and the reason it gives.
+    // D26: the owner's switch over new liquidity positions, and its reason code (RT-20261129-8: a code, never text).
     { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesClosed" },
-    { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesNote" },
+    { address: registry as Address, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesReason" },
   ]);
   if (typeof aaveVenue !== "string" || isZeroAddress(aaveVenue)) throw new Error("registry has no venue for cbBTC");
   if (typeof engine !== "string" || isZeroAddress(engine)) throw new Error("LP venue has no engine");
@@ -540,7 +540,7 @@ export async function readDeployment(
     entryHfFloorWad: floorWad,
     // Fails closed (D26): only a read that answers `false` offers liquidity positions.
     lpEntriesClosed: lpClosedRaw !== false,
-    lpEntriesNote: typeof lpNoteRaw === "string" ? lpNoteRaw : "",
+    lpEntriesReason: lpReasonCode(lpReasonRaw),
     demo: false,
   };
 }
@@ -549,12 +549,17 @@ export async function readDeployment(
  * D26: the registry owner's switch over new liquidity positions, read fresh (sign time). Fails closed: only a read
  * that answers `false` opens; an unreadable switch reads as closed.
  */
-export async function readLpEntries(client: ReadClient, registry: Address): Promise<{ closed: boolean; note: string }> {
-  const [closed, note] = await safeMulticall(client, [
+export async function readLpEntries(client: ReadClient, registry: Address): Promise<{ closed: boolean; reason: number }> {
+  const [closed, reason] = await safeMulticall(client, [
     { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesClosed" },
-    { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesNote" },
+    { address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "lpEntriesReason" },
   ]);
-  return { closed: closed !== false, note: typeof note === "string" ? note : "" };
+  return { closed: closed !== false, reason: lpReasonCode(reason) };
+}
+
+/** A uint8 reason code as read (viem answers a number); anything else — unread, a string, a bigint — is 0, no reason. */
+function lpReasonCode(raw: unknown): number {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw <= 255 ? raw : 0;
 }
 
 /**

@@ -341,7 +341,7 @@ export function deriveReview(
   /** Required for cbZEC: the lane, the registry switch, the B20 probes, the exact floor. Absent = cbZEC refused. */
   cbZec: CbZecReviewInput | null = null,
   /** D26: the deployment's switch over new liquidity positions; null = open (demo, or before the read). */
-  lpEntries: { closed: boolean; note: string } | null = null,
+  lpEntries: { closed: boolean; reason: number } | null = null,
   /** Next up 132: the account's lowest book elsewhere (`otherBooksFor`); null = none, or no account read. */
   otherBooks: OtherBooks | null = null,
 ): ReviewDerivation | null {
@@ -368,7 +368,7 @@ export function deriveReview(
   if (!Number.isFinite(r.priceUsd) || r.priceUsd <= 0) problems.push("Collateral price unreadable — refusing to size the borrow.");
   if (!Number.isFinite(market.usdcBorrowAprPct)) problems.push("USDC borrow rate unreadable.");
   if (!state.strategy) problems.push("Choose a strategy.");
-  if (state.strategy?.kind === "lp" && lpEntries?.closed) problems.push(lpEntriesClosedLine(lpEntries.note));
+  if (state.strategy?.kind === "lp" && lpEntries?.closed) problems.push(lpEntriesClosedLine(lpEntries.reason));
   if (!Number.isInteger(state.bandToleranceBps) || state.bandToleranceBps < 1 || state.bandToleranceBps > MAX_BAND_TOLERANCE_BPS) {
     problems.push(`Price tolerance must be between 0.01% and ${MAX_BAND_TOLERANCE_BPS / 100}%.`);
   }

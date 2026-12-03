@@ -67,7 +67,7 @@ function fakeCtx(
     /** Reduction 2: the account's live unwind grant (per-token per-day lines); undefined = unreadable. */
     grant: { active: boolean; expiry: number; lines: Record<string, bigint> };
     /** D26: the registry's switch over new liquidity positions; unset = open, "down" = unreadable. */
-    lpEntries: { closed: boolean; note: string } | "down";
+    lpEntries: { closed: boolean; reason: number } | "down";
     /** RT-20261124-28: a registry change announced for the collateral; unset = none, "down" = unreadable. */
     pending: "venue" | "removal" | "down";
     /** Next up 45: the predicted account's code at sign time ("0x" by default: new); "throw" = the read fails. */
@@ -151,9 +151,9 @@ function fakeCtx(
         case "lpEntriesClosed":
           if (over.lpEntries === "down") throw new Error("HTTP request failed: fetch failed");
           return over.lpEntries?.closed ?? false;
-        case "lpEntriesNote":
+        case "lpEntriesReason":
           if (over.lpEntries === "down") throw new Error("HTTP request failed: fetch failed");
-          return over.lpEntries?.note ?? "";
+          return over.lpEntries?.reason ?? 0;
         case "checkEntry": {
           if (over.entry === "clear") return [];
           const data = encodeErr({ abi: ENTRY_CHECK_ABI as never, errorName: over.entry as string, args: [1n, 2n, 3n] as never });
@@ -233,15 +233,15 @@ test("runOpen: wrong network is blocked before any wallet prompt", async () => {
   assert.match((events[0] as { reason: string }).reason, /switch it to Base/);
 });
 
-test("runOpen (D26): new liquidity positions closed by the registry owner stops an LP open before any wallet prompt, with the owner's note", async () => {
-  const { ctx, writes, signed } = fakeCtx({ lpEntries: { closed: true, note: "Aero's gauge stopped paying." } });
+test("runOpen (D26): new liquidity positions closed by the registry owner stops an LP open before any wallet prompt, with the fixed sentence for the owner's reason code", async () => {
+  const { ctx, writes, signed } = fakeCtx({ lpEntries: { closed: true, reason: 1 } });
   const { events, emit } = collect();
   assert.equal(await runOpen(ctx, openInput, buildOpenPlan(openInput), emit), null);
   assert.equal(writes.length, 0);
   assert.equal(signed.length, 0);
   const reason = (events[0] as { type: string; reason: string }).reason;
   assert.equal((events[0] as { type: string }).type, "blocked");
-  assert.match(reason, /closed by the registry owner: Aero's gauge stopped paying\. Holding, spot, closing and every exit are unaffected\. Nothing was signed\./);
+  assert.match(reason, /closed by the registry owner: the pools' rewards stopped paying\. Holding, spot, closing and every exit are unaffected\. Nothing was signed\./);
 });
 
 test("RT-20261124-28: an open re-reads the registry's announced changes before any prompt; one announced, or an unreadable registry, signs nothing", async () => {
@@ -263,7 +263,7 @@ test("runOpen (D26): an unreadable switch fails closed for an LP open; a hold op
   assert.match((events[0] as { reason: string }).reason, /New liquidity positions are closed by the registry owner; holding, spot/);
   // A hold open is not an LP entry: the switch, even closed, is not asked.
   const holdInput: OpenPlanInput = { ...openInput, strategy: "hold" };
-  const closed = fakeCtx({ lpEntries: { closed: true, note: "" } });
+  const closed = fakeCtx({ lpEntries: { closed: true, reason: 0 } });
   const res = await runOpen(closed.ctx, holdInput, buildOpenPlan(holdInput), collect().emit, grantTokenLimits(15926.178, { address: BASE_TOKENS.cbBTC.address, symbol: "cbBTC", decimals: 8, priceUsd: 79630.89 }, []));
   assert.ok(res, "the hold open goes ahead");
   assert.ok(closed.writes.length > 0);

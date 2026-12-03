@@ -379,14 +379,14 @@ const ATK = "0xa77ac4e5a77ac4e5a77ac4e5a77ac4e5a77ac4e5" as const;
 const DIRECT_PIN = "0x1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d" as const;
 
 test("readDeployment (D26): reads the owner's switch over new liquidity positions and its note; unreadable reads as closed", async () => {
-  const open = await readDeployment(chainClient(deploymentAnswer({ lpEntriesClosed: false, lpEntriesNote: "" })), FACTORY_PAIR, ROUTER, KEEPER, PINS);
+  const open = await readDeployment(chainClient(deploymentAnswer({ lpEntriesClosed: false, lpEntriesReason: 0 })), FACTORY_PAIR, ROUTER, KEEPER, PINS);
   assert.equal(open.lpEntriesClosed, false);
-  const shut = await readDeployment(chainClient(deploymentAnswer({ lpEntriesClosed: true, lpEntriesNote: "gauge stopped" })), FACTORY_PAIR, ROUTER, KEEPER, PINS);
+  const shut = await readDeployment(chainClient(deploymentAnswer({ lpEntriesClosed: true, lpEntriesReason: 1 })), FACTORY_PAIR, ROUTER, KEEPER, PINS);
   assert.equal(shut.lpEntriesClosed, true);
-  assert.equal(shut.lpEntriesNote, "gauge stopped");
-  const blind = await readDeployment(chainClient(deploymentAnswer({ lpEntriesClosed: new Error("rpc"), lpEntriesNote: new Error("rpc") })), FACTORY_PAIR, ROUTER, KEEPER, PINS);
+  assert.equal(shut.lpEntriesReason, 1);
+  const blind = await readDeployment(chainClient(deploymentAnswer({ lpEntriesClosed: new Error("rpc"), lpEntriesReason: new Error("rpc") })), FACTORY_PAIR, ROUTER, KEEPER, PINS);
   assert.equal(blind.lpEntriesClosed, true, "fail closed");
-  assert.equal(blind.lpEntriesNote, "");
+  assert.equal(blind.lpEntriesReason, 0);
 });
 
 test("readDeployment exposes what the registry says is enabled, per asset (the cbZEC lane opens on the registry's switch)", async () => {

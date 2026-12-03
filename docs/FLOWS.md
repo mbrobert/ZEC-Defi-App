@@ -41,8 +41,9 @@ belong to, whether or not it has been deployed.
 
 **Closed state (D26, 2026-11-29).** While the registry owner has set
 `CollateralRegistry.lpEntriesClosed`, the router refuses this flow and the loop's
-`openLpOnly` (row 4 below) with `LpEntriesClosed()`. The site offers no pool card, shows the
-owner's `lpEntriesNote` (or a default line), and re-reads the switch before any prompt.
+`openLpOnly` (row 4 below) with `LpEntriesClosed()`. The site offers no pool card, shows its
+own fixed sentence for the owner's reason code `lpEntriesReason` (or a default line; RT-20261129-8:
+never text from chain), and re-reads the switch before any prompt.
 Borrow and hold, unwind, claim, the burns and every exit are unaffected.
 
 ```mermaid

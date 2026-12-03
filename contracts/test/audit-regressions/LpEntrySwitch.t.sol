@@ -46,9 +46,9 @@ contract LpEntrySwitchTest is RedTeamBase {
         p.deadline = block.timestamp + 10 minutes;
     }
 
-    function _close(string memory note) internal {
+    function _close(uint8 reason) internal {
         vm.prank(registryOwner);
-        registry.setLpEntriesClosed(true, note);
+        registry.setLpEntriesClosed(true, reason);
     }
 
     function _ownerCall(bytes memory data) internal returns (bool ok, bytes4 sel) {
@@ -61,7 +61,7 @@ contract LpEntrySwitchTest is RedTeamBase {
     }
 
     function test_closed_bothLpEntriesRefusedByName() public {
-        _close("Aero's gauge stopped paying");
+        _close(1);
         (bool ok, bytes4 sel) = _ownerCall(abi.encodeCall(StrategyRouter.openLeveragedLp, (_openParams(1))));
         assertFalse(ok);
         assertEq(sel, StrategyRouter.LpEntriesClosed.selector);
@@ -74,7 +74,7 @@ contract LpEntrySwitchTest is RedTeamBase {
     function test_closed_noExitAndNoBorrowOnlyOpenIsGated() public {
         // an LP opened while the switch is open
         uint256 id = abi.decode(_ownerExec(address(router), abi.encodeCall(StrategyRouter.openLeveragedLp, (_openParams(1)))), (uint256));
-        _close("");
+        _close(1);
         // a borrow-only open is not an LP entry
         _openBorrowOnly(2);
         // the owner's unwind with and without ids
@@ -103,7 +103,7 @@ contract LpEntrySwitchTest is RedTeamBase {
     function test_closed_aKeeperRepayStillRuns() public {
         _openBorrowOnly(1);
         _routerGrant(StrategyRouter.unwind.selector, 1_000_000e6);
-        _close("");
+        _close(1);
         (bool ok,) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (_unwindP(address(cbbtc), new uint256[](0), 1e6, 0))))));
         assertTrue(ok, "protection never waits on the switch");
     }
@@ -113,7 +113,7 @@ contract LpEntrySwitchTest is RedTeamBase {
     function test_closed_theOwnersBurnToPerpStillRuns() public {
         _ownerExecPlain(address(router), abi.encodeCall(StrategyRouter.setPerpRecipient, (makeAddr("perp-account"))));
         usdc.mint(address(acct), 1_000e6);
-        _close("");
+        _close(1);
         StrategyRouter.BurnToPerpParams memory p =
             StrategyRouter.BurnToPerpParams({amount: 1_000e6, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 10 minutes});
         uint256 burned = abi.decode(_ownerExec(address(router), abi.encodeCall(StrategyRouter.burnToPerp, (p))), (uint256));
@@ -124,7 +124,7 @@ contract LpEntrySwitchTest is RedTeamBase {
         _ownerExecPlain(address(router), abi.encodeCall(StrategyRouter.setSolanaRecipient, (RECIPIENT)));
         _routerGrant(StrategyRouter.closeLpAndBurn.selector, 5_000e6);
         usdc.mint(address(acct), 1_000e6);
-        _close("");
+        _close(1);
         StrategyRouter.BurnParams memory b;
         b.positionIds = new uint256[](0);
         b.band = PriceBand({minSqrtPriceX96: 0, maxSqrtPriceX96: 0});
@@ -136,22 +136,27 @@ contract LpEntrySwitchTest is RedTeamBase {
     }
 
     function test_reopened_theOpensWorkAgain() public {
-        _close("x");
+        _close(1);
         vm.prank(registryOwner);
-        registry.setLpEntriesClosed(false, "");
+        registry.setLpEntriesClosed(false, 0);
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.openLeveragedLp, (_openParams(1))));
         usdc.mint(address(acct), 1_000e6);
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.openLpOnly, (_lpOnlyParams())));
     }
 
-    function test_onlyTheOwnerFlipsIt_andTheEventCarriesTheNote() public {
+    /// RT-20261129-8: the reason is a code the site maps to its own fixed sentence; the registry carries no owner text.
+    function test_onlyTheOwnerFlipsIt_andTheEventCarriesTheReasonCode() public {
         vm.prank(mallory);
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, mallory));
-        registry.setLpEntriesClosed(true, "nope");
+        registry.setLpEntriesClosed(true, 1);
         vm.expectEmit(address(registry));
-        emit CollateralRegistry.LpEntriesClosed(true, "Aero's gauge stopped paying");
-        _close("Aero's gauge stopped paying");
+        emit CollateralRegistry.LpEntriesClosed(true, 1);
+        _close(1);
         assertTrue(registry.lpEntriesClosed());
-        assertEq(registry.lpEntriesNote(), "Aero's gauge stopped paying");
+        assertEq(registry.lpEntriesReason(), 1);
+        vm.prank(registryOwner);
+        registry.setLpEntriesClosed(false, 0);
+        assertFalse(registry.lpEntriesClosed());
+        assertEq(registry.lpEntriesReason(), 0);
     }
 }

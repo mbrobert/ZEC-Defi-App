@@ -1320,9 +1320,13 @@ the new list, which is why the banner says to close before the date.
   asset, the contract and the date, and an open of that collateral waits while it
   is announced.
 * **close new liquidity positions instantly** (D26, MASTER-PLAN Next up 24,
-  added 2026-11-29): `CollateralRegistry.setLpEntriesClosed(closed, note)`, one
+  added 2026-11-29): `CollateralRegistry.setLpEntriesClosed(closed, reason)`, one
   owner transaction with no delay in either direction, emitting
-  `LpEntriesClosed(closed, note)`. While it is set, the router refuses its two
+  `LpEntriesClosed(closed, reason)`. `reason` is a `uint8` code the site maps to
+  its own fixed sentence (`web/lib/plan.ts` `LP_ENTRIES_REASONS`; any unknown
+  code reads as the default line): since RT-20261129-8 the owner puts no text on
+  the site, so a compromised owner key or a lying read RPC cannot show users
+  "send your USDC to 0x…". While it is set, the router refuses its two
   LP entries, `openLeveragedLp` and `openLpOnly` (`LpEntriesClosed()`), before
   anything moves. Nothing else reads it (`_requireLpEntryOpen` has exactly
   those two call sites), so a borrow-only open, `unwind`, `closeLpAndBurn`,
@@ -1331,7 +1335,7 @@ the new list, which is why the banner says to close before the date.
   pins it for a borrow-only open, the owner's `unwind` with and without ids,
   `closeLpAndBurn`, `sweep` and a keeper `unwind`. The site reads it
   with the deployment, failing closed (an unreadable switch reads as closed), offers
-  no pool card while it is set, shows the owner's note, and re-reads it just
+  no pool card while it is set, shows the sentence for the owner's reason code, and re-reads it just
   before an LP open is signed. The consequences to state: a cross-chain arrival
   whose `openLpOnly` would be refused is not encoded (`encodeLoopArrival`
   refuses); the site's delivery-only batch (`encodeLoopDeliveryOnly`: Circle's

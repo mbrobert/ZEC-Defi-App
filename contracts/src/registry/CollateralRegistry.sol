@@ -97,14 +97,17 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     ///         router offers (`openLeveragedLp`, `openLpOnly`). Entry only: borrow-only opens,
     ///         unwinds, closes, burns, sweeps and every keeper action are never gated by it.
     bool public lpEntriesClosed;
-    /// @notice The reason users see while LP entries are closed ("" = the site's default line).
-    string public lpEntriesNote;
+    /// @notice Why LP entries are closed, as a CODE the site maps to its own fixed sentence (RT-20261129-8: a free-text
+    ///         note put any words the owner key, or a lying read RPC, chose on the site at once). 0 = no reason given
+    ///         (the site's default line); 1 = the pools' rewards stopped paying; 2 = a protocol the positions use is
+    ///         paused; 3 = the pools are under review. The site reads any other value as 0.
+    uint8 public lpEntriesReason;
 
     event AssetRegistered(
         address indexed asset, address indexed venue, uint8 decimals, address priceFeed, bool enabled
     );
     event AssetEnabled(address indexed asset, bool enabled, string note);
-    event LpEntriesClosed(bool closed, string note);
+    event LpEntriesClosed(bool closed, uint8 reason);
     event BootstrapClosed();
     /// @notice A previous venue was proposed for removal from `asset`'s exit list; `eta` is the
     ///         earliest second it may be removed. Anyone still holding a position on it has until
@@ -315,14 +318,16 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         emit AssetEnabled(asset, enabled, note);
     }
 
-    /// @notice Close (or reopen) new liquidity positions for every account, with the reason users see.
+    /// @notice Close (or reopen) new liquidity positions for every account, with the reason CODE users see as fixed
+    ///         copy (`lpEntriesReason`).
     /// @dev Invariant: owner-only; immediate in both directions, like `setEnabled`. An owner power with
     ///      no timelock: it can stop new LP entries at once, never an exit — the router checks it in
-    ///      its two LP entries only, so every close, unwind, burn and sweep runs whatever it says.
-    function setLpEntriesClosed(bool closed, string calldata note) external onlyOwner {
+    ///      its two LP entries only, so every close, unwind, burn and sweep runs whatever it says. It puts
+    ///      no text of the owner's on the site (RT-20261129-8).
+    function setLpEntriesClosed(bool closed, uint8 reason) external onlyOwner {
         lpEntriesClosed = closed;
-        lpEntriesNote = note;
-        emit LpEntriesClosed(closed, note);
+        lpEntriesReason = reason;
+        emit LpEntriesClosed(closed, reason);
     }
 
     /// @notice Set the entry health-factor floor (WAD, 1.13 ≤ floor ≤ 10.0; 1.13 is the keeper's lowest ladder entry, RT-20261126-13, Next up 89).

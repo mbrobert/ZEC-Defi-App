@@ -5919,10 +5919,10 @@
           "stateMutability": "view",
           "outputs": "bool"
         },
-        "lpEntriesNote()": {
-          "selector": "0x5358bc1c",
+        "lpEntriesReason()": {
+          "selector": "0xdbafc2ac",
           "stateMutability": "view",
-          "outputs": "string"
+          "outputs": "uint8"
         },
         "maxOfferedLtvBps(address)": {
           "selector": "0x370f8b5c",
@@ -5984,8 +5984,8 @@
           "stateMutability": "nonpayable",
           "outputs": ""
         },
-        "setLpEntriesClosed(bool,string)": {
-          "selector": "0x7c3d8b3a",
+        "setLpEntriesClosed(bool,uint8)": {
+          "selector": "0xb692ecde",
           "stateMutability": "nonpayable",
           "outputs": ""
         },
@@ -6044,8 +6044,8 @@
             false
           ]
         },
-        "LpEntriesClosed(bool,string)": {
-          "topic0": "0xfbcc18da33948bed00bed9ae0451a49599a9b2a69be57e111e21b24cae45feba",
+        "LpEntriesClosed(bool,uint8)": {
+          "topic0": "0xd97b8ac93e77941b00615e78626591966aa2ff0a702c2ace2c86ea24791d56be",
           "indexed": [
             false,
             false
@@ -6534,13 +6534,13 @@
         },
         {
           "type": "function",
-          "name": "lpEntriesNote",
+          "name": "lpEntriesReason",
           "inputs": [],
           "outputs": [
             {
               "name": "",
-              "type": "string",
-              "internalType": "string"
+              "type": "uint8",
+              "internalType": "uint8"
             }
           ],
           "stateMutability": "view"
@@ -6803,9 +6803,9 @@
               "internalType": "bool"
             },
             {
-              "name": "note",
-              "type": "string",
-              "internalType": "string"
+              "name": "reason",
+              "type": "uint8",
+              "internalType": "uint8"
             }
           ],
           "outputs": [],
@@ -6979,10 +6979,10 @@
               "internalType": "bool"
             },
             {
-              "name": "note",
-              "type": "string",
+              "name": "reason",
+              "type": "uint8",
               "indexed": false,
-              "internalType": "string"
+              "internalType": "uint8"
             }
           ],
           "anonymous": false

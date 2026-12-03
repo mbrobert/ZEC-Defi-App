@@ -90,7 +90,7 @@ export function encodeLoopArrival(i: LoopArrivalInput): WriteSpec {
   // D26: the router refuses `openLpOnly` while the registry owner has closed new liquidity positions, and the whole
   // batch with it. The screen that signs this must re-read the switch (`readLpEntries`) just before, and offer
   // `encodeLoopDeliveryOnly` instead while it is closed: the bridged USDC is the user's either way.
-  if (d.lpEntriesClosed) throw new Error(`${lpEntriesClosedLine(d.lpEntriesNote)} The bridged USDC can still be brought into your account without opening a position.`);
+  if (d.lpEntriesClosed) throw new Error(`${lpEntriesClosedLine(d.lpEntriesReason)} The bridged USDC can still be brought into your account without opening a position.`);
   const calls = arrivalPlainCalls(i, d);
   const p = i.lpOnly;
   calls.push(

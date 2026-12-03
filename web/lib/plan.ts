@@ -92,8 +92,11 @@ export interface Deployment {
    * the read did not answer (fails closed). Hold, spot, closing and every exit are unaffected.
    */
   lpEntriesClosed: boolean;
-  /** The reason the owner gave (`lpEntriesNote`), "" when none or unread. */
-  lpEntriesNote: string;
+  /**
+   * Why, as the registry's reason CODE (`lpEntriesReason`, RT-20261129-8): the site shows its own fixed sentence for
+   * it (`lpEntriesClosedLine`), never text from chain. 0 when none, unread or unknown.
+   */
+  lpEntriesReason: number;
   /** True for the synthetic demo deployment (never signable). */
   demo: boolean;
 }
@@ -1131,22 +1134,26 @@ export function deadlineFromNow(nowMs = Date.now(), minutes = DEADLINE_MINUTES):
 }
 
 /** Synthetic addresses for demo mode — obviously fake, never signable. */
-/** D26: what the site says while new liquidity positions are closed — the owner's note, or this default. */
+/** D26: what the site says while new liquidity positions are closed and the owner gave no reason code it knows. */
 export const LP_ENTRIES_CLOSED_DEFAULT =
   "New liquidity positions are closed by the registry owner; holding, spot, closing and every exit are unaffected.";
 
-/** The longest owner note the site shows; the rest is cut (the note is read from chain, and the RPC may lie). */
-export const LP_ENTRIES_NOTE_MAX = 200;
+/**
+ * The site's own sentence for each reason code the registry owner may set (`CollateralRegistry.lpEntriesReason`;
+ * index = code, 0 = none). RT-20261129-8: the registry used to carry a free-text note the site showed at once, with no
+ * timelock, so a compromised owner key or a lying read RPC could put "send your USDC to 0x…" on the page; now only
+ * these fixed words can appear, and any other code reads as no reason.
+ */
+export const LP_ENTRIES_REASONS: readonly string[] = [
+  "",
+  "the pools' rewards stopped paying",
+  "a protocol the positions use is paused",
+  "the pools are under review",
+];
 
-export function lpEntriesClosedLine(note: string): string {
-  // The note comes from chain through an RPC that may lie (RT-20261124-8): bound it first, drop control and
-  // bidirectional-override characters (which could reorder the fixed sentence after it), then trim trailing dots
-  // and whitespace with a linear scan — a regex anchored at the end backtracks quadratically on a long dot run.
-  let n = String(note).slice(0, LP_ENTRIES_NOTE_MAX).replace(/[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, " ").trim();
-  let end = n.length;
-  while (end > 0 && (n[end - 1] === "." || /\s/.test(n[end - 1]))) end--;
-  n = n.slice(0, end);
-  return n ? `New liquidity positions are closed by the registry owner: ${n}. Holding, spot, closing and every exit are unaffected.` : LP_ENTRIES_CLOSED_DEFAULT;
+export function lpEntriesClosedLine(reason: number): string {
+  const r = Number.isInteger(reason) && reason > 0 && reason < LP_ENTRIES_REASONS.length ? LP_ENTRIES_REASONS[reason] : "";
+  return r ? `New liquidity positions are closed by the registry owner: ${r}. Holding, spot, closing and every exit are unaffected.` : LP_ENTRIES_CLOSED_DEFAULT;
 }
 
 export const DEMO_DEPLOYMENT: Deployment = {
@@ -1163,6 +1170,6 @@ export const DEMO_DEPLOYMENT: Deployment = {
   registryEnabled: {},
   entryHfFloor: ENTRY_HF_FLOOR,
   lpEntriesClosed: false,
-  lpEntriesNote: "",
+  lpEntriesReason: 0,
   demo: true,
 };

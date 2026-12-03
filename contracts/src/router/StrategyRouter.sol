@@ -343,7 +343,7 @@ contract StrategyRouter is Peripheral {
     ///         and leave that loan without its keeper's remedy; the Base keeper protects it instead (Next up 10, the
     ///         founder's rule of 2026-11-27; RT-20261127-4). The owner's own burn is unchanged.
     error KeeperBurnWithBaseDebt(address account, address venue, uint256 owed);
-    /// @notice D26: the registry owner has closed new liquidity positions (`REGISTRY.lpEntriesNote` says why).
+    /// @notice D26: the registry owner has closed new liquidity positions (`REGISTRY.lpEntriesReason` says why, as a code).
     error LpEntriesClosed();
 
     constructor(

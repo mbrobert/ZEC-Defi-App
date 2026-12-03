@@ -178,7 +178,7 @@ function Wizard() {
         floor,
         entryRefusal(entryCheck),
         effective.collateral === "cbZEC" ? { lane, registryEnabled: deployment?.registryEnabled?.cbZEC, b20: b20ForReview, floorWad: deployment?.entryHfFloorWad } : null,
-        deployment ? { closed: deployment.lpEntriesClosed, note: deployment.lpEntriesNote } : null,
+        deployment ? { closed: deployment.lpEntriesClosed, reason: deployment.lpEntriesReason } : null,
         // Next up 132: the account's lowest book elsewhere — the chain records the worst book, and that sets the ladder.
         s.mode === "live" && account?.deployed ? otherBooksFor(account.venues, effective.collateral) : null,
       ),
@@ -518,7 +518,7 @@ function Wizard() {
           )}
           {step === 2 && deployment?.lpEntriesClosed && (
             <div className="note note-brass mb-4 text-[12.5px] text-oil-ink2" data-testid="lp-entries-closed">
-              {lpEntriesClosedLine(deployment.lpEntriesNote)}
+              {lpEntriesClosedLine(deployment.lpEntriesReason)}
             </div>
           )}
           {step === 2 && (

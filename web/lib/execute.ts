@@ -307,7 +307,7 @@ export async function runOpen(
   if (input.strategy === "lp") {
     const lp = await readLpEntries(ctx.read, d.registry);
     if (lp.closed) {
-      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `${lpEntriesClosedLine(lp.note)} Nothing was signed.` });
+      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `${lpEntriesClosedLine(lp.reason)} Nothing was signed.` });
       return null;
     }
   }

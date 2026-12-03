@@ -60,7 +60,7 @@ function ctx(over: { chainId?: number; signFails?: boolean; allowance?: bigint }
       if (c.functionName === "pendingPreviousVenueRemoval") return { venue: "0x0000000000000000000000000000000000000000", eta: 0n };
       // D26 (Next up 24): the registry's switch over new liquidity positions, open — runOpen re-reads it at sign time.
       if (c.functionName === "lpEntriesClosed") return false;
-      if (c.functionName === "lpEntriesNote") return "";
+      if (c.functionName === "lpEntriesReason") return 0;
       throw new Error(`unexpected ${c.functionName}`);
     },
     async getCode(a: { address: string }) {
