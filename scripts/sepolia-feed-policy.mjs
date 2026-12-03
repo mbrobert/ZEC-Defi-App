@@ -26,7 +26,7 @@ import { chainTable, resolveTokens } from "@zyo/shared";
 const agent = (p) => new URL(`../agent/dist/src/${p}`, import.meta.url).href;
 const { buildFeedPolicies } = await import(agent("engine/feeds.js"));
 const { AaveReader, aaveAddressesFor, reserveSpecsFor } = await import(agent("services/chain.js"));
-const { CONFIG_DEFAULTS } = await import(agent("config.js"));
+const { CONFIG_DEFAULTS, readPriceMaxAgeOverrides } = await import(agent("config.js"));
 
 const chainId = Number(process.env.CHAIN_ID ?? "84532");
 const chain = chainTable(chainId);
@@ -45,11 +45,9 @@ const opts = {
   slack: num("FEED_HEARTBEAT_SLACK", CONFIG_DEFAULTS.feedHeartbeatSlack),
   rounds: num("FEED_HEARTBEAT_ROUNDS", CONFIG_DEFAULTS.feedHeartbeatRounds),
   minWindowS: num("FEED_HEARTBEAT_WINDOW_S", CONFIG_DEFAULTS.feedHeartbeatWindowS),
-  overrides: Object.fromEntries(
-    Object.keys(process.env)
-      .filter((k) => /^PRICE_MAX_AGE_S_[A-Z0-9]+$/.test(k))
-      .map((k) => [k.slice("PRICE_MAX_AGE_S_".length), Number(process.env[k])])
-  ),
+  // The keeper's own reader (RT-20261126-31): the same keys, the same case rule and the same refusals, so this
+  // preview cannot disagree with the keeper's startup line about which overrides apply.
+  overrides: readPriceMaxAgeOverrides(process.env),
 };
 
 const client = createPublicClient({ transport: http(rpcUrl, { timeout: 15_000, retryCount: 1 }) });

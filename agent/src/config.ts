@@ -254,14 +254,19 @@ export const CONFIG_DEFAULTS = {
  * `PRICE_MAX_AGE_S_<SYMBOL>` — a deliberate per-feed override by an operator. The symbol is matched to a wired feed
  * without regard to case (`buildFeedPolicies`), so `PRICE_MAX_AGE_S_CBZEC` and `PRICE_MAX_AGE_S_cbZEC` both bound cbZEC
  * (RT-20261126-31: the upper-case spelling was kept as `CBZEC` and silently missed the `cbZEC` feed). Two keys that
- * differ only in case are refused: which one would win is not something an operator should have to guess.
+ * differ only in case are refused: which one would win is not something an operator should have to guess. A key whose
+ * suffix is not letters and digits (`PRICE_MAX_AGE_S_ZEC_USD`) names no feed symbol and is refused too, never skipped.
  */
 export function readPriceMaxAgeOverrides(env: NodeJS.ProcessEnv): Record<string, number> {
   const out: Record<string, number> = {};
   const seen = new Map<string, string>();
   for (const key of Object.keys(env)) {
+    // Every PRICE_MAX_AGE_S_ key is the operator's, so none is skipped (RT-20261126-31, reopened by the triage
+    // verifier, 911335f): a suffix that is not letters and digits (`ZEC_USD`, `CB_ZEC`, empty) names no feed symbol
+    // and was dropped before the "names no wired feed" refusal could see it. It is refused here, by name.
+    if (!key.startsWith("PRICE_MAX_AGE_S_")) continue;
     const m = /^PRICE_MAX_AGE_S_([A-Za-z0-9]+)$/.exec(key);
-    if (!m) continue;
+    if (!m) throw new ConfigError(key, "names no wired feed: the part after PRICE_MAX_AGE_S_ is a feed symbol, letters and digits only, matched without regard to case (e.g. PRICE_MAX_AGE_S_CBZEC)");
     const folded = m[1].toLowerCase();
     const other = seen.get(folded);
     if (other !== undefined) throw new ConfigError(key, `names the same feed as ${other}; set only one`);

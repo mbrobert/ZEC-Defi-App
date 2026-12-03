@@ -31,6 +31,15 @@ describe("RT-20261126-31: PRICE_MAX_AGE_S_<SYMBOL> names a wired feed, in any ca
     assert.throws(() => loadConfig({ ...BASE_ENV, PRICE_MAX_AGE_S_weth: "600", PRICE_MAX_AGE_S_WETH: "600" }), ConfigError);
   });
 
+  it("a key whose suffix is not letters and digits is refused by name, never skipped (triage reopen, 911335f)", () => {
+    for (const key of ["PRICE_MAX_AGE_S_ZEC_USD", "PRICE_MAX_AGE_S_CB_ZEC", "PRICE_MAX_AGE_S_", "PRICE_MAX_AGE_S_cb-ZEC"]) {
+      assert.throws(() => readPriceMaxAgeOverrides({ [key]: "3600" }), (e: unknown) => e instanceof ConfigError && e.message.includes(`config ${key}:`) && /names no wired feed/.test(e.message), key);
+      assert.throws(() => loadConfig({ ...BASE_ENV, [key]: "3600" }), ConfigError, key);
+    }
+    // the fallback itself and other variables that only share a prefix are not overrides
+    assert.deepEqual(readPriceMaxAgeOverrides({ PRICE_MAX_AGE_S: "300", SOLANA_PRICE_MAX_AGE_S: "60", PRICE_MAX_AGE_S_cbZEC: "7200" }), { cbZEC: 7200 });
+  });
+
   it("a key that names no wired feed stops startup, naming the variable", async () => {
     const { reader: r, nowS } = reader();
     await assert.rejects(
