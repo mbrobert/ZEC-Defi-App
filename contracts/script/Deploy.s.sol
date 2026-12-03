@@ -87,7 +87,7 @@ library BaseAddresses {
     ///      router and the NonfungiblePositionManager 2026-09-06, and from the WETH/USDC CL100 pool
     ///      `0xb2cc…DC59` 2026-09-10 at block 51,145,283 (VERIFIED-BASE-FACTS, the 2026-09-06 addendum and Addendum 5).
     address internal constant AERODROME_CL_FACTORY = 0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A;
-    /// @dev The Slipstream SwapRouter bound to that factory: code present (19,818 B), `factory()` = the factory above,
+    /// @dev The Slipstream SwapRouter bound to that factory: code present (9,908 B by `cast codesize`, re-read 2026-12-03 at block 65,534,159), `factory()` = the factory above,
     ///      `WETH9()` = the WETH predeploy (VERIFIED-BASE-FACTS, the 2026-09-06 addendum); its minimum-out refusal
     ///      re-read at block 62,681,992 (Addendum 28). Still required from `AERODROME_SWAP_ROUTER`, and on Base pinned to this.
     address internal constant AERODROME_SWAP_ROUTER = 0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5;

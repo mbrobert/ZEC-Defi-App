@@ -129,10 +129,10 @@ ZEC, not cbZEC.**
 
 | Contract | Address | Evidence |
 |---|---|---|
-| **Aerodrome Slipstream SwapRouter** | `0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5` | code present (19,818 B); `factory()` = `0x5e7bb104d84c7cb9b682aac2f3d509f5f406809a`; `WETH9()` = the canonical WETH predeploy |
-| Slipstream NonfungiblePositionManager | `0x827922686190790b37229fd06084350E74485b72` | code present (49,086 B); `factory()` = the SAME `0x5e7b…09a`, which is what confirms both belong to one Slipstream deployment |
+| **Aerodrome Slipstream SwapRouter** | `0xBE6D8f0d05cC4be24d5167a3eF062215bE6D18a5` | code present (9,908 B; the 2026-09-06 figure 19,818 was the hex string's length, re-read 2026-12-03 at block 65,534,159 by `cast codesize`); `factory()` = `0x5e7bb104d84c7cb9b682aac2f3d509f5f406809a`; `WETH9()` = the canonical WETH predeploy |
+| Slipstream NonfungiblePositionManager | `0x827922686190790b37229fd06084350E74485b72` | code present (24,542 B; 49,086 was the hex string's length, re-read 2026-12-03 at block 65,534,159); `factory()` = the SAME `0x5e7b…09a`, which is what confirms both belong to one Slipstream deployment |
 | Slipstream CLFactory | `0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A` | derived from both `factory()` reads above |
-| Aerodrome v2 Router (non-CL) | `0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43` | code present (47,164 B); not used by v1 |
+| Aerodrome v2 Router (non-CL) | `0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43` | code present (23,581 B; 47,164 was the hex string's length, re-read 2026-12-03 at block 65,534,159); not used by v1 |
 | Multicall3 | `0xcA11bde05977b3631167028862bE2a173976CA11` | code present (7,618 B); `getCurrentBlockTimestamp()` answers |
 
 **Negative result worth recording:** `0x6Cb442acF35158D5eDa88fe602Ef9Cf89694fFEa`, which circulates as an
