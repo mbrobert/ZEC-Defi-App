@@ -1087,3 +1087,23 @@ test("Next up 45: a live deployment with no account read says so — not 'No liv
   assert.match(r, /could not be read just now/);
   assert.doesNotMatch(r, /No live deployment/);
 });
+
+
+test("Next up 46 review: the unconfirmed event says whether a keeper permission is still owed — not when protection is off", async () => {
+  const run = async (input: typeof openInput) => {
+    const { ctx } = fakeCtx();
+    let reads = 0;
+    ctx.wallet.waitForReceipt = async () => {
+      reads += 1;
+      if (reads === 2) throw new Error("HTTP 429");
+      return { status: "success" };
+    };
+    const { events, emit } = collect();
+    await runOpen(ctx, input, buildOpenPlan(input), emit, limitsForOpen());
+    return events.find((e) => e.type === "unconfirmed") as Extract<StepEvent, { type: "unconfirmed" }>;
+  };
+  assert.equal((await run(openInput)).grantLeft, true);
+  const off = await run({ ...openInput, keeperProtection: false });
+  assert.equal(off.grantLeft, false);
+  assert.doesNotMatch(off.reason, /keeper permission was not asked/);
+});

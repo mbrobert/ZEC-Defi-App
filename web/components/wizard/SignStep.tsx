@@ -67,7 +67,9 @@ export default function SignStep({
   const [running, setRunning] = useState(false);
   const [account, setAccount] = useState<Address | null>(null);
   /** Next up 46: the open was sent but its result could not be read — the flow ends; nothing is signed again. */
-  const [unconfirmed, setUnconfirmed] = useState<{ step: number; hash: Hex; reason: string; account: Address } | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<{ step: number; hash: Hex; reason: string; account: Address; grantLeft: boolean } | null>(null);
+  /** The re-read found the open reverted: nothing was opened, and starting again (a fresh page) is safe. */
+  const [openReverted, setOpenReverted] = useState(false);
   const [recheck, setRecheck] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
   /** The open landed after an unconfirmed read: the done card says the keeper permission was not asked. */
   const [grantNotAsked, setGrantNotAsked] = useState(false);
@@ -167,7 +169,7 @@ export default function SignStep({
       setBlocked({ step: e.step, reason: e.error });
       setStates((s) => ({ ...s, [e.step]: "failed" }));
     }
-    if (e.type === "unconfirmed") setUnconfirmed((u) => ({ step: e.step, hash: e.hash, reason: e.reason, account: u?.account ?? ("0x" as Address) }));
+    if (e.type === "unconfirmed") setUnconfirmed((u) => ({ step: e.step, hash: e.hash, reason: e.reason, grantLeft: e.grantLeft, account: u?.account ?? ("0x" as Address) }));
   };
 
   /** Next up 46: read the sent open's receipt again — the "resume from the receipt", never the Permit2 step. */
@@ -180,7 +182,7 @@ export default function SignStep({
         const n = { ...states, [unconfirmed.step]: "done" as StepState };
         setStates(n);
         setAccount(unconfirmed.account);
-        setGrantNotAsked(true);
+        setGrantNotAsked(unconfirmed.grantLeft);
         setUnconfirmed(null);
         persist(n, txs, unconfirmed.account);
         clearInflight();
@@ -188,7 +190,9 @@ export default function SignStep({
         setRecheck({ busy: false, note: null });
       } else {
         setStates((s) => ({ ...s, [unconfirmed.step]: "failed" }));
-        setRecheck({ busy: false, note: "The open did not happen: the transaction was mined but reverted, so nothing was opened (the network fee was spent). Starting again from the beginning is safe." });
+        setOpenReverted(true);
+        clearInflight(); // nothing is in flight any more: a reload must not warn about this open
+        setRecheck({ busy: false, note: "The transaction was mined but reverted, so nothing was opened (the network fee was spent). Starting again from the beginning is safe." });
       }
     } catch (e) {
       setRecheck({ busy: false, note: `Still could not read the result (${(e as Error).message?.split("\n")[0] ?? String(e)}). Do not sign again; check Positions, or try this again in a minute.` });
@@ -215,7 +219,7 @@ export default function SignStep({
       if (res?.unconfirmed) {
         // Sent, result unread: the flow is NOT complete — the inflight record keeps the open's hash, so a reload shows
         // "check Positions before signing again" — and nothing here offers to sign again.
-        setUnconfirmed((u) => (u ? { ...u, account: res.account } : { step: res.unconfirmed!.step, hash: res.unconfirmed!.hash, reason: "", account: res.account }));
+        setUnconfirmed((u) => (u ? { ...u, account: res.account } : { step: res.unconfirmed!.step, hash: res.unconfirmed!.hash, reason: "", grantLeft: false, account: res.account }));
       } else if (res) {
         setAccount(res.account);
         persist({ ...states }, txs, res.account);
@@ -360,14 +364,21 @@ export default function SignStep({
 
       {unconfirmed && !finished ? (
         <div className="card note-warn p-5" role="alert" data-testid="sign-unconfirmed">
-          <div className="font-semibold">Your open was sent — its result could not be read. Do not sign again.</div>
-          <p className="mt-1 text-[13.5px] text-oil-ink2">{unconfirmed.reason}</p>
+          <div className="font-semibold">
+            {openReverted ? "The open did not happen — nothing was opened." : "Your open was sent — its result could not be read. Do not sign again."}
+          </div>
+          {!openReverted && <p className="mt-1 text-[13.5px] text-oil-ink2">{unconfirmed.reason}</p>}
           <a className="mt-1 inline-block text-[12.5px] text-status-info" href={`${BASE_CHAIN.explorerUrl}/tx/${unconfirmed.hash}`} target="_blank" rel="noreferrer">
             See the transaction
           </a>
           {recheck.note && <p className="mt-2 text-[13.5px]" data-testid="sign-recheck-note">{recheck.note}</p>}
           <div className="mt-4 flex flex-wrap gap-2">
-            {checkReceipt && (
+            {openReverted && (
+              <a className="btn-brass" href="/new" data-testid="sign-start-fresh">
+                Start again
+              </a>
+            )}
+            {checkReceipt && !openReverted && (
               <button className="btn-brass" onClick={checkAgain} disabled={recheck.busy} data-testid="sign-check-again">
                 {recheck.busy ? "Reading…" : "Check again"}
               </button>

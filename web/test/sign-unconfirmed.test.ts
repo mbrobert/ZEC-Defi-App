@@ -36,3 +36,18 @@ test("the panel's words use no banned word", () => {
   const panel = SRC.slice(SRC.indexOf('data-testid="sign-unconfirmed"'), SRC.indexOf('data-testid="sign-check-again"'));
   assert.deepEqual(bannedWordsIn(panel), []);
 });
+
+
+test("review: the done card's keeper note follows the open's own answer, never always", () => {
+  assert.match(SRC, /setGrantNotAsked\(unconfirmed\.grantLeft\)/);
+  assert.doesNotMatch(SRC, /setGrantNotAsked\(true\)/);
+});
+
+test("review: a reverted re-read says one thing, clears the in-flight record, and starts again only on a fresh page", () => {
+  const body = SRC.slice(SRC.indexOf("async function checkAgain"), SRC.indexOf("async function start"));
+  const reverted = body.slice(body.indexOf("} else {"));
+  assert.match(reverted, /setOpenReverted\(true\)/);
+  assert.match(reverted, /clearInflight\(\)/);
+  assert.match(SRC, /openReverted \? "The open did not happen/);
+  assert.match(SRC, /href="\/new" data-testid="sign-start-fresh"/);
+});

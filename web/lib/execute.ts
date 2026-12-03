@@ -75,7 +75,7 @@ export type StepEvent =
    * Next up 46 (RT-20261126-7): the open was SENT (its hash is known) but its result could not be read. The flow ends
    * here: nothing is signed again, the owner is told to check Positions.
    */
-  | { type: "unconfirmed"; step: number; hash: Hex; reason: string };
+  | { type: "unconfirmed"; step: number; hash: Hex; reason: string; grantLeft: boolean };
 
 /** What runOpen returns: the account, and — when the open was sent but its result could not be read — that hash. */
 export type OpenResult = { account: Address; unconfirmed?: { step: number; hash: Hex } } | null;
@@ -457,11 +457,14 @@ export async function runOpen(
         hash = await guardedWrite(ctx, c.step, spec, tap);
       } catch (e) {
         if (!sent.hash) throw e; // nothing was broadcast (the wallet refused, say): starting again is safe, as before
-        const grantLeft = !!d.keeper && calls.some((x) => x.kind === "grant");
+        // A keeper permission this open would still have asked for (review of Next up 46: not when protection is off, no
+        // keeper is deployed, or the live grant already covers the open).
+        const grantLeft = !!d.keeper && calls.some((x) => x.kind === "grant") && !(grantDecision && "skip" in grantDecision);
         emit({
           type: "unconfirmed",
           step: c.step,
           hash: sent.hash,
+          grantLeft,
           reason: `Your open was sent (transaction ${sent.hash}) but this page could not read its result: ${shortenRevert((e as Error).message ?? String(e))}. Do not sign again. Check Positions; the transaction goes on on-chain whether or not this page can read it.${grantLeft ? " The keeper permission was not asked: grant it from the dashboard once Positions shows this position." : ""}`,
         });
         return { account: input.predictedAccount, unconfirmed: { step: c.step, hash: sent.hash } };
