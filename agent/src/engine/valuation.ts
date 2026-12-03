@@ -282,12 +282,16 @@ export function trackedCollateralBase(reserves: readonly ReserveRow[]): bigint {
 }
 
 /**
- * Next up 120 (RT-20261129-9): does G3 need the reserves outside the tracked list? Only when the pool counts MORE
- * collateral than the tracked reserves, beyond the tolerance — the condition of every branch below that reads
- * `untrackedCollateral` or `untrackedUnreadable`. Otherwise the verdict is the same whatever they say, so the reader
- * does not read them (a stranger's dust sets collateral bits for gas only).
+ * Next up 120 (RT-20261129-9): does G3 need the reserves outside the tracked list? Only when the account OWES and the
+ * pool counts MORE collateral than the tracked reserves, beyond the tolerance — the condition of every branch below that
+ * reads `untrackedCollateral` or `untrackedUnreadable` (with nothing owed, the gap is recorded as untracked without
+ * them). Otherwise the verdict is the same whatever they say, so the reader does not read them (a stranger's dust sets
+ * collateral bits for gas only). Triage bypass (redteam/RT-20261129-9-bypass-triage @ a971670): the gap is measured
+ * against the pool's total, so on an account with NO tracked collateral any dust was a 100 % gap at any tolerance — a
+ * Morpho-only, LP-only or fresh account read every dusted reserve every tick; such an account owes nothing on Aave.
  */
-export function untrackedReadNeeded(s: Pick<AccountSnapshot, "reserves" | "totalCollateralBase">, toleranceBps: number): boolean {
+export function untrackedReadNeeded(s: Pick<AccountSnapshot, "reserves" | "totalCollateralBase" | "totalDebtBase">, toleranceBps: number): boolean {
+  if (!debtOf(s).hasDebt) return false;
   const tracked = trackedCollateralBase(s.reserves);
   return s.totalCollateralBase > tracked && !withinBps(tracked, s.totalCollateralBase, toleranceBps);
 }

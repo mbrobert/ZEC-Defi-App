@@ -407,12 +407,12 @@ export class AaveReader {
     );
 
     reserves.sort((a, b) => a.symbol.localeCompare(b.symbol));
-    // Next up 120 (RT-20261129-9): the reserves outside the tracked list are read only when G3 can use them — the
-    // pool counting more collateral than the tracked reserves beyond the tolerance (`untrackedReadNeeded`, the
+    // Next up 120 (RT-20261129-9): the reserves outside the tracked list are read only when G3 can use them — an
+    // account that owes, the pool counting more collateral than the tracked reserves beyond the tolerance (`untrackedReadNeeded`, the
     // valuation's own condition). A stranger's dust supply sets collateral bits for gas only; without a gap it buys
     // no reads. `valueAccount` passes the valuation's own tolerance, so the two never disagree.
     const gapTol = opts.gapToleranceBps ?? UNTRACKED_GAP_TOLERANCE_DEFAULT_BPS;
-    const untracked = untrackedReadNeeded({ reserves, totalCollateralBase }, gapTol)
+    const untracked = untrackedReadNeeded({ reserves, totalCollateralBase, totalDebtBase }, gapTol)
       ? await this.readUntrackedCollateral(account, signal)
       : { untrackedCollateral: [] };
     return {

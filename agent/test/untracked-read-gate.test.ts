@@ -1,6 +1,6 @@
 /**
  * Next up 120 (RT-20261129-9): the keeper reads the Aave reserves OUTSIDE its tracked list only when the valuation could
- * use them — the pool counting more collateral than the tracked reserves by more than the tolerance
+ * use them — an account that owes, the pool counting more collateral than the tracked reserves by more than the tolerance
  * (`untrackedReadNeeded`, the very condition of every G3 branch that reads `untrackedCollateral` /
  * `untrackedUnreadable`). A stranger's dust sets collateral bits for gas only; with no gap it buys no reads.
  *
@@ -69,8 +69,15 @@ test("with no gap beyond the tolerance the verdict is identical whatever the unt
       assert.equal(named, plain, `debt ${debt}, pool ${pool}: named untracked collateral changed the verdict`);
       assert.equal(unreadable, plain, `debt ${debt}, pool ${pool}: an unreadable untracked read changed the verdict`);
     }
-    // A gap beyond the tolerance is exactly where they are needed.
-    assert.equal(untrackedReadNeeded({ ...s, totalCollateralBase: (tracked * 10_500n) / 10_000n }, tol), true);
+    // A gap beyond the tolerance is exactly where they are needed — on an account that owes. With nothing owed the gap
+    // is recorded as untracked whatever they say (RT-20261129-9 triage bypass, redteam/RT-20261129-9-bypass-triage).
+    const gapped: AccountSnapshot = { ...s, totalCollateralBase: (tracked * 10_500n) / 10_000n, untrackedCollateral: [], untrackedUnreadable: undefined };
+    assert.equal(untrackedReadNeeded(gapped, tol), debt > 0, `debt ${debt}`);
+    if (debt === 0) {
+      const plain = why(evaluateSnapshot(gapped, p));
+      assert.equal(why(evaluateSnapshot({ ...gapped, untrackedCollateral: [{ asset: CBBTC, liquidationThresholdBps: 7_500n, valueBase: tracked }] }, p)), plain);
+      assert.equal(why(evaluateSnapshot({ ...gapped, untrackedUnreadable: "the read failed" }, p)), plain);
+    }
   }
 });
 
