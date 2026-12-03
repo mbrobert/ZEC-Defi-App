@@ -343,7 +343,8 @@ that record left-padded as `mintRecipient`, `destinationCaller` zero (anyone may
 amount and at 1 %, the approval exact and reset, Fast or Standard as the caller asks — the router carries no fee
 number. Each rail is switched by its own domain (`closeLpAndBurn` refuses `CrossChainDisabled` when `SOLANA_DOMAIN`
 is 0, `burnToPerp` when `HYPEREVM_DOMAIN` is 0); `Deploy.s.sol` reads `CCTP_DOMAIN_HYPEREVM` (default 19),
-`PERP_FACTORY` and `PERP_ACCOUNT_IMPLEMENTATION` (default 0, together or not at all) and, on Base, requires the
+`PERP_FACTORY` and `PERP_ACCOUNT_IMPLEMENTATION` (default 0, together or not at all; on Base both must be 0 until a
+HyperEVM deployment is pinned in `BaseAddresses`, RT-20261126-24 review) and, on Base, requires the
 messenger to know the route (`remoteTokenMessengers(19)`, which §7.4 read); Base Sepolia deploys with the rail off.
 On HyperEVM nothing changed: the arrival is `MessageTransmitterV2.receiveMessage(message, attestation)` by anyone,
 minting Circle's USDC into the account less the executed fee, then the account's `fundCore` (D2). **A deploy note

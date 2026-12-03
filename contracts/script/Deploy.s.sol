@@ -158,7 +158,8 @@ library BaseAddresses {
 ///   CCTP_DOMAIN_HYPEREVM     default 19 (HyperEVM's CCTP domain, VERIFIED-PERPS-FACTS §7.4; 0 turns burnToPerp off)
 ///   PERP_FACTORY             default 0 — the OilskinAccountFactory on HyperEVM, with
 ///   PERP_ACCOUNT_IMPLEMENTATION  its IMPLEMENTATION(): together they let setPerpRecipient check a
-///                            recipient by CREATE2 derivation; both zero = unchecked (the owner's word)
+///                            recipient by CREATE2 derivation; both zero = unchecked (the owner's word).
+///                            On Base both must be zero until a HyperEVM deployment is pinned in BaseAddresses
 ///   REGISTRY_TIMELOCK_DELAY  default 172800 (2 days) — the IMMUTABLE delay on replacing an
 ///                            asset's venue. Bounded [1 hours, 30 days] by the registry.
 ///   MORPHO_MARKET_IDS        comma-separated bytes32 market ids for MorphoBlueVenue (default: the
@@ -593,6 +594,11 @@ contract Deploy is Script {
         if (c.cctpDomainHyperEvm != 0 && c.cctpDomainHyperEvm != BaseAddresses.CCTP_DOMAIN_HYPEREVM) {
             revert CctpDomainNotPinned("CCTP_DOMAIN_HYPEREVM", BaseAddresses.CCTP_DOMAIN_HYPEREVM, c.cctpDomainHyperEvm);
         }
+        // The HyperEVM factory and its implementation become router immutables that `setPerpRecipient` derives the
+        // expected perps clone from. No HyperEVM deployment is recorded in BaseAddresses yet, so on Base both stay
+        // zero (unchecked: the owner's word) until one is pinned here; an env naming any pair is refused.
+        _pin("PERP_FACTORY", address(0), c.perpFactory);
+        _pin("PERP_ACCOUNT_IMPLEMENTATION", address(0), c.perpAccountImplementation);
     }
 
     function _pin(string memory what, address expected, address actual) internal pure {

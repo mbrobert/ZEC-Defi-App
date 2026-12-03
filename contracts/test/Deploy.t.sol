@@ -268,6 +268,23 @@ contract DeployTest is Fixture {
         script.guard(p);
     }
 
+    /// RT-20261126-24 review (Low): the HyperEVM factory and its implementation become router immutables that
+    /// `setPerpRecipient` derives the expected clone from. No HyperEVM deployment is recorded in `BaseAddresses`,
+    /// so on Base both must be zero (unchecked, the owner's word) until one is: an env naming an attacker's pair is
+    /// refused rather than baked in.
+    function test_RT20261126_24_thePerpFactoryPairIsZeroOnBaseUntilPinned() public {
+        address x = makeAddrView("impostor");
+        Deploy.Config memory c = _pinnedMainnetConfig();
+        c.perpFactory = x;
+        c.perpAccountImplementation = makeAddrView("impostor impl");
+        vm.expectRevert(abi.encodeWithSelector(Deploy.NotPinned.selector, "PERP_FACTORY", address(0), x));
+        script.guard(c);
+        c = _pinnedMainnetConfig();
+        c.perpAccountImplementation = x;
+        vm.expectRevert(abi.encodeWithSelector(Deploy.NotPinned.selector, "PERP_ACCOUNT_IMPLEMENTATION", address(0), x));
+        script.guard(c);
+    }
+
     /// The comment on RT-20261126-24 in AUDIT-2026-11-27-redteam: swapping 5 and 19 would burn every Base-to-Solana
     /// rescue towards HyperEVM. Each domain is its constant or 0 (that rail off); so is the messenger.
     function test_RT20261126_24_theCctpDomainsArePinnedOrOff() public {

@@ -207,9 +207,10 @@ SwapRouter is now code-verified as
 `0x6Cb442acF35158D5eDa88fe602Ef9Cf89694fFEa` has **no code on Base**; on Base
 every env-named dependency (tokens, feeds, Aave's provider, Morpho and its market
 ids, the engine, Permit2, the SwapRouter, Aero's pool, manager and gauge, the CCTP
-messenger and domains) equals its `BaseAddresses` constant (`requireBasePins`:
-`NotPinned`, `MarketNotPinned`, `CctpDomainNotPinned` otherwise; RT-20261124-4,
-RT-20261126-24); every dependency address holds code; and Aave's
+messenger and domains) equals its `BaseAddresses` constant, and `PERP_FACTORY` /
+`PERP_ACCOUNT_IMPLEMENTATION` stay zero until a HyperEVM deployment is recorded there
+(`requireBasePins`: `NotPinned`, `MarketNotPinned`, `CctpDomainNotPinned` otherwise;
+RT-20261124-4, RT-20261126-24); every dependency address holds code; and Aave's
 `PoolAddressesProvider` still resolves to the verified pool / data provider /
 oracle (`AaveProviderDrift` otherwise).
 
