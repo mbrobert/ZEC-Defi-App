@@ -58,8 +58,10 @@ after the audit.
 ## 1. Before anything is deployed
 
 1. **The multisig exists first.** Create it in the Squads app (v4), with the members and threshold the founder
-   decides (his call, not this page's) — the hand-over check refuses a threshold under 2 and a "controlled"
-   multisig (one whose config authority alone can change members and threshold). Write down the **multisig**
+   decides (his call, not this page's) — the hand-over check refuses a threshold under 2, a "controlled"
+   multisig (one whose config authority alone can change members and threshold), and a time lock of 0 (Squads'
+   delay between approval and execution: without one an approved upgrade runs at once, before anyone can see it
+   or warn users; its length is the founder's decision, RT-20261126-18). Write down the **multisig**
    account address and the **vault** address (vault 0 unless the app says otherwise): they are different accounts,
    and the vault is the one that becomes the authority. The check below derives the vault from the multisig with
    Squads' own seeds, so a typo, a funded system account or the multisig's own address cannot pass for the vault
@@ -85,7 +87,9 @@ anchor deploy --provider.cluster mainnet --provider.wallet ~/.config/solana/<dep
 # solana program deploy target/deploy/oilskin.so --program-id target/deploy/oilskin-keypair.json --url <rpc> --keypair ~/.config/solana/<deployer>.json
 ```
 
-The deployer key is the upgrade authority the moment the deploy lands. `mock_scope` is **never** deployed to
+The deployer key is the upgrade authority the moment the deploy lands. Record the build's hash with the commit it
+was built from (`node solana/scripts/upgrade-check.mjs --so target/deploy/oilskin.so`), then confirm the chain runs
+it: `node solana/scripts/upgrade-check.mjs --program <program id> --hash <that hash> --rpc <rpc>` (exit 0 = MATCH). `mock_scope` is **never** deployed to
 mainnet (it exists only so the localnet can stamp Scope prices — `Anchor.toml` does not list it under
 `[programs.mainnet]`; keep it that way).
 
@@ -188,7 +192,8 @@ at least 2 and at least that many voting members. Only then does it report — D
   script proves the vault by derivation first.
 - Exit **0 (DONE)**: the authority already is the proven vault. Run it once more after the transaction to see DONE.
 - Exit **1**: a refusal by name (program not found, not upgradeable, immutable, no `--multisig`, the vault not
-  derived from it, the multisig absent, owned by Squads v3 or anything else, controlled, or under 2-of-n).
+  derived from it, the multisig absent, owned by Squads v3 or anything else, controlled, under 2-of-n, or with no
+  time lock).
   Nothing to run.
 
 Record in `DEPLOYMENTS.md` (Solana table): program id, ProgramData, deploy slot, the hand-over signature, the
@@ -217,13 +222,32 @@ Squads multisig (threshold m of n)" — and must still say that this multisig ca
 
 ## 5. Upgrading later, through the multisig
 
-1. Build the new version; `node scripts/sync-idl.mjs --check` against the reviewed commit.
+Any funded key can write a buffer, so nothing about a buffer says where its bytes came from. Each step below ties
+them to the reviewed commit before a member approves (RT-20261126-18).
+
+1. **Build the reviewed commit reproducibly and record its hash.** At the reviewed (and, per decision 7, audited)
+   commit: `cd solana && solana-verify build` (Ellipsis Labs' Docker-pinned build, so anyone gets the same bytes
+   from the same commit), `node scripts/sync-idl.mjs --check`, then
+   `node solana/scripts/upgrade-check.mjs --so target/deploy/oilskin.so` — that hash and the commit go in
+   `DEPLOYMENTS.md` before any buffer exists. At least one member other than the builder repeats the build and
+   must get the same hash.
 2. Write the buffer with any funded key: `solana program write-buffer target/deploy/oilskin.so --url <rpc>`.
-3. Hand the buffer to the vault: `solana program set-buffer-authority <buffer> --new-buffer-authority <squads vault>`.
-4. In Squads, propose a transaction with the BPF Upgradeable Loader **Upgrade** instruction (program, buffer,
-   spill account, authority = the vault); members approve to threshold; execute.
-5. `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads multisig>`
-   must still say DONE (the authority did not move) and show the new deploy slot.
+3. **At once**, hand the buffer to the vault: `solana program set-buffer-authority <buffer> --new-buffer-authority
+   <squads vault>`. Until this lands the writer can overwrite the bytes; after it, only the multisig can.
+4. **Every member, before approving**, runs:
+
+   ```bash
+   node solana/scripts/upgrade-check.mjs --buffer <buffer> --hash <recorded hash> --expect <squads vault> --multisig <squads multisig> --rpc <rpc>
+   ```
+
+   Exit 0 (MATCH) only when the buffer's authority is already the vault, its bytes hash to the recorded build
+   (the same value `solana-verify get-buffer-hash` prints), and the multisig is proven as in §4 with a time lock.
+   Anything else is a refusal by name: do not approve.
+5. In Squads, propose a transaction with the BPF Upgradeable Loader **Upgrade** instruction (program, the checked
+   buffer, spill account, authority = the vault); members approve to threshold; the time lock runs; execute.
+6. `node solana/scripts/upgrade-check.mjs --program <program id> --hash <recorded hash> --rpc <rpc>` must say
+   MATCH, and `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads
+   multisig>` must still say DONE (the authority did not move) and show the new deploy slot.
 
 What this page does not cover: making the program immutable (`--final`) — it would remove the ability to fix a
 bug that traps users' positions, so it is not the plan; and the Squads member/threshold policy, which is the

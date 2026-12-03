@@ -76,7 +76,7 @@ test("refusals by name: absent, not executable, a non-upgradeable loader, a malf
 });
 
 /** A Squads v4 Multisig account as Borsh lays it out (`decodeMultisig`'s header comment). */
-function multisigAccount({ configAuthority = SYSTEM, threshold = 2, timeLock = 0, rentCollector = null, members = [[DEPLOYER, 7], [PROGRAM, 7], [MULTISIG, 7]] } = {}) {
+function multisigAccount({ configAuthority = SYSTEM, threshold = 2, timeLock = 3_600, rentCollector = null, members = [[DEPLOYER, 7], [PROGRAM, 7], [MULTISIG, 7]] } = {}) {
   const parts = [MULTISIG_DISCRIMINATOR, fromBase58(MULTISIG), fromBase58(configAuthority).length === 32 ? fromBase58(configAuthority) : Buffer.alloc(32)];
   const nums = Buffer.alloc(2 + 4 + 8 + 8);
   nums.writeUInt16LE(threshold, 0);
@@ -123,6 +123,8 @@ test("RT-20261126-16: a funded system account is not a Squads vault — only vau
   assert.match((await checkSquadsVault("http://rpc", VAULT, MULTISIG, 0, fakeRpc(squadsChain({ configAuthority: DEPLOYER })).fetch)).reason, /controlled multisig/);
   assert.match((await checkSquadsVault("http://rpc", VAULT, MULTISIG, 0, fakeRpc(squadsChain({ threshold: 1 })).fetch)).reason, /threshold 1/);
   assert.match((await checkSquadsVault("http://rpc", VAULT, MULTISIG, 0, fakeRpc(squadsChain({ threshold: 2, members: [[DEPLOYER, 7], [PROGRAM, 1]] })).fetch)).reason, /1 voting members/);
+  // RT-20261126-18: no time lock means an approved upgrade executes at once.
+  assert.match((await checkSquadsVault("http://rpc", VAULT, MULTISIG, 0, fakeRpc(squadsChain({ timeLock: 0 })).fetch)).reason, /time lock 0/);
   // A vault address holding something other than lamports is not a vault.
   assert.match((await checkSquadsVault("http://rpc", VAULT, MULTISIG, 0, fakeRpc({ ...squadsChain(), [VAULT]: { owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", data: Buffer.alloc(165) } }).fetch)).reason, /system-owned PDA/);
   assert.equal((await checkSquadsVault("http://rpc", "nope", MULTISIG, 0, fakeRpc({}).fetch)).ok, false);

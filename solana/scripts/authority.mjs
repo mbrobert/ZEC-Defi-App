@@ -7,7 +7,7 @@
 //                                     [--vault-index <n>] [--rpc <url>]
 //       → proves the vault IS vault <n> (default 0) of that Squads v4 multisig, by deriving it from the multisig's
 //         address with the program's own seeds, and that the multisig is a real, autonomous, at-least-2-of-n
-//         Squads v4 multisig; only then reports. Exit 0 when the hand-over is DONE (authority already the vault),
+//         Squads v4 multisig with a time lock (RT-20261126-18); only then reports. Exit 0 when the hand-over is DONE (authority already the vault),
 //         exit 2 when it is PENDING (command printed), exit 1 on any refusal. DONE is never reported before the
 //         vault check has passed (RT-20261126-16).
 //
@@ -127,8 +127,9 @@ export function decodeMultisig(data) {
 /**
  * The hand-over target must be PROVEN to be a Squads v4 vault (RT-20261126-16): the vault is derived from the
  * multisig's address with Squads' own seeds, and the multisig is read on chain — owned by Squads v4, decoded,
- * autonomous (no config authority that alone could change members or threshold), threshold at least 2, and at
- * least that many members able to vote. A funded system account, a typo, the multisig's own address, or a v3
+ * autonomous (no config authority that alone could change members or threshold), threshold at least 2, at
+ * least that many members able to vote, and a time lock above zero, so an approved upgrade waits before it can
+ * execute and a bad one can be seen and the users warned (RT-20261126-18; its length is the founder's choice). A funded system account, a typo, the multisig's own address, or a v3
  * account all fail here.
  */
 export async function checkSquadsVault(url, vault, multisig, vaultIndex = 0, fetchImpl = fetch) {
@@ -151,6 +152,7 @@ export async function checkSquadsVault(url, vault, multisig, vaultIndex = 0, fet
   if (ms.threshold < 2) return { ok: false, reason: `multisig ${multisig}: threshold ${ms.threshold} — one key would hold the upgrade authority` };
   const voters = ms.members.filter((x) => (x.permissions & PERMISSION_VOTE) !== 0).length;
   if (voters < ms.threshold) return { ok: false, reason: `multisig ${multisig}: ${voters} voting members cannot reach threshold ${ms.threshold}` };
+  if (ms.timeLock === 0) return { ok: false, reason: `multisig ${multisig}: time lock 0 — an approved upgrade would execute at once; set a time lock in Squads first` };
   const v = await account(url, vault, fetchImpl);
   if (v && v.owner !== SYSTEM_PROGRAM) return { ok: false, reason: `${vault}: owned by ${v.owner}; a Squads vault is a system-owned PDA` };
   return { ok: true, kind: `vault ${vaultIndex} of Squads v4 multisig ${multisig}`, multisig: ms, voters };
