@@ -952,11 +952,6 @@ export async function readPendingVenues(client: ReadClient, registry: Address, s
 }
 
 /**
- * The keeper permission as it exists on YOUR account: active, expiry,
- * allowCallback, and the per-token budgets with what is already spent in the
- * current window. Returns null when nothing is granted for that key.
- */
-/**
  * RT-20261126-14: the grants a retired keeper key still holds on this account (the router's unwind, the one grant this
  * app signs). Live = active and not expired at `nowS`; a key whose grant could not be read is reported unread, never as
  * "nothing live". `revokeAll` ends every one of them in one transaction.
@@ -980,6 +975,11 @@ export async function readRetiredKeeperGrants(client: ReadClient, account: Addre
   return out;
 }
 
+/**
+ * The keeper permission as it exists on YOUR account: active, expiry,
+ * allowCallback, and the per-token budgets with what is already spent in the
+ * current window. Returns null when nothing is granted for that key.
+ */
 export async function readKeeperGrant(client: ReadClient, account: Address, keeper: Address, router: Address, tokenSymbolOf?: (a: Address) => string): Promise<KeeperGrantRead | null> {
   const selector = UNWIND_SELECTOR;
   const [g, toks] = await safeMulticall(client, [
