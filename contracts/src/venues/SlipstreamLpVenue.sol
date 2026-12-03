@@ -96,8 +96,10 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
 
     /// @dev The ids this venue staked in the gauge for each account (added when its own `deposit`
     ///      succeeds, removed when its own `withdraw` does). At most `MAX_ENUMERATION` per account.
-    ///      Read together with the gauge: an id counts only while the gauge still lists it as the
-    ///      account's, so a stake the account withdrew some other way drops out by itself.
+    ///      Read together with the gauge: an id counts as staked only while the gauge still lists it as
+    ///      the account's. A stake that left the gauge some other way (the owner's own raw exec, Aero's
+    ///      `emergencyWithdraw`) is owned like any held NFT, by the NPM owner in this pool, and its
+    ///      record goes on that id's close (RT-20261127-11).
     mapping(address account => EnumerableSet.UintSet) private _stakedHere;
 
     // ---------------------------------------------------------------- events
@@ -877,9 +879,11 @@ contract SlipstreamLpVenue is ILpVenue, Peripheral {
 
     /// @dev Staked: only an id THIS venue staked for the account and the gauge still lists as its (a
     ///      stranger's `depositFor` gift is not the account's position here; the account can still take
-    ///      it from the gauge directly). Held: the NPM owner, in this pool.
+    ///      it from the gauge directly). Held: the NPM owner, in this pool — also for an id the record
+    ///      still holds that left the gauge some other way, which `positionsOf` lists from the NPM
+    ///      (RT-20261127-11: never disowned, so close, the router's unwind and the keeper reach it).
     function _ownedBy(uint256 id, address account) internal view returns (bool) {
-        if (_stakedHere[account].contains(id)) return GAUGE.stakedContains(account, id);
+        if (_stakedHere[account].contains(id) && GAUGE.stakedContains(account, id)) return true;
         return _npmOwner(id) == account && _isThisPool(id);
     }
 
