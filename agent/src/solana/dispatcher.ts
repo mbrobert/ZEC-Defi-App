@@ -246,6 +246,12 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     const account = new PublicKey(record.account);
     const rungIx = this.d.rungIndex(record.rung);
     if (rungIx === undefined) return { status: "REFUSED", permanent: true, reason: `unknown rung ${record.rung}` };
+    // RT-20261126-15 (Solana twin): the record's action is its rung's — a store edit cannot turn a repay into an emergency
+    // (a Base burn of the whole LP) — and a rung with no level on the ladder is never sized by the store's `disarmHf`.
+    const rungAction = HF_LADDER.find((r) => r.id === record.rung)?.action;
+    if (rungAction === undefined || record.action !== rungAction) {
+      return { status: "REFUSED", permanent: true, reason: `the record's action "${record.action}" is not its rung's (${record.rung} acts "${rungAction ?? "nothing: not on the ladder"}") — the keeper store was edited, or written by another build; nothing is done on it` };
+    }
     // 1. Re-value now.
     const view = await this.readUserAccount(account, signal);
     if (!view) return { status: "REFUSED", permanent: true, reason: "account no longer exists on chain" };
@@ -253,7 +259,8 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // program judges `keeper_protect` by is re-recorded by an owner repay or withdraw (D9), so a record resumed after one
     // must not be sized and judged by the level stored when it fired. The stored level only when no ladder derives.
     const disarmNow = rungDisarmHf(view.entryHfBps, rungIx, this.d.rungs);
-    const rung: RungTarget = { id: rungIx, disarmHf: disarmNow ?? record.disarmHf ?? this.d.rungs[rungIx].disarmHf };
+    if (disarmNow === undefined) return { status: "REFUSED", permanent: true, reason: `rung ${record.rung} has no disarm level on the ladder — the store's own level is not taken on trust` };
+    const rung: RungTarget = { id: rungIx, disarmHf: disarmNow };
     if (record.disarmHf !== undefined && disarmNow !== undefined && disarmNow !== record.disarmHf) {
       log.warn("the Account's ladder moved since this rung fired — judged and sized on the ladder it records now (RT-20261126-36)", { storedDisarmHf: record.disarmHf, disarmHfNow: disarmNow });
     }

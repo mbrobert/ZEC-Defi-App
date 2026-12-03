@@ -499,3 +499,17 @@ describe("the reserve top-up threshold (D29): a small gap is repaid on Solana, n
     assert.match(planLine, /"repayUsdc":"40000000"/, "clamped to the budget");
   });
 });
+
+describe("RT-20261126-15 (Solana twin): a store record is not trusted for its rung's action or level", () => {
+  it("a record whose action is not its rung's, or whose rung is not on the ladder, is refused permanently with nothing sent", async () => {
+    for (const over of [{ rung: "repay", action: "emergency-unwind" }, { rung: "Repay", action: "emergency-unwind" }, { rung: "derisk", action: "emergency-unwind", disarmHf: 3.0 }]) {
+      const w = world();
+      const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { rungIndex: over.rung === "Repay" ? 1 : undefined });
+      const out = await r.d.dispatch({ record: record(w.account, over as Partial<SolanaDispatchRecord>), inFlightAgeS: null });
+      assert.equal(out.status, "REFUSED", `${JSON.stringify(over)} → ${JSON.stringify(out)}`);
+      assert.equal((out as { permanent?: boolean }).permanent, true);
+      assert.equal(r.burnerCalls.length, 0);
+      assert.equal(w.sent.length, 0);
+    }
+  });
+});

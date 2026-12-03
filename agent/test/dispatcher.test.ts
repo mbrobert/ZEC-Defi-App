@@ -731,7 +731,9 @@ describe("KeeperDispatcher — world check before acting (resume safety)", () =>
     r.grantAll();
     const unknown = await r.dispatcher.dispatch({ record: record("repay", "nope", 1.15), valuation: null });
     assert.equal(unknown.status, "REFUSED");
-    assert.match((unknown as { reason: string }).reason, /unknown rung nope/);
+    // Since RT-20261126-15 (triage bypass) a rung not on the ladder is refused before anything is read, permanently.
+    assert.match((unknown as { reason: string }).reason, /rung "nope" is not on the ladder/);
+    assert.equal((unknown as { permanent?: boolean }).permanent, true);
     // A pre-A4 record (no disarmHf) is judged against LADDER_125's repay disarm 1.18: 1.20 has cleared it, nothing is sent.
     const floor = await r.dispatcher.dispatch({ record: record("repay", "repay", 1.15), valuation: null });
     assert.equal(floor.status, "SUPERSEDED", JSON.stringify(floor));

@@ -14,6 +14,7 @@ import {
   StoreWriteError,
   dispatchKey,
   emptyState,
+  parseStore,
   validateState,
 } from "../src/store/keeperStore.js";
 import { ACCOUNT_A, ACCOUNT_B, OWNER_A, OWNER_B } from "./fixtures.js";
@@ -371,5 +372,22 @@ it("prune never drops a record whose crossing is still open, whatever its status
   assert.ok(keys.includes(`${acct}:1:1:derisk`), "the open crossing survives");
   assert.ok(!keys.includes(`${acct}:1:2:derisk`), "an old plain terminal record is pruned as before");
   await store.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+it("RT-20261126-15 (triage bypass): a dispatch record whose rung is not one of the ladder's ids is refused at load", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rt15-"));
+  const path = join(dir, "store.json");
+  const store = new KeeperStore<string, string>(path, { idCodec: BASE58_ID_CODEC });
+  await store.open();
+  await store.registerAccount({ account: "11111111111111111111111111111112", owner: "11111111111111111111111111111113", discoveredAtBlock: 1n }, new Date());
+  await store.close();
+  const doc = JSON.parse(await readFile(path, "utf8"));
+  doc.counters = { ...doc.counters, episode: 1, dispatchSeq: 1 };
+  const t = new Date().toISOString();
+  doc.dispatches = [{ key: "k1", account: "11111111111111111111111111111112", episode: 1, seq: 1, action: "emergency-unwind", rung: "Repay", hf: 1.2, status: "PENDING", attempts: 0, createdAt: t, updatedAt: t, disarmHf: 3.0 }];
+  assert.throws(() => parseStore(JSON.stringify(doc), path, BASE58_ID_CODEC), /rung malformed/);
+  doc.dispatches[0].rung = "emergency";
+  assert.doesNotThrow(() => parseStore(JSON.stringify(doc), path, BASE58_ID_CODEC));
   await rm(dir, { recursive: true, force: true });
 });

@@ -7,6 +7,9 @@ import type { Address, Hex } from "../types/evm.js";
 import { isAddress, lowerAddress } from "../types/evm.js";
 import { keccak256, parseTransaction } from "viem";
 import type { LadderState } from "../engine/ladder.js";
+
+/** The rung ids of every keeper's ladder (shared `HfRungId`): a dispatch record names one of them (RT-20261126-15). */
+const LADDER_RUNG_IDS: readonly string[] = ["warn", "repay", "derisk", "emergency"];
 import type { PerpSendJournalState } from "../perps/sendJournal.js";
 
 /**
@@ -607,6 +610,9 @@ export function validateState<Id extends string = Address, Tx extends string = H
       throw new StoreError(`dispatch ${d.key}: status malformed`);
     }
     if (!isNonNegInt(d.attempts)) throw new StoreError(`dispatch ${d.key}: attempts malformed`);
+    // RT-20261126-15 (triage bypass): every keeper's ladder (Base, Solana, perps) names its rungs with these four ids; a
+    // record with any other rung was not written by a keeper, and its action and disarm level would be taken on trust.
+    if (typeof d.rung !== "string" || !LADDER_RUNG_IDS.includes(d.rung)) throw new StoreError(`dispatch ${d.key}: rung malformed`);
     if (d.closeLeftOver !== undefined && !isNonNegInt(d.closeLeftOver)) throw new StoreError(`dispatch ${d.key}: closeLeftOver malformed`);
     if (d.sentTxHash !== undefined && !(typeof d.sentTxHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(d.sentTxHash))) throw new StoreError(`dispatch ${d.key}: sentTxHash malformed`);
     if (d.sentVersions !== undefined) {

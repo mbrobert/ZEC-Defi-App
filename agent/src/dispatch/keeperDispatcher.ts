@@ -1034,7 +1034,12 @@ export class KeeperDispatcher implements Dispatcher {
 
     // 0a. RT-20261126-15: the record's action is its rung's — a store edit cannot turn a repay into an unwind of everything.
     const rungAction = this.d.ladder.find((r) => r.id === record.rung)?.action;
-    if (rungAction !== undefined && record.action !== rungAction) {
+    // RT-20261126-15 (triage bypass): a rung that is not on the ladder names no action and no disarm the keeper can
+    // recompute — it was taken on the store's word ({rung: "Repay", action: "emergency-unwind", disarmHf: 3.0}). Refused.
+    if (rungAction === undefined) {
+      return { status: "REFUSED", permanent: true, reason: `the record's rung "${record.rung}" is not on the ladder — the keeper store was edited, or written by another build; nothing is done on it` };
+    }
+    if (record.action !== rungAction) {
       return { status: "REFUSED", permanent: true, reason: `the record's action "${record.action}" is not its rung's (${record.rung} acts "${rungAction}") — the keeper store was edited, or written by another build; nothing is done on it` };
     }
 
@@ -2120,7 +2125,8 @@ export class KeeperDispatcher implements Dispatcher {
     }
     const entryHf = hfFromWad(wad);
     const now = ladderOf(entryHf > 0 ? entryHf : null, this.d.ladder).find((r) => r.id === record.rung)?.disarmHf;
-    if (now === undefined) return recorded;
+    // RT-20261126-15 (triage bypass): an unknown rung gets no level — never the store's own `disarmHf`.
+    if (now === undefined) return null;
     if (recorded !== null && now !== recorded) {
       log.warn("the account's ladder is not the one this record fired on — judged against the ladder the router records now", { rung: record.rung, recordDisarmHf: recorded, disarmHfNow: now, entryHfNow: entryHf });
     }
@@ -2134,8 +2140,11 @@ export class KeeperDispatcher implements Dispatcher {
    * and is judged against the floor's ladder, the one every position ran on then.
    */
   private disarmFor(record: DispatchRecord): number | null {
+    const floor = this.d.ladder.find((r) => r.id === record.rung)?.disarmHf;
+    // RT-20261126-15 (triage bypass): a rung not on the ladder has no level, whatever the record says.
+    if (floor === undefined) return null;
     if (typeof record.disarmHf === "number" && Number.isFinite(record.disarmHf)) return record.disarmHf;
-    return this.d.ladder.find((r) => r.id === record.rung)?.disarmHf ?? null;
+    return floor;
   }
 }
 

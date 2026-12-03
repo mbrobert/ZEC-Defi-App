@@ -713,8 +713,11 @@ Residuals, stated:
   protection (mark records abandoned, raise `attempts`); a well-formed edit can no
   longer make the honest Base keeper unwind a healthy account: a resumed record's
   disarm level is re-derived from the router's entry HF, and a record whose action
-  is not its rung's is refused (RT-20261126-15). When the router cannot be read the
-  stored level is used, as before.
+  is not its rung's is refused (RT-20261126-15). A rung that is not on the ladder is
+  refused by the store at load and by the dispatcher, and is never given the stored
+  level (the triage bypass). When the router cannot be read the stored level of a
+  known rung is used, as before. The Solana keeper refuses the same edits and always
+  derives the level from the Account's recorded entry HF.
 - Any `UNKNOWN` valuation means **no** automated protection for that account.
 - Budgets are product-policy caps, not derived from the position, and they are
   **per grant, not per account**: two grants listing the same token give the
