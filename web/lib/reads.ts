@@ -906,7 +906,7 @@ export interface PendingRemovalRead {
 export interface PendingRegistryChanges {
   venues: PendingVenueRead[];
   /**
-   * RT-20261124-29: announced `proposePreviousVenueRemoval`s whose contract is still a previous venue. Once applied,
+   * RT-20261124-29: announced `proposePreviousVenueRemoval`s whose contract is a previous (or the current) venue. Once applied,
    * this app and the keeper stop reading that contract, so a position still on it is no longer shown or protected.
    */
   removals: PendingRemovalRead[];
@@ -915,6 +915,14 @@ export interface PendingRegistryChanges {
 }
 
 export const NO_PENDING_CHANGES: PendingRegistryChanges = { venues: [], removals: [], unread: [] };
+
+/** A pending removal of `venue` can still take effect: it is a previous venue now, or the current one (a later swap
+ *  would make it previous again). Neither, and the registry refuses it for good. */
+function removalCanApply(venue: string, current: unknown, previous: readonly unknown[]): boolean {
+  const v = venue.toLowerCase();
+  if (typeof current === "string" && current.toLowerCase() === v) return true;
+  return previous.some((p) => typeof p === "string" && p.toLowerCase() === v);
+}
 
 export async function readPendingRegistryChanges(client: ReadClient, registry: Address, symbols: readonly CollateralSymbol[] = COLLATERAL_SYMBOLS): Promise<PendingRegistryChanges> {
   const rows = await safeMulticall(
@@ -934,9 +942,12 @@ export async function readPendingRegistryChanges(client: ReadClient, registry: A
     const prev = rows[i * 4 + 3];
     const removalRead = !!pr && typeof pr === "object" && typeof pr.venue === "string";
     if (!p || typeof p !== "object" || typeof p.venue !== "string" || !removalRead) out.unread.push(s);
-    // A removal can only take effect while its contract is still a PREVIOUS one (the registry re-checks at accept);
-    // a list that could not be read keeps the warning rather than drop it.
-    if (removalRead && !isZeroAddress(pr!.venue!) && (!Array.isArray(prev) || (prev as unknown[]).some((v) => typeof v === "string" && v.toLowerCase() === pr!.venue!.toLowerCase()))) {
+    // A removal can only take effect while its contract is a PREVIOUS one (the registry re-checks at accept); a list
+    // that could not be read keeps the warning rather than drop it. One whose contract is CURRENT is reported too
+    // (bypass of RT-20261124-29): a registry that kept it pending when its venue became current again applies it the
+    // block a later swap makes that venue previous again. The registry now restarts its delay at that swap
+    // (`_rememberPrevious`); this read does not rely on it, and warns while it is dormant too.
+    if (removalRead && !isZeroAddress(pr!.venue!) && (!Array.isArray(prev) || removalCanApply(pr!.venue!, cur, prev as unknown[]))) {
       out.removals.push({ asset: s, venue: pr!.venue as Address, eta: Number(pr!.eta ?? 0n) });
     }
     if (!p || typeof p !== "object" || typeof p.venue !== "string" || isZeroAddress(p.venue)) return;
@@ -1489,10 +1500,11 @@ export async function readPendingListChange(client: ReadClient, registry: Addres
   const day = (eta: bigint | number | undefined) => new Date(Number(eta ?? 0) * 1000).toISOString().slice(0, 10);
   if (!isZeroAddress(pv.venue) && pv.venue.toLowerCase() !== cur.toLowerCase()) return `a change of this collateral's lending contract is announced for ${day(pv.eta)}`;
   if (!isZeroAddress(pr.venue)) {
-    // Review of 443edd8: a removal can only take effect while its contract is still a PREVIOUS one; otherwise it can
-    // never be accepted and must not block every re-allow.
+    // Review of 443edd8: a removal can only take effect while its contract is a PREVIOUS one, or the CURRENT one a later
+    // swap would make previous again (bypass of RT-20261124-29); otherwise it can never be accepted and must not block
+    // every re-allow.
     const prev = await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "previousVenues", args: [asset] });
-    if (Array.isArray(prev) && (prev as string[]).some((p) => typeof p === "string" && p.toLowerCase() === pr.venue!.toLowerCase())) {
+    if (Array.isArray(prev) && removalCanApply(pr.venue, cur, prev)) {
       return `the removal of one of this collateral's previous lending contracts is announced for ${day(pr.eta)}`;
     }
   }

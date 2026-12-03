@@ -1340,7 +1340,12 @@ the new list, which is why the banner says to close before the date.
   founder pruning a venue believed empty can do this too (RT-20261124-29). Since
   2026-12-02 the dashboard shows an announced removal in its own banner, with the
   asset, the contract and the date, and an open of that collateral waits while it
-  is announced.
+  is announced. A removal stays pending if its contract becomes the current venue
+  again; since 2026-12-03 the swap that makes it previous once more restarts its
+  delay (`acceptVenue`, emitting `PreviousVenueRemovalProposed` with the new date),
+  and the dashboard and the open gate report a pending removal whose contract is
+  the current one. Before, it showed no banner while dormant and applied in the
+  same block as that later swap (the bypass of RT-20261124-29).
 * **close new liquidity positions instantly** (D26, MASTER-PLAN Next up 24,
   added 2026-11-29): `CollateralRegistry.setLpEntriesClosed(closed, reason)`, one
   owner transaction with no delay in either direction, emitting

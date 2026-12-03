@@ -155,6 +155,12 @@ test("review of 443edd8: a pending removal of a contract no longer in the previo
   assert.match((await readPendingListChange(registry(() => A, () => [B], { removal: B }), REGISTRY, CBBTC)) ?? "", /removal/);
 });
 
+test("bypass of RT-20261124-29: a pending removal of the CURRENT contract still blocks a re-allow (a later swap would make it previous)", async () => {
+  // A registry that kept a removal pending when its venue became current again applies it the block a later swap makes
+  // that venue previous again; the open/re-allow gate waits on it like any other announced removal.
+  assert.match((await readPendingListChange(registry(() => A, () => [B], { removal: A }), REGISTRY, CBBTC)) ?? "", /removal/);
+});
+
 test("review of 443edd8: the pause probe's deadline never expires, whatever this computer's clock says", async () => {
   let sent: unknown;
   await readKeeperPaused({ readContract: async (a: { args?: readonly unknown[] }) => ((sent = a.args), []), multicall: async () => [], getCode: async () => "0x" } as never, { account: ACCOUNT, keeper: ACCOUNT, router: ROUTER, asset: CBBTC, nowS: 0 });

@@ -75,4 +75,31 @@ contract RegistryPreviousVenueRemovalTest is Fixture {
         vm.stopPrank();
         assertEq(registry.venueOf(address(cbbtc)), address(aaveVenue));
     }
+
+    /// Bypass of RT-20261124-29 (triage 2026-12-02): a removal kept pending while its venue was current again restarts
+    /// its full delay at the swap that makes the venue previous again, announced by the same event as a proposal, and
+    /// applies only after it.
+    function test_aDormantRemoval_restartsItsDelayWhenItsVenueIsPreviousAgain() public {
+        address feed = registry.config(address(cbbtc)).priceFeed;
+        vm.startPrank(registryOwner);
+        registry.proposePreviousVenueRemoval(address(cbbtc), address(aaveVenue));
+        registry.proposeVenue(address(cbbtc), address(aaveVenue), feed);
+        vm.warp(vm.getBlockTimestamp() + REGISTRY_TIMELOCK);
+        registry.acceptVenue(address(cbbtc)); // Aave current again: the removal is dormant
+        vm.warp(vm.getBlockTimestamp() + 30 days);
+        registry.proposeVenue(address(cbbtc), address(morphoVenue), feed);
+        vm.warp(vm.getBlockTimestamp() + REGISTRY_TIMELOCK);
+        uint40 eta = uint40(vm.getBlockTimestamp() + REGISTRY_TIMELOCK); // not block.timestamp: via-IR caches it
+        vm.expectEmit(true, true, false, true, address(registry));
+        emit CollateralRegistry.PreviousVenueRemovalProposed(address(cbbtc), address(aaveVenue), eta);
+        registry.acceptVenue(address(cbbtc)); // Aave previous again
+        assertEq(registry.pendingPreviousVenueRemoval(address(cbbtc)).venue, address(aaveVenue));
+        assertEq(registry.pendingPreviousVenueRemoval(address(cbbtc)).eta, eta);
+        vm.expectRevert(abi.encodeWithSelector(CollateralRegistry.TimelockNotElapsed.selector, eta));
+        registry.acceptPreviousVenueRemoval(address(cbbtc));
+        vm.warp(eta);
+        registry.acceptPreviousVenueRemoval(address(cbbtc));
+        vm.stopPrank();
+        assertEq(_previous().length, 0, "applied after the restarted delay");
+    }
 }

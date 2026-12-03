@@ -780,7 +780,7 @@ test("RT-20261124-29: an announced previous-venue removal is reported while its 
   const r = await readPendingRegistryChanges(answer(true), REGISTRY);
   assert.deepEqual(r.removals, [{ asset: "cbBTC", venue: OLD, eta: 1_800_000_000 }]);
   assert.deepEqual(r.unread, []);
-  // No longer a previous venue (it became current again): the registry would refuse the removal, so no banner.
+  // Neither a previous venue nor the current one: the registry refuses the removal for good, so no banner.
   assert.deepEqual((await readPendingRegistryChanges(answer(false), REGISTRY)).removals, []);
 });
 

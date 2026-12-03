@@ -243,7 +243,8 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     /// @notice Apply a venue change whose timelock has elapsed.
     /// @dev Invariant: owner-only; `eta` must have passed; the new venue is re-checked at this
     ///      moment, not only when it was proposed; the venue being replaced is remembered in
-    ///      `previousVenues(asset)` so positions opened on it stay reachable through the router.
+    ///      `previousVenues(asset)` so positions opened on it stay reachable through the router; a removal pending for
+    ///      the venue that becomes previous again restarts its timelock (bypass of RT-20261124-29).
     function acceptVenue(address asset) external onlyOwner {
         PendingVenue memory pv = _pending[asset];
         if (pv.venue == address(0)) revert NoPendingChange(asset);
@@ -287,8 +288,9 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         if (pr.venue == address(0)) revert NoPendingChange(asset);
         if (block.timestamp < pr.eta) revert TimelockNotElapsed(pr.eta);
         delete _pendingRemoval[asset];
-        // It may have become current again meanwhile (`acceptVenue` takes it off the list): then
-        // there is nothing to remove, and removing the CURRENT venue is not what this is for.
+        // It may have become current again meanwhile (`acceptVenue` takes it off the list): then there is nothing to
+        // remove, and removing the CURRENT venue is not what this is for. When it is previous again, its clock restarted
+        // at that swap (`_rememberPrevious`).
         if (!_isPrevious(asset, pr.venue)) revert NotAPreviousVenue(asset, pr.venue);
         address[] storage list = _previousVenues[asset];
         for (uint256 i = 0; i < list.length; i++) {
@@ -439,7 +441,10 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
         }
     }
 
-    /// @dev `previous` joins the asset's history (once); `next`, now current, leaves it.
+    /// @dev `previous` joins the asset's history (once); `next`, now current, leaves it. A removal pending for `previous`
+    ///      restarts its clock: proposed while that venue was previous and kept while it was current again, it would
+    ///      otherwise apply in the same block as the swap that makes it previous again, with no window in which the web
+    ///      (which shows a removal of a previous venue) could warn (bypass of RT-20261124-29).
     function _rememberPrevious(address asset, address previous, address next) internal {
         address[] storage list = _previousVenues[asset];
         for (uint256 i = 0; i < list.length; i++) {
@@ -448,6 +453,11 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
                 list.pop();
                 break;
             }
+        }
+        if (_pendingRemoval[asset].venue == previous) {
+            uint40 eta = uint40(block.timestamp + TIMELOCK_DELAY);
+            _pendingRemoval[asset].eta = eta;
+            emit PreviousVenueRemovalProposed(asset, previous, eta);
         }
         for (uint256 i = 0; i < list.length; i++) {
             if (list[i] == previous) return;
