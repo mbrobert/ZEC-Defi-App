@@ -899,8 +899,13 @@ export interface PendingRemovalRead {
   asset: CollateralSymbol;
   /** The previous lending contract whose removal is announced. */
   venue: Address;
-  /** Unix seconds at which the owner may apply it. */
+  /** Unix seconds at which the owner may apply it (as stored; not meaningful while `dormant`). */
   eta: number;
+  /**
+   * Review of 8aa8134: the contract is the CURRENT venue, so the registry cannot apply the removal until a later swap
+   * makes it previous again, and that swap restarts its full delay (`_rememberPrevious`). Shown without a date.
+   */
+  dormant?: true;
 }
 
 export interface PendingRegistryChanges {
@@ -916,12 +921,15 @@ export interface PendingRegistryChanges {
 
 export const NO_PENDING_CHANGES: PendingRegistryChanges = { venues: [], removals: [], unread: [] };
 
-/** A pending removal of `venue` can still take effect: it is a previous venue now, or the current one (a later swap
- *  would make it previous again). Neither, and the registry refuses it for good. */
-function removalCanApply(venue: string, current: unknown, previous: readonly unknown[]): boolean {
+/** A pending removal of `venue` can be accepted now: its contract is a previous venue (the registry re-checks at accept). */
+function isPreviousVenue(venue: string, previous: readonly unknown[]): boolean {
   const v = venue.toLowerCase();
-  if (typeof current === "string" && current.toLowerCase() === v) return true;
   return previous.some((p) => typeof p === "string" && p.toLowerCase() === v);
+}
+
+/** A pending removal whose contract is the current venue: dormant until a later swap makes it previous again. */
+function isCurrentVenue(venue: string, current: unknown): boolean {
+  return typeof current === "string" && current.toLowerCase() === venue.toLowerCase();
 }
 
 export async function readPendingRegistryChanges(client: ReadClient, registry: Address, symbols: readonly CollateralSymbol[] = COLLATERAL_SYMBOLS): Promise<PendingRegistryChanges> {
@@ -946,9 +954,12 @@ export async function readPendingRegistryChanges(client: ReadClient, registry: A
     // that could not be read keeps the warning rather than drop it. One whose contract is CURRENT is reported too
     // (bypass of RT-20261124-29): a registry that kept it pending when its venue became current again applies it the
     // block a later swap makes that venue previous again. The registry now restarts its delay at that swap
-    // (`_rememberPrevious`); this read does not rely on it, and warns while it is dormant too.
-    if (removalRead && !isZeroAddress(pr!.venue!) && (!Array.isArray(prev) || removalCanApply(pr!.venue!, cur, prev as unknown[]))) {
-      out.removals.push({ asset: s, venue: pr!.venue as Address, eta: Number(pr!.eta ?? 0n) });
+    // (`_rememberPrevious`); this read warns while it is dormant too, without a date (review of 8aa8134: the stored
+    // eta is not when it can take effect).
+    if (removalRead && !isZeroAddress(pr!.venue!)) {
+      const listed = !Array.isArray(prev) || isPreviousVenue(pr!.venue!, prev as unknown[]);
+      if (listed) out.removals.push({ asset: s, venue: pr!.venue as Address, eta: Number(pr!.eta ?? 0n) });
+      else if (isCurrentVenue(pr!.venue!, cur)) out.removals.push({ asset: s, venue: pr!.venue as Address, eta: Number(pr!.eta ?? 0n), dormant: true });
     }
     if (!p || typeof p !== "object" || typeof p.venue !== "string" || isZeroAddress(p.venue)) return;
     out.venues.push({
@@ -1500,11 +1511,13 @@ export async function readPendingListChange(client: ReadClient, registry: Addres
   const day = (eta: bigint | number | undefined) => new Date(Number(eta ?? 0) * 1000).toISOString().slice(0, 10);
   if (!isZeroAddress(pv.venue) && pv.venue.toLowerCase() !== cur.toLowerCase()) return `a change of this collateral's lending contract is announced for ${day(pv.eta)}`;
   if (!isZeroAddress(pr.venue)) {
-    // Review of 443edd8: a removal can only take effect while its contract is a PREVIOUS one, or the CURRENT one a later
-    // swap would make previous again (bypass of RT-20261124-29); otherwise it can never be accepted and must not block
-    // every re-allow.
+    // Review of 443edd8: a removal can only take effect while its contract is a PREVIOUS one; otherwise it must not
+    // block every re-allow. Review of 8aa8134: one whose contract is the CURRENT venue (dormant) does not block either.
+    // It cannot change the list until a swap makes that contract previous again; the swap is announced first (the
+    // pendingVenue branch above blocks while it waits) and its accept restarts the removal's full delay
+    // (`_rememberPrevious`), after which the branch below blocks. The dashboard banner still shows it.
     const prev = await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "previousVenues", args: [asset] });
-    if (Array.isArray(prev) && removalCanApply(pr.venue, cur, prev)) {
+    if (Array.isArray(prev) && isPreviousVenue(pr.venue, prev)) {
       return `the removal of one of this collateral's previous lending contracts is announced for ${day(pr.eta)}`;
     }
   }

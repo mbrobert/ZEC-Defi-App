@@ -784,6 +784,23 @@ test("RT-20261124-29: an announced previous-venue removal is reported while its 
   assert.deepEqual((await readPendingRegistryChanges(answer(false), REGISTRY)).removals, []);
 });
 
+test("review of 8aa8134: a removal of the CURRENT venue is reported as dormant (no date); one of a previous venue is not", async () => {
+  const OLD = "0xdddddddddddddddddddddddddddddddddddddddd";
+  const client = (removal: string, prev: string[]) =>
+    chainClient((c) => {
+      const cbBtc = String(c.args?.[0] ?? "").toLowerCase() === BASE_TOKENS.cbBTC.address.toLowerCase();
+      if (c.functionName === "venueOf") return AAVE_VENUE;
+      if (c.functionName === "pendingVenue") return { venue: ZERO, priceFeed: ZERO, eta: 0n };
+      if (c.functionName === "pendingPreviousVenueRemoval") return cbBtc ? { venue: removal, eta: 1_800_000_000n } : { venue: ZERO, eta: 0n };
+      if (c.functionName === "previousVenues") return cbBtc ? prev : [];
+      throw new Error(`unexpected ${c.functionName}`);
+    });
+  // Current venue: the registry cannot apply it until a later swap makes it previous, and that swap restarts its
+  // delay, so its stored date is not the date it can take effect.
+  assert.deepEqual((await readPendingRegistryChanges(client(AAVE_VENUE, [OLD]), REGISTRY)).removals, [{ asset: "cbBTC", venue: AAVE_VENUE, eta: 1_800_000_000, dormant: true }]);
+  assert.deepEqual((await readPendingRegistryChanges(client(OLD, [OLD]), REGISTRY)).removals, [{ asset: "cbBTC", venue: OLD, eta: 1_800_000_000 }]);
+});
+
 test("readKeeperGrant reads expiry, allowCallback and the period-rolled token budgets", async () => {
   const client = chainClient((c) => {
     switch (c.functionName) {

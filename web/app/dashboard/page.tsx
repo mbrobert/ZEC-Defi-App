@@ -625,7 +625,7 @@ export default function DashboardPage() {
       {pendingChanges.removals.length > 0 && (
         <div className="note note-warn" role="alert" data-testid="pending-venue-removal">
           <b className="text-oil-ink">The registry owner has announced that a previous lending contract will be dropped:</b>{" "}
-          {pendingChanges.removals.map((r) => `${r.asset}'s ${r.venue.slice(0, 6)}…${r.venue.slice(-4)} on ${new Date(r.eta * 1000).toISOString().slice(0, 10)}`).join("; ")}. Once that takes effect, this app and the keeper stop reading that contract: collateral or debt still on it is no longer shown here, counted in your health factor or protected by the keeper, and the router&rsquo;s close no longer reaches it. If you hold anything there, repay and close it before then; you can still reach that contract from your own account afterwards.
+          {pendingChanges.removals.map((r) => `${r.asset}'s ${r.venue.slice(0, 6)}…${r.venue.slice(-4)} ${r.dormant ? "(dormant: it is the current lending contract, so it cannot be dropped yet; if a later change makes it a previous one, the registry restarts the full delay and the new date shows here)" : `on ${new Date(r.eta * 1000).toISOString().slice(0, 10)}`}`).join("; ")}. Once that takes effect, this app and the keeper stop reading that contract: collateral or debt still on it is no longer shown here, counted in your health factor or protected by the keeper, and the router&rsquo;s close no longer reaches it. If you hold anything there, repay and close it before then; you can still reach that contract from your own account afterwards.
         </div>
       )}
 

@@ -155,10 +155,17 @@ test("review of 443edd8: a pending removal of a contract no longer in the previo
   assert.match((await readPendingListChange(registry(() => A, () => [B], { removal: B }), REGISTRY, CBBTC)) ?? "", /removal/);
 });
 
-test("bypass of RT-20261124-29: a pending removal of the CURRENT contract still blocks a re-allow (a later swap would make it previous)", async () => {
-  // A registry that kept a removal pending when its venue became current again applies it the block a later swap makes
-  // that venue previous again; the open/re-allow gate waits on it like any other announced removal.
-  assert.match((await readPendingListChange(registry(() => A, () => [B], { removal: A }), REGISTRY, CBBTC)) ?? "", /removal/);
+test("review of 8aa8134: a dormant removal of the CURRENT contract does not block a re-allow or an open", async () => {
+  // While its contract is current the removal cannot change the list: the registry refuses to accept it, and the only
+  // way it becomes acceptable is a venue swap that makes the contract previous again. That swap is itself announced
+  // (the pendingVenue branch blocks while it waits), and at its accept the registry restarts the removal's full delay
+  // (`_rememberPrevious`, RT-20261124-29), so the previous-venue branch blocks from then on. Blocking here as well
+  // would refuse every open and keeper re-allow on the asset with no end and protect nothing. The dashboard still
+  // shows it (labelled dormant, no date): reads.test.ts.
+  assert.equal(await readPendingListChange(registry(() => A, () => [B], { removal: A }), REGISTRY, CBBTC), null);
+  // Once a swap is announced, that swap blocks; once it lands and A is previous, the re-timed removal blocks.
+  assert.match((await readPendingListChange(registry(() => A, () => [B], { removal: A, venue: B }), REGISTRY, CBBTC)) ?? "", /change of this collateral's lending contract/);
+  assert.match((await readPendingListChange(registry(() => B, () => [A], { removal: A }), REGISTRY, CBBTC)) ?? "", /removal/);
 });
 
 test("review of 443edd8: the pause probe's deadline never expires, whatever this computer's clock says", async () => {
@@ -188,6 +195,9 @@ test("RT-20261124-29: the dashboard warns of an announced previous-venue removal
   assert.match(banner, /pendingChanges\.removals\.map/);
   assert.match(banner, /no longer shown here, counted in your health factor or protected by the keeper/);
   assert.match(banner, /repay and close it before then/);
+  // Review of 8aa8134: a dormant removal (its contract is the current one) is labelled and carries no date.
+  assert.match(banner, /r\.dormant \?/);
+  assert.match(banner, /restarts the full delay/);
   assert.deepEqual(bannedWordsIn(banner), []);
   assert.match(DASH, /data-testid="pending-venue-unread"/, "RT-20261124-28: an unread pending row is said");
 });

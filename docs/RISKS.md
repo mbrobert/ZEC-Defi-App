@@ -1343,9 +1343,13 @@ the new list, which is why the banner says to close before the date.
   is announced. A removal stays pending if its contract becomes the current venue
   again; since 2026-12-03 the swap that makes it previous once more restarts its
   delay (`acceptVenue`, emitting `PreviousVenueRemovalProposed` with the new date),
-  and the dashboard and the open gate report a pending removal whose contract is
-  the current one. Before, it showed no banner while dormant and applied in the
-  same block as that later swap (the bypass of RT-20261124-29).
+  and the dashboard reports a pending removal whose contract is the current one,
+  labelled dormant and without a date (its stored date is not when it can take
+  effect). The open and keeper re-allow gate does not wait on a dormant removal:
+  it cannot change the list until that swap, which is announced first (and waited
+  on), and from its accept the re-timed removal is waited on as a previous one.
+  Before, it showed no banner while dormant and applied in the same block as that
+  later swap (the bypass of RT-20261124-29).
 * **close new liquidity positions instantly** (D26, MASTER-PLAN Next up 24,
   added 2026-11-29): `CollateralRegistry.setLpEntriesClosed(closed, reason)`, one
   owner transaction with no delay in either direction, emitting
