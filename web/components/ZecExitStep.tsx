@@ -36,7 +36,7 @@ import {
 } from "@zyo/shared";
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
-import { readZecScopePrice } from "@/lib/solana/reads";
+import { readZecScopeCheckedPrice } from "@/lib/solana/reads";
 import { exitSendMayHaveGone, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered } from "@/lib/exit";
 
 const POLL_FIRST_MS = 5_000;
@@ -239,7 +239,7 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
     setAcknowledgedReal(false);
     setFeeAccepted(false);
     setBusy(true);
-    const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry }, { zecPrice: () => readZecScopePrice(connection) });
+    const r = await requestExitQuote({ origin, amount: units, recipient: destination, wallet, forbidden, dry }, { zecPrice: () => readZecScopeCheckedPrice(connection) });
     setBusy(false);
     askLatch.current = false;
     if (latestInputs.current !== asked) return;

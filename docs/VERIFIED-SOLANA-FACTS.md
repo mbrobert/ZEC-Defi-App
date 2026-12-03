@@ -136,6 +136,22 @@ Which operation asks for which (`lending_market/lending_operations.rs` at that c
 
 `utils/prices/checks.rs` sets `TWAP_CHECKED` and `TWAP_AGE_CHECKED`, both true when the token has no TWAP configured.
 
+**klend's price checks, read 2026-12-02 (RT-20261129-6; same commit, `utils/prices/checks.rs` `get_validated_price`,
+`check_price_heuristics`, `is_within_tolerance`; `state/token_info.rs` `is_twap_enabled`, `ScopeConfiguration::has_twap`;
+fetched raw from `raw.githubusercontent.com`).** Each check only sets or clears its status bit; none errors the refresh.
+- Age: a price (or TWAP) is too old when `now − timestamp > max_age` (saturating; a timestamp in the future is age 0).
+- TWAP: checked only when `max_twap_divergence_bps > 0` (`is_twap_enabled`); Scope's TWAP is read only when the
+  `twap_chain` is neither all `u16::MAX` nor all 0 (`has_twap`). The price is inside tolerance when
+  `|price − twap| · 10,000 < price · max_twap_divergence_bps` (strict, measured against the PRICE, not the TWAP): with
+  1,000 bps a price up to about 11.1 % above its TWAP, or up to about 9.1 % below it, passes.
+- Heuristic: `lower` and `upper` are each a bound only when greater than 0, scaled by 10^`exp`; the price fails when
+  under `lower` or above `upper` (equal passes).
+- The 2026-09-12 capture's ZEC reserve bytes (`services/yield/test/fixtures/solana-mainnet-2026-09-12.json`) carry
+  `lower` 4000, `upper` 20000, `exp` 1, `max_twap_divergence_bps` 1000, `max_age_price_seconds` 180,
+  `max_age_twap_seconds` 240, `twap_chain` [429, —, —, —]; Scope index 430 = $1,126.80425 and 429 = $1,129.8553 at
+  that slot. The bridge-out's price check reads these from the chain at every use (`readZecScopeCheckedPrice`,
+  `web/lib/solana/reads.ts`) and applies the checks above in `exitReferenceUsd` (`web/lib/exit.ts`).
+
 **The obligation's status (read 2026-12-02, Next up 133; same commit, `lending_market/lending_operations.rs`, cited by
 function — the fetch did not keep line numbers):** `refresh_obligation` refreshes borrows, then deposits, and writes
 `let prices_state = deposits_prices_state.intersection(borrows_prices_state);` then

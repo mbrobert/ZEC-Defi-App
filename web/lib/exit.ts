@@ -48,9 +48,14 @@ import { ACCOUNT_ABI, ROUTER_ABI } from "@/lib/abi/oilskin";
 import { peripheralCall, type WriteSpec } from "@/lib/plan";
 import { ERC20_ABI } from "@/lib/abi/aave";
 import { guardedWrite, type Emit, type RunContext } from "@/lib/execute";
+import type { ScopeCheckedPrice } from "@/lib/solana/reads";
 
-/** Kamino's Scope ZEC price as the page reads it (`readZecScopePrice`, web/lib/solana/reads.ts), or null when unreadable. */
-export type ZecPriceRead = { priceUsd: number; unixTimestamp: number } | null;
+/**
+ * Kamino's Scope ZEC price, its TWAP and the ZEC reserve's own price limits, as the page reads them from the chain
+ * (`readZecScopeCheckedPrice`, web/lib/solana/reads.ts), or null when unreadable. RT-20261129-6: the price alone is not
+ * trusted; `exitReferenceUsd` applies Kamino's checks to it first.
+ */
+export type ZecPriceRead = ScopeCheckedPrice | null;
 type Deps = { fetchImpl?: typeof fetch; now?: () => number; zecPrice?: () => Promise<ZecPriceRead> };
 const timeout = (): AbortSignal | undefined => (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(ENTRY_FETCH_TIMEOUT_MS) : undefined);
 
@@ -155,22 +160,50 @@ export async function requestExitQuote(input: ExitQuoteInput, deps: Deps = {}): 
 }
 
 /**
+ * The ZEC price a USDC → ZEC quote is measured against (RT-20261129-6), or why there is none. The price must pass the
+ * checks Kamino itself applies before it lends against it (klend `get_validated_price`, read 2026-12-02,
+ * VERIFIED-SOLANA-FACTS): at most `EXIT_PRICE_MAX_AGE_S` old; inside the reserve's heuristic band (a bound of 0 is
+ * none); a TWAP configured (`maxTwapDivergenceBps` > 0), at most `maxAgeTwapS` old, and within `maxTwapDivergenceBps`
+ * of the price as klend measures it (|price − TWAP| · 10,000 < price · bps). Every limit is the reserve's own, read
+ * from the chain. Then the reference is the LOWER of the price and its TWAP: Kamino's band still admits a price
+ * about 11 % above its TWAP, and a higher reference would admit a quote that much worse, so a spike up is never what
+ * a quote is judged against. The cost: in a fast rise the TWAP lags under the price, and honest quotes may be refused
+ * until it catches up (a refusal; nothing is sent).
+ */
+export function exitReferenceUsd(price: ZecPriceRead, clockMs: number): { usd: number } | { refused: string } {
+  const cannot = "ZEC's market price (Scope, the price Kamino uses) could not be read just now, so the bridge's quote cannot be checked against it. Nothing has been sent. Try again in a minute.";
+  const outside =
+    "ZEC's market price (Scope, the price Kamino uses) does not pass Kamino's own checks just now (it is outside the range Kamino accepts, or too far from its recent average), so the bridge's quote cannot be checked against it. Nothing has been sent. Try again in a few minutes.";
+  if (!price || !Number.isFinite(clockMs)) return { refused: cannot };
+  const fin = (x: unknown): x is number => typeof x === "number" && Number.isFinite(x);
+  const { priceUsd: p, twapUsd: t } = price;
+  if (!fin(p) || !(p > 0) || !fin(price.unixTimestamp) || !fin(t) || !(t > 0) || !fin(price.twapUnixTimestamp)) return { refused: cannot };
+  if (!fin(price.heuristicLowUsd) || !fin(price.heuristicHighUsd) || !fin(price.maxTwapDivergenceBps) || !fin(price.maxAgeTwapS)) return { refused: cannot };
+  // its age on the latest the clock can be (the page's, or the bridge's stamp on this quote): a slow page clock does
+  // not make an old price look fresh (fresh-eyes review of 87(a))
+  const nowS = clockMs / 1000;
+  if (nowS - price.unixTimestamp > EXIT_PRICE_MAX_AGE_S || nowS - price.twapUnixTimestamp > price.maxAgeTwapS) return { refused: cannot };
+  if (price.heuristicLowUsd > 0 && p < price.heuristicLowUsd) return { refused: outside };
+  if (price.heuristicHighUsd > 0 && p > price.heuristicHighUsd) return { refused: outside };
+  // no TWAP configured on the reserve: Kamino would skip the check, but this page then has no second price to judge by
+  if (!(price.maxTwapDivergenceBps > 0)) return { refused: cannot };
+  if (!(Math.abs(p - t) * 10_000 < p * price.maxTwapDivergenceBps)) return { refused: outside };
+  return { usd: Math.min(p, t) };
+}
+
+/**
  * Why a USDC → ZEC quote is not shown on price (Next up 87(a), D39), or null: more than `EXIT_PRICE_BAND_BPS` worse
- * than Kamino's Scope ZEC price before the stated fee, or no Scope price at most `EXIT_PRICE_MAX_AGE_S` old to check it
- * against (fail closed). A Solana ZEC exit is not priced.
+ * than ZEC's reference price (`exitReferenceUsd`) before the stated fee, or no reference to check it against (fail
+ * closed). A Solana ZEC exit is not priced.
  */
 export function exitPriceRefusal(q: ExitQuote, price: ZecPriceRead, nowMs: number): string | null {
   if (q.origin === "zecSolana") return null;
-  const cannot = "ZEC's market price (Scope, the price Kamino uses) could not be read just now, so the bridge's quote cannot be checked against it. Nothing has been sent. Try again in a minute.";
-  if (!price || !(price.priceUsd > 0) || !Number.isFinite(price.unixTimestamp)) return cannot;
-  // its age on the latest the clock can be (the page's, or the bridge's stamp on this quote): a slow page clock does
-  // not make an old price look fresh, and no clock at all refuses (fresh-eyes review of 87(a))
-  const clockMs = oneClickBridgeNowMs(q, nowMs);
-  if (!Number.isFinite(clockMs) || clockMs / 1000 - price.unixTimestamp > EXIT_PRICE_MAX_AGE_S) return cannot;
-  const gap = exitQuotePriceGapBps(q, price.priceUsd);
-  if (gap === null) return cannot;
+  const ref = exitReferenceUsd(price, oneClickBridgeNowMs(q, nowMs));
+  if ("refused" in ref) return ref.refused;
+  const gap = exitQuotePriceGapBps(q, ref.usd);
+  if (gap === null) return "ZEC's market price (Scope, the price Kamino uses) could not be read just now, so the bridge's quote cannot be checked against it. Nothing has been sent. Try again in a minute.";
   if (gap > EXIT_PRICE_BAND_BPS) {
-    return `The bridge quotes ${(gap / 100).toFixed(2)} % worse than ZEC's market price (Scope, the price Kamino uses); this page refuses a quote more than ${EXIT_PRICE_BAND_BPS / 100} % worse. Nothing has been sent. Ask again in a minute.`;
+    return `The bridge quotes ${(gap / 100).toFixed(2)} % worse than ZEC's market price (Scope's price or its recent average, whichever is lower: the prices Kamino uses); this page refuses a quote more than ${EXIT_PRICE_BAND_BPS / 100} % worse. Nothing has been sent. Ask again in a minute.`;
   }
   return null;
 }

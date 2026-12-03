@@ -39,8 +39,9 @@ const ask = async (tamper: Parameters<typeof bridge>[0], dry = false) => {
   return requestExitQuote(
     { origin: "usdcBase", amount: "1000000", recipient: DEST, wallet: WALLET, forbidden: { addresses: [] }, dry },
     // Next up 87(a): a USDC quote is shown only against a fresh Scope ZEC price. This fixture's numbers (1 USDC for
-    // ~0.997 ZEC) imply a price near $1, so that is the price it is checked against: these classes test the reader.
-    { fetchImpl: bridge(tamper, NOW), now: () => NOW, zecPrice: async () => ({ priceUsd: 1, unixTimestamp: Math.floor(NOW / 1000) }) }
+    // ~0.997 ZEC) imply a price near $1, so that is the price (and TWAP) it is checked against, with no heuristic band
+    // (RT-20261129-6's checks; the reserve's real band is $400-$2,000): these classes test the reader.
+    { fetchImpl: bridge(tamper, NOW), now: () => NOW, zecPrice: async () => ({ priceUsd: 1, unixTimestamp: Math.floor(NOW / 1000), twapUsd: 1, twapUnixTimestamp: Math.floor(NOW / 1000), heuristicLowUsd: 0, heuristicHighUsd: 0, maxTwapDivergenceBps: 1000, maxAgeTwapS: 240 }) }
   );
 };
 

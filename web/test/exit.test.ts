@@ -256,17 +256,20 @@ test("87(a), D39: a USDC quote more than 1 % worse than Scope's ZEC price, or wi
     );
   };
   const input = { origin: "usdcBase" as const, amount: "800000000", recipient: T1, wallet: "0x2527D02599Ba641c19FEa793cD0F167589a0f10D", forbidden: { addresses: [] }, dry: true };
-  const fresh = async () => ({ priceUsd: 746.004, unixTimestamp: Math.floor(now / 1000) - 7 });
+  // the ZEC reserve's own limits (VERIFIED-SOLANA-FACTS: $400-$2,000, 1,000 bps, 240 s) and a TWAP at the price
+  const limits = { heuristicLowUsd: 400, heuristicHighUsd: 2000, maxTwapDivergenceBps: 1000, maxAgeTwapS: 240 };
+  const at = (ageS: number) => ({ priceUsd: 746.004, unixTimestamp: Math.floor(now / 1000) - ageS, twapUsd: 746.004, twapUnixTimestamp: Math.floor(now / 1000) - 30, ...limits });
+  const fresh = async () => at(7);
   const deps = (zatoshiOut: string, zecPrice: unknown) => ({ fetchImpl: answer(zatoshiOut) as unknown as typeof fetch, now: () => now, zecPrice } as Parameters<typeof requestExitQuote>[1]);
   try {
     assert.equal((await requestExitQuote(input, deps("106640435", fresh))).kind, "quote", "an honest quote, 0.53 % under Scope");
     const low = await requestExitQuote(input, deps(String(Math.floor(106640435 * 0.98)), fresh));
     assert.ok(low.kind === "refused" && /worse than ZEC's market price/.test(low.reason) && /1 %/.test(low.reason), JSON.stringify(low));
-    const stale = async () => ({ priceUsd: 746.004, unixTimestamp: Math.floor(now / 1000) - 181 });
+    const stale = async () => at(181);
     assert.equal((await requestExitQuote(input, deps("106640435", stale))).kind, "refused", "a price older than 180 s");
     assert.equal((await requestExitQuote(input, deps("106640435", async () => null))).kind, "refused", "an unreadable price");
     assert.equal((await requestExitQuote(input, deps("106640435", undefined))).kind, "refused", "no price reader at all");
-    assert.equal((await requestExitQuote(input, deps("106640435", async () => ({ priceUsd: NaN, unixTimestamp: Math.floor(now / 1000) })))).kind, "refused", "a NaN price");
+    assert.equal((await requestExitQuote(input, deps("106640435", async () => ({ ...at(0), priceUsd: NaN })))).kind, "refused", "a NaN price");
     const thrown = async () => {
       throw new Error("rpc down");
     };

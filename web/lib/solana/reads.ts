@@ -297,6 +297,64 @@ export async function readZecScopePrice(conn: Connection): Promise<ScopePrice | 
 }
 
 /**
+ * What Kamino's own price check (klend `utils/prices/checks.rs`, `get_validated_price`) reads from a reserve's
+ * `config.tokenInfo` (VERIFIED-SOLANA-FACTS: offsets, and "klend's price checks, read 2026-12-02"): the heuristic band
+ * (`lower` / `upper` at 5064 / 5072, scaled by 10^`exp` at 5080; 0 = no bound on that side), the largest TWAP divergence
+ * (5088, bps; 0 = no TWAP configured), the oldest TWAP (5104, s) and the single Scope TWAP index (`twapChain`, 5152).
+ * Null when the reserve names no single-link TWAP chain or an exponent no price has.
+ */
+export interface ReserveTokenChecks {
+  twapIndex: number;
+  heuristicLowUsd: number;
+  heuristicHighUsd: number;
+  maxTwapDivergenceBps: number;
+  maxAgeTwapS: number;
+}
+export function reserveTokenChecksAt(data: Uint8Array): ReserveTokenChecks | null {
+  if (data.length !== RESERVE_LEN) return null;
+  const exp = u64(data, 5080);
+  if (exp > 18n) return null;
+  const view = new DataView(data.buffer, data.byteOffset + 5152, 8);
+  const chain = [0, 1, 2, 3].map((i) => view.getUint16(2 * i, true));
+  if (chain[0] === 0xffff || chain.slice(1).some((x) => x !== 0xffff)) return null;
+  const scale = 10 ** Number(exp);
+  return {
+    twapIndex: chain[0]!,
+    heuristicLowUsd: Number(u64(data, 5064)) / scale,
+    heuristicHighUsd: Number(u64(data, 5072)) / scale,
+    maxTwapDivergenceBps: Number(u64(data, 5088)),
+    maxAgeTwapS: Number(u64(data, 5104)),
+  };
+}
+
+/** Scope's ZEC price with its TWAP and the ZEC reserve's own checks, for a check that must not trust the price alone. */
+export interface ScopeCheckedPrice extends ScopePrice, Omit<ReserveTokenChecks, "twapIndex"> {
+  twapUsd: number;
+  twapUnixTimestamp: number;
+}
+
+/**
+ * Scope's ZEC price AND its TWAP, with the ZEC reserve's own heuristic band and TWAP limits, all read from the chain
+ * through the wallet's RPC (RT-20261129-6). The bridge-out checks a quote against this (`exitReferenceUsd`,
+ * web/lib/exit.ts), so a single fresh outlier is not trusted the way `readZecScopePrice` trusts it. Null when any part
+ * is unreadable.
+ */
+export async function readZecScopeCheckedPrice(conn: Connection): Promise<ScopeCheckedPrice | null> {
+  const reserve = await conn.getAccountInfo(PK.zecReserve, "confirmed");
+  if (!reserve || !reserve.owner.equals(PK.klend)) return null;
+  const source = scopeSourceAt(reserve.data);
+  const checks = reserveTokenChecksAt(reserve.data);
+  if (!source || !checks) return null;
+  const info = await conn.getAccountInfo(source.feed, "confirmed");
+  if (!info || !info.owner.equals(PK.scope)) return null;
+  const price = decodeScopePrice(info.data, source.index);
+  const twap = decodeScopePrice(info.data, checks.twapIndex);
+  if (!price || !twap) return null;
+  const { twapIndex: _twapIndex, ...limits } = checks;
+  return { ...price, twapUsd: twap.priceUsd, twapUnixTimestamp: twap.unixTimestamp, ...limits };
+}
+
+/**
  * The Scope feed and single price index a reserve's config names (VERIFIED-SOLANA-FACTS Addendum 10: feed at 5112,
  * chain u16×4 at 5144). Null when the reserve names no Scope feed (`nu11…` or the zero key) or a multi-link chain.
  */
