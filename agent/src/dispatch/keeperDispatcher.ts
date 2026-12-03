@@ -94,8 +94,10 @@ export interface KeeperDispatcherDeps {
    * RT-20261129-11 (Next up 119): the direct venue's mint record (the store's, filled from the venue's `LpMinted` log by
    * the health monitor): every id the venue minted for an account counts as the account's OWN, staked or not.
    * `through()` is the last block read, null before the first window. Absent: own = the venue's staked record only.
+   * `incompleteFrom(account)` (RT-20261129-11, triage bypass 2): the first block whose mints for the account the record
+   * left out (it flooded that block with its own mints), or null — its unstaked positions minted there are unknown.
    */
-  ownMints?: { ids: (account: Address) => ReadonlySet<bigint>; through: () => bigint | null } | null;
+  ownMints?: { ids: (account: Address) => ReadonlySet<bigint>; through: () => bigint | null; incompleteFrom?: (account: Address) => bigint | null } | null;
   usdc: Address;
   reader: AaveReader;
   /** Same venue-aware reader the monitor uses; the world check must see every venue the monitor saw. */
@@ -1869,6 +1871,13 @@ export class KeeperDispatcher implements Dispatcher {
       const minted = direct && this.d.ownMints ? this.d.ownMints.ids(account) : null;
       if (direct && this.d.ownMints && this.d.ownMints.through() === null) {
         this.d.log.warn("direct venue: the mint record has not been read yet — own positions are the staked ones only", { account });
+      }
+      const incompleteFrom = direct ? (this.d.ownMints?.incompleteFrom?.(account) ?? null) : null;
+      if (incompleteFrom !== null) {
+        this.d.log.warn("direct venue: the mint record left this account's own mints out from a block it flooded — an unstaked own position minted there is ranked by value, as anyone's", {
+          account,
+          fromBlock: incompleteFrom.toString(),
+        });
       }
       for (const id of ids) {
         let poolId: Hex;

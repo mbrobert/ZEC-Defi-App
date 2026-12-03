@@ -331,7 +331,13 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
       factory: config.factoryAddress, // Next up 50: a burn is signed only for an account this factory made
       lpVenue,
       lpVenueDirect,
-      ownMints: lpVenueDirect ? { ids: (a) => store.lpMintsOf(a, lpVenueDirect!), through: () => store.lpMintsCursorFor(lpVenueDirect!) } : null,
+      ownMints: lpVenueDirect
+        ? {
+            ids: (a) => store.lpMintsOf(a, lpVenueDirect!),
+            through: () => store.lpMintsCursorFor(lpVenueDirect!),
+            incompleteFrom: (a) => store.lpMintsIncompleteFrom(a, lpVenueDirect!),
+          }
+        : null,
       usdc,
       reader,
       venues,

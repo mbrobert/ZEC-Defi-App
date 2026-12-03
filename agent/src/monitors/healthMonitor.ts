@@ -879,8 +879,8 @@ export class HealthMonitor {
     const { found, through } = await scanner.scan(
       from,
       to,
-      async (mints, lastBlock) => {
-        await this.d.store.recordLpMints(scanner.venue, mints, lastBlock);
+      async (mints, lastBlock, leftOut) => {
+        await this.d.store.recordLpMints(scanner.venue, mints, lastBlock, leftOut);
         handle.bump();
       },
       handle.signal,
@@ -890,7 +890,7 @@ export class HealthMonitor {
     // RT-20261129-11 review: an account whose own mints in one block are more than the provider returns even filtered
     // to it alone. Only it can emit under its own topic, so only its own record misses those ids.
     for (const f of scanner.selfFlooded())
-      log.warn("an account's own LpMinted logs in one block were refused even read alone — its mints there are not in the record", {
+      log.warn("an account's own LpMinted logs in one block were refused even read alone (or it was set aside for flooding and its reads ran out) — its mints there are not in the record, which marks it incomplete", {
         account: f.account,
         block: f.block.toString(),
       });

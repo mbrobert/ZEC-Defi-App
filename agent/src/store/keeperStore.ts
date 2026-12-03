@@ -391,8 +391,11 @@ export interface StoreState<Id extends string = Address, Tx extends string = Hex
    * RT-20261129-11 (Next up 119): every position the direct LP venue minted for each account, from the venue's own
    * `LpMinted` log (only the venue can emit it), and the last block read. The dispatcher counts these as the account's
    * OWN positions whether or not the venue could stake them. Keys lower-cased; ids decimal. Additive, no version bump.
+   * `incomplete` (RT-20261129-11, triage bypass 2): per registered account, the first block whose mints for it the
+   * scan left out (it flooded that block with its own mints); its own positions from there are unknown, never "none".
+   * One entry per account at most, so no flood grows it past the registered accounts.
    */
-  lpMints?: { venue: string; lastScannedBlock: string; byAccount: Record<string, string[]> };
+  lpMints?: { venue: string; lastScannedBlock: string; byAccount: Record<string, string[]>; incomplete?: Record<string, string> };
 }
 
 /** See `StoreState.identity`. `anchors` are the addresses or ids the records depend on, by name. */
@@ -537,6 +540,10 @@ export function validateState<Id extends string = Address, Tx extends string = H
     if (!isRecord(m) || typeof m.venue !== "string" || !/^0x[0-9a-f]{40}$/.test(m.venue) || !dec(m.lastScannedBlock) || !isRecord(m.byAccount)) throw new StoreError("lpMints malformed");
     for (const [k, ids] of Object.entries(m.byAccount)) {
       if (!/^0x[0-9a-f]{40}$/.test(k) || !Array.isArray(ids) || !ids.every(dec)) throw new StoreError("lpMints: an account's ids are malformed");
+    }
+    if (m.incomplete !== undefined) {
+      if (!isRecord(m.incomplete)) throw new StoreError("lpMints.incomplete malformed");
+      for (const [k, b] of Object.entries(m.incomplete)) if (!/^0x[0-9a-f]{40}$/.test(k) || !dec(b)) throw new StoreError("lpMints.incomplete: an entry is malformed");
     }
   }
 
@@ -1094,6 +1101,17 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     return new Set((m.byAccount[account.toLowerCase()] ?? []).map((x) => BigInt(x)));
   }
 
+  /**
+   * RT-20261129-11, triage bypass 2: the first block whose mints for `account` the record left out (see
+   * `StoreState.lpMints.incomplete`), or null when its record is whole (or for another venue).
+   */
+  lpMintsIncompleteFrom(account: string, venue: string): bigint | null {
+    const m = this.snapshot().lpMints;
+    if (!m || m.venue !== venue.toLowerCase()) return null;
+    const b = m.incomplete?.[account.toLowerCase()];
+    return b === undefined ? null : BigInt(b);
+  }
+
   /** The last block of `venue`'s log the record has read, or null before its first window (or for another venue). */
   lpMintsCursorFor(venue: string): bigint | null {
     const m = this.snapshot().lpMints;
@@ -1352,7 +1370,13 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
    * RT-20261129-11: one window of the venue's `LpMinted` log and the cursor past it, in ONE write (anyone can make the
    * venue mint, so one write per mint would be a whole-store rewrite each). A re-read window adds nothing twice.
    */
-  recordLpMints(venue: string, found: readonly { account: string; id: bigint }[], lastScannedBlock: bigint): Promise<void> {
+  recordLpMints(
+    venue: string,
+    found: readonly { account: string; id: bigint }[],
+    lastScannedBlock: bigint,
+    /** Accounts whose mints in a block of this window the scan left out: each is marked incomplete from that block. */
+    leftOut: readonly { account: string; block: bigint }[] = []
+  ): Promise<void> {
     return this.mutate((s) => {
       const v = venue.toLowerCase();
       // Another venue (a new router): its record starts over (review F4).
@@ -1374,6 +1398,13 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
         if (have.has(id)) continue;
         have.add(id);
         list.push(id);
+      }
+      for (const f of leftOut) {
+        const k = f.account.toLowerCase();
+        if (!registered.has(k)) continue;
+        const prevAt = m.incomplete?.[k];
+        if (prevAt !== undefined && BigInt(prevAt) <= f.block) continue;
+        (m.incomplete ??= {})[k] = f.block.toString();
       }
       m.lastScannedBlock = lastScannedBlock.toString();
     });
