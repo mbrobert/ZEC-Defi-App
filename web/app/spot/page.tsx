@@ -9,7 +9,7 @@ import { BASE_TOKENS, CBZEC_ADDRESS, CHAIN_ID } from "@/lib/chain";
 import { useAccountRead, useMarket, useSession } from "@/lib/hooks";
 import { fromAtomic } from "@/lib/math";
 import { ERC20_ABI } from "@/lib/abi/aave";
-import { SPOT_TOKENS, getSpotQuote, makeTradingSdk, readAllowance, readOrderStatus, readVaultRelayer, spotOrderRefusal, spotSlippageRefusal, type SpotOrderStatus, type SpotQuote, type SpotToken } from "@/lib/cow";
+import { SPOT_TOKENS, getSpotQuote, makeTradingSdk, readAllowance, readOrderStatus, readVaultRelayer, spotOrderRefusal, spotPriceRefusal, spotReferenceUsd, spotSlippageRefusal, type SpotOrderStatus, type SpotQuote, type SpotToken } from "@/lib/cow";
 import { toAtomic } from "@/lib/math";
 import { fmtAmount, fmtUsd } from "@/lib/format";
 import { DEMO_CBZEC_PRICE_USDC } from "@/lib/demo";
@@ -158,8 +158,9 @@ export default function SpotPage() {
 
   async function sign() {
     if (!post) return;
-    // RT-3: the order the wallet signs must be the one on screen.
-    const refusal = quote ? spotOrderRefusal(quote, s.address, sellAtomic) : "There is no current quote. Fetch one first.";
+    // RT-3: the order the wallet signs must be the one on screen; RT-20261124-20: and its minimum is checked against
+    // the page's own market price, not only against the CoW quote it came with.
+    const refusal = quote ? (spotOrderRefusal(quote, s.address, sellAtomic) ?? spotPriceRefusal(quote, market, sellAtomic)) : "There is no current quote. Fetch one first.";
     if (refusal) {
       setError(refusal);
       setPhase("error");
@@ -179,6 +180,8 @@ export default function SpotPage() {
 
   const needsApprove = s.mode === "live" && allowance !== null && allowance < sellAtomic;
   const shown = s.mode === "demo" ? demoQuote : quote;
+  // The USD value of what the order expects to deliver, at the page's own market price (RT-20261124-20); live reads only.
+  const expectedUsd = shown ? shown.expectedBuy * spotReferenceUsd(market, shown.buy) : NaN;
   const walletBal = account?.walletBalances[sell];
   const overBalance = walletBal !== undefined && sellAtomic > walletBal;
   const slippageTooHigh = slippageBps !== null && (slippageBps > SLIPPAGE_MAX_BPS || spotSlippageRefusal(slippageBps) !== null);
@@ -295,6 +298,11 @@ export default function SpotPage() {
               <dt className="text-oil-ink2">Expected to receive</dt>
               <dd className="text-right font-semibold">
                 {fmtAmount(shown.expectedBuy, 8)} {shown.buy}
+                {Number.isFinite(expectedUsd) && (
+                  <span className="ml-2 font-normal text-oil-ink3" data-testid="spot-expected-usd">
+                    ≈ {fmtUsd(expectedUsd)} at the market price this page reads
+                  </span>
+                )}
               </dd>
               <dt className="text-oil-ink2">Minimum ({shown.slippageBps / 100}% slippage)</dt>
               <dd className="text-right">

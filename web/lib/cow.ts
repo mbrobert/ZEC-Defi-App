@@ -17,7 +17,7 @@ import { BASE_TOKENS, CHAIN_ID } from "./chain";
 import { COW_SETTLEMENT_ABI, ERC20_ABI } from "./abi/aave";
 import { fromAtomic } from "./math";
 import { ENV } from "./env";
-import type { ReadClient } from "./reads";
+import { collateralPriceUsd, type MarketRead, type ReadClient } from "./reads";
 
 /** Structural client type so wagmi's chain-specialised clients pass to the CoW adapter without casts. */
 type AnyClient = object;
@@ -163,6 +163,50 @@ export function spotOrderRefusal(q: SpotQuote, owner: string, sellAtomic: bigint
   const slip = effectiveSlippageBps(q.raw);
   if (!Number.isFinite(slip) || slip > SLIPPAGE_MAX_BPS) return `The order's slippage is above ${SLIPPAGE_MAX_BPS / 100}%, which this page refuses. Set one yourself in Advanced mode.`;
   return null;
+}
+
+/**
+ * The page's own USD price for a spot token, independent of CoW (RT-20261124-20): Aave's oracle for USDC, WETH and
+ * cbBTC, and Chainlink ZEC/USD for cbZEC (the dashboard's `collateralPriceUsd`; it prices ZEC, not cbZEC). NaN when
+ * the market was not read live from the chain (a snapshot or demo price checks nothing) or the token is unpriced.
+ */
+export function spotReferenceUsd(market: MarketRead, t: SpotToken): number {
+  if (market.source !== "live") return NaN;
+  const p = t === "USDC" ? market.reserves.USDC?.priceUsd : collateralPriceUsd(market, t);
+  return typeof p === "number" && Number.isFinite(p) && p > 0 ? p : NaN;
+}
+
+/**
+ * The order's signed minimum checked against the page's own prices, not the CoW quote it came with (RT-20261124-20):
+ * the typed sell amount valued at `spotReferenceUsd` buys `fair` of the buy token, and the signed `buyAmount` may be at
+ * most `SLIPPAGE_MAX_BPS` (the ceiling a typed slippage is held to) below it, network cost and fees included. A token
+ * the page cannot price refuses. Returns the reason to refuse, or null.
+ */
+export function spotPriceRefusal(q: SpotQuote, market: MarketRead, sellAtomic: bigint): string | null {
+  const sellUsd = spotReferenceUsd(market, q.sell);
+  const buyUsd = spotReferenceUsd(market, q.buy);
+  if (!Number.isFinite(sellUsd) || !Number.isFinite(buyUsd)) {
+    return `This page could not read its own price for ${q.sell} and ${q.buy} just now, so CoW's quote cannot be checked against the market. Nothing was signed. Try again in a minute.`;
+  }
+  const o = (q.raw as { orderToSign?: Record<string, unknown> } | undefined)?.orderToSign;
+  let buy: bigint;
+  try {
+    buy = BigInt(String(o?.buyAmount));
+  } catch {
+    return "The order's amounts cannot be read. Nothing was signed.";
+  }
+  const fair = (fromAtomic(sellAtomic, BASE_TOKENS[q.sell].decimals) * sellUsd) / buyUsd;
+  const min = fromAtomic(buy, BASE_TOKENS[q.buy].decimals);
+  if (!(fair > 0) || !Number.isFinite(min)) return "The order's amounts cannot be read. Nothing was signed.";
+  const underBps = (1 - min / fair) * 10_000;
+  if (underBps > SLIPPAGE_MAX_BPS) {
+    return `The order's minimum is ${(underBps / 100).toFixed(2)} % below the market price this page reads (${q.buy} at ${spotUsdText(buyUsd)}), and this page refuses more than ${SLIPPAGE_MAX_BPS / 100} % with costs included. Nothing was signed. Try a lower slippage in Advanced mode, a larger amount, or ask again in a minute.`;
+  }
+  return null;
+}
+
+function spotUsdText(usd: number): string {
+  return `$${usd.toLocaleString("en-US", { maximumFractionDigits: usd < 10 ? 4 : 2 })}`;
 }
 
 /**
