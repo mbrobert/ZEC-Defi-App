@@ -159,7 +159,8 @@ library BaseAddresses {
 ///   REGISTRY_TIMELOCK_DELAY  default 172800 (2 days) — the IMMUTABLE delay on replacing an
 ///                            asset's venue. Bounded [1 hours, 30 days] by the registry.
 ///   MORPHO_MARKET_IDS        comma-separated bytes32 market ids for MorphoBlueVenue (default: the
-///                            three verified Base markets, cbBTC, WETH and cbZEC). Empty on a chain with no market → the
+///                            three verified Base markets, cbBTC, WETH and cbZEC; on Base every id must be
+///                            one of those three, `requireBasePins`). Empty on a chain with no market → the
 ///                            venue deploys DISABLED. The registry keeps pointing at Aave either
 ///                            way; moving an asset to Morpho is proposeVenue → timelock → acceptVenue.
 ///   DEPLOY_DIRECT_LP_VENUE   default true: deploy the direct venue for Aero's USDC/cbZEC pool
@@ -175,6 +176,7 @@ library BaseAddresses {
 ///   CBZEC GUARD (MASTER-PLAN D18, D20, D21) — deployed when MORPHO_MARKET_IDS includes a market whose
 ///   collateral is cbZEC (the default does). The Morpho venue is then a GuardedMorphoBlueVenue, cbZEC is
 ///   registered at it DISABLED, and the registry owner switches it on later (`setEnabled`, one call).
+///   On Base the market id, the guard pool and both feeds must be the `BaseAddresses` ones (RT-20261124-4).
 ///   The numbers are the founder's, approved 2026-11-23 (D21); each is immutable once deployed:
 ///   CBZEC_GUARD_POOL           default Aero USDC/cbZEC (the peg check's 30-minute average)
 ///   CHAINLINK_ZEC_USD          default the verified ZEC/USD proxy (18 decimals)
@@ -295,6 +297,14 @@ contract Deploy is Script {
     error RegistryOwnerNotAContract(address registryOwner);
     /// @notice A guard number is zero or outside what the adapter / venue accept.
     error InvalidGuardConfig(string what);
+    /// @notice On Base mainnet a dependency the env named is not the address `BaseAddresses` records from
+    ///         VERIFIED-BASE-FACTS (RT-20261124-4, RT-20261126-24). A poisoned or careless deploy env must not
+    ///         be able to swap in a lookalike; to change one, change the constant in a reviewed commit.
+    error NotPinned(string what, address expected, address actual);
+    /// @notice On Base mainnet `MORPHO_MARKET_IDS` names a market that is not one of the verified ones. A market
+    ///         id is the hash of its loan token, collateral, oracle, IRM and LLTV, so pinning the id (with Morpho
+    ///         itself pinned) pins the oracle and the LLTV too (RT-20261124-4).
+    error MarketNotPinned(bytes32 id);
 
     /// @dev Observation slots added per call when raising the pool's history: ~23,000 gas each
     ///      (simulated 2026-11-23), so ~18.4 million gas a call, under Base's 40 million per block.
@@ -395,6 +405,8 @@ contract Deploy is Script {
             // Sepolia runbook. Off mainnet both are allowed (a local chain, Sepolia's own script).
             if (c.treasury == c.deployer) revert TreasuryIsBroadcaster(c.treasury);
             if (c.registryOwner.code.length == 0) revert RegistryOwnerNotAContract(c.registryOwner);
+            // Every dependency the env can name must be the recorded one; only then ask it about itself.
+            requireBasePins(c);
         }
 
         _requireCode("USDC", c.usdc);
@@ -522,6 +534,31 @@ contract Deploy is Script {
             }
             _requireObservationHistoryOver("cbZEC guard pool", c.cbzecGuardPool, c.guardTwapWindow);
         }
+    }
+
+    /// @notice Base mainnet only (called by `guard`): every dependency the env may override equals its
+    ///         `BaseAddresses` constant. Asking an env-named contract to describe itself proves nothing — an
+    ///         impostor answers with the real constants — so the addresses themselves are compared. There is
+    ///         no opt-out: an env switch to skip this would be as poisonable as the values it guards.
+    function requireBasePins(Config memory c) public pure {
+        _pin("USDC", BaseAddresses.USDC, c.usdc);
+        _pin("CBZEC", BaseAddresses.CBZEC, c.cbzec);
+        _pin("MORPHO_BLUE", BaseAddresses.MORPHO_BLUE, c.morpho);
+        // RT-20261124-4: the cbZEC market, its guard pool and both feeds are what the facts file read.
+        for (uint256 i = 0; i < c.morphoMarketIds.length; i++) {
+            bytes32 id = c.morphoMarketIds[i];
+            if (
+                id != BaseAddresses.MORPHO_MARKET_CBBTC_USDC && id != BaseAddresses.MORPHO_MARKET_WETH_USDC
+                    && id != BaseAddresses.MORPHO_MARKET_CBZEC_USDC
+            ) revert MarketNotPinned(id);
+        }
+        _pin("CBZEC_GUARD_POOL", BaseAddresses.AERO_USDC_CBZEC_POOL, c.cbzecGuardPool);
+        _pin("CHAINLINK_ZEC_USD", BaseAddresses.CHAINLINK_ZEC_USD, c.chainlinkZecUsd);
+        _pin("CHAINLINK_SEQUENCER_UPTIME", BaseAddresses.CHAINLINK_L2_SEQUENCER_UPTIME, c.sequencerUptimeFeed);
+    }
+
+    function _pin(string memory what, address expected, address actual) internal pure {
+        if (actual != expected) revert NotPinned(what, expected, actual);
     }
 
     /// @notice True when one of `c.morphoMarketIds` lends against cbZEC — read from Morpho, not assumed.

@@ -165,14 +165,110 @@ contract DeployTest is Fixture {
         assertEq(BaseAddresses.AERODROME_CL_FACTORY, 0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A);
     }
 
-    function test_guardCatchesAaveProviderDrift() public {
-        Deploy.Config memory c = _config();
+    /// A chain-8453 config naming every dependency by its `BaseAddresses` constant, with code etched there so the
+    /// guard's code checks pass: the mock Aave provider's code sits at the verified provider address and, like
+    /// any impostor, resolves to itself — so a pinned config passes `requireBasePins` and stops at the Aave check.
+    function _pinnedMainnetConfig() internal returns (Deploy.Config memory c) {
+        c = _config();
         vm.chainId(8453);
         c.confirmBaseMainnet = true;
-        c.registryOwner = address(aave); // a contract owner: past the S-LOW-1 check, on to the drift check
-        // The mock provider resolves to itself, not to the verified pool: the guard must refuse.
+        c.registryOwner = address(aave); // a contract owner: past the S-LOW-1 check
+        c.usdc = BaseAddresses.USDC;
+        c.weth = BaseAddresses.WETH;
+        c.cbbtc = BaseAddresses.CBBTC;
+        c.cbzec = BaseAddresses.CBZEC;
+        c.aero = BaseAddresses.AERO;
+        c.engineRewardToken = BaseAddresses.AERODROME_AERO;
+        c.aaveProvider = BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER;
+        c.chainlinkCbbtcUsd = BaseAddresses.CHAINLINK_CBBTC_USD;
+        c.chainlinkEthUsd = BaseAddresses.CHAINLINK_ETH_USD;
+        c.pyth = BaseAddresses.PYTH;
+        c.pythZecUsd = BaseAddresses.PYTH_ZEC_USD;
+        c.cbzecUsdcPool = BaseAddresses.AERO_USDC_CBZEC_POOL;
+        c.cbzecUsdcNpm = BaseAddresses.AERO_NPM;
+        c.cbzecUsdcGauge = BaseAddresses.AERO_USDC_CBZEC_GAUGE;
+        c.morpho = BaseAddresses.MORPHO_BLUE;
+        c.morphoMarketIds = script.defaultMorphoMarketIds();
+        c.permit2 = BaseAddresses.PERMIT2;
+        c.engine = BaseAddresses.SNUGGLE_ENGINE;
+        c.cbzecGuardPool = BaseAddresses.AERO_USDC_CBZEC_POOL;
+        c.chainlinkZecUsd = BaseAddresses.CHAINLINK_ZEC_USD;
+        c.sequencerUptimeFeed = BaseAddresses.CHAINLINK_L2_SEQUENCER_UPTIME;
+        c.cctpTokenMessenger = BaseAddresses.CCTP_TOKEN_MESSENGER_V2;
+        c.cctpDomainSolana = BaseAddresses.CCTP_DOMAIN_SOLANA;
+        c.cctpDomainHyperEvm = BaseAddresses.CCTP_DOMAIN_HYPEREVM;
+        address[9] memory withCode = [
+            c.usdc, c.weth, c.cbbtc, c.cbzec, c.aero, c.engineRewardToken, c.permit2, c.engine, c.morpho
+        ];
+        for (uint256 i = 0; i < withCode.length; i++) {
+            vm.etch(withCode[i], hex"00");
+        }
+        vm.etch(c.aaveProvider, address(aave).code);
+    }
+
+    function test_guardCatchesAaveProviderDrift() public {
+        Deploy.Config memory c = _pinnedMainnetConfig();
+        // The provider at the verified address resolves to itself, not to the verified pool: the guard must refuse.
         vm.expectRevert(
-            abi.encodeWithSelector(Deploy.AaveProviderDrift.selector, "pool", BaseAddresses.AAVE_POOL, address(aave))
+            abi.encodeWithSelector(
+                Deploy.AaveProviderDrift.selector, "pool", BaseAddresses.AAVE_POOL, BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER
+            )
+        );
+        script.guard(c);
+    }
+
+    // ---- RT-20261124-4: on Base the cbZEC market, its guard pool and its feeds are the recorded ones ----------
+
+    /// A deploy env naming another cbZEC market (a hostile oracle that prices honestly at deploy) is refused by
+    /// id, before anything is asked of Morpho. The id hashes the oracle and the LLTV, so this pins both.
+    function test_RT20261124_4_aCbzecMarketOtherThanTheVerifiedOneIsRefusedOnBase() public {
+        Deploy.Config memory c = _pinnedMainnetConfig();
+        bytes32 hostile = keccak256("a cbZEC/USDC market with a hostile oracle");
+        c.morphoMarketIds[2] = hostile;
+        vm.expectRevert(abi.encodeWithSelector(Deploy.MarketNotPinned.selector, hostile));
+        script.guard(c);
+    }
+
+    function test_RT20261124_4_theCbzecGuardPoolAndFeedsArePinnedOnBase() public {
+        address impostor = makeAddrView("impostor");
+        Deploy.Config memory c = _pinnedMainnetConfig();
+        c.cbzecGuardPool = impostor;
+        vm.expectRevert(
+            abi.encodeWithSelector(Deploy.NotPinned.selector, "CBZEC_GUARD_POOL", BaseAddresses.AERO_USDC_CBZEC_POOL, impostor)
+        );
+        script.guard(c);
+        c = _pinnedMainnetConfig();
+        c.chainlinkZecUsd = impostor;
+        vm.expectRevert(
+            abi.encodeWithSelector(Deploy.NotPinned.selector, "CHAINLINK_ZEC_USD", BaseAddresses.CHAINLINK_ZEC_USD, impostor)
+        );
+        script.guard(c);
+        c = _pinnedMainnetConfig();
+        c.sequencerUptimeFeed = impostor;
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Deploy.NotPinned.selector, "CHAINLINK_SEQUENCER_UPTIME", BaseAddresses.CHAINLINK_L2_SEQUENCER_UPTIME, impostor
+            )
+        );
+        script.guard(c);
+        c = _pinnedMainnetConfig();
+        c.morpho = impostor;
+        vm.expectRevert(abi.encodeWithSelector(Deploy.NotPinned.selector, "MORPHO_BLUE", BaseAddresses.MORPHO_BLUE, impostor));
+        script.guard(c);
+    }
+
+    /// The pins are Base-only: the fixture chain (31337, ALLOW_ANY_CHAIN) takes mock markets and feeds.
+    function test_RT20261124_4_thePinsAreMainnetOnly() public {
+        Deploy.Config memory c = _config();
+        c.morphoMarketIds = _morphoIds();
+        script.guard(c); // passes with every address a mock
+        // A subset of the verified markets (or none) is allowed on Base: the pins refuse only an unknown id.
+        c = _pinnedMainnetConfig();
+        c.morphoMarketIds = new bytes32[](0);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                Deploy.AaveProviderDrift.selector, "pool", BaseAddresses.AAVE_POOL, BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER
+            )
         );
         script.guard(c);
     }
@@ -198,9 +294,12 @@ contract DeployTest is Fixture {
         vm.expectRevert(abi.encodeWithSelector(Deploy.RegistryOwnerNotAContract.selector, c.registryOwner));
         script.guard(c);
         // A contract owner (any code — a Safe on mainnet) passes this check and reaches the next one.
+        c = _pinnedMainnetConfig();
         c.registryOwner = address(aave);
         vm.expectRevert(
-            abi.encodeWithSelector(Deploy.AaveProviderDrift.selector, "pool", BaseAddresses.AAVE_POOL, address(aave))
+            abi.encodeWithSelector(
+                Deploy.AaveProviderDrift.selector, "pool", BaseAddresses.AAVE_POOL, BaseAddresses.AAVE_POOL_ADDRESSES_PROVIDER
+            )
         );
         script.guard(c);
     }
