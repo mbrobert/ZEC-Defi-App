@@ -15,7 +15,7 @@ import { HF_LADDER, KAMINO_ZCASH_MARKET, evmAddressToBytes32, ladderBpsFor } fro
 const SCOPE_FEED = new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices);
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
-import { KeeperSolanaDispatcher, rungDisarmHf, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
+import { KeeperSolanaDispatcher, rungDisarmHf, type BaseBurner, type LostBurnOutcome, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
 import { NULL_ORACLE, OILSKIN_ERRORS, PK, REPAY_ALL_IDLE, RESERVE_LEN, SF_ONE, ata, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { expectedRecipientOf, type PairReader, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
@@ -95,16 +95,29 @@ function record(account: PublicKey, over: Partial<SolanaDispatchRecord> = {}): S
   return { key: `${account.toBase58()}:1:1:derisk`, account: account.toBase58(), episode: 1, seq: 1, action: "derisk", rung: "derisk", hf: 1.1, status: "PENDING", attempts: 0, createdAt: now, updatedAt: now, ...over };
 }
 
-function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number; noTable?: boolean; burnConfirm?: () => BurnResult; saleDiscountBps?: number } = {}) {
+function rig(
+  w: ReturnType<typeof world>,
+  burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult,
+  opts: { rungIndex?: number; noTable?: boolean; burnConfirm?: () => BurnResult; saleDiscountBps?: number; searchLost?: () => LostBurnOutcome; now?: () => Date; noCrossCheck?: boolean } = {}
+) {
   const sink = memorySink();
   const events: KeeperEvent[] = [];
   const burnerCalls: Parameters<BaseBurner["dispatch"]>[0][] = [];
+  const searches: Parameters<NonNullable<BaseBurner["searchLost"]>>[0][] = [];
   const burner: BaseBurner = {
     dispatch: async (input) => {
       burnerCalls.push(input);
       return burnerScript(input);
     },
     confirm: async () => (opts.burnConfirm ? opts.burnConfirm() : { status: "FAILED", error: "not used here" }),
+    ...(opts.searchLost
+      ? {
+          searchLost: async (input: Parameters<NonNullable<BaseBurner["searchLost"]>>[0]) => {
+            searches.push(input);
+            return opts.searchLost!();
+          },
+        }
+      : {}),
   };
   const d = new KeeperSolanaDispatcher({
     connection: w.connection,
@@ -127,10 +140,11 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
     attestation: null,
     bridgeStallS: 1800,
     // Next up 43 (RT-20261126-6): a second Solana source that agrees with the first, so the route tests reach the burner.
-    crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader,
+    crossCheck: opts.noCrossCheck ? null : ({ readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader),
     notifier: { channels: ["test"], hasPersonChannel: true, failures: 0, deliver: async (e: KeeperEvent) => (events.push(e), { personReached: true }) } as unknown as Notifier,
+    ...(opts.now ? { now: opts.now } : {}),
   });
-  return { d, burnerCalls, events, lines: sink.lines as string[] };
+  return { d, burnerCalls, searches, events, lines: sink.lines as string[] };
 }
 
 describe("the Solana dispatcher's bridge route", () => {
@@ -182,16 +196,24 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal(rungDisarmHf(16_000n, 2, floor), ladderBpsFor(16_000)[2]!.disarmHfBps / 10_000, "a recorded entry: its own ladder, by the program's integer rule");
   });
 
-  it("RT-20261126-35 (triage bypass): a record whose Base burn may be out (nonce persisted, no bridge) is never answered on Solana by a path that skips the Base leg's search — FAILED, nothing sent", async () => {
+  it("RT-20261126-35 (triage bypass, as reviewed): a record whose Base burn may be out is searched for even on a route that skips the burner; unresolved inside the stall window it WAITS and nothing is sent", async () => {
     const w = world();
-    const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });
-    const out = await r.d.dispatch({ record: record(w.account, { status: "FAILED", attempts: 1, sentNonce: 4 }), inFlightAgeS: null });
-    assert.equal(out.status, "FAILED", JSON.stringify(out));
-    assert.match((out as { error: string }).error, /may be out under nonce 4/);
+    const at = Date.parse("2026-12-03T10:00:00.000Z");
+    const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), {
+      noTable: true,
+      searchLost: () => ({ kind: "unresolved", why: "the keeper's nonce 4 is not mined at the safe head yet" }),
+      now: () => new Date(at + 60_000),
+    });
+    const out = await r.d.dispatch({ record: record(w.account, { status: "FAILED", attempts: 1, sentNonce: 4, sentNonceAt: new Date(at).toISOString() }), inFlightAgeS: null });
+    assert.equal(out.status, "REFUSED", JSON.stringify(out));
+    assert.equal((out as { waiting?: boolean }).waiting, true, "a wait, not a counted failure");
+    assert.match((out as { reason: string }).reason, /may be out under nonce 4/);
+    assert.equal(r.searches.length, 1, "searched for, though the route never asks the burner");
+    assert.equal(r.searches[0]!.baseAccount.toLowerCase(), BASE.toLowerCase(), "on the Base account the Solana Account records");
     assert.equal(r.burnerCalls.length, 0);
     assert.equal(w.sent.length, 0, "nothing sent on Solana");
-    // control: the same record with the Base leg consulted, which REFUSED after its search, may be answered on Solana
-    const r2 = rig(w, () => ({ status: "REFUSED", reason: "no LP left to close" }));
+    // control: the same record with the Base leg consulted, which REFUSED after a search that proved nothing went out, is answered on Solana
+    const r2 = rig(w, () => ({ status: "REFUSED", reason: "no LP left to close" }), { searchLost: () => ({ kind: "not-sent", why: "nonce 4 mined at the safe head without a burn" }) });
     const out2 = await r2.d.dispatch({ record: record(w.account, { status: "FAILED", attempts: 1, sentNonce: 4 }), inFlightAgeS: null });
     assert.equal(r2.burnerCalls.length, 1);
     assert.notEqual(out2.status, "FAILED", JSON.stringify(out2));
@@ -511,5 +533,170 @@ describe("RT-20261126-15 (Solana twin): a store record is not trusted for its ru
       assert.equal(r.burnerCalls.length, 0);
       assert.equal(w.sent.length, 0);
     }
+  });
+});
+
+/**
+ * Review of RT-20261126-35 (3433d80, High): a record whose Base burn answer was lost (`sentNonce`, no `bridge`) used to
+ * be answered on Solana only when the burner was asked that tick, so every route that skips the burner — no
+ * CCTP_LOOKUP_TABLE, no or a disagreeing second Solana source, a klend price check clear, a pair not linked — and every
+ * Base refusal before its search came back FAILED for ever, while the last resort's loan liquidated; even a repay from the
+ * Account's own USDC was blocked, and the owner's grant-misconfigured notice was lost. Tracking the burn is now apart
+ * from acting: its search runs first on every route; a landed burn is adopted; one proven not sent clears; an unresolved
+ * one holds only what could duplicate it, and only for the stall window.
+ */
+describe("review of RT-20261126-35: a lost-answer burn is searched for on every route and never holds the last resort for ever", () => {
+  const LOST_AT = Date.parse("2026-12-03T10:00:00.000Z");
+  const inWindow = () => new Date(LOST_AT + 60_000);
+  const pastWindow = () => new Date(LOST_AT + 1_801_000);
+  const unresolved = (): LostBurnOutcome => ({ kind: "unresolved", why: "the keeper's nonce 4 is not mined at the safe head yet (safe nonce 4)" });
+  const lost = (w: ReturnType<typeof world>, over: Partial<SolanaDispatchRecord> = {}) => record(w.account, { status: "FAILED", attempts: 3, sentNonce: 4, sentNonceAt: new Date(LOST_AT).toISOString(), ...over });
+  const emergency = (w: ReturnType<typeof world>, over: Partial<SolanaDispatchRecord> = {}) => lost(w, { key: `${w.account.toBase58()}:1:1:emergency`, action: "emergency-unwind", rung: "emergency", attempts: 9, ...over });
+  const isWait = (out: { status: string }) => out.status === "REFUSED" && (out as { waiting?: boolean }).waiting === true;
+
+  it("the reviewer's case: an emergency record held on a lost burn, whose Account's own USDC covers the need, repays from it on Solana — nothing that could duplicate the burn", async () => {
+    const w = world({ debtUsdc: 6_300n * ONE_USDC, idleUsdc: 2_000n * ONE_USDC });
+    const r = rig(w, () => ({ status: "REFUSED", reason: "should not be asked" }), { rungIndex: 3, searchLost: unresolved, now: inWindow });
+    const out = await r.d.dispatch({ record: emergency(w), inFlightAgeS: null });
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 1, "one Solana transaction: the repay");
+    assert.equal(r.searches.length, 1, "the burn was searched for first");
+    assert.equal(r.burnerCalls.length, 0, "the Account's own USDC covers the need: nothing crosses");
+    assert.ok(r.lines.some((l) => /"kind":"repay-only"/.test(l) && /"keeperUsdcIn":"0"/.test(l)), "a plain repay from the Account's own USDC, no keeper-funded sale");
+  });
+
+  // `sale`: past the window the keeper-funded sale answers it (CONFIRMED); a klend check clear holds the sale itself.
+  const routes: { name: string; opts: Parameters<typeof rig>[2]; sale: boolean; setup?: (w: ReturnType<typeof world>) => void }[] = [
+    { name: "no CCTP_LOOKUP_TABLE", opts: { noTable: true }, sale: true },
+    { name: "no second Solana source (SOLANA_CROSSCHECK_RPC_URL unset)", opts: { noCrossCheck: true }, sale: true },
+    {
+      name: "a klend price check clear on the ZEC reserve",
+      opts: {},
+      sale: false,
+      setup: (w) => {
+        w.snapshot.zecReserve.priceStatus = 0b0010_0011;
+      },
+    },
+    {
+      name: "the pair not linked",
+      opts: {},
+      sale: true,
+      setup: (w) => {
+        const linked = { baseAccount: BASE, recipientOnBase: null, expectedRecipient: expectedRecipientOf(w.account), status: "half-linked-base" as const };
+        w.pair.read = async () => linked;
+      },
+    },
+  ];
+  for (const route of routes) {
+    it(`${route.name}: searched for anyway; unresolved inside the stall window it WAITS (nothing sent); past it the last resort acts on Solana and a person is told once`, async () => {
+      const w = world();
+      route.setup?.(w);
+      const held = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { ...route.opts, searchLost: unresolved, now: inWindow });
+      const out = await held.d.dispatch({ record: lost(w), inFlightAgeS: null });
+      assert.ok(isWait(out), JSON.stringify(out));
+      assert.match((out as { reason: string }).reason, /may be out under nonce 4/);
+      assert.equal(held.searches.length, 1);
+      assert.equal(w.sent.length, 0, "nothing sent on Solana while the burn may yet be found");
+
+      const w2 = world({ debtUsdc: 6_300n * ONE_USDC });
+      route.setup?.(w2);
+      const past = rig(w2, () => ({ status: "REFUSED", reason: "unused" }), { ...route.opts, rungIndex: 3, searchLost: unresolved, now: pastWindow });
+      const out2 = await past.d.dispatch({ record: emergency(w2), inFlightAgeS: null });
+      if (route.sale) {
+        assert.equal(out2.status, "CONFIRMED", `past the window the last resort is answered on Solana: ${JSON.stringify(out2)}`);
+        assert.equal(w2.sent.length, 1);
+      } else {
+        assert.doesNotMatch(JSON.stringify(out2), /held \d+ s of the \d+ s stall window/, "held by the klend check alone, not by the lost burn's hold");
+        assert.match(JSON.stringify(out2), /lacks a TWAP or heuristic bit/);
+      }
+      const told = past.events.filter((e) => e.kind === "escalation" && /nonce 4/.test(e.reasons?.[0] ?? ""));
+      assert.equal(told.length, 1, "a person is told the burn is unresolved and, if it lands, undelivered");
+      assert.match(told[0]!.reasons![0]!, /NOT delivered/);
+      await past.d.dispatch({ record: emergency(w2), inFlightAgeS: null });
+      assert.equal(past.events.filter((e) => e.kind === "escalation" && /nonce 4/.test(e.reasons?.[0] ?? "")).length, 1, "told once");
+    });
+  }
+
+  it("past the window, on a route that skips the burner, the last resort is answered in full on Solana (the keeper-funded sale)", async () => {
+    const w = world({ debtUsdc: 6_300n * ONE_USDC });
+    const r = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { noTable: true, rungIndex: 3, searchLost: unresolved, now: pastWindow });
+    const out = await r.d.dispatch({ record: emergency(w), inFlightAgeS: null });
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 1);
+  });
+
+  it("a burner that cannot search (or none) leaves the burn unresolved: held inside the window, acted on past it", async () => {
+    const w = world();
+    const held = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { noTable: true, now: inWindow });
+    assert.ok(isWait(await held.d.dispatch({ record: lost(w), inFlightAgeS: null })));
+    assert.equal(w.sent.length, 0);
+    const w2 = world({ debtUsdc: 6_300n * ONE_USDC });
+    const past = rig(w2, () => ({ status: "REFUSED", reason: "unused" }), { noTable: true, rungIndex: 3, now: pastWindow });
+    const out = await past.d.dispatch({ record: emergency(w2), inFlightAgeS: null });
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+  });
+
+  it("a landed burn is adopted on a route that skips the burner, and on an account healthy again — never ended or answered twice", async () => {
+    const landed = (): LostBurnOutcome => ({ kind: "landed", result: { status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } } });
+    const w = world();
+    const r = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { noTable: true, searchLost: landed, now: inWindow });
+    const out = await r.d.dispatch({ record: lost(w), inFlightAgeS: null });
+    assert.equal(out.status, "SENT", JSON.stringify(out));
+    assert.equal(out.status === "SENT" ? out.bridge?.burnTxHash : undefined, BURN_TX);
+    assert.equal(w.sent.length, 0);
+    assert.equal(r.burnerCalls.length, 0);
+    const healthy = world({ debtUsdc: 4_000n * ONE_USDC });
+    const r2 = rig(healthy, () => ({ status: "REFUSED", reason: "unused" }), { searchLost: landed, now: pastWindow });
+    const out2 = await r2.d.dispatch({ record: lost(healthy), inFlightAgeS: null });
+    assert.equal(out2.status, "SENT", `a landed burn's USDC is delivered whether or not the account still needs it: ${JSON.stringify(out2)}`);
+  });
+
+  it("an unresolved burn keeps a record whose account is healthy again (a wait), until the window ends (then SUPERSEDED)", async () => {
+    const w = world({ debtUsdc: 4_000n * ONE_USDC });
+    const held = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { searchLost: unresolved, now: inWindow });
+    assert.ok(isWait(await held.d.dispatch({ record: lost(w), inFlightAgeS: null })));
+    const past = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { searchLost: unresolved, now: pastWindow });
+    assert.equal((await past.d.dispatch({ record: lost(w), inFlightAgeS: null })).status, "SUPERSEDED");
+  });
+
+  it("a burn proven not sent clears the record's lost state and the rung is answered in full at once", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "REFUSED", reason: "unused" }), { noTable: true, searchLost: () => ({ kind: "not-sent", why: "nonce 4 mined at the safe head without a burn of this account" }), now: inWindow });
+    const cleared: string[] = [];
+    const out = await r.d.dispatch({ record: lost(w), inFlightAgeS: null, onLostBurnResolved: async (why) => void cleared.push(why) });
+    assert.equal(cleared.length, 1);
+    assert.match(cleared[0]!, /without a burn/);
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 1, "the keeper-funded sale went: nothing of the record is out on Base");
+  });
+
+  it("fresh-eyes review H1: past the window the Base leg is not asked again — a burn stuck in the pool cannot hold the last resort — and the rung is answered on Solana", async () => {
+    const w = world({ debtUsdc: 6_300n * ONE_USDC });
+    const r = rig(w, () => ({ status: "REFUSED", waiting: true, reason: "Base burn: a transaction under the persisted nonce 4 is still unmined" }), { rungIndex: 3, searchLost: unresolved, now: pastWindow });
+    const out = await r.d.dispatch({ record: emergency(w), inFlightAgeS: null });
+    assert.equal(r.burnerCalls.length, 0, "the Base leg is not taken again for a burn that may still land");
+    assert.equal(out.status, "CONFIRMED", JSON.stringify(out));
+    assert.equal(w.sent.length, 1);
+  });
+
+  it("fresh-eyes review L1: a held record's permanent Base refusal is told once though its waits never reach the record's error", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn" }), { searchLost: unresolved, now: inWindow });
+    for (let i = 0; i < 3; i++) assert.ok(isWait(await r.d.dispatch({ record: lost(w), inFlightAgeS: null })));
+    assert.equal(r.events.filter((e) => e.kind === "grant-misconfigured").length, 1);
+  });
+
+  it("a permanent Base refusal on a held record stays permanent in its words, reaches the owner once, and holds as a wait — not a FAILED for ever", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "REFUSED", permanent: true, reason: "no active grant for keeper on the router selector closeLpAndBurn — the owner must grant the cross-chain protection" }), { searchLost: unresolved, now: inWindow });
+    const out = await r.d.dispatch({ record: lost(w), inFlightAgeS: null });
+    assert.equal(r.burnerCalls.length, 1, "the bridge route still asks the Base leg (its own nonce guard keeps a second burn out)");
+    assert.ok(isWait(out), JSON.stringify(out));
+    assert.match((out as { reason: string }).reason, /Base leg refused \(permanent — the owner must act\): no active grant/);
+    const told = r.events.filter((e) => e.kind === "grant-misconfigured");
+    assert.equal(told.length, 1, "the owner is told, though the record is past its first attempt");
+    await r.d.dispatch({ record: lost(w, { error: (out as { reason: string }).reason }), inFlightAgeS: null });
+    assert.equal(r.events.filter((e) => e.kind === "grant-misconfigured").length, 1, "once per record");
+    assert.equal(w.sent.length, 0);
   });
 });

@@ -20,17 +20,19 @@
  * process holds two keys is the founder's call (`CROSSCHAIN-RUNBOOK-2026-09-13.md` §4).
  */
 import { CCTP_DOMAINS, chooseCctpFinality, type CctpFinalityPolicy } from "@zyo/shared";
-import type { BurnIntent, BurnResult, PersistSentVersions } from "../dispatch/types.js";
+import type { BurnIntent, BurnResult, LostBurnSearch, PersistSentVersions } from "../dispatch/types.js";
 import type { Logger } from "../log.js";
 import type { DispatchRecord } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
 import type { CircleFeeClient } from "./circleFees.js";
-import type { BaseBurner, SolanaDispatchRecord } from "./dispatcher.js";
+import type { BaseBurner, LostBurnOutcome, SolanaDispatchRecord } from "./dispatcher.js";
 
 /** The two calls of the Base dispatcher this adapter needs — `KeeperDispatcher` satisfies it; a test fakes it. */
 export interface BurnDispatcherLike {
   dispatchBurn(intent: BurnIntent, signal?: AbortSignal): Promise<BurnResult>;
   confirmBurn(record: DispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult>;
+  /** Review of RT-20261126-35: a lost-answer burn's fate, read with no precondition. Absent = it cannot be searched (unresolved). */
+  searchLostBurn?(record: DispatchRecord, signal?: AbortSignal): Promise<LostBurnSearch>;
 }
 
 export interface KeeperBaseBurnerDeps {
@@ -87,10 +89,8 @@ export class KeeperBaseBurner implements BaseBurner {
     const inputs = this.d.fees ? await this.d.fees.finalityInputs(CCTP_DOMAINS.base, CCTP_DOMAINS.solana, signal) : { fees: null, allowance: null, notes: ["fees: no Circle fee client configured"] };
     const choice = chooseCctpFinality({ amountUsdc: input.usdcNeeded, fees: inputs.fees, allowance: inputs.allowance, policy: this.d.policy });
     if (choice.kind === "refuse") {
-      // Not permanent: the schedule or the ceiling can change, and the next tick asks again.
-      // RT-20261126-35 (triage bypass): a record whose earlier burn may be out is never REFUSED before the Base dispatcher
-      // has searched for that burn — a REFUSED lets the Solana side answer the same need again. FAILED, fail closed.
-      if (record.sentNonce !== undefined && !record.bridge) return { status: "FAILED", error: `a burn of this record may be out under nonce ${record.sentNonce} and Circle's schedule refuses a new one (${choice.reason}) — not answered elsewhere until that burn is searched for (fail closed)` };
+      // Not permanent: the schedule or the ceiling can change, and the next tick asks again. (A record whose earlier burn
+      // may be out was searched for by the Solana dispatcher before this was asked — review of RT-20261126-35.)
       return { status: "REFUSED", reason: `finality: ${choice.reason}` };
     }
     log.info("finality chosen", { path: choice.path, minFinalityThreshold: choice.minFinalityThreshold, maxFeeBps: choice.maxFeeBps, reason: choice.reason, notes: inputs.notes });
@@ -109,6 +109,24 @@ export class KeeperBaseBurner implements BaseBurner {
     // Whatever came back with a bridge record carries the account and the finality it was sent with.
     if ("bridge" in r && r.bridge) return { ...r, bridge: { ...r.bridge, baseAccount, minFinalityThreshold: choice.minFinalityThreshold, maxFeeBps: choice.maxFeeBps } };
     return r;
+  }
+
+  /**
+   * Review of RT-20261126-35 (H): where a burn of this record whose send answer was lost stands, read on Base before the
+   * Solana side does anything — whatever route the rung takes this tick. A landed one comes back as the crossing to
+   * adopt (SENT with its bridge, the same shape `dispatchBurn`'s step 2c returns).
+   */
+  async searchLost(input: { record: SolanaDispatchRecord; baseAccount: Address; expectedRecipient: `0x${string}` }, signal?: AbortSignal): Promise<LostBurnOutcome> {
+    const { record, baseAccount } = input;
+    if (!this.d.base.searchLostBurn) return { kind: "unresolved", why: "this Base dispatcher cannot search for a lost burn" };
+    let s: LostBurnSearch;
+    try {
+      s = await this.d.base.searchLostBurn(toBaseRecord(record, baseAccount), signal);
+    } catch (e) {
+      return { kind: "unresolved", why: `the search failed: ${e instanceof Error ? e.message : String(e)}` };
+    }
+    if (s.kind !== "landed") return s;
+    return { kind: "landed", result: { status: "SENT", txHash: s.txHash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: s.txHash, amountUsdc: "0", recipient: input.expectedRecipient, baseAccount } } };
   }
 
   async confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult> {

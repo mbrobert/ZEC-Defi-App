@@ -37,7 +37,7 @@ import { NULL_ORACLE, OILSKIN_ERRORS, PK, ata, RESERVE_LEN, SF_ONE, obligationPd
 import { expectedRecipientOf, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot } from "../src/solana/valuation.js";
-import { ACCOUNT_A, CBBTC, FACTORY, USDC, newMockChain } from "./fixtures.js";
+import { ACCOUNT_A, ACCOUNT_B, CBBTC, FACTORY, USDC, newMockChain } from "./fixtures.js";
 import { MockOilskin } from "./mockOilskin.js";
 
 const KEY = ("0x" + "42".repeat(32)) as Hex;
@@ -154,7 +154,7 @@ function crossRig(opts: { ids?: bigint[]; fees?: unknown } = {}) {
   const b = baseRig(w.expectedRecipient, opts.ids);
   const log = new Logger(memorySink().sink, "debug");
   const burner = new KeeperBaseBurner({ base: b.dispatcher, fees: (opts.fees ?? null) as never, policy: CCTP_FINALITY_POLICY_DEFAULTS, collateralAssetForProbe: CBBTC, log });
-  const d = new KeeperSolanaDispatcher({
+  const deps: ConstructorParameters<typeof KeeperSolanaDispatcher>[0] = {
     connection: w.connection, reader: w.reader, programId: Keypair.generate().publicKey, keeper: w.keeper,
     rungs: [{ id: 0, disarmHf: 1.25 }, { id: 1, disarmHf: 1.18 }, { id: 2, disarmHf: 1.11 }, { id: 3, disarmHf: 1.07 }],
     rungIndex: () => 2,
@@ -166,8 +166,9 @@ function crossRig(opts: { ids?: bigint[]; fees?: unknown } = {}) {
     // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): since RT-20261126-6 a burn is sent
     // only when a second Solana source agrees — one that reads the same Account and obligation.
     crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader,
-  });
-  return { w, b, d };
+  };
+  const d = new KeeperSolanaDispatcher(deps);
+  return { w, b, d, deps };
 }
 
 function solRecord(account: PublicKey, over: Partial<SolanaDispatchRecord> = {}): SolanaDispatchRecord {
@@ -216,5 +217,56 @@ describe("RT-20261126-35 bypass (verifier): a REFUSED earlier than the fix's ado
     high = true;
     const out = await x.d.dispatch({ record: rec, inFlightAgeS: null });
     assert.equal(x.w.sent.length, 0, `the keeper acted twice for one need: a Solana transaction while burn ${firstHash} is out and untracked (${JSON.stringify(out)})`);
+  });
+});
+
+/**
+ * Review of RT-20261126-35 (3433d80, High) — not part of the imported proof: the lost burn is searched for on Base
+ * (`KeeperDispatcher.searchLostBurn`, through `KeeperBaseBurner.searchLost`) before the Solana side does anything, on
+ * every route, with the real chain of keeper code over the mock Base chain.
+ */
+describe("review of RT-20261126-35: the lost burn's search runs on every route, through the real Base dispatcher", () => {
+  it("a landed lost burn is adopted though the rung's route never asks the burner (no CCTP_LOOKUP_TABLE)", async () => {
+    // the first burn went out while a table was set; the next tick runs without one
+    const y = crossRig();
+    const { rec, firstHash } = await lostEmergencyBurn(y);
+    const d = new KeeperSolanaDispatcher({ ...y.deps, cctpLookupTable: undefined });
+    const out = await d.dispatch({ record: rec, inFlightAgeS: null });
+    assert.equal(out.status, "SENT", JSON.stringify(out));
+    assert.equal(out.status === "SENT" ? out.bridge?.burnTxHash : undefined, firstHash);
+    assert.equal(y.w.sent.length, 0, "nothing on Solana");
+    assert.equal(y.b.landed(), 1, "no second burn");
+  });
+
+  it("a lost burn still in the pool is waited on (a wait, nothing new relayed, nothing on Solana), then adopted once it mines", async () => {
+    const x = crossRig();
+    const pre: { nonce?: number }[] = [];
+    x.b.faults.loseAnswers = 1;
+    const rec0 = solRecord(x.w.account);
+    const first = await x.d.dispatch({ record: rec0, inFlightAgeS: null, persistBeforeBurn: async (i) => void pre.push(i) });
+    assert.equal(first.status, "FAILED", JSON.stringify(first));
+    // the nonce was persisted just now (the monitor stamps it): inside the stall window
+    const rec = { ...rec0, status: "FAILED" as const, attempts: 1, sentNonce: pre[0]!.nonce, sentNonceAt: new Date().toISOString() };
+    const out = await x.d.dispatch({ record: rec, inFlightAgeS: null });
+    assert.equal(out.status, "REFUSED", JSON.stringify(out));
+    assert.equal((out as { waiting?: boolean }).waiting, true);
+    assert.equal(x.b.relayed.length, 1, "nothing new relayed on Base");
+    assert.equal(x.w.sent.length, 0, "nothing on Solana");
+    await x.b.mine();
+    const out2 = await x.d.dispatch({ record: rec, inFlightAgeS: null });
+    assert.equal(out2.status === "SENT" ? out2.bridge?.burnTxHash : undefined, x.b.relayed[0]!.hash, JSON.stringify(out2));
+    assert.equal(x.w.sent.length, 0);
+  });
+
+  it("searchLostBurn: a nonce mined at the safe head with no burn of THIS account is not-sent; an unused nonce is unresolved", async () => {
+    const x = crossRig();
+    await lostEmergencyBurn(x); // the keeper's nonce 0 mined: a burn of ACCOUNT_A
+    const other = baseRecord("burn-emergency", { account: ACCOUNT_B.toLowerCase() as Address, key: `${ACCOUNT_B.toLowerCase()}:1:1:burn-emergency`, sentNonce: 0 });
+    const notSent = await x.b.dispatcher.searchLostBurn(other);
+    assert.equal(notSent.kind, "not-sent", JSON.stringify(notSent));
+    const own = await x.b.dispatcher.searchLostBurn(baseRecord("burn-emergency", { sentNonce: 0 }));
+    assert.equal(own.kind, "landed", JSON.stringify(own));
+    const unused = await x.b.dispatcher.searchLostBurn(baseRecord("burn-emergency", { sentNonce: 1 }));
+    assert.equal(unused.kind, "unresolved", JSON.stringify(unused));
   });
 });

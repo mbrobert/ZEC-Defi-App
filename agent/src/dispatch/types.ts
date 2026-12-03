@@ -183,6 +183,15 @@ export interface BurnIntent {
  */
 export type BurnResult = DispatchResult & { bridge?: BridgeInfo; notSent?: boolean };
 
+/**
+ * Review of RT-20261126-35 (H): what became of a burn whose send answer was lost — a record with `sentNonce` and no
+ * `bridge`. `landed`: the router's BurnedToSolana for the account from the keeper's transaction at that nonce (adopt it
+ * as the crossing). `not-sent`: the keeper's nonce is mined at the SAFE head and no such burn came from it — nothing of
+ * this record left Base. `unresolved`: neither can be told yet (the nonce is not mined at the safe head, or a read
+ * failed). Needs no grant, recipient or factory read: it only reads the router's logs and the keeper's nonces.
+ */
+export type LostBurnSearch = { kind: "landed"; txHash: `0x${string}` } | { kind: "not-sent"; why: string } | { kind: "unresolved"; why: string };
+
 export interface Dispatcher {
   /**
    * Execute the action named by `record.action` for `record.account`, using

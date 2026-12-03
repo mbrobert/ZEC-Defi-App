@@ -202,7 +202,7 @@ class RecordingNotifier implements Notifier {
 const CONFIG: SolanaMonitorConfig = { concurrency: 2, unknownEscalationStreak: 2, maxDispatchAttempts: 3, maxResumePerTick: 25, dispatchDeadlineMs: 5_000, maxRungRefires: 2 };
 const PARAMS: SolanaValuationParams = { priceMaxAgeS: 180, independentMaxAgeS: 120, oracleDeviationBps: 200, hfToleranceBps: 100, requireIndependent: false };
 
-async function rig(makeDispatcher?: (path: string, log: Logger, notifier: RecordingNotifier) => SolanaDispatcher, configOver: Partial<SolanaMonitorConfig> = {}) {
+async function rig(makeDispatcher?: (path: string, log: Logger, notifier: RecordingNotifier) => SolanaDispatcher, configOver: Partial<SolanaMonitorConfig> = {}, opts: { now?: () => Date } = {}) {
   const world = new FakeWorld();
   const path = freshPath();
   const store = new KeeperStore<string, string>(path, { idCodec: BASE58_ID_CODEC });
@@ -214,7 +214,7 @@ async function rig(makeDispatcher?: (path: string, log: Logger, notifier: Record
   const dispatcher: SolanaDispatcher = makeDispatcher ? makeDispatcher(path, log, notifier) : fake;
   const escalations: { account: string; reasons: string[]; streak: number }[] = [];
   const watchdog = new ProgressWatchdog({ stallMs: 10_000, backoff: { initialMs: 10, maxMs: 100, factor: 2 } });
-  const monitor = new SolanaMonitor({ reader: world.reader(), store, ladder: SOLANA_LADDER, dispatcher, log, config: { ...CONFIG, ...configOver }, valuationParams: PARAMS, simPayer: Keypair.generate().publicKey, notifier, onEscalate: (e) => escalations.push(e) });
+  const monitor = new SolanaMonitor({ reader: world.reader(), store, ladder: SOLANA_LADDER, dispatcher, log, config: { ...CONFIG, ...configOver }, valuationParams: PARAMS, simPayer: Keypair.generate().publicKey, notifier, onEscalate: (e) => escalations.push(e), ...(opts.now ? { now: opts.now } : {}) });
   const tick = async () => {
     world.advance();
     return monitor.tick(watchdog.beginTick());
@@ -1281,6 +1281,42 @@ describe("Next up 145 (L1) — a resume that always times out counts an attempt"
     assert.equal(d.status, "ABANDONED", "the wedged record is given up, and told");
     assert.equal(d.stalls, 3);
     assert.match(d.error ?? "", /quarantined after 3 stalls/);
+    await r.close();
+  });
+});
+
+/** Review of RT-20261126-35 (3433d80, High) on the monitor: the lost-answer burn's nonce time, and its clearing. */
+describe("review of RT-20261126-35: a lost burn is tracked", () => {
+  /** A derisk record whose burn answer was lost, at nonce 9; the clock is the test's. */
+  async function lostDerisk(clock: { ms: number }) {
+    const r = await rig(undefined, {}, { now: () => new Date(clock.ms) });
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    r.fake.script.push(async (intent) => {
+      await intent.persistBeforeBurn?.({ nonce: 9, closeIds: [1n] });
+      return { status: "FAILED", error: "the send's answer was lost" };
+    });
+    await r.tick();
+    const lost = r.store.listDispatches({ account: id })[0]!;
+    assert.equal(lost.sentNonce, 9);
+    assert.equal(lost.sentNonceAt, new Date(clock.ms).toISOString(), "the moment the nonce was persisted");
+    return { r, id, lost };
+  }
+
+  it("a search that proves the burn was not sent clears the record's nonce, ids and time — it stops counting as a burn in flight", async () => {
+    const clock = { ms: Date.parse("2026-12-03T10:00:00.000Z") };
+    const { r, id, lost } = await lostDerisk(clock);
+    r.fake.script.push(async (intent) => {
+      await intent.onLostBurnResolved?.("nonce 9 mined at the safe head without a burn");
+      return { status: "REFUSED", reason: "no LP left to close" };
+    });
+    clock.ms += 10_000;
+    await r.tick();
+    const after = r.store.listDispatches({ account: id }).find((d) => d.key === lost.key)!;
+    assert.equal(after.sentNonce, undefined);
+    assert.equal(after.sentNonceAt, undefined);
+    assert.equal(after.closeIds, undefined);
     await r.close();
   });
 });

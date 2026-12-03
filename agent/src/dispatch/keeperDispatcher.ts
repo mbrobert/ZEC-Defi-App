@@ -45,7 +45,7 @@ import type { DispatchRecord, SentVersionRecord, VenueBook } from "../store/keep
 import type { Address } from "../types/evm.js";
 import { planAction, planBurn, type KeeperCall, type PlannedPosition, type PoolInfo } from "./policy.js";
 import { quoteForPool, NO_SWAP, QuoteUnpriceableError, type SwapQuote } from "./quote.js";
-import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type ConfirmOptions, type DispatchIntent, type DispatchResult, type Dispatcher, type OkValuation, type PersistSentVersions, type StandingGrant } from "./types.js";
+import { KEEPER_QUOTE_WAIT_CAP_S, KEEPER_TWAP_WINDOW_S, type BridgeInfo, type BurnIntent, type BurnResult, type ConfirmOptions, type DispatchIntent, type DispatchResult, type Dispatcher, type LostBurnSearch, type OkValuation, type PersistSentVersions, type StandingGrant } from "./types.js";
 
 /**
  * The only component that signs anything. Every dispatch:
@@ -1258,19 +1258,11 @@ export class KeeperDispatcher implements Dispatcher {
     const log = this.d.log.child({ account: record.account, key: record.key, action: record.action });
     const account = record.account;
     const selector = GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"];
-    // RT-20261126-35 (triage bypass): a record whose send answer was lost (nonce persisted, no bridge) never answers
-    // REFUSED before step 2c has searched for its landed burn: the Solana side takes a REFUSED as "answer the need on
-    // Solana" (CC-2), and would act a second time while the first burn's USDC is untracked. Until the search has run, a
-    // refusal is a FAILED (fail closed), counted and retried. (The replay guard, 2b, answers FAILED only.)
-    const lost = record.sentNonce !== undefined && !record.bridge;
-    const beforeSearch = (r: BurnResult): BurnResult =>
-      lost && r.status === "REFUSED" ? { status: "FAILED", error: `a burn of this record may be out under nonce ${record.sentNonce} (its send answer was lost), and before it could be searched for: ${r.reason} — not answered elsewhere (fail closed)` } : r;
-
     // 0. RT-20261124-15 (Next up 50): only an account the factory made — anyone can set a recipient on the router and
     // answer grantOf, and an estimateGas over a stranger's code is the stranger's to choose. Nothing is simulated,
     // estimated or sent before this holds.
     const made = await this.madeByFactory(account, signal);
-    if (made !== true) return beforeSearch(made);
+    if (made !== true) return made;
 
     // 1. The destination is the router's record, and it must be the Solana Account's token account.
     let recipient: `0x${string}`;
@@ -1279,14 +1271,14 @@ export class KeeperDispatcher implements Dispatcher {
         this.d.client.readContract({ address: this.d.router, abi: strategyRouterAbi, functionName: "solanaRecipient", args: [account] })
       )) as `0x${string}`;
     } catch (e) {
-      return beforeSearch({ status: "REFUSED", reason: `cannot read the account's Solana recipient: ${errMsg(e)}` });
+      return { status: "REFUSED", reason: `cannot read the account's Solana recipient: ${errMsg(e)}` };
     }
     if (recipient.toLowerCase() !== intent.expectedRecipient.toLowerCase()) {
-      return beforeSearch({
+      return {
         status: "REFUSED",
         permanent: true,
         reason: `the router records ${recipient} as this account's Solana recipient, the Solana Account expects ${intent.expectedRecipient} — not a linked pair; the owner must set the recipient`,
-      });
+      };
     }
 
     // 2. The grant for the burn selector.
@@ -1294,11 +1286,11 @@ export class KeeperDispatcher implements Dispatcher {
     try {
       grant = await this.readGrant(account, this.d.router, selector, signal);
     } catch (e) {
-      return beforeSearch({ status: "REFUSED", reason: `cannot read grant for ${this.d.router} ${selector}: ${errMsg(e)}` });
+      return { status: "REFUSED", reason: `cannot read grant for ${this.d.router} ${selector}: ${errMsg(e)}` };
     }
     intent.onGrantRead?.({ target: this.d.router, selector, active: grant.active, allowCallback: grant.allowCallback, expiry: grant.expiry });
-    if (!grant.active) return beforeSearch({ status: "REFUSED", permanent: true, reason: `no active grant for keeper on ${this.d.router} selector ${selector} (closeLpAndBurn) — the owner must grant the cross-chain protection` });
-    if (!grant.allowCallback) return beforeSearch({ status: "REFUSED", permanent: true, reason: `grant for ${this.d.router} ${selector} has allowCallback=false — a mis-issued grant` });
+    if (!grant.active) return { status: "REFUSED", permanent: true, reason: `no active grant for keeper on ${this.d.router} selector ${selector} (closeLpAndBurn) — the owner must grant the cross-chain protection` };
+    if (!grant.allowCallback) return { status: "REFUSED", permanent: true, reason: `grant for ${this.d.router} ${selector} has allowCallback=false — a mis-issued grant` };
     const nowS = await this.chainNowS(signal);
 
     // 2b. A replay of a burn that may already be out (M-2) — before the LP state is read.
@@ -1307,8 +1299,9 @@ export class KeeperDispatcher implements Dispatcher {
 
     // 2c. RT-20261126-35 (Next up 61): a burn whose send answer was lost (the nonce was persisted, no bridge was
     // recorded) may have mined. Before anything is re-planned, the router's BurnedToSolana for this account emitted by
-    // the keeper's transaction at the record's persisted nonce is looked for and adopted as the crossing — never a second burn for the same need, and never
-    // a REFUSED that lets the Solana side answer that need again while the first burn's USDC is untracked.
+    // the keeper's transaction at the record's persisted nonce is looked for and adopted as the crossing — never a second burn for the same need.
+    // The Solana dispatcher has already searched (`searchLostBurn`, review of RT-20261126-35) before asking, on every route,
+    // and holds what could duplicate the burn while it is unresolved, so a refusal above stays what it is (permanent ones too).
     if (record.sentNonce !== undefined && !record.bridge) {
       let landed: { hash: Hex } | null;
       try {
@@ -1430,6 +1423,32 @@ export class KeeperDispatcher implements Dispatcher {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Review of RT-20261126-35 (H): the fate of a burn whose send answer was lost (`sentNonce` persisted, no `bridge`), read
+   * with no precondition — no factory, recipient or grant read, none of which a log search needs — so the caller can track
+   * it on every route before anything acts. The safe head's nonce is read FIRST: a nonce mined at it lies in a block the
+   * log search (to the head, read after) covers, so "no burn from it" is then final. Never throws.
+   */
+  async searchLostBurn(record: DispatchRecord, signal?: AbortSignal): Promise<LostBurnSearch> {
+    const sent = record.sentNonce;
+    if (sent === undefined || record.bridge) return { kind: "not-sent", why: "no burn of this record can be out: no nonce was persisted for it, or its crossing is already tracked" };
+    let safe: number;
+    try {
+      safe = await this.call("getTransactionCount(safe)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "safe" }));
+    } catch (e) {
+      return { kind: "unresolved", why: `the keeper's nonce at the safe head cannot be read: ${errMsg(e)}` };
+    }
+    let landed: { hash: Hex } | null;
+    try {
+      landed = await this.landedBurnSince(record.account, record.createdAt, sent, signal);
+    } catch (e) {
+      return { kind: "unresolved", why: `the router's burns since the record was made cannot be read: ${errMsg(e)}` };
+    }
+    if (landed) return { kind: "landed", txHash: landed.hash };
+    if (safe > sent) return { kind: "not-sent", why: `the keeper's nonce ${sent} is mined at the safe head (safe nonce ${safe}) and no burn of this account came from it` };
+    return { kind: "unresolved", why: `the keeper's nonce ${sent} is not mined at the safe head yet (safe nonce ${safe}) and no burn from it has landed` };
   }
 
   /**

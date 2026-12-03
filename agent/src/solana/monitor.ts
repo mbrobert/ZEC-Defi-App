@@ -831,6 +831,21 @@ export class SolanaMonitor {
       persistBeforeSend: this.preSend(record),
       persistBeforeBurn: this.preSendBurn(record),
       persistBaseVersions: this.preVersionBurn(record),
+      onLostBurnResolved: async (why) => {
+        await this.d.store.mutate((s) => {
+          // Only the nonce it searched for: a newer burn's nonce is never cleared by an older answer.
+          const d = s.dispatches.find((x) => x.key === record.key);
+          if (!d || d.bridge || d.sentNonce !== record.sentNonce) return;
+          delete d.sentNonce;
+          delete d.sentNonceAt;
+          delete d.sentTxHash;
+          delete d.sentVersions;
+          delete d.closeIds;
+          delete d.closeLeftOver;
+          d.updatedAt = this.now().toISOString();
+        });
+        l.warn("lost-burn state cleared: no burn of this record left Base under its persisted nonce", { key: record.key, why });
+      },
       onGrantRead: (g) => {
         void this.bookkeep(record.account, { grant: { target: record.account, selector: `rungs:${g.allowedRungs.toString(2)}`, active: g.live, allowCallback: true, expiry: g.expiry, checkedAt: this.now().toISOString() } }, l);
       },
@@ -844,14 +859,35 @@ export class SolanaMonitor {
   /** Review of 129002f (RT-20261126-34): a re-priced version of the record's Base burn, on disk before its broadcast. */
   private preVersionBurn(rec: Disp): PersistSentVersions {
     return async (info) => {
-      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, sentTxHash: info.txHash, sentVersions: info.versions }, this.now());
+      await this.d.store.mutate((s) => {
+        const d = s.dispatches.find((x) => x.key === rec.key);
+        if (!d) throw new Error(`dispatch ${rec.key} vanished`);
+        // A re-priced version is the same nonce: its time stays the first broadcast's (review of RT-20261126-35).
+        if (info.nonce !== undefined && (d.sentNonce !== info.nonce || d.sentNonceAt === undefined)) d.sentNonceAt = this.now().toISOString();
+        d.sentNonce = info.nonce;
+        d.sentTxHash = info.txHash;
+        d.sentVersions = info.versions;
+        d.updatedAt = this.now().toISOString();
+      });
     };
   }
 
   /** The Base twin of `preSend`: the Base keeper's nonce and the ids the burn closes, on disk before the broadcast. */
   private preSendBurn(rec: Disp): (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void> {
     return async (info) => {
-      await this.d.store.updateDispatch(rec.key, { sentNonce: info.nonce, sentTxHash: info.txHash, ...(info.versions ? { sentVersions: info.versions } : {}), closeIds: info.closeIds.map(String), closeLeftOver: info.leftOver ?? 0 }, this.now());
+      await this.d.store.mutate((s) => {
+        const d = s.dispatches.find((x) => x.key === rec.key);
+        if (!d) throw new Error(`dispatch ${rec.key} vanished`);
+        const nowIso = this.now().toISOString();
+        d.sentNonce = info.nonce;
+        // Review of RT-20261126-35: when the nonce went on disk — the Solana side's hold on a lost answer is timed from it.
+        if (info.nonce !== undefined) d.sentNonceAt = nowIso;
+        d.sentTxHash = info.txHash;
+        if (info.versions) d.sentVersions = info.versions;
+        d.closeIds = info.closeIds.map(String);
+        d.closeLeftOver = info.leftOver ?? 0;
+        d.updatedAt = nowIso;
+      });
     };
   }
 

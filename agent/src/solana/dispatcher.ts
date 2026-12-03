@@ -30,7 +30,7 @@ import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js
 import { readReserveOracles } from "./oracles.js";
 import type { CircleAttestationClient } from "./attestation.js";
 import { CCTP, decodeFeeRecipient, deliveryCostToPayer, feeRecipientTokenAccount, ixReceiveMessage, tokenMessengerPda, usedNoncePda, type DeliveryTxView } from "./delivery.js";
-import { bridgeDecision, TOPUP_SKIP_COVER_BPS, unreadPair, type PairReader, type PairView } from "./pair.js";
+import { baseAccountOf, bridgeDecision, expectedRecipientOf, TOPUP_SKIP_COVER_BPS, unreadPair, type PairReader, type PairView } from "./pair.js";
 import { planProtect, usdcNeededFor, type ProtectPlan, type RungTarget } from "./policy.js";
 import type { SolanaReader } from "./reader.js";
 import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
@@ -92,7 +92,35 @@ export interface SolanaDispatchIntent {
   persistBeforeBurn?: (info: { nonce?: number; txHash?: `0x${string}`; versions?: SentVersionRecord[]; closeIds: bigint[]; leftOver?: number }) => Promise<void>;
   /** A re-priced version of the Base burn, on disk before its broadcast (review of 129002f, RT-20261126-34). */
   persistBaseVersions?: PersistSentVersions;
+  /**
+   * Review of RT-20261126-35 (H): the search proved that no burn of this record left Base under its persisted nonce
+   * (mined at the safe head without one) — the monitor clears the record's lost-burn state, so it stops counting as a
+   * burn in flight and the cap applies to it as to any record.
+   */
+  onLostBurnResolved?: (why: string) => Promise<void>;
 }
+
+/**
+ * Review of RT-20261126-35 (H): a record whose Base burn may be out — the Base nonce was persisted before a broadcast
+ * whose answer was lost, and no crossing records it. Its burn is searched for on every dispatch, whatever route the
+ * rung takes, before anything acts.
+ */
+export function lostBurnOf(d: Pick<SolanaDispatchRecord, "sentNonce" | "bridge">): boolean {
+  return d.sentNonce !== undefined && !d.bridge;
+}
+
+/**
+ * Seconds since a lost-answer burn's nonce was persisted (`sentNonceAt`; a record from before that field: its creation,
+ * which is earlier — the hold then ends sooner, never later). The hold on the Solana side is bounded by the stall window:
+ * a last resort is never held for ever by a burn nobody can find.
+ */
+export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "createdAt">, nowMs: number): number {
+  const at = Date.parse(d.sentNonceAt ?? d.createdAt);
+  return Number.isFinite(at) ? Math.max(0, Math.floor((nowMs - at) / 1000)) : Number.POSITIVE_INFINITY;
+}
+
+/** What a lost-answer burn's search says, as the Solana dispatcher needs it (`KeeperBaseBurner.searchLost`). */
+export type LostBurnOutcome = { kind: "landed"; result: BurnResult } | { kind: "not-sent"; why: string } | { kind: "unresolved"; why: string };
 
 /**
  * The Base side of a paired account's rung (SOLANA-ARCHITECTURE §14.6–14.7): closes the Base leg and burns
@@ -116,6 +144,11 @@ export interface BaseBurner {
     signal?: AbortSignal
   ): Promise<BurnResult>;
   confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult>;
+  /**
+   * Review of RT-20261126-35 (H): where a lost-answer burn of this record stands on Base (needs no grant, recipient or
+   * factory read). Absent = it cannot be searched, and the record is held as unresolved for the stall window.
+   */
+  searchLost?(input: { record: SolanaDispatchRecord; baseAccount: Address; expectedRecipient: `0x${string}` }, signal?: AbortSignal): Promise<LostBurnOutcome>;
 }
 
 export interface SolanaDispatcher {
@@ -234,8 +267,29 @@ function errMsg(e: unknown): string {
 
 export class KeeperSolanaDispatcher implements SolanaDispatcher {
   private readonly now: () => Date;
+  /** Records whose unresolved lost-answer burn a person was told about when the hold ended (in memory, once per process). */
+  private readonly lostBurnTold = new Set<string>();
+  /** Held records whose permanent Base refusal reached the owner (in memory): a hold's waits are uncounted (review). */
+  private readonly permanentBaseTold = new Set<string>();
   constructor(private readonly d: KeeperSolanaDispatcherDeps) {
     this.now = d.now ?? (() => new Date());
+  }
+
+  /**
+   * Review of RT-20261126-35 (H): ask Base where this record's lost-answer burn stands. The Base account is the one the
+   * Solana Account records (the pair as the program holds it — the burn was made from it); with no burner, no search, an
+   * unlinked Account or a search that throws, it is unresolved.
+   */
+  private async searchLostBurn(record: SolanaDispatchRecord, account: PublicKey, view: UserAccountView, signal?: AbortSignal): Promise<LostBurnOutcome> {
+    const baseAccount = baseAccountOf(view);
+    if (!this.d.baseBurner?.searchLost) return { kind: "unresolved", why: "this process holds no Base burner that can search for it" };
+    if (!baseAccount) return { kind: "unresolved", why: "the Solana Account records no Base account to search" };
+    try {
+      return await this.d.baseBurner.searchLost({ record, baseAccount, expectedRecipient: expectedRecipientOf(account) }, signal);
+    } catch (e) {
+      if (e instanceof AbortedError) throw e;
+      return { kind: "unresolved", why: `the search failed: ${errMsg(e)}` };
+    }
   }
 
   async dispatch(intent: SolanaDispatchIntent, signal?: AbortSignal): Promise<SolanaDispatchResult> {
@@ -255,6 +309,42 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // 1. Re-value now.
     const view = await this.readUserAccount(account, signal);
     if (!view) return { status: "REFUSED", permanent: true, reason: "account no longer exists on chain" };
+    // Review of RT-20261126-35 (H): TRACKING a burn whose send answer was lost is decoupled from ACTING. Its search runs
+    // first, on every route (the bridge, the single-chain path, a healthy account), and needs no grant, recipient or
+    // factory read. Landed: adopted as the crossing, nothing else done. Proven not sent: the record is an ordinary one.
+    // Unresolved: inside the stall window only what cannot duplicate the burn goes on Solana — a repay from the
+    // Account's own USDC — and the rest WAITS (not counted); past it, the Solana side acts in full and a person is told.
+    let lostHold: string | null = null;
+    // Unresolved past the window: the Base leg is not taken again (its own nonce guard would wait on a burn stuck in the
+    // pool for as long as it stays stuck — fresh-eyes review, H1); the rung is answered on Solana.
+    let lostPast: string | null = null;
+    if (lostBurnOf(record)) {
+      const found = await this.searchLostBurn(record, account, view, signal);
+      if (found.kind === "landed") {
+        log.warn("an earlier Base burn of this record landed though its send answer was lost — adopted as the crossing, nothing else done", { sentNonce: record.sentNonce, burnTxHash: found.result.status === "SENT" ? found.result.txHash : undefined });
+        return this.mapBurn(found.result);
+      }
+      if (found.kind === "not-sent") {
+        log.warn("no Base burn of this record left under its persisted nonce — answered as an ordinary record", { sentNonce: record.sentNonce, why: found.why });
+        await intent.onLostBurnResolved?.(found.why).catch((e: unknown) => log.warn("could not clear the record's lost-burn state (it is searched again next time)", { error: errMsg(e) }));
+      } else {
+        const holdS = this.d.bridgeStallS ?? 1800;
+        const ageS = lostBurnAgeS(record, this.now().getTime());
+        if (ageS < holdS) {
+          lostHold = `a Base burn of this record may be out under nonce ${record.sentNonce} (its send answer was lost) and is not found yet: ${found.why} — held ${ageS} s of the ${holdS} s stall window`;
+          log.warn("a Base burn of this record may be out and is not resolved — only a repay from the Account's own USDC may go on Solana meanwhile", { sentNonce: record.sentNonce, ageS, holdS, why: found.why });
+        } else {
+          lostPast = `a Base burn of this record may be out under nonce ${record.sentNonce} and is still not found after ${ageS} s (${found.why}) — the Base leg is not taken again; the rung is answered on Solana`;
+          log.error("a Base burn of this record may be out and is still unresolved past the stall window — the Solana side acts in full; if it lands, its USDC is burned and NOT delivered", { sentNonce: record.sentNonce, ageS, holdS, why: found.why });
+          if (!this.lostBurnTold.has(record.key)) {
+            this.lostBurnTold.add(record.key);
+            await this.d.notifier
+              ?.deliver(eventNow({ kind: "escalation", severity: "critical", account: record.account, owner: intent.owner, rung: record.rung, action: record.action, hf: record.hf, key: record.key, reasons: [`a Base burn of ${record.key} may be out under the keeper's Base nonce ${record.sentNonce} and is still not found after ${ageS} s (${found.why}); the rung is answered on Solana now. If that burn lands, its USDC is burned on Base and NOT delivered — look for the keeper's transaction at that nonce and deliver it by hand from the burn hash (CROSSCHAIN-RUNBOOK §3)`], detail: { chain: "base", leg: "cross-chain" } }, this.now))
+              .catch((e: unknown) => log.warn("could not tell a person about the unresolved burn", { error: errMsg(e) }));
+          }
+        }
+      }
+    }
     // The disarm level is the ACCOUNT's, on the ladder it records NOW (RT-20261126-36, Solana twin): the entry HF the
     // program judges `keeper_protect` by is re-recorded by an owner repay or withdraw (D9), so a record resumed after one
     // must not be sized and judged by the level stored when it fired. The stored level only when no ladder derives.
@@ -267,9 +357,13 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     rung.fireHf = rungFireHf(view.entryHfBps, rungIx);
     const snap = await this.d.reader.snapshot(account, view, this.d.keeper.publicKey, signal);
     const valuation: SolanaValuation = evaluateSolana(snap, this.d.valuationParams);
-    if (valuation.kind === "NO_DEBT") return { status: "SUPERSEDED", reason: "no debt left to protect" };
+    // A record still tracking an unresolved burn is not ended while it may yet be found (its search runs again next time).
+    if (valuation.kind === "NO_DEBT") return lostHold ? { status: "REFUSED", waiting: true, reason: `${lostHold}; no debt left to protect — kept until the burn is found or the window ends` } : { status: "SUPERSEDED", reason: "no debt left to protect" };
     if (valuation.kind === "UNKNOWN") return { status: "FAILED", error: `valuation UNKNOWN before send: ${valuation.reasons.join("; ")}` };
-    if (!(valuation.hf < rung.disarmHf)) return { status: "SUPERSEDED", reason: `HF ${valuation.hf.toFixed(4)} already at or above the disarm level ${rung.disarmHf}` };
+    if (!(valuation.hf < rung.disarmHf)) {
+      const why = `HF ${valuation.hf.toFixed(4)} already at or above the disarm level ${rung.disarmHf}`;
+      return lostHold ? { status: "REFUSED", waiting: true, reason: `${lostHold}; ${why} — kept until the burn is found or the window ends` } : { status: "SUPERSEDED", reason: why };
+    }
 
     // 2. The grant as the program will judge it.
     const grant = await this.d.reader.readGrant(account, this.d.keeper.publicKey, signal);
@@ -296,7 +390,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     const bareNeeded = Number.isFinite(overstate) ? usdcNeededFor(valuation, rung.disarmHf * overstate) : needed + 1n;
     const smallGap =
       record.attempts === 0 && needed > 0n && valuation.idleUsdc < needed && valuation.idleUsdc >= bareNeeded && valuation.idleUsdc * 10_000n >= needed * BigInt(TOPUP_SKIP_COVER_BPS);
-    const decision = bridgeDecision({
+    let decision = bridgeDecision({
       action: record.action,
       status: pair.status,
       // Next up 54 (AUDIT-2026-11-26, sixth hunt): a burn is only worth sending if its delivery can be — with no
@@ -310,10 +404,16 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       idleCoversNeed: valuation.idleUsdc >= needed,
       smallGap,
     });
+    // Fresh-eyes review (H1): unresolved past the window, the Base leg is not taken again — its own nonce guard would wait on
+    // a burn stuck in the pool for as long as it stays stuck, holding the last resort; the rung is answered on Solana.
+    let baseRefusal: string | undefined;
+    if (lostPast && decision.route === "bridge") {
+      decision = { route: "solana", reason: lostPast };
+      baseRefusal = lostPast;
+    }
     log.info("route", { route: decision.route, reason: decision.reason, pair: pair.status, baseAccount: pair.baseAccount });
     if (decision.route === "wait") return { status: "REFUSED", waiting: true, reason: decision.reason };
-    // What the Base leg said when it would not act, carried onto whatever the Solana path then does.
-    let baseRefusal: string | undefined;
+    // What the Base leg said when it would not act, carried onto whatever the Solana path then does (declared above).
     // Next up 37 (review, L-1): closing the Base LP and burning home is irreversible; it is not done on a price klend's
     // own TWAP check rejects (the sign of a moved spot). With a check clear the rung goes the Solana way — a repay from
     // idle USDC, or a wait — exactly as a sale is held.
@@ -323,11 +423,6 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       baseRefusal = "the Base leg waits while a klend price check on the ZEC reserve is clear (its TWAP lags spot)";
       log.warn("bridge held: a klend price check is clear on the ZEC reserve", { route: decision.route });
     }
-    // RT-20261126-35 (triage bypass): a record whose Base burn may be out (the nonce persisted, the send's answer lost, no
-    // bridge) is answered on Solana only after the Base leg has looked for that burn — the Base dispatcher refuses only
-    // after its search (step 2c). Every path below that skips the burner fails closed instead.
-    const burnMayBeOut = record.sentNonce !== undefined && !record.bridge;
-    let burnerSearched = false;
     // RT-20261126-6 (Next up 43): the route and the need above came from ONE Solana RPC. Before the irreversible Base leg,
     // a second, independently operated source must value the account the same way; otherwise the Solana path answers
     // (the program judges that against the chain itself).
@@ -351,7 +446,6 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
         signal
       );
       if (r.status !== "REFUSED") return this.mapBurn(r);
-      burnerSearched = true;
       // The Base leg cannot act (no grant, a half-link, unreadable LP state, Circle's schedule outside the
       // policy…): the reserve and the keeper-funded sale are what stand in for it, THIS tick, inside the Solana
       // grant — not a record that retries the same refusal until the attempt cap while the position sits
@@ -361,16 +455,16 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       log[r.permanent ? "error" : "warn"]("the Base leg refused — the single-chain path answers this rung", { reason: r.reason, permanent: r.permanent ?? false });
       // A permanent Base refusal is one only the owner can clear (a missing burn grant, a half-link). It used to
       // reach a person only if the Solana path ALSO refused permanently; when Solana covered the rung it lived on
-      // the record's note alone (backlog O-10). Told once per record, on its first attempt.
-      if (r.permanent && record.attempts === 0) {
+      // the record's note alone (backlog O-10). Told once per record: on its first attempt, or the first time it is
+      // seen on a held record (one held on a lost-answer burn, review of RT-20261126-35, is never on attempt 0, and its
+      // waits are uncounted — so it is told once per process, not on every wait).
+      const heldFirst = lostBurnOf(record) && !this.permanentBaseTold.has(record.key);
+      if (r.permanent && (record.attempts === 0 || heldFirst)) {
+        if (heldFirst) this.permanentBaseTold.add(record.key);
         await this.d.notifier
           ?.deliver(eventNow({ kind: "grant-misconfigured", severity: "critical", account: record.account, owner: intent.owner, rung: record.rung, action: record.action, hf: record.hf, key: record.key, reasons: [baseRefusal], detail: { chain: "base", leg: "cross-chain" } }, this.now))
           .catch((e: unknown) => log.warn("could not tell the owner about the Base refusal", { error: e instanceof Error ? e.message : String(e) }));
       }
-    }
-
-    if (burnMayBeOut && !burnerSearched) {
-      return { status: "FAILED", error: `a Base burn of this record may be out under nonce ${record.sentNonce} (its send answer was lost) and the Base leg has not searched for it this tick${baseRefusal ? ` (${baseRefusal})` : ""} — not answered on Solana until it has (fail closed, RT-20261126-35)` };
     }
 
     // RT-20261127-2: the oracle accounts each reserve's own config names, read fresh before planning: the program
@@ -388,11 +482,13 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
 
     // 4. Size the Solana action.
     const keeperUsdcBalance = await this.d.reader.tokenBalance(this.d.keeper.publicKey, PK.usdcMint, signal);
-    const keeperUsdc = keeperUsdcBalance < this.d.keeperMaxSaleUsdc ? keeperUsdcBalance : this.d.keeperMaxSaleUsdc;
+    // Review of RT-20261126-35 (H): while a lost-answer burn is unresolved, nothing the burn's USDC would also do — no
+    // keeper-funded sale; only the Account's own USDC, which no later delivery can make twice.
+    const keeperUsdc = lostHold ? 0n : keeperUsdcBalance < this.d.keeperMaxSaleUsdc ? keeperUsdcBalance : this.d.keeperMaxSaleUsdc;
     const plan = planProtect({
       valuation,
       rung,
-      grant: { live: rem.live, allowedRungs: grant.allowedRungs, repayLeft: rem.repayLeft, sellLeft: rem.sellLeft, sellAllowed: grant.sellZecPerPeriod > 0n && saleOraclesOk, maxSellSlippageBps: grant.maxSellSlippageBps },
+      grant: { live: rem.live, allowedRungs: grant.allowedRungs, repayLeft: rem.repayLeft, sellLeft: rem.sellLeft, sellAllowed: !lostHold && grant.sellZecPerPeriod > 0n && saleOraclesOk, maxSellSlippageBps: grant.maxSellSlippageBps },
       keeperUsdc,
       saleDiscountBps: this.d.saleDiscountBps,
       marginBps: this.d.planMarginBps,
@@ -404,8 +500,12 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       const why = !saleOraclesOk && grant.sellZecPerPeriod > 0n
         ? `Kamino prices the ZEC reserve with an oracle besides its Scope feed, so the program refuses a keeper sale (SaleOracleNotScopeOnly) and only a repay can be offered: ${plan.reason}`
         : plan.reason;
-      return { status: "REFUSED", permanent: plan.permanent, reason: baseRefusal ? `${baseRefusal}; then on Solana: ${why}` : why };
+      const reason = baseRefusal ? `${baseRefusal}; then on Solana: ${why}` : why;
+      // Held, not counted, while the burn is unresolved — unless only the owner can clear it.
+      if (lostHold && !plan.permanent) return { status: "REFUSED", waiting: true, reason: `${lostHold}; ${reason}` };
+      return { status: "REFUSED", permanent: plan.permanent, reason };
     }
+    if (lostHold && (plan.keeperUsdcIn > 0n || plan.sellZec > 0n)) return { status: "REFUSED", waiting: true, reason: `${lostHold}; ${baseRefusal ? `${baseRefusal}; ` : ""}the plan needs the keeper's USDC or a sale (${plan.kind})` };
     log.info("plan", { kind: plan.kind, repayUsdc: plan.repayUsdc.toString(), keeperUsdcIn: plan.keeperUsdcIn.toString(), sellZec: plan.sellZec.toString(), expectedHf: plan.expectedHf.toFixed(4), note: plan.note, afterBaseRefusal: baseRefusal ?? null });
 
     // 4. Build, sign, simulate, persist, send, confirm.

@@ -252,6 +252,12 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
    * in its own pool shows none of them), and a receipt of any version is this record's. `sentTxHash` is the last.
    */
   sentVersions?: SentVersionRecord[];
+  /**
+   * When `sentNonce` was persisted (ISO). Review of RT-20261126-35: the Solana side holds a record whose burn answer was
+   * lost for the stall window from THIS moment, not from the record's creation (a record retried for a while before its
+   * burn went out would otherwise be held for nothing). Absent on a Base record and on one from before this field.
+   */
+  sentNonceAt?: string;
   /** Ids the plan intended to close, persisted with the key. */
   closeIds?: string[];
   /**
@@ -623,6 +629,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
         );
       if (!ok) throw new StoreError(`dispatch ${d.key}: sentVersions malformed`);
     }
+    if (d.sentNonceAt !== undefined && !(typeof d.sentNonceAt === "string" && Number.isFinite(Date.parse(d.sentNonceAt)))) throw new StoreError(`dispatch ${d.key}: sentNonceAt malformed`);
     if (d.disarmHf !== undefined && !(typeof d.disarmHf === "number" && Number.isFinite(d.disarmHf) && d.disarmHf > 0)) {
       throw new StoreError(`dispatch ${d.key}: disarmHf malformed`);
     }

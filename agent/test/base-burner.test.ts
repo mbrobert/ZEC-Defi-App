@@ -294,3 +294,24 @@ describe("KeeperBaseBurner.confirm", () => {
     assert.equal(none.status, "FAILED");
   });
 });
+
+describe("the Base burner adapter: review of RT-20261126-35", () => {
+  it("searchLost asks the Base dispatcher about the Base-account record; a landed burn comes back as the crossing to adopt", async () => {
+    const asked: DispatchRecord[] = [];
+    const f = fakeBase();
+    const base = { ...f.base, searchLostBurn: async (rec: DispatchRecord) => (asked.push(rec), { kind: "landed" as const, txHash: BURN_TX }) };
+    const burner = new KeeperBaseBurner({ base, fees: null, policy: CCTP_FINALITY_POLICY_DEFAULTS, collateralAssetForProbe: CBBTC, log: new Logger(memorySink().sink, "debug") });
+    const out = await burner.searchLost({ record: solanaRecord({ sentNonce: 4 }), baseAccount: BASE, expectedRecipient: RECIPIENT });
+    assert.equal(asked[0]!.account, BASE.toLowerCase(), "the record the Base side sees names the Base account");
+    assert.equal(asked[0]!.sentNonce, 4);
+    assert.equal(out.kind, "landed");
+    if (out.kind !== "landed") return;
+    assert.equal(out.result.status, "SENT");
+    assert.deepEqual("bridge" in out.result ? { ...out.result.bridge } : null, { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", recipient: RECIPIENT, baseAccount: BASE });
+    // a dispatcher that cannot search, or one that throws: unresolved, never a guess
+    const none = new KeeperBaseBurner({ base: f.base, fees: null, policy: CCTP_FINALITY_POLICY_DEFAULTS, collateralAssetForProbe: CBBTC, log: new Logger(memorySink().sink, "debug") });
+    assert.equal((await none.searchLost({ record: solanaRecord({ sentNonce: 4 }), baseAccount: BASE, expectedRecipient: RECIPIENT })).kind, "unresolved");
+    const throws = new KeeperBaseBurner({ base: { ...f.base, searchLostBurn: async () => { throw new Error("rpc down"); } }, fees: null, policy: CCTP_FINALITY_POLICY_DEFAULTS, collateralAssetForProbe: CBBTC, log: new Logger(memorySink().sink, "debug") });
+    assert.equal((await throws.searchLost({ record: solanaRecord({ sentNonce: 4 }), baseAccount: BASE, expectedRecipient: RECIPIENT })).kind, "unresolved");
+  });
+});
