@@ -929,7 +929,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `60181905` (2 fail; the 9-Sybil control passes). RT-20261126-11, its Base and Solana twin, takes the
    same fix in other files and is not part of this item. Money path, plan mode. touches: `agent/src/perps`,
    `agent/test`.
-42. [~ 2026-12-02 builder] **The cross-chain burn: four dead ends and a silent kept leg** (RT-20261124-14, RT-20261126-20, -27, -28 Medium;
+42. [x] 886f0db (a V2 burn found by its transaction and Circle's nonce adopted; one pool per burn transaction; a burn proven never to have left Base closes its crossing, an unproven drop waits; the kept leg named; -20 already fixed on main; proofs imported with the founder's setup choices; awaiting the red team's verification) **The cross-chain burn: four dead ends and a silent kept leg** (RT-20261124-14, RT-20261126-20, -27, -28 Medium;
    RT-20261126-30 Low; red team 2026-11-24 and 2026-11-26). All are latent until the founder's two-key process
    wires `KeeperBaseBurner`. Each leaves a paired Solana loan's Base half unable to protect it, or silent about what
    it did. Lines are today's main.
