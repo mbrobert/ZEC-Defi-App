@@ -192,6 +192,8 @@ export class HealthMonitor {
   private readonly lastResortEscalatedAt = new Map<string, number>();
   /** RT-20261126-11: the tick each resumable record was last picked in — the resume pass's least-recently-tried order. */
   private readonly resumedAtTick = new Map<string, number>();
+  /** Next up 145: records whose LAST result was a wait — ranked below every failing record by the resume pass. */
+  private readonly waitedLast = new Set<string>();
   /** RT-20261126-9: accounts and expiries told this process, set before the first await so two readers cannot both tell. */
   private readonly expiryTold = new Set<string>();
   /** Accounts told this process that their grant is not live (cleared when it is live again). */
@@ -605,10 +607,11 @@ export class HealthMonitor {
     // oldest, so a stream of new records cannot keep jumping a waiting victim (second review of Next up 34). Half a
     // tick: after every record taken in an earlier pass, before any taken in this one.
     for (const c of candidates) if (!this.resumedAtTick.has(c.key)) this.resumedAtTick.set(c.key, this.tickCount - 0.5);
-    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget, turn: this.tickCount, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
+    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget, turn: this.tickCount, waiting: (r) => this.waitedLast.has(r.key), isLastResort: (r) => r.rung === this.lastResortRung.id, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
     const live = new Set(candidates.map((c) => c.key));
     for (const k of this.lastResortEscalatedAt.keys()) if (!live.has(k.replace(/#first$/, ""))) this.lastResortEscalatedAt.delete(k);
     for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
+    for (const k of this.waitedLast) if (!live.has(k)) this.waitedLast.delete(k);
     if (candidates.length > slice.length) {
       log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     }
@@ -1206,6 +1209,9 @@ export class HealthMonitor {
     const waitedThisRunS = waitingSince ? Math.floor((Date.parse(nowIso) - Date.parse(waitingSince)) / 1000) : 0;
     const overCap = waitCapS !== undefined && waitedThisRunS >= waitCapS;
     const waiting = waitRefusal && !overCap;
+    // Next up 145: a refusal that waits ranks below every failing record in the resume pass (a dropped send does not).
+    if (waiting) this.waitedLast.add(record.key);
+    else this.waitedLast.delete(record.key);
     // K-8 (Next up 49): an observe-only process re-confirming a keeper's SENT record is not an attempt — keyless hours
     // must not use up the cap a real failure would then hit.
     const reconfirm = result.status === "SENT" && result.note === OBSERVE_ONLY_SENT_NOTE;

@@ -277,3 +277,27 @@ describe("PerpsMonitor", () => {
     }
   });
 });
+
+describe("Next up 145 (L1) — a perps resume that always times out counts an attempt", () => {
+  it("a top-up whose dispatch never answers (no send out) climbs to the attempts cap and is abandoned, instead of sitting first in the resume order for ever", async () => {
+    const r = await rig();
+    try {
+      (r.monitor as unknown as { d: { config: PerpsMonitorConfig } }).d.config.dispatchDeadlineMs = 50;
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, KEEPER);
+      r.evm.scene(PERP_ACCOUNT_A, 10);
+      for (let i = 0; i < 8; i++) r.fake.script.push(() => new Promise<PerpsDispatchResult>(() => {}));
+      await r.tick(); // fires repay; the dispatch never answers
+      const key = r.store.listDispatches().find((d) => d.rung === "repay")!.key;
+      const seen: (number | string)[] = [];
+      for (let i = 0; i < 4; i++) {
+        await r.tick();
+        const d = r.store.getDispatch(key)!;
+        seen.push(d.attempts);
+      }
+      assert.deepEqual(seen.slice(0, 3), [1, 2, 3], "each timed-out resume is an attempt");
+      assert.equal(r.store.getDispatch(key)!.status, "ABANDONED", "no send out: at the cap it is given up, and told");
+    } finally {
+      await r.close();
+    }
+  });
+});

@@ -1216,3 +1216,21 @@ describe("health monitor — a capped close does not spend a refire (Next up 107
     await r.store.close();
   });
 });
+
+describe("Next up 145 — the Base monitor tells the resume pass which records last WAITED", () => {
+  it("a refusal that waits marks its record (ranked below every failing one); a counted result clears the mark", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.15));
+    r.dispatcher.script.push(async () => ({ status: "REFUSED", waiting: true, reason: "the router holds the keeper's LP close" }));
+    await r.tick();
+    const rec = r.store.listDispatches({ account: ACCOUNT_A }).find((d) => d.rung === "repay")!;
+    const waited = (r.monitor as unknown as { waitedLast: Set<string> }).waitedLast;
+    assert.ok(waited.has(rec.key), "the wait is known to the resume pass");
+    assert.equal(r.store.getDispatch(rec.key)!.attempts, 0, "and, as before, not counted");
+    r.dispatcher.script.push(async () => ({ status: "FAILED", error: "rpc" }));
+    await r.tick();
+    assert.equal(waited.has(rec.key), false, "a counted failure clears it");
+    await r.store.close();
+  });
+});

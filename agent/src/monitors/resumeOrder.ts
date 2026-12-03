@@ -10,7 +10,11 @@
  *   • priority — up to half, in tier order, each tier least-recently-tried first (`lastTried`, then `seq`):
  *       0 — confirms: SENT / PENDING records and an open crossing (`isOpen`) — reading a receipt or delivering;
  *       1 — records not yet at the attempts cap, every record not yet tried this episode among them;
- *       2 — records at or past the cap (only the last resort lives here: the others are abandoned at the cap).
+ *       2 — records at or past the cap (only the last resort lives here: the others are abandoned at the cap), and a
+ *           last resort whose last result was a WAIT (Next up 145);
+ *       3 — any other record whose last result was a wait (Next up 145, review of adf5262, M2): a wait never counts an
+ *           attempt, so an owner acting on their own account every block kept such records in tier 1 for ever, above
+ *           a victim's last resort failing for real. A wait is retried by the fairness half, as everything is.
  *   • fairness — the rest, the least-recently-tried records of ANY tier not already taken.
  * So whatever fills a tier (records a router guard holds `waiting`, which never count an attempt; crossings stuck on an
  * attestation outage), every record still gets a turn within ⌈L / (budget − priority half)⌉ ticks — strict tiers
@@ -25,8 +29,9 @@ export interface Resumable {
   seq: number;
 }
 
-export function resumeTier(r: Resumable, maxAttempts: number, open = false): 0 | 1 | 2 {
+export function resumeTier<R extends Resumable>(r: R, maxAttempts: number, open = false, o: { waiting?: (r: R) => boolean; isLastResort?: (r: R) => boolean } = {}): 0 | 1 | 2 | 3 {
   if (open || r.status === "SENT" || r.status === "PENDING") return 0;
+  if (o.waiting?.(r)) return o.isLastResort?.(r) ? 2 : 3;
   return r.attempts < maxAttempts ? 1 : 2;
 }
 
@@ -45,12 +50,16 @@ export interface ResumeOpts<R> {
    * same second, and a record that never returns writes nothing (review of Next up 34, F3).
    */
   lastTried?: (r: R) => number;
+  /** Next up 145: the record's LAST result was a wait (not an attempt). The monitors keep this in memory. */
+  waiting?: (r: R) => boolean;
+  /** Next up 145: the record is the account's last-resort rung — a waiting one still ranks with those at the cap. */
+  isLastResort?: (r: R) => boolean;
 }
 
 /** Tier order, least-recently-tried first inside a tier. */
 export function resumeOrder<R extends Resumable>(records: readonly R[], opts: ResumeOpts<R>): R[] {
   const tried = opts.lastTried ?? updatedAtOf;
-  const keyed = records.map((r) => ({ r, tier: resumeTier(r, opts.maxAttempts, opts.isOpen?.(r) ?? false), at: tried(r) }));
+  const keyed = records.map((r) => ({ r, tier: resumeTier(r, opts.maxAttempts, opts.isOpen?.(r) ?? false, opts), at: tried(r) }));
   keyed.sort((a, b) => a.tier - b.tier || a.at - b.at || a.r.seq - b.r.seq);
   return keyed.map((k) => k.r);
 }

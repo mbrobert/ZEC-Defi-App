@@ -147,6 +147,8 @@ export class SolanaMonitor {
    * when picked, so a record whose resume never returns still moves to the back (review, F3).
    */
   private readonly resumedAtTick = new Map<string, number>();
+  /** Next up 145: records whose LAST result was a wait — ranked below every failing record by the resume pass. */
+  private readonly waitedLast = new Set<string>();
   /** RT-20261126-9: accounts and expiries told this process, set before the first await so two readers cannot both tell. */
   private readonly expiryTold = new Set<string>();
   /** Accounts told this process that their grant is not live (cleared when it is live again). */
@@ -357,9 +359,10 @@ export class SolanaMonitor {
     // Unseen records start as tried just before this pass (the main path just tried them) — after every record taken
     // in an earlier pass, before any taken in this one; each picked one is stamped when taken up.
     for (const c of candidates) if (!this.resumedAtTick.has(c.key)) this.resumedAtTick.set(c.key, this.resumeTick - 0.5);
-    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget: this.d.config.maxResumePerTick, isOpen: (r) => !!openBridge(r), turn: this.resumeTick, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
+    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget: this.d.config.maxResumePerTick, isOpen: (r) => !!openBridge(r), waiting: (r) => this.waitedLast.has(r.key), isLastResort: (r) => r.rung === this.lastResortRung.id, turn: this.resumeTick, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
     const live = new Set(candidates.map((c) => c.key));
     for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
+    for (const k of this.waitedLast) if (!live.has(k)) this.waitedLast.delete(k);
     for (const k of this.lastResortEscalatedAt.keys()) if (!live.has(k)) this.lastResortEscalatedAt.delete(k);
     if (slice.length < candidates.length) log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     let n = 0;
@@ -405,6 +408,17 @@ export class SolanaMonitor {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         if (e instanceof DeadlineError) {
           l.error("resumed dispatch exceeded its deadline — moving on", { error: errMsg(e) });
+          // Next up 145 (L1): a dispatch that always times out is an attempt — uncounted, a PENDING record sat at the
+          // top of the resume order for ever. Not for a confirm (a send or crossing is out) — and the watchdog hears it.
+          if (!(rec.status === "SENT" || crossing)) {
+            try {
+              await this.d.store.updateDispatch(rec.key, { attempts: rec.attempts + 1, error: `resume exceeded its ${this.d.config.dispatchDeadlineMs} ms deadline` }, this.now());
+            } catch (we) {
+              if (isFatalStoreError(we)) throw we;
+              l.error("bookkeeping write failed", { error: errMsg(we) });
+            }
+          }
+          handle.bump();
           continue;
         }
         result = { status: "FAILED", error: errMsg(e) };
@@ -810,6 +824,9 @@ export class SolanaMonitor {
         // Only a crossing still being driven — resumable, this episode. An abandoned or permanently refused crossing
         // is never resumed, and would otherwise make every later refusal on the account free and silent (review, F1).
         this.d.store.listDispatches({ account: rec.account }).some((d) => d.key !== rec.key && d.episode === rec.episode && RESUMABLE.has(d.status) && !!openBridge(d)));
+    // Next up 145: a refusal that waits ranks below every failing record in the resume pass.
+    if (waitRefusal) this.waitedLast.add(rec.key);
+    else this.waitedLast.delete(rec.key);
     const attempts = (crossing && result.status === "SENT") || waitRefusal ? rec.attempts : rec.attempts + 1;
     const sig = "signature" in result ? result.signature : undefined;
     // A Base burn's hash is not a Solana signature: it lives in `bridge.burnTxHash` (the store checks `txHash`

@@ -327,9 +327,10 @@ export class PerpsMonitor {
     // A record whose send may still be out ranks with the confirms, as an open crossing does on Solana: a record held at the
     // attempt cap keeps its priced-out send alive from here (`maintain`), and that nonce holds every later one, other
     // accounts' included — it must not wait behind a fleet of refused last resorts (review of Next up 41, M1).
-    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget: this.d.config.maxResumePerTick, isOpen: sendMayBeOut, turn: this.resumeTick, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
+    const slice = resumeSlice(candidates, { maxAttempts: this.d.config.maxDispatchAttempts, budget: this.d.config.maxResumePerTick, isOpen: sendMayBeOut, waiting: (r) => this.waitedLast.has(r.key), isLastResort: (r) => r.rung === this.lastResortRung.id, turn: this.resumeTick, lastTried: (r) => this.resumedAtTick.get(r.key) ?? -1 });
     const live = new Set(candidates.map((c) => c.key));
     for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
+    for (const k of this.waitedLast) if (!live.has(k)) this.waitedLast.delete(k);
     if (slice.length < candidates.length) log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     let n = 0;
     for (const rec of slice) {
@@ -403,6 +404,19 @@ export class PerpsMonitor {
         if (e instanceof DeadlineError) {
           this.liveAttempt.delete(rec.key);
           l.error("resumed dispatch exceeded its deadline — moving on", { error: errMsg(e) });
+          // Next up 145 (L1): a dispatch that always times out is an attempt — uncounted, a PENDING record sat at the
+          // top of the resume order for ever. Not for a confirm, nor while this record's send may be out (the cap's
+          // abandon path is guarded by `sendMayBeOut` too) — and the watchdog hears it.
+          if (rec.status !== "SENT" && !sendMayBeOut(rec)) {
+            try {
+              await this.d.store.updateDispatch(rec.key, { attempts: rec.attempts + 1, error: `resume exceeded its ${this.d.config.dispatchDeadlineMs} ms deadline` }, this.now());
+            } catch (we) {
+              if (we instanceof AbortedError || handle.signal.aborted) throw we;
+              if (this.fatal(we)) throw we;
+              l.error("bookkeeping write failed", { error: errMsg(we) });
+            }
+          }
+          handle.bump();
           continue;
         }
         result = { status: "FAILED", error: errMsg(e) };
@@ -726,6 +740,8 @@ export class PerpsMonitor {
    * memory: a restart starts every record afresh, half a pass back.
    */
   private readonly resumedAtTick = new Map<string, number>();
+  /** Next up 145: records whose LAST result was a wait — ranked below every failing record by the resume pass. */
+  private readonly waitedLast = new Set<string>();
   private resumeTick = 0;
   /** Accounts and expiries told this process, set before the first await so two readers cannot both tell. */
   private readonly expiryTold = new Set<string>();
@@ -839,6 +855,9 @@ export class PerpsMonitor {
     // A wait that only time clears is retried but is not an attempt (the Base keeper's rule, PK-1): counted, a
     // record whose own send was still settling was ABANDONED with that send in flight and nobody confirming it.
     const waiting = result.status === "FAILED" && result.waiting === true && !result.permanent;
+    // Next up 145: a wait ranks below every failing record in the resume pass.
+    if (waiting) this.waitedLast.add(rec.key);
+    else this.waitedLast.delete(rec.key);
     // A SENT record re-confirmed (no receipt yet, or the CoreWriter delay still running) made no new attempt:
     // counted, a send that sat a few ticks was ABANDONED the moment confirm found it dropped (RV-state-3).
     const reconfirm = rec.status === "SENT" && result.status === "SENT";

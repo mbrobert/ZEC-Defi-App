@@ -1117,3 +1117,24 @@ describe("Solana monitor: review of Next up 38", () => {
     await q.close();
   });
 });
+
+describe("Next up 145 (L1) — a resume that always times out counts an attempt", () => {
+  it("a derisk whose dispatch never answers climbs to the attempts cap and is abandoned, instead of sitting first in the resume order for ever", async () => {
+    const r = await rig(undefined, { dispatchDeadlineMs: 50 });
+    const id = r.world.add(10n * ONE_ZEC, debtForHf(10n * ONE_ZEC, 1000, 1.63), 0n);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.derisk, R.emergency));
+    for (let i = 0; i < 8; i++) r.fake.script.push(() => new Promise<SolanaDispatchResult>(() => {}));
+    await r.tick(); // fires; the dispatch never answers — left PENDING for the resume path
+    const key = r.store.listDispatches({ account: id }).find((d) => d.rung === "derisk")!.key;
+    assert.equal(r.store.getDispatch(key)!.status, "PENDING");
+    const seen: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      await r.tick();
+      seen.push(r.store.getDispatch(key)!.attempts);
+    }
+    assert.deepEqual(seen.slice(0, 3), [1, 2, 3], "each timed-out resume is an attempt");
+    assert.equal(r.store.getDispatch(key)!.status, "ABANDONED", "and at the cap a non-last-resort is given up, and told");
+    await r.close();
+  });
+});

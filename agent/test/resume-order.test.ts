@@ -87,3 +87,36 @@ describe("resumeOrder (RT-20261126-11)", () => {
   });
 });
 
+
+describe("Next up 145 (review of adf5262, M2) — a record that waits never outranks a failing last resort", () => {
+  // An owner acting on their own account every block keeps its records refusing `waiting` — never an attempt counted.
+  const waiters = Array.from({ length: 6 }, (_, i) => ({ ...rec(`w${i}`, "REFUSED", 0, 2_000 + i, i), waits: true, last: false }));
+  const victim = { ...rec("victim-at-cap", "FAILED", 5, 1_500, 100), waits: false, last: true };
+  const opts = (budget: number) => ({ maxAttempts: 3, budget, waiting: (r: { waits: boolean }) => r.waits, isLastResort: (r: { last: boolean }) => r.last });
+
+  it("a waiting ordinary record ranks below everything; a waiting last resort ranks with those at the cap; with no `waiting` the order is today's", () => {
+    const o = { maxAttempts: 3, waiting: (r: { waits?: boolean }) => !!r.waits, isLastResort: (r: { last?: boolean }) => !!r.last };
+    assert.equal(resumeTier({ ...rec("w", "REFUSED", 0, 0), waits: true, last: false }, 3, false, o), 3);
+    assert.equal(resumeTier({ ...rec("lw", "REFUSED", 0, 0), waits: true, last: true }, 3, false, o), 2);
+    assert.equal(resumeTier({ ...rec("p", "PENDING", 0, 0), waits: true, last: false }, 3, false, o), 0, "a confirm stays first");
+    assert.equal(resumeTier(rec("plain", "REFUSED", 0, 0), 3), 1, "no options: as before");
+    const ordered = resumeOrder([...waiters, victim], opts(10));
+    assert.equal(ordered[0]!.key, "victim-at-cap", "the failing last resort first");
+  });
+
+  it("budget 10, six waiting records: the victim's last resort at the cap is in the PRIORITY half on every tick", () => {
+    const recs = [...waiters, victim].map((r) => ({ ...r }));
+    for (let tick = 1; tick <= 4; tick++) {
+      const slice = resumeSlice(recs, opts(10));
+      const priority = slice.slice(0, 5);
+      assert.ok(priority.some((r) => r.key === "victim-at-cap"), `tick ${tick}: ${slice.map((r) => r.key)}`);
+      slice.forEach((r, i) => (r.updatedAt = at(10_000 + tick * 100 + i)));
+    }
+  });
+
+  it("before the fix the six waiters held the priority half: the victim had only the fairness half", () => {
+    // Pinned against the old behaviour by passing no `waiting` — the order today's code produced.
+    const slice = resumeSlice([...waiters, victim].map((r) => ({ ...r })), { maxAttempts: 3, budget: 10 });
+    assert.ok(!slice.slice(0, 5).some((r) => r.key === "victim-at-cap"));
+  });
+});
