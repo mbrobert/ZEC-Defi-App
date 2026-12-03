@@ -87,7 +87,8 @@ export type DispatchResult =
   /** `permanent` (Next up 50): a burn receipt that burned nothing — reverted, or no router BurnedToSolana — ends the crossing. */
   /**
    * `waiting` (Next up 40, PK-2 ported): a failure only time and a re-plan clear — a send the node dropped, or whose nonce
-   * another transaction took. Retried, never counted as an attempt.
+   * another transaction took — or only time (RT-20261126-33): the replay guard's "a transaction under the persisted nonce
+   * is still unmined". Retried, never counted as an attempt.
    */
   | { status: "FAILED"; error: string; waiting?: boolean; permanent?: boolean };
 

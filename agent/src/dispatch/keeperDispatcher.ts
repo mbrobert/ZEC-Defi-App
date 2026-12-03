@@ -599,9 +599,11 @@ export class KeeperDispatcher implements Dispatcher {
    *                           nonce could clobber another account's dispatch. Wait: FAILED, nothing sent.
    *   • otherwise           → nothing under that nonce reached the node. Proceed; the send is pinned to the
    *                           pending nonce, so a late first send can only collide with it.
-   * A read that fails is a fate that cannot be told: fail closed. Returns an error string, or null to proceed.
+   * A read that fails is a fate that cannot be told: fail closed. Returns the FAILED to answer, or null to proceed.
+   * The "still unmined" wait is `waiting` (RT-20261126-33, perps' RV-state-3): the keeper's own send is in the pool,
+   * and only its mining clears it — not an attempt. A failed read is an ordinary, counted failure.
    */
-  private async replayGuard(record: DispatchRecord, signal: AbortSignal | undefined, log: Logger): Promise<string | null> {
+  private async replayGuard(record: DispatchRecord, signal: AbortSignal | undefined, log: Logger): Promise<{ status: "FAILED"; error: string; waiting?: boolean } | null> {
     const sent = record.sentNonce;
     if (sent === undefined) return null;
     let latest: number;
@@ -610,14 +612,14 @@ export class KeeperDispatcher implements Dispatcher {
       latest = await this.call("getTransactionCount(latest)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "latest" }));
       pending = await this.call("getTransactionCount(pending)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "pending" }));
     } catch (e) {
-      return `a send may already be out under nonce ${sent} and its fate cannot be read (fail closed): ${errMsg(e)}`;
+      return { status: "FAILED", error: `a send may already be out under nonce ${sent} and its fate cannot be read (fail closed): ${errMsg(e)}` };
     }
     if (latest > sent) {
       log.warn("the persisted pre-send nonce is consumed — the replay is sized by the world it re-reads", { sentNonce: sent, latest });
       return null;
     }
     if (pending > sent) {
-      return `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — waiting for it rather than sending a second`;
+      return { status: "FAILED", waiting: true, error: `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — waiting for it rather than sending a second` };
     }
     log.warn("the persisted pre-send nonce never reached the node — the replay is pinned to it", { sentNonce: sent, pending });
     return null;
@@ -715,7 +717,7 @@ export class KeeperDispatcher implements Dispatcher {
 
     // 0. A replay of a record whose send may already be out (M-2) — before the world is read.
     const inFlight = await this.replayGuard(record, signal, log);
-    if (inFlight) return { status: "FAILED", error: inFlight };
+    if (inFlight) return inFlight;
 
     // 1. World check.
     const world = await this.worldCheck(record, intent.valuation, signal);
@@ -972,7 +974,7 @@ export class KeeperDispatcher implements Dispatcher {
 
     // 2b. A replay of a burn that may already be out (M-2) — before the LP state is read.
     const inFlight = await this.replayGuard(record, signal, log);
-    if (inFlight) return { status: "FAILED", error: inFlight };
+    if (inFlight) return inFlight;
 
     // 3. Price the Base leg.
     let positions: PlannedPosition[];

@@ -23,6 +23,12 @@ import { lastResortEscalationDue, resumeSlice } from "./resumeOrder.js";
 
 export { DEFAULT_COLD_PER_TICK, rotate, scheduleAccounts } from "./hotCold.js";
 
+/**
+ * A FAILED record's error that means its own send is unmined: dropped or replaced (Next up 40), or still in the pool by
+ * the replay guard (RT-20261126-33). The unmined-send clock runs on across them.
+ */
+const UNMINED_WAIT = /^(dropped|replaced):|is still unmined/;
+
 /** Seconds between last-resort re-arms past the refire cap (Next up 114). A keeper policy number, not a chain fact. */
 export const DEFAULT_LAST_RESORT_RETRY_S = 120;
 import { cappedRearm, foldEpisode, type CappedHistory } from "./cappedClose.js";
@@ -1214,15 +1220,17 @@ export class HealthMonitor {
     if (waiting) this.waitedLast.add(record.key);
     else this.waitedLast.delete(record.key);
     // K-8 (Next up 49): an observe-only process re-confirming a keeper's SENT record is not an attempt — keyless hours
-    // must not use up the cap a real failure would then hit.
-    const reconfirm = result.status === "SENT" && result.note === OBSERVE_ONLY_SENT_NOTE;
+    // must not use up the cap a real failure would then hit. RT-20261126-33 (perps' RV-state-3 `reconfirm`): nor is a
+    // keeper's own re-confirm of a SENT that has not mined yet — slow ticks used to fill the cap a real failure then hit.
+    const reconfirm = result.status === "SENT" && (result.note === OBSERVE_ONLY_SENT_NOTE || record.status === "SENT");
     // RT-20261124-11 (Next up 40, PK-2): a send the node dropped, or whose nonce another transaction took, is re-planned
-    // on the next tick — not an attempt, as a wait is not.
+    // on the next tick — not an attempt, as a wait is not; nor the replay guard's wait on a send still unmined
+    // (RT-20261126-33).
     const droppedSend = result.status === "FAILED" && result.waiting === true;
     // When this run of an UNMINED send began — SENT with no receipt, or dropped/replaced and re-sent — so a send that
     // never mines is told (below). The clock carries across drop-and-resend cycles (review of Next up 40: restarting it
     // on every re-send left a send the sequencer always refuses silent for ever).
-    const prevUnmined = record.status === "SENT" || (record.status === "FAILED" && /^(dropped|replaced):/.test(record.error ?? ""));
+    const prevUnmined = record.status === "SENT" || (record.status === "FAILED" && UNMINED_WAIT.test(record.error ?? ""));
     const sentWaitingSince = result.status === "SENT" || droppedSend ? (prevUnmined ? (record.waitingSince ?? nowIso) : nowIso) : undefined;
     const patch: Parameters<KeeperStore["updateDispatch"]>[1] = { attempts: waiting || reconfirm || droppedSend ? record.attempts : record.attempts + 1, waitingSince: waitingSince ?? sentWaitingSince };
     switch (result.status) {
