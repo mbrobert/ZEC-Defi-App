@@ -237,18 +237,26 @@ them to the reviewed commit before a member approves (RT-20261126-18).
 2. Write the buffer with any funded key: `solana program write-buffer target/deploy/oilskin.so --url <rpc>`.
 3. **At once**, hand the buffer to the vault: `solana program set-buffer-authority <buffer> --new-buffer-authority
    <squads vault>`. Until this lands the writer can overwrite the bytes; after it, only the multisig can.
-4. **Every member, before approving**, runs:
+4. In Squads, propose a transaction with the BPF Upgradeable Loader **Upgrade** instruction (program, the buffer,
+   spill account, authority = the vault) and nothing else. Note the proposal's transaction index (the Squads app
+   shows it).
+5. **Every member, after the proposal exists and before approving**, runs:
 
    ```bash
-   node solana/scripts/upgrade-check.mjs --buffer <buffer> --hash <recorded hash> --expect <squads vault> --multisig <squads multisig> --rpc <rpc>
+   node solana/scripts/upgrade-check.mjs --proposal <squads multisig> <transaction index> --program <program id> --hash <recorded hash> --expect <squads vault> --buffer <announced buffer> --rpc <rpc>
    ```
 
-   Exit 0 (MATCH) only when the buffer's authority is already the vault, its bytes hash to the recorded build
-   (the same value `solana-verify get-buffer-hash` prints), and the multisig is proven as in §4 with a time lock.
-   Anything else is a refusal by name: do not approve.
-5. In Squads, propose a transaction with the BPF Upgradeable Loader **Upgrade** instruction (program, the checked
-   buffer, spill account, authority = the vault); members approve to threshold; the time lock runs; execute.
-6. `node solana/scripts/upgrade-check.mjs --program <program id> --hash <recorded hash> --rpc <rpc>` must say
+   It reads the proposal itself — the Squads v4 VaultTransaction the multisig will execute — not only the buffer
+   someone announced. Exit 0 (MATCH) only when that transaction holds exactly one instruction, a loader Upgrade
+   of this program signed by the vault, with no address lookup table; the buffer the Upgrade names is the
+   announced one, its authority is already the vault, and its bytes hash to the recorded build (the same value
+   `solana-verify get-buffer-hash` prints); and the multisig is proven as in §4 with a time lock. Anything else is
+   a refusal by name: do not approve. Checking the announced buffer alone is not enough: a member who writes two
+   buffers, hands both to the vault and proposes can name the poisoned one in the Upgrade, and the loader would
+   accept it, so the script refuses `--buffer` without `--proposal`.
+6. Members approve to threshold; the time lock runs. **Just before executing**, run the same command again
+   (exit 0 required), then execute.
+7. `node solana/scripts/upgrade-check.mjs --program <program id> --hash <recorded hash> --rpc <rpc>` must say
    MATCH, and `node solana/scripts/authority.mjs --program <program id> --expect <squads vault> --multisig <squads
    multisig>` must still say DONE (the authority did not move) and show the new deploy slot.
 

@@ -949,3 +949,34 @@ offset below sits between neighbours Addendum 2 already pinned, and all read 0 o
 Not read: the LendingMarket's `individualAutodeleverageMarginCallPeriodSecs` and mature-debt flag offsets (the keeper's
 snapshot reads no LendingMarket); `autodeleverageEnabled` at 123 is in Addendum 2 (0 at that read).
 
+
+## Addendum 17 (2026-12-03) · Squads v4 VaultTransaction and the loader's Upgrade instruction (RT-20261126-18, triage bypass)
+
+Read 2026-12-03 from the Squads v4 source at the commit of Addendum 13 (`Squads-Protocol/v4` `main`,
+`3a39735d0c56249bf2ce4b16b3229d7be87ad55f`, `programs/squads_multisig_program/src/`) and from the loader-v3 interface
+(`anza-xyz/solana-sdk` `master`, `916c242ffb0dd7318de6ff6b8996bf13aceb50ae`, `loader-v3-interface/src/instruction.rs`);
+raw files fetched, read-only.
+
+| Subject | What was read | Source |
+|---|---|---|
+| VaultTransaction PDA | `[SEED_PREFIX, multisig, SEED_TRANSACTION, transaction_index as u64 LE]`, `SEED_TRANSACTION` = `b"transaction"`, under the v4 program; a proposal's index is the multisig's `transaction_index + 1` at creation | `instructions/vault_transaction_create.rs`, `state/seeds.rs` |
+| `VaultTransaction` account | Anchor discriminator (8) · `multisig` 32 · `creator` 32 · `index` u64 · `bump` u8 · `vault_index` u8 · `vault_bump` u8 · `ephemeral_signer_bumps` Vec<u8> · `message` | `state/vault_transaction.rs` |
+| `VaultTransactionMessage` (as stored) | `num_signers` u8 · `num_writable_signers` u8 · `num_writable_non_signers` u8 · `account_keys` Vec<Pubkey> · `instructions` Vec<{ `program_id_index` u8, `account_indexes` Vec<u8>, `data` Vec<u8> }> · `address_table_lookups` Vec<{ `account_key` 32, `writable_indexes` Vec<u8>, `readonly_indexes` Vec<u8> }>; stored with Anchor/Borsh, so every Vec is a u32 LE length (the u8/u16 `SmallVec` lengths are the create instruction's input form only) | `state/vault_transaction.rs`, `utils/small_vec.rs` |
+| Loader `Upgrade` | `UpgradeableLoaderInstruction` variant 3, serialized as the u32 LE tag `03 00 00 00` (`is_upgrade_instruction`: first byte 3); accounts in order: ProgramData (w), Program (w), Buffer (w), spill (w), Rent sysvar, Clock sysvar, authority (signer); ProgramData = PDA `[program id]` under the loader | `instruction.rs` `upgrade`, `is_upgrade_instruction`, `get_program_data_address` |
+
+**Checked on chain** (mainnet-beta, 2026-12-03, `getSignaturesForAddress` on the v4 program, `getTransaction`,
+`getAccountInfo`; no keys): three live VaultTransactions created by `vault_transaction_create` decoded with
+`decodeVaultTransaction` (`solana/scripts/upgrade-check.mjs`), and in each the decoded `multisig` was the
+instruction's multisig account and `squadsTransactionPda(multisig, index)` gave the account's own address —
+`CNNksvQCfV1zAQLvjY5asrVTfFZJMckp9qy9xyKLTvhG` (multisig `GN9cm7ai…TeY27`, index 2, one address lookup table),
+`BHkb2wxQ8W6AAjGsGusGdb2ucNhPF4fWFxooFSALHxCM` (multisig `CxhEXCG2…Cvr7`, index 136; its bytes at slot 476,985,502
+are the decoder's fixture in `solana/test/upgrade-check.test.mjs`) and `CPoUECod2xE1uMUtrLvvAa4MyyryFFjUH82SA6Cr2HNf`
+(multisig `AqREtNRo…6ULC`, index 15, four instructions). None of the three was a program upgrade.
+
+**What it settles for the build.** `upgrade-check.mjs --proposal <multisig> <index>` reads the transaction a Squads
+proposal will execute and refuses unless it is exactly one loader Upgrade of the expected program, authorised by the
+vault, from a buffer the vault holds whose bytes are the reviewed build. Of the 23 instruction files at that commit, only
+`vault_transaction_create` writes a VaultTransaction's message (`vault_transaction_execute` takes it, `transaction_accounts_close`
+closes the account; `batch_add_transaction` writes a different account type), and a new proposal always takes the next
+index, so the check before approving and the check before executing read the same message. A Squads *batch* at the same
+index is a `Batch` account under the same seeds: its discriminator is not a VaultTransaction's, and the script refuses it.
