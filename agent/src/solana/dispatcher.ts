@@ -192,6 +192,24 @@ function costNote(cost: { lamports: bigint; feeLamports: bigint } | null, signat
 }
 
 /**
+ * RT-20261126-36 (Solana twin): the disarm level of rung `rungIx` on the ladder the program judges this Account by NOW —
+ * `ladderBpsFor(entry_hf_bps)` (the program's integer rule, the monitor's `resolveLadder`), the configured floor ladder
+ * below MIN_LADDER_ENTRY_HF or when it cannot be derived. Undefined only for an index neither has.
+ */
+export function rungDisarmHf(entryHfBps: bigint | number, rungIx: number, floor: readonly RungTarget[]): number | undefined {
+  const e = Number(entryHfBps);
+  if (Number.isFinite(e) && e >= MIN_LADDER_ENTRY_HF * 10_000) {
+    try {
+      const r = ladderBpsFor(e)[rungIx];
+      if (r) return r.disarmHfBps / 10_000;
+    } catch {
+      // the floor's ladder, as the program falls back
+    }
+  }
+  return floor[rungIx]?.disarmHf;
+}
+
+/**
  * The level rung `rungIx` fires under on the ladder the program judges this Account by: derived from the entry HF the
  * Account recorded (`ladder_for_recorded`; the monitor's `resolveLadder` rule), the floor's below MIN_LADDER_ENTRY_HF
  * or when it cannot be derived. Undefined only for an index no ladder has. Review of RT-20261127-5: the policy plans a
@@ -228,13 +246,17 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     const account = new PublicKey(record.account);
     const rungIx = this.d.rungIndex(record.rung);
     if (rungIx === undefined) return { status: "REFUSED", permanent: true, reason: `unknown rung ${record.rung}` };
-    // The disarm level is the ACCOUNT's (the monitor derived its ladder from the recorded entry HF and wrote
-    // the level on the record); the floor ladder's only for a record from before that.
-    const rung: RungTarget = { id: rungIx, disarmHf: record.disarmHf ?? this.d.rungs[rungIx].disarmHf };
-
     // 1. Re-value now.
     const view = await this.readUserAccount(account, signal);
     if (!view) return { status: "REFUSED", permanent: true, reason: "account no longer exists on chain" };
+    // The disarm level is the ACCOUNT's, on the ladder it records NOW (RT-20261126-36, Solana twin): the entry HF the
+    // program judges `keeper_protect` by is re-recorded by an owner repay or withdraw (D9), so a record resumed after one
+    // must not be sized and judged by the level stored when it fired. The stored level only when no ladder derives.
+    const disarmNow = rungDisarmHf(view.entryHfBps, rungIx, this.d.rungs);
+    const rung: RungTarget = { id: rungIx, disarmHf: disarmNow ?? record.disarmHf ?? this.d.rungs[rungIx].disarmHf };
+    if (record.disarmHf !== undefined && disarmNow !== undefined && disarmNow !== record.disarmHf) {
+      log.warn("the Account's ladder moved since this rung fired — judged and sized on the ladder it records now (RT-20261126-36)", { storedDisarmHf: record.disarmHf, disarmHfNow: disarmNow });
+    }
     rung.fireHf = rungFireHf(view.entryHfBps, rungIx);
     const snap = await this.d.reader.snapshot(account, view, this.d.keeper.publicKey, signal);
     const valuation: SolanaValuation = evaluateSolana(snap, this.d.valuationParams);

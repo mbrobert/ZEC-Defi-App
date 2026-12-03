@@ -11,11 +11,11 @@ import type { KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
-import { KAMINO_ZCASH_MARKET, evmAddressToBytes32 } from "@zyo/shared";
+import { HF_LADDER, KAMINO_ZCASH_MARKET, evmAddressToBytes32, ladderBpsFor } from "@zyo/shared";
 const SCOPE_FEED = new PublicKey(KAMINO_ZCASH_MARKET.scopeOraclePrices);
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
-import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
+import { KeeperSolanaDispatcher, rungDisarmHf, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
 import { NULL_ORACLE, OILSKIN_ERRORS, PK, REPAY_ALL_IDLE, RESERVE_LEN, SF_ONE, ata, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { expectedRecipientOf, type PairReader, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
@@ -167,6 +167,19 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.equal((out as { permanent?: boolean }).permanent, undefined);
     assert.match((out as { reason: string }).reason, /^Base burn: .*still unmined/);
     assert.equal(w.sent.length, 0, "nothing sent on Solana while a Base send may be out");
+  });
+
+  it("RT-20261126-36 (Solana twin): a resumed record is sized and judged by its rung's disarm on the ladder the Account records NOW, not the level stored when it fired", async () => {
+    // HF ≈ 1.08: under the floor ladder's de-risk disarm (index 2). The record stored 1.05 when it fired on an older
+    // ladder (the owner's repay re-recorded the entry since, D9); judged on that, the dispatcher superseded a live rung.
+    const w = world({ debtUsdc: 6_019n * ONE_USDC });
+    const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }));
+    const out = await r.d.dispatch({ record: record(w.account, { disarmHf: 1.05, attempts: 1 }), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    assert.notEqual(out.status, "SUPERSEDED", JSON.stringify(out));
+    assert.equal(r.burnerCalls.length, 1);
+    const floor = HF_LADDER.map((x, id) => ({ id, disarmHf: x.disarmHf }));
+    assert.equal(rungDisarmHf(0n, 2, floor), HF_LADDER[2]!.disarmHf, "no recorded entry: the floor's ladder");
+    assert.equal(rungDisarmHf(16_000n, 2, floor), ladderBpsFor(16_000)[2]!.disarmHfBps / 10_000, "a recorded entry: its own ladder, by the program's integer rule");
   });
 
   it("Next up 54: with no CCTP_LOOKUP_TABLE set, a linked pair below the de-risk rung is answered on Solana — no burn that could never be delivered", async () => {
