@@ -471,6 +471,13 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       if (name && PERMANENT_REFUSALS.has(name)) return { status: "REFUSED", permanent: true, reason: detail };
       if (name && SUPERSEDING.has(name)) return { status: "SUPERSEDED", reason: detail };
       if (name === "RepayBudgetExceeded" || name === "SellBudgetExceeded") return { status: "REFUSED", permanent: false, reason: detail };
+      // Review of RT-20261127-15: the program bounds a DISCOUNTED sale, judged at the Scope price when it runs. A keeper
+      // that pays the Scope price it read (no discount configured) meets these two only when that price rose after its
+      // read: the world moved, not the keeper. A wait, re-sized at the next read — not an attempt counted toward
+      // abandoning a non-last-resort rung.
+      if ((name === "SaleNotNeeded" || name === "SaleTooLarge") && plan.kind === "sale" && this.d.saleDiscountBps === 0) {
+        return { status: "REFUSED", permanent: false, waiting: true, reason: `${detail} — the keeper pays the Scope price it read; that price rose before the instruction ran, so the program judged the sale discounted. Re-sized at the next read` };
+      }
       return { status: "FAILED", error: `simulation refused: ${detail}` };
     }
 

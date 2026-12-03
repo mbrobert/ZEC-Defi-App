@@ -95,7 +95,7 @@ function record(account: PublicKey, over: Partial<SolanaDispatchRecord> = {}): S
   return { key: `${account.toBase58()}:1:1:derisk`, account: account.toBase58(), episode: 1, seq: 1, action: "derisk", rung: "derisk", hf: 1.1, status: "PENDING", attempts: 0, createdAt: now, updatedAt: now, ...over };
 }
 
-function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number; noTable?: boolean; burnConfirm?: () => BurnResult } = {}) {
+function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseBurner["dispatch"]>[0]) => BurnResult, opts: { rungIndex?: number; noTable?: boolean; burnConfirm?: () => BurnResult; saleDiscountBps?: number } = {}) {
   const sink = memorySink();
   const events: KeeperEvent[] = [];
   const burnerCalls: Parameters<BaseBurner["dispatch"]>[0][] = [];
@@ -114,7 +114,7 @@ function rig(w: ReturnType<typeof world>, burnerScript: (input: Parameters<BaseB
     rungs: [{ id: 0, disarmHf: 1.25 }, { id: 1, disarmHf: 1.18 }, { id: 2, disarmHf: 1.11 }, { id: 3, disarmHf: 1.07 }],
     rungIndex: () => opts.rungIndex ?? 2,
     valuationParams: { priceMaxAgeS: 180, independentMaxAgeS: 120, oracleDeviationBps: 200, hfToleranceBps: 100, requireIndependent: false },
-    saleDiscountBps: 0,
+    saleDiscountBps: opts.saleDiscountBps ?? 0,
     keeperMaxSaleUsdc: 5_000n * ONE_USDC,
     planMarginBps: 50,
     confirmTimeoutMs: 2_000,
@@ -353,6 +353,34 @@ describe("the Solana dispatcher's bridge route", () => {
       assert.match(out.error, /ScopePriceStale/);
     }
     assert.equal(w.sent.length, 0);
+  });
+
+  it("review of RT-20261127-15 (L): a fair-value keeper's sale judged discounted (the Scope price rose after its read) is a wait, not a counted failure; a discounted keeper's is a failure", async () => {
+    const simulateWith = (w: ReturnType<typeof world>, name: string, code: number) => {
+      (w.connection as unknown as { simulateTransaction: unknown }).simulateTransaction = async () => ({
+        value: { err: { InstructionError: [1, { Custom: code }] }, logs: [`Program log: AnchorError thrown in programs/oilskin/src/instructions/keeper_protect.rs:1. Error Code: ${name}. Error Number: ${code}. Error Message: x.`] },
+      });
+    };
+    for (const [name, code] of [["SaleNotNeeded", 6039], ["SaleTooLarge", 6040]] as const) {
+      assert.equal(OILSKIN_ERRORS.find((e) => e.name === name)?.code, code, `${name} is the IDL's ${code}`);
+      const w = world();
+      simulateWith(w, name, code);
+      const r = rig(w, () => ({ status: "REFUSED", reason: "cannot read LP state (fail closed): rpc timeout" }));
+      const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null });
+      assert.equal(out.status, "REFUSED", `${name}: ${JSON.stringify(out)}`);
+      if (out.status === "REFUSED") {
+        assert.equal(out.waiting, true, `${name}: a wait, not an attempt`);
+        assert.notEqual(out.permanent, true);
+        assert.match(out.reason, new RegExp(name));
+      }
+      assert.equal(w.sent.length, 0);
+      // A keeper configured with a discount meets them by its own sizing: a failure, counted as before.
+      const w2 = world();
+      simulateWith(w2, name, code);
+      const r2 = rig(w2, () => ({ status: "REFUSED", reason: "cannot read LP state (fail closed): rpc timeout" }), { saleDiscountBps: 100 });
+      const out2 = await r2.d.dispatch({ record: record(w2.account), inFlightAgeS: null });
+      assert.equal(out2.status, "FAILED", `${name} discounted: ${JSON.stringify(out2)}`);
+    }
   });
 });
 

@@ -235,8 +235,11 @@ Checks, in order, each a named error:
    not reach the rung's disarm level by itself (`SaleNotNeeded`); and no larger than the need: HF after it at most
    one hysteresis (the floor ladder's 0.02) above the larger of the disarm level and the HF Kamino's LTV cap allows
    (`unhealthy ÷ allowed borrow value` after; klend releases no collateral above the cap), and never a sale that
-   leaves no debt (`SaleTooLarge`). A sale at or above the Scope price takes nothing from the owner at Kamino's own
-   price and is bounded only by the grant (RT-20261127-15: before this a keeper key could sell up to the whole
+   leaves no debt (`SaleTooLarge`). "Discounted" is judged at the Scope price when the instruction runs, so a keeper
+   paying the price it read meets these rules when that price rose in between; a fair-value keeper's sale refused
+   by either rule then waits for the next read, re-sized at the new price, instead of counting as a failed attempt
+   (review of RT-20261127-15). A sale
+   at or above the Scope price takes nothing from the owner at Kamino's own price and is bounded only by the grant (RT-20261127-15: before this a keeper key could sell up to the whole
    debt's worth at the grant's allowance at the first acting rung). The sale's withdraw counts against Kamino's
    per-interval ZEC withdrawal cap, which klend's liquidation does not (VERIFIED-SOLANA-FACTS Addendum 12): the keeper
    plans no sale above what the window still lets out (RT-20261127-3; RISKS §22). Where a sale only waits like this
