@@ -178,8 +178,40 @@ export function bandFor(sqrtPriceX96: bigint, tolBps: number): { minSqrtPriceX96
   // refused here by name rather than simulated (AUDIT-2026-11-22, KB-4).
   if (max * BPS > min * (BPS + VENUE_MAX_BAND_BPS)) throw new RangeError(`band of ±${tolBps} bps on price is wider than the venues accept (max/min ≤ 1 + ${VENUE_MAX_BAND_BPS} bps on the sqrt price)`);
   const U160 = (1n << 160n) - 1n;
-  if (max > U160) throw new RangeError("band exceeds uint160");
+  if (max > U160) throw new BandUnpriceableError("band exceeds uint160");
   return { minSqrtPriceX96: min, maxSqrtPriceX96: max };
+}
+
+/**
+ * RT-20261128-15 (triage bypass d4d8188): the band's top is past uint160 — the pool trades within the band's width of
+ * MAX_TICK, a price no band (and no quote) the router accepts exists at. Only the price moving back clears it.
+ */
+export class BandUnpriceableError extends RangeError {
+  constructor(message: string) {
+    super(message);
+    this.name = "BandUnpriceableError";
+  }
+}
+
+/**
+ * The band and swap for closing one pool's ids, or the refusal. The quote is checked BEFORE the band (RT-20261128-15,
+ * triage bypass d4d8188): near MAX_TICK the band's arithmetic throws too, and a price the router cannot quote at is a
+ * held refusal (a wait, told at once) — never a counted one that abandons a rung other than the last resort. A band
+ * past uint160 is the same price, and is held the same way; any other pool the keeper cannot band or quote is counted.
+ */
+function poolBand(poolId: Hex, info: PoolInfo, tolBps: number): { band: { minSqrtPriceX96: bigint; maxSqrtPriceX96: bigint } } | { refuse: Plan } {
+  if (info.needsSwap && (info.swap.quotedIn === 0n || info.swap.quotedOut === 0n)) {
+    // The router will swap this pool's non-USDC leg to USDC and the adapter reverts ZeroQuote on an unpriced quote.
+    // Refuse rather than send a transaction that cannot succeed, or (worse) an unbounded swap.
+    if (info.quoteHeld) return { refuse: { kind: "REFUSE", held: true, reason: `pool ${poolId} trades at a price the router cannot accept any keeper quote at (${info.quoteHeld})` } };
+    return { refuse: { kind: "REFUSE", reason: `pool ${poolId} needs a swap quote and none could be built — refusing to swap unpriced` } };
+  }
+  try {
+    return { band: bandFor(info.sqrtPriceX96, tolBps) };
+  } catch (e) {
+    if (e instanceof BandUnpriceableError) return { refuse: { kind: "REFUSE", held: true, reason: `pool ${poolId} trades at a price the router cannot accept any keeper band at (${e.message})` } };
+    return { refuse: { kind: "REFUSE", reason: `cannot build price band for ${poolId}: ${(e as Error).message}` } };
+  }
 }
 
 /**
@@ -505,16 +537,9 @@ export function planBurn(input: BurnPlanInput): Plan {
   for (const poolId of pools) {
     const info = input.pools.get(poolId);
     if (info === undefined || info.sqrtPriceX96 <= 0n) return { kind: "REFUSE", reason: `pool ${poolId} sqrtPrice unreadable or zero — refusing to close without a price band` };
-    let band;
-    try {
-      band = bandFor(info.sqrtPriceX96, input.bandToleranceBps);
-    } catch (e) {
-      return { kind: "REFUSE", reason: `cannot build price band for ${poolId}: ${(e as Error).message}` };
-    }
-    if (info.needsSwap && (info.swap.quotedIn === 0n || info.swap.quotedOut === 0n)) {
-      if (info.quoteHeld) return { kind: "REFUSE", held: true, reason: `pool ${poolId} trades at a price the router cannot accept any keeper quote at (${info.quoteHeld})` };
-      return { kind: "REFUSE", reason: `pool ${poolId} needs a swap quote and none could be built — refusing to swap unpriced` };
-    }
+    const gate = poolBand(poolId, info, input.bandToleranceBps);
+    if ("refuse" in gate) return gate.refuse;
+    const band = gate.band;
     const ids = byPool.get(poolId)!;
     closeIds.push(...ids);
     const expected = (poolValue.get(poolId) ?? 0n) + (calls.length === 0 ? input.idleUsdc : 0n);
@@ -605,19 +630,9 @@ export function planAction(input: PlanInput): Plan {
     if (info === undefined || info.sqrtPriceX96 <= 0n) {
       return { kind: "REFUSE", reason: `pool ${poolId} sqrtPrice unreadable or zero — refusing to close without a price band` };
     }
-    let band;
-    try {
-      band = bandFor(info.sqrtPriceX96, input.bandToleranceBps);
-    } catch (e) {
-      return { kind: "REFUSE", reason: `cannot build price band for ${poolId}: ${(e as Error).message}` };
-    }
-    if (info.needsSwap && (info.swap.quotedIn === 0n || info.swap.quotedOut === 0n)) {
-      // The router will swap this pool's non-USDC leg to USDC and the adapter
-      // reverts ZeroQuote on an unpriced quote. Refuse rather than send a
-      // transaction that cannot succeed, or (worse) an unbounded swap.
-      if (info.quoteHeld) return { kind: "REFUSE", held: true, reason: `pool ${poolId} trades at a price the router cannot accept any keeper quote at (${info.quoteHeld})` };
-      return { kind: "REFUSE", reason: `pool ${poolId} needs a swap quote and none could be built — refusing to swap unpriced` };
-    }
+    const gate = poolBand(poolId, info, input.bandToleranceBps);
+    if ("refuse" in gate) return gate.refuse;
+    const band = gate.band;
     const ids = byPool.get(poolId)!;
     closeIds.push(...ids);
     // Only the LAST call repays: the earlier closes credit the account first,
