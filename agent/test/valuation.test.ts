@@ -585,4 +585,33 @@ describe("untracked collateral must be named by the pool before it is counted as
     assert.equal(v.kind, "UNKNOWN", "a 5 pp LT misread hid behind the donation");
     if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /weighted LT/);
   });
+
+  // RT-20261124-9 (the tolerance window, redteam/RT-20261124-9-window-named @ 4d12642): a donation inside the 1 %
+  // tolerance is not marked untracked, but a higher-LT reserve lifts the pool's HF past it; G4 bounds the pool's HF by
+  // the gap counted at LT 100 % instead of failing the account closed.
+  it("a donation inside the tolerance with an LT above the account's stays OK at the tracked-only HF (no reads needed)", () => {
+    const s = consistent(rows());
+    const tracked = evaluateSnapshot(s, PARAMS);
+    // 0.99 % of the collateral at LT 100 %: the most the window allows; nothing named (the reader does not read inside it).
+    const v = evaluateSnapshot(donated(s, (s.totalCollateralBase * 99n) / 10_000n, 10_000n, false), PARAMS);
+    assert.equal(v.kind, "OK", JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
+    if (v.kind === "OK" && tracked.kind === "OK") {
+      assert.equal(v.hfWad, tracked.hfWad);
+      assert.equal(v.untrackedCollateralBase, undefined);
+    }
+  });
+
+  it("the window's bound still catches a pool HF above what the gap can carry even at LT 100 %", () => {
+    const s = donated(consistent(rows()), 100_000n, 7900n, false); // $0.001 gap
+    const v = evaluateSnapshot({ ...s, healthFactorWad: (s.healthFactorWad * 103n) / 100n }, PARAMS);
+    assert.equal(v.kind, "UNKNOWN");
+    if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /G4 recomputed HF/);
+  });
+
+  it("the window does not loosen the other side: a tracked HF above the pool's is still a fault with a gap inside the tolerance", () => {
+    const s = donated(consistent(rows()), 100_000n, 7900n, false);
+    const v = evaluateSnapshot({ ...s, healthFactorWad: (s.healthFactorWad * 97n) / 100n }, PARAMS);
+    assert.equal(v.kind, "UNKNOWN");
+    if (v.kind === "UNKNOWN") assert.match(v.reasons.join(" | "), /G4 recomputed HF/);
+  });
 });

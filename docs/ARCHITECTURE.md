@@ -466,7 +466,9 @@ own proofs of concept, re-run with the expectations flipped.
    — is counted as worth ZERO instead (RT-20261124-9, reversing half of audit
    C-MED-5): the HF from the tracked reserves is a lower bound on the pool's, the
    weighted-LT check is skipped, the HF check becomes one-sided, and the owner is
-   told once, without blame. All time comes from the chain head, so a
+   told once, without blame; a gap inside the tolerance only bounds the pool's
+   HF from above by that gap counted at LT 100 % (RT-20261124-9's tolerance
+   window). All time comes from the chain head, so a
    slow host clock cannot blind the fleet. The ladder never runs on `UNKNOWN`.
    **Venue-aware** (wave-2 M-HIGH-2, `services/venues.ts`, `engine/venueValuation.ts`):
    the registry's `venueOf` and `previousVenues` per collateral asset name every

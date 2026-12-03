@@ -440,8 +440,17 @@ export function evaluateSnapshot(s: AccountSnapshot, p: ValuationParams): Valuat
     if (hfLocalWad * BPS > s.healthFactorWad * (BPS + BigInt(p.hfToleranceBps))) {
       reasons.push(`G4 recomputed HF ${hfLocalWad} from the tracked reserves is above pool HF ${s.healthFactorWad} — untracked collateral can only raise the pool's`);
     }
-  } else if (!withinBps(hfLocalWad, s.healthFactorWad, p.hfToleranceBps)) {
-    reasons.push(`G4 recomputed HF ${hfLocalWad} ≠ pool HF ${s.healthFactorWad}`);
+  } else {
+    // RT-20261124-9 (the tolerance window): a gap where the pool sees MORE collateral, but inside the tolerance, is not
+    // marked untracked above — yet a donated reserve with a higher LT than the account's raises the pool's HF by up to
+    // gap × its LT, past the tolerance. So the pool's HF is bounded above by the HF with that gap counted at LT 100 %
+    // (no reserve can carry more), and below by the tracked-only HF, each with the tolerance; `hf` stays the tracked-only
+    // one, a lower bound. With no gap the ceiling IS the tracked-only HF and this is exactly the two-sided check it replaces.
+    const gapBase = s.totalCollateralBase > collateralSum ? s.totalCollateralBase - collateralSum : 0n;
+    const hfCeilingWad = ((weightedLt + gapBase * BPS) * WAD) / (debtSum * BPS);
+    const localAbove = hfLocalWad > s.healthFactorWad && !withinBps(hfLocalWad, s.healthFactorWad, p.hfToleranceBps);
+    const poolAbove = s.healthFactorWad > hfCeilingWad && !withinBps(s.healthFactorWad, hfCeilingWad, p.hfToleranceBps);
+    if (localAbove || poolAbove) reasons.push(`G4 recomputed HF ${hfLocalWad} ≠ pool HF ${s.healthFactorWad}`);
   }
   if (reasons.length) return { kind: "UNKNOWN", reasons };
 
