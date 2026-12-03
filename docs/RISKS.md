@@ -1581,7 +1581,8 @@ and the owner's `withdraw` / `close_position` are redeeming withdraws and count 
 with the cap switched off (`RedeemCollateralOptions::FOR_LIQUIDATION`, VERIFIED-SOLANA-FACTS Addendum 12). So once
 other holders' withdrawals fill a window — or the owner lowers the cap — the keeper cannot sell and the owner cannot
 leave until the window resets, while a liquidator still can. What is built: the keeper reads the cap and plans no sale
-larger than what the window still lets out; it repays from the Account's idle USDC instead (RT-20261127-5) and waits.
+larger than what the window still lets out; it repays from the Account's idle USDC instead when that lifts HF out of
+the rung (RT-20261127-5), and otherwise waits with the idle kept for the sale.
 The web's keeper card says it. What the program could add, a founder decision: an exit through klend's plain
 `withdraw_obligation_collateral` (cTokens out, not redeemed), which the cap does not count — for the owner's exit, and
 for the keeper paid in cTokens (kZEC) rather than ZEC.

@@ -10,10 +10,13 @@
  *                   (0 = the keeper pays fair value; the grant's allowance is headroom, never profit by
  *                   default), sized so that afterwards HF ≥ disarm AND Kamino's LTV cap lets the withdraw
  *                   happen at all (`SOLANA-ARCHITECTURE.md` §3);
- *   • repay-only, short — no sale can be made (keeper capital short, no sale allowed, a price check clear…) but the
+ *   • repay-only, short — no sale can be made (keeper capital short, no sale allowed, too little collateral) but the
  *                   Account holds idle USDC: ALL of it is repaid (or the repay budget's remainder), which the program
  *                   accepts though HF stays under the disarm level (RT-20261127-5: the cross-chain reserve is sized
- *                   to the rung exactly, so this is how it is ever used);
+ *                   to the rung exactly, so this is how it is ever used). Where the sale only WAITS (a klend price
+ *                   check clear, Kamino's withdrawal cap, the sell budget's period) the idle is repaid only when it
+ *                   lifts HF out of the rung or exhausts the repay budget; otherwise the rung waits and the sale (idle
+ *                   first) goes when the wait ends — a dust donation cannot turn a wait into a confirmed rung;
  *   • refused     — a bound the keeper cannot move binds (no live grant, the rung not allowed, keeper capital
  *                   short of what a sale needs, with no idle USDC), or a sale is needed while a klend price check is clear on the ZEC
  *                   reserve or the obligation (`saleAllowed` false: a ZEC or USDC TWAP lagging spot — RT-20261126-21,
@@ -26,6 +29,12 @@ export interface RungTarget {
   id: number;
   /** disarm level, e.g. 1.40 for repay */
   disarmHf: number;
+  /**
+   * The level the rung fires under (HF < fireHf), on the ladder the program judges this Account by. Read by the
+   * wait-type refusals only: a partial repay from idle USDC while a sale merely waits must lift HF out of the rung
+   * (review of RT-20261127-5). Absent → such a repay is never planned; the rung waits with the idle kept.
+   */
+  fireHf?: number;
 }
 
 export interface GrantBounds {
@@ -134,20 +143,31 @@ export function planProtect(i: PlanInput): ProtectPlan {
   //      exists for: the plan fell through to a sale the default keeper capital of 0 cannot fund, and was abandoned.
   //      Used wherever a sale is not planned; the rest of the fall is the next rung's (the de-risk rung crosses a chain
   //      for a linked pair, or sells).
-  const spendAllIdle = (why: string): ProtectPlan | null => {
+  //      Review of RT-20261127-5 (M): where the sale only WAITS — a klend price check clear, Kamino's withdrawal cap, the
+  //      sell budget's period — a partial repay is not planned unless it lifts HF out of the rung (`rung.fireHf`) or
+  //      exhausts the repay budget. A CONFIRMED partial repay ends the record with HF still under the rung, so the rung
+  //      came back only through the monitor's counted re-arm; anyone can send the Account 1 unit of USDC, and three such
+  //      donations used up the re-arms while the sale (or, for a linked pair, the Base burn) waited for its check. Kept
+  //      as a wait, the rung's sale (idle first) or crossing goes when the check returns.
+  const spendAllIdle = (why: string, wait: boolean): ProtectPlan | null => {
     if (v.idleUsdc <= 0n || i.grant.repayLeft <= 0n) return null;
     const repayUsdc = minBig(v.idleUsdc, i.grant.repayLeft);
     const repaid = Number(repayUsdc) / USDC_UNIT;
+    const expectedHf = hfAfter(C, P, LT, D - repaid);
+    const exhausts = repayUsdc === i.grant.repayLeft;
+    if (wait && !exhausts && !(i.rung.fireHf !== undefined && expectedHf >= i.rung.fireHf)) return null;
     const bound = repayUsdc === v.idleUsdc ? "all the Account's idle USDC" : "the repay budget binds: its remainder";
-    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf: hfAfter(C, P, LT, D - repaid), note: `${why}; ${bound} repaid: ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed for the disarm level (RT-20261127-5)` };
+    return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf, note: `${why}; ${bound} repaid: ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed for the disarm level (RT-20261127-5)` };
   };
-  const refuseOrSpendIdle = (reason: string): ProtectPlan => spendAllIdle(reason) ?? { kind: "refused", reason, permanent: false };
+  const refuseOrSpendIdle = (reason: string): ProtectPlan => spendAllIdle(reason, false) ?? { kind: "refused", reason, permanent: false };
+  const waitOrSpendIdle = (reason: string): ProtectPlan =>
+    spendAllIdle(reason, true) ?? { kind: "refused", reason: v.idleUsdc > 0n ? `${reason}; the Account's idle USDC ${idle.toFixed(2)} is kept for the sale — it does not lift HF out of the rung` : reason, permanent: false };
 
   // ---- no sale while a klend price check is clear (RT-20261126-21, Next up 37): the program refuses a sale unless all
   //      six bits are set. Idle USDC short of the need is repaid in full (above); with none, the rung waits for every
   //      check, not counted as a failure.
   if (!v.saleAllowed) {
-    return refuseOrSpendIdle(`a sale needs every klend price check, and the ZEC reserve's or the obligation's price status (the USDC reserve's, which it carries) lacks a TWAP or heuristic bit; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`);
+    return waitOrSpendIdle(`a sale needs every klend price check, and the ZEC reserve's or the obligation's price status (the USDC reserve's, which it carries) lacks a TWAP or heuristic bit; idle USDC ${idle.toFixed(2)} does not reach the disarm level (${needUsd.toFixed(2)} needed) — waiting for the checks`);
   }
 
   // ---- RT-20261127-15: the program refuses a DISCOUNTED sale (the keeper paying under the Scope price) while the
@@ -174,7 +194,7 @@ export function planProtect(i: PlanInput): ProtectPlan {
   let note: string | undefined;
   if (Y > C) return refuseOrSpendIdle(`a sale of ${Y.toFixed(4)} ZEC exceeds the ${C.toFixed(4)} ZEC of collateral — the position cannot reach the disarm level`);
   if (!i.grant.sellAllowed) return refuseOrSpendIdle("the grant allows no sale — the owner chose repay-only — and idle USDC cannot reach the disarm level; only the owner can add USDC, repay or close");
-  if (sellLeft <= 0) return refuseOrSpendIdle("sell budget for this period is exhausted and idle USDC cannot reach the disarm level");
+  if (sellLeft <= 0) return waitOrSpendIdle("sell budget for this period is exhausted and idle USDC cannot reach the disarm level");
   if (Y > sellLeft) {
     note = `sell budget binds: ${sellLeft.toFixed(4)} of ${Y.toFixed(4)} ZEC (the program accepts an exhausted budget)`;
     Y = sellLeft;
@@ -193,7 +213,7 @@ export function planProtect(i: PlanInput): ProtectPlan {
   // liquidation not. A sale over what is left would only fail `WithdrawalCapReached`; a smaller one may not reach the
   // disarm level or Kamino's LTV cap. Repay the idle USDC instead, and wait for the interval (not permanent).
   if (v.zecWithdrawRoom !== undefined && v.zecWithdrawRoom !== null && sellZec > v.zecWithdrawRoom) {
-    return refuseOrSpendIdle(`Kamino's ZEC withdrawal cap leaves ${(Number(v.zecWithdrawRoom) / ZEC_UNIT).toFixed(4)} ZEC this interval and the sale needs ${(Number(sellZec) / ZEC_UNIT).toFixed(4)}: no sale until the interval resets (klend's liquidation is not capped)`);
+    return waitOrSpendIdle(`Kamino's ZEC withdrawal cap leaves ${(Number(v.zecWithdrawRoom) / ZEC_UNIT).toFixed(4)} ZEC this interval and the sale needs ${(Number(sellZec) / ZEC_UNIT).toFixed(4)}: no sale until the interval resets (klend's liquidation is not capped)`);
   }
   // In base units (M-1): the idle part is never more than the Account holds nor the budget allows, and the
   // keeper's part never more than the budget's remainder nor the keeper's own USDC.

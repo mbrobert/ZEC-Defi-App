@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ladderFor, rungById } from "@zyo/shared";
+import { HF_LADDER, ladderBpsFor, ladderFor, rungById } from "@zyo/shared";
+import { rungFireHf } from "../src/solana/dispatcher.js";
 import { planProtect, type PlanInput } from "../src/solana/policy.js";
 import type { SolanaValuation } from "../src/solana/valuation.js";
 /** The 1.25 floor's ladder (1.23 / 1.16 / 1.09 / 1.05) these fixtures were written for; the shared default is the 1.13 floor's since Next up 89. */
@@ -221,10 +222,70 @@ test("RT-20261127-3: no sale over what Kamino's ZEC withdrawal cap still lets ou
     assert.equal(capped.permanent, false, "the interval resets: a wait, not the owner's problem");
     assert.match(capped.reason, /withdrawal cap/);
   }
-  const withIdle = planProtect(base({ ...ok(P_DERISK, DEBT, 50), zecWithdrawRoom: 0n }, rung("derisk")));
+  // Idle that lifts HF out of the rung still goes to the debt (RT-20261127-5); less is kept for the sale, a wait.
+  const r = { ...rung("derisk"), fireHf: R.derisk.hf };
+  const lift = DEBT - (10 * P_DERISK * LT) / R.derisk.hf + 1;
+  const withIdle = planProtect(base({ ...ok(P_DERISK, DEBT, lift), zecWithdrawRoom: 0n }, r));
   assert.equal(withIdle.kind, "repay-only", "the idle USDC still goes to the debt (RT-20261127-5)");
   if (withIdle.kind === "repay-only") {
-    assert.equal(withIdle.repayUsdc, 50n * USDC);
+    assert.equal(withIdle.repayUsdc, BigInt(Math.round(lift * 1e6)));
     assert.match(withIdle.note ?? "", /withdrawal cap/);
   }
+  const kept = planProtect(base({ ...ok(P_DERISK, DEBT, 50), zecWithdrawRoom: 0n }, r));
+  assert.equal(kept.kind, "refused", "50 USDC does not lift HF out of the rung: kept for the sale");
+  if (kept.kind === "refused") assert.equal(kept.permanent, false);
+});
+
+test("review of RT-20261127-5 (M): where the sale only waits, a dust donation is not repaid as the rung's answer — idle is repaid only when it lifts HF out of the rung", () => {
+  const show = (x: unknown) => JSON.stringify(x, (_k, y) => (typeof y === "bigint" ? y.toString() : y));
+  const r = { ...rung("derisk"), fireHf: R.derisk.hf };
+  const dust = 1n; // one base unit, sent by anyone to the Account's USDC token account
+  const dusted = (v: Ok): Ok => ({ ...v, idleUsdc: dust });
+  const v = ok(P_DERISK, DEBT, 0);
+  // The three waits: a klend price check clear, Kamino's withdrawal cap, the sell budget's period.
+  const waits: [string, PlanInput][] = [
+    ["a price check clear", base({ ...dusted(v), saleAllowed: false }, r)],
+    ["the withdrawal cap", base({ ...dusted(v), zecWithdrawRoom: 0n }, r)],
+    ["the sell budget used up", base(dusted(v), r, { grant: grant({ sellLeft: 0n }) })],
+  ];
+  for (const [why, input] of waits) {
+    const p = planProtect(input);
+    assert.equal(p.kind, "refused", `${why}: ${show(p)}`);
+    if (p.kind === "refused") {
+      assert.equal(p.permanent, false, `${why}: a wait`);
+      assert.match(p.reason, /is kept for the sale/, why);
+    }
+  }
+  // Idle that lifts HF out of the rung (above its fire level) is repaid in full while the sale waits.
+  const atFire = DEBT - (10 * P_DERISK * LT) / R.derisk.hf; // what lifts HF exactly to the de-risk rung's fire level
+  const lift = atFire + 0.5;
+  const big = planProtect(base({ ...ok(P_DERISK, DEBT, lift), saleAllowed: false }, r));
+  assert.equal(big.kind, "repay-only", show(big));
+  if (big.kind === "repay-only") {
+    assert.equal(big.repayUsdc, BigInt(Math.round(lift * 1e6)));
+    assert.ok(big.expectedHf >= R.derisk.hf, String(big.expectedHf));
+  }
+  // …and idle just short of that is kept.
+  const short = planProtect(base({ ...ok(P_DERISK, DEBT, atFire - 0.5), saleAllowed: false }, r));
+  assert.equal(short.kind, "refused", show(short));
+  // A wait with no fire level known never plans a partial repay.
+  const blind = planProtect(base({ ...ok(P_DERISK, DEBT, lift), saleAllowed: false }, rung("derisk")));
+  assert.equal(blind.kind, "refused", show(blind));
+  // A repay that exhausts the repay budget is still planned (the program accepts it), dust or not.
+  const exhaust = planProtect(base({ ...ok(P_DERISK, DEBT, 50), saleAllowed: false }, r, { grant: grant({ repayLeft: 40n * USDC }) }));
+  assert.equal(exhaust.kind, "repay-only", show(exhaust));
+  // Where no sale can come (keeper capital short — RT-20261127-5's own case), all the idle is still repaid.
+  const capitalShort = planProtect(base(ok(P_DERISK, DEBT, 50), r, { keeperUsdc: 0n }));
+  assert.equal(capitalShort.kind, "repay-only", show(capitalShort));
+  if (capitalShort.kind === "repay-only") assert.equal(capitalShort.repayUsdc, 50n * USDC);
+});
+
+test("review of RT-20261127-5: the dispatcher reads the rung's fire level from the ladder the program judges the Account by", () => {
+  // A recorded entry HF derives the ladder (ladder_for_recorded); none, or one under the minimum, is the floor's.
+  for (const i of [1, 2, 3]) {
+    assert.equal(rungFireHf(16_250n, i), ladderBpsFor(16_250)[i]!.hfBps / 10_000);
+    assert.equal(rungFireHf(0n, i), HF_LADDER[i]!.hf);
+    assert.equal(rungFireHf(11_000n, i), HF_LADDER[i]!.hf);
+  }
+  assert.equal(rungFireHf(16_250n, 7), undefined);
 });

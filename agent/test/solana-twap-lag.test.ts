@@ -57,7 +57,7 @@ function ok(price: number, idleUsdc: number, saleAllowed: boolean): Ok {
   const collateralUsd = 10 * price;
   return { kind: "OK", hf: (collateralUsd * LT) / DEBT, debtUsdc: BigInt(DEBT) * USDC, collateralZec: 10n * ZEC, collateralCtokens: 10n * ZEC, zecUsd: price, liquidationThresholdBps: 6500, loanToValueBps: Math.round((DEBT / collateralUsd) * 10_000), ltvCapBps: 4000, idleUsdc: BigInt(Math.round(idleUsdc * 1e6)), idleZec: 0n, independent: true, saleAllowed, zecChecksWhole: saleAllowed };
 }
-const derisk = { id: LADDER_125.findIndex((r) => r.id === "derisk"), disarmHf: rungById("derisk", LADDER_125).disarmHf };
+const derisk = { id: LADDER_125.findIndex((r) => r.id === "derisk"), disarmHf: rungById("derisk", LADDER_125).disarmHf, fireHf: rungById("derisk", LADDER_125).hf };
 const input = (v: Ok): PlanInput => ({ valuation: v, rung: derisk, grant: { live: true, allowedRungs: 0b1111, repayLeft: 5_000n * USDC, sellLeft: 5n * ZEC, sellAllowed: true, maxSellSlippageBps: 200 }, keeperUsdc: 10_000n * USDC, saleDiscountBps: 0, marginBps: 50 });
 const P = priceAt((rungById("derisk", LADDER_125).hf + rungById("emergency", LADDER_125).hf) / 2);
 
@@ -68,18 +68,28 @@ test("planProtect with a TWAP bit clear: enough idle USDC → the same repay-onl
   assert.deepEqual(a, b);
 });
 
-test("planProtect with a TWAP bit clear: idle short → never a sale; all the idle USDC repaid (RT-20261127-5), else a wait", () => {
+test("planProtect with a TWAP bit clear: idle short → never a sale; all the idle USDC repaid when it lifts HF out of the rung (RT-20261127-5), else a wait", () => {
   const withSale = planProtect(input(ok(P, 50, true)));
   assert.equal(withSale.kind, "sale", "control: all six bits → today's sale");
-  // 50 USDC idle against a 5,000 budget: until RT-20261127-5 the program refused it as ineffective (review of Next up
-  // 37, M-1) and the rung waited; it now accepts a plain repay that leaves the Account with no USDC, so all 50 go.
+  // 50 USDC idle does not lift HF out of the de-risk rung: the rung waits for the checks with the idle kept for the
+  // sale (review of RT-20261127-5 — a partial repay would end the record, and a dust donation could do it).
   const short = planProtect(input(ok(P, 50, false)));
-  assert.equal(short.kind, "repay-only");
-  if (short.kind === "repay-only") {
-    assert.equal(short.repayUsdc, 50n * USDC);
-    assert.equal(short.sellZec, 0n);
-    assert.match(short.note ?? "", /a sale needs every klend price check/);
-    assert.match(short.note ?? "", /all the Account's idle USDC repaid/);
+  assert.equal(short.kind, "refused");
+  if (short.kind === "refused") {
+    assert.equal(short.permanent, false);
+    assert.match(short.reason, /a sale needs every klend price check/);
+    assert.match(short.reason, /is kept for the sale/);
+  }
+  // Idle that lifts HF out of the rung goes, all of it, though HF stays under the disarm level: the program accepts a
+  // plain repay that leaves the Account with no USDC (RT-20261127-5).
+  const lift = DEBT - (10 * P * LT) / derisk.fireHf + 1;
+  const out = planProtect(input(ok(P, lift, false)));
+  assert.equal(out.kind, "repay-only");
+  if (out.kind === "repay-only") {
+    assert.equal(out.repayUsdc, BigInt(Math.round(lift * 1e6)));
+    assert.equal(out.sellZec, 0n);
+    assert.match(out.note ?? "", /a sale needs every klend price check/);
+    assert.match(out.note ?? "", /all the Account's idle USDC repaid/);
   }
   // Idle reaches a binding budget: the budget is repaid (the program accepts an exhausted budget).
   const binding = planProtect({ ...input(ok(P, 50, false)), grant: { ...input(ok(P, 50, false)).grant, repayLeft: 40n * USDC } });

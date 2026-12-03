@@ -18,7 +18,7 @@
  */
 import { ComputeBudgetProgram, Connection, Keypair, PACKET_DATA_SIZE, PublicKey, Transaction, TransactionMessage, VersionedTransaction, sendAndConfirmRawTransaction, type AddressLookupTableAccount, type Commitment, type TransactionInstruction } from "@solana/web3.js";
 import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_REFUSAL, OBSERVE_ONLY_SENT_NOTE } from "../dispatch/observeOnly.js";
-import { CCTP_DOMAINS, decodeCctpBurnMessageV2 } from "@zyo/shared";
+import { CCTP_DOMAINS, HF_LADDER, MIN_LADDER_ENTRY_HF, decodeCctpBurnMessageV2, ladderBpsFor } from "@zyo/shared";
 import type { DispatchRecord } from "../store/keeperStore.js";
 import type { Logger } from "../log.js";
 import { eventNow, type Notifier } from "../notify/notifier.js";
@@ -180,6 +180,25 @@ function costNote(cost: { lamports: bigint; feeLamports: bigint } | null, signat
   return signature ? "; what the delivery cost the keeper could not be read" : "; what the delivery cost the keeper is unknown";
 }
 
+/**
+ * The level rung `rungIx` fires under on the ladder the program judges this Account by: derived from the entry HF the
+ * Account recorded (`ladder_for_recorded`; the monitor's `resolveLadder` rule), the floor's below MIN_LADDER_ENTRY_HF
+ * or when it cannot be derived. Undefined only for an index no ladder has. Review of RT-20261127-5: the policy plans a
+ * partial repay on a wait-type refusal only when it lifts HF above this.
+ */
+export function rungFireHf(entryHfBps: bigint | number, rungIx: number): number | undefined {
+  const e = Number(entryHfBps);
+  if (Number.isFinite(e) && e >= MIN_LADDER_ENTRY_HF * 10_000) {
+    try {
+      const r = ladderBpsFor(e)[rungIx];
+      if (r) return r.hfBps / 10_000;
+    } catch {
+      // the floor's ladder, as the program falls back
+    }
+  }
+  return HF_LADDER[rungIx]?.hf;
+}
+
 function errMsg(e: unknown): string {
   return e instanceof Error ? `${e.name}: ${e.message.split("\n")[0]}` : String(e);
 }
@@ -205,6 +224,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // 1. Re-value now.
     const view = await this.readUserAccount(account, signal);
     if (!view) return { status: "REFUSED", permanent: true, reason: "account no longer exists on chain" };
+    rung.fireHf = rungFireHf(view.entryHfBps, rungIx);
     const snap = await this.d.reader.snapshot(account, view, this.d.keeper.publicKey, signal);
     const valuation: SolanaValuation = evaluateSolana(snap, this.d.valuationParams);
     if (valuation.kind === "NO_DEBT") return { status: "SUPERSEDED", reason: "no debt left to protect" };

@@ -239,7 +239,13 @@ Checks, in order, each a named error:
    price and is bounded only by the grant (RT-20261127-15: before this a keeper key could sell up to the whole
    debt's worth at the grant's allowance at the first acting rung). The sale's withdraw counts against Kamino's
    per-interval ZEC withdrawal cap, which klend's liquidation does not (VERIFIED-SOLANA-FACTS Addendum 12): the keeper
-   plans no sale above what the window still lets out and repays idle USDC instead (RT-20261127-3; RISKS §22).
+   plans no sale above what the window still lets out (RT-20261127-3; RISKS §22). Where a sale only waits like this
+   — the window, a klend price check clear, the sell budget's period — the keeper repays the idle USDC only when it lifts
+   HF out of the rung (above the level the rung fires under) or exhausts the repay budget; otherwise the rung waits with
+   the idle kept, and the sale (idle first) goes when the wait ends. A partial repay is recorded as the rung's answer,
+   and anyone can send the Account one unit of USDC: without this, three such donations used up the rung's re-arms
+   while its sale waited (review of RT-20261127-5). Where no sale can come (no keeper capital, a repay-only grant, too
+   little collateral) all the idle USDC is repaid.
 7. **Outcome check:** HF after ≥ `LADDER[rung_id].disarm_hf_bps`, **or** the repay budget is now exhausted,
    **or** (on a sale) the sell budget is, **or** (a plain repay, `sell_zec = 0`) it left the Account's USDC token
    account empty — all the idle USDC went to the debt (RT-20261127-5: the cross-chain reserve is sized to lift HF from
