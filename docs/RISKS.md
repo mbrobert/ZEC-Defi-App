@@ -1460,14 +1460,20 @@ Oilskin flow uses, and `permitTransferFrom` in particular reaches outside the
 account into the owner's wallet to spend an unspent signature. Since
 RT-20261129-60 (2026-12-02) the same refusal covers a grant aimed straight at a
 lending protocol, one the product never issues (a phished or tampered grant
-screen): Aave v3 `borrow` / `flashLoan` / debt-token `approveDelegation` and
+screen): Aave v3 `borrow` / `flashLoan` / debt-token `approveDelegation`, the
+compact `borrow(bytes32)` of Aave's L2Pool (Base's pool at
+`0xA238Dd80C259a72e81d7e4664a9801593F98d1c5` is one: its implementation carries
+that selector, read 2026-12-03; the debt lands on the caller, the account) and
 Morpho Blue `borrow` / `setAuthorization` are refused on the keeper path whatever
 the target, and an Aave `withdraw` or Morpho `withdrawCollateral` / `withdraw`
 is let through only when it pays the account. Before, such a grant let a keeper
 borrow against the account to itself (Morpho's `receiver`, Aave's flash-loan
 receiver with a debt mode), hand its borrowing power to another key, or pay its
 collateral out — none of which moves a token the budget reads. Residual: another
-lending protocol's selectors are not on the list; the grant's target is still
+lending protocol's selectors are not on the list, nor are the L2Pool's other
+compact calls (none adds debt; its compact `withdraw` pays the caller, the
+account, and its compact `setUserUseReserveAsCollateral`, like the plain one,
+can lower the account's HF but not move anything out); the grant's target is still
 trusted code (rule 3 of `IOilskinAccount`).
 
 **Does not.** The budget still does not bound a **call tree**: value moved by a

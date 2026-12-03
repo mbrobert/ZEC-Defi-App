@@ -15,6 +15,16 @@ import {MarketParams} from "../../src/interfaces/IMorphoBlue.sol";
 ///         `withdrawCollateral` with the keeper as receiver). None moves a token the budget reads.
 ///         Fix: the account refuses those calls on the keeper path (`UnbudgetableSelector`), and lets a lending
 ///         withdrawal through only when it pays the account. The owner path is untouched.
+/// Stand-in for Aave v3's L2Pool on Base (pool 0xA238Dd80C259a72e81d7e4664a9801593F98d1c5, whose implementation carries
+/// `borrow(bytes32)`, read 2026-12-03): the compact borrow puts the debt on msg.sender, the account.
+contract MockL2PoolBorrow {
+    mapping(address => uint256) public debtOf;
+
+    function borrow(bytes32 args) external {
+        debtOf[msg.sender] += uint256(uint128(uint256(args) >> 16));
+    }
+}
+
 contract KeeperLendingGrantTest is RedTeamBase {
     MarketParams mp;
 
@@ -77,6 +87,18 @@ contract KeeperLendingGrantTest is RedTeamBase {
             "a keeper borrowed on Aave for the account"
         );
         assertEq(aave.debtOf(address(acct), address(usdc)), debtBefore, "the account's Aave debt is unchanged");
+    }
+
+    /// Review of 916dcab: Base's Aave pool is an L2Pool, whose compact `borrow(bytes32)` borrows with
+    /// onBehalfOf = msg.sender (the account): the same debt as the plain `borrow`, under another selector.
+    function test_RT60_keeperCannotBorrowThroughTheL2PoolCompactSelector() public {
+        MockL2PoolBorrow pool = new MockL2PoolBorrow();
+        _refused(
+            address(pool),
+            abi.encodeWithSignature("borrow(bytes32)", bytes32(uint256(10_000e6) << 16)),
+            "a keeper borrowed for the account through the L2Pool's compact borrow"
+        );
+        assertEq(pool.debtOf(address(acct)), 0, "the account took on no L2Pool debt");
     }
 
     function test_RT60_keeperCannotFlashLoanIntoDebt() public {

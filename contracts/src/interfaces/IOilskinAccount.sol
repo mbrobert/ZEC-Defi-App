@@ -64,7 +64,8 @@ struct Permission {
 ///      the budget cannot parse (Permit2 batch `transferFrom` and `permitTransferFrom`, ERC-777
 ///      `send`, ERC-677 `transferAndCall`) are REFUSED outright on the keeper path rather than
 ///      passing free, as are the lending calls that would put debt on the account or its borrowing
-///      authority in another key's hands (Aave `borrow` / `flashLoan` / `approveDelegation`, Morpho
+///      authority in another key's hands (Aave `borrow` / `flashLoan` / `approveDelegation` and the
+///      L2Pool's compact `borrow(bytes32)`, Morpho
 ///      `borrow` / `setAuthorization`) and an Aave / Morpho withdrawal paid to anyone but the account
 ///      (RT-20261129-60). What is NOT bounded is value moved by a protocol the call tree talks to
 ///      (an Aave `withdraw` into the account, an engine withdrawal): the grant's target, and any peripheral it nests

@@ -106,7 +106,8 @@ Rules the account enforces (tested, invariant-checked):
 3. **Token movers the parser cannot read are REFUSED, not passed free**: Permit2 batch
    `transferFrom`, Permit2 `permitTransferFrom` (single and batch), ERC-777 `send`, ERC-677
    `transferAndCall` all revert `UnbudgetableSelector(target, selector)` on the keeper path, as do
-   (RT-20261129-60) Aave v3 `borrow` / `flashLoan` / debt-token `approveDelegation`, Morpho Blue
+   (RT-20261129-60) Aave v3 `borrow` / `flashLoan` / debt-token `approveDelegation`, the L2Pool's
+   compact `borrow(bytes32)` (Base's Aave pool is an L2Pool), Morpho Blue
    `borrow` / `setAuthorization`, and an Aave `withdraw` or Morpho `withdrawCollateral` / `withdraw`
    whose receiver is not the account. The OWNER path may still use all of them (the router's own
    Permit2 pull is one of them).

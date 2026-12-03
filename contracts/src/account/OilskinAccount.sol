@@ -114,9 +114,11 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     // account's borrowing power to another key, or take its collateral out to anyone but the account. Refused on the
     // keeper path whatever the target; no Oilskin flow asks a keeper for any of them (the router itself refuses a
     // keeper's borrow, KeeperCannotBorrow, and its collateral withdraw). The owner path is untouched.
-    // Aave v3 Pool `borrow` / `flashLoan` (a non-zero mode leaves the debt on `onBehalfOf`), its debt tokens'
+    // Aave v3 Pool `borrow` / `flashLoan` (a non-zero mode leaves the debt on `onBehalfOf`), the L2Pool's compact
+    // `borrow(bytes32)` (Base's pool is an L2Pool: the debt lands on msg.sender, the account), its debt tokens'
     // `approveDelegation`; Morpho Blue `borrow` / `setAuthorization`.
     bytes4 private constant SEL_AAVE_BORROW = bytes4(keccak256("borrow(address,uint256,uint256,uint16,address)"));
+    bytes4 private constant SEL_AAVE_L2_BORROW = bytes4(keccak256("borrow(bytes32)"));
     bytes4 private constant SEL_AAVE_FLASH_LOAN =
         bytes4(keccak256("flashLoan(address,address[],uint256[],uint256[],address,bytes,uint16)"));
     bytes4 private constant SEL_APPROVE_DELEGATION = bytes4(keccak256("approveDelegation(address,uint256)"));
@@ -609,7 +611,8 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
                 || sel == SEL_PERMIT2_TRANSFER_FROM_BATCH
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM_BATCH
-                || sel == SEL_AAVE_BORROW || sel == SEL_AAVE_FLASH_LOAN || sel == SEL_APPROVE_DELEGATION
+                || sel == SEL_AAVE_BORROW || sel == SEL_AAVE_L2_BORROW || sel == SEL_AAVE_FLASH_LOAN
+                || sel == SEL_APPROVE_DELEGATION
                 || sel == SEL_MORPHO_BORROW || sel == SEL_MORPHO_SET_AUTHORIZATION
         ) revert UnbudgetableSelector(target, sel);
         // A lending withdrawal pays out to the account or not at all (RT-20261129-60). A short or dirty receiver word

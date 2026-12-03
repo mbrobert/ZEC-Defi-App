@@ -123,7 +123,8 @@ The doors:
   `UnbudgetableSelector(target, selector)` rather than passing free. So are the
   lending calls that would put debt on the account or its borrowing power or
   collateral in another key's hands (RT-20261129-60): Aave v3 `borrow` /
-  `flashLoan` / debt-token `approveDelegation`, Morpho Blue `borrow` /
+  `flashLoan` / debt-token `approveDelegation`, the compact `borrow(bytes32)`
+  of Aave's L2Pool (Base's pool is one), Morpho Blue `borrow` /
   `setAuthorization`, and an Aave `withdraw` or Morpho `withdrawCollateral` /
   `withdraw` that pays anyone but the account. The owner path may still use
   all of them.
