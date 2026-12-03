@@ -864,6 +864,22 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 153. [~ 2026-12-02 builder] **runOpen signs an empty keeper grant for a caller with no limits** (review of `214eeac`, Low, latent):
    `tokenLimits: grantDecision ? … : (grantLimits ?? [])` — a caller that passes no limits (no page does) would re-grant
    with no lines, deleting every budget. Refuse instead. touches: `web/lib`, `web/test`.
+154. [ ] **Read whether HyperCore's margin summary counts an isolated position, before trusting the owner's exit on
+   one** (review of `fe1ba32`, Medium, older than it; facts first, rule 3): `reduce`, `addMargin` and `withdrawToEvm`
+   with a position open call `_short`, which reverts `OtherPositionsOpen` unless `accountMarginSummary.ntlPos` matches
+   the short. `VERIFIED-PERPS-FACTS-2026-09-14.md` maps that precompile to the API's `crossMarginSummary`, which on
+   Hyperliquid leaves isolated positions out — if so, an isolated short reads `ntlPos ≈ 0` and the product's own exit
+   button reverts (the owner's raw `exec` to CoreWriter still works). The test rig puts the isolated notional in the
+   summary, so `PerpIsolatedMargin.t.sol` proves only that 56 adds no gate. Read one live isolated position's
+   `accountMarginSummary` (a read-only `eth_call` to the precompile, any public account with an isolated perp), record
+   it, then — if it is excluded — size `reduce` from `szi` alone for an isolated short. Money path (owner exit), plan
+   mode. touches: `docs/VERIFIED-PERPS-FACTS-2026-09-14.md`, `contracts/src/venues`, `contracts/test`.
+155. [ ] **The keeper stops protecting a CROSS short once ZEC turns isolated-only** (review of `fe1ba32`, Low–Medium,
+   older than it; founder decision): `agent/src/perps/valuation.ts` P1 values UNKNOWN whenever `onlyIsolated` is set,
+   so an existing cross short is escalated but no longer protected, while the venue (since `fe1ba32`) still accepts
+   `protect` for it. Options: P1 applies to opening only and an existing cross short keeps its ladder; or the venue
+   refuses `protect` too when the market is isolated-only. blocked: founder decision. touches: `agent/src/perps`,
+   `agent/test` (or `contracts/src/venues`).
 38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
@@ -1097,7 +1113,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    into its tests. proof: local `redteam/RT-20261126-8` @ `c6b5c708`
    (`web/test/redteam-door1-quote-reader.test.ts`, 7 fail). Money path, plan mode (with item 20).
    touches: `web/lib`, `web/test`.
-56. [~ 2026-12-02 builder] **RT-20261126-22: the perps venue ignores isolated margin** (Low, red team 2026-11-26). `_live`
+56. [x] fe1ba32 (open refuses an isolated-only market, health and the keeper's protect refuse an isolated short, each by name; no exit gated; review's two older points are 154 and 155; awaiting the red team's verification) **RT-20261126-22: the perps venue ignores isolated margin** (Low, red team 2026-11-26). `_live`
    (`contracts/src/venues/HyperliquidPerpVenue.sol:587-589`) checks only szDecimals and maxLeverage, and
    `_short` (`:604-611`) never reads `pos.isIsolated`, while the keeper refuses both by name
    (`agent/src/perps/valuation.ts:97` P1, `:136` P4) and the design runs on cross margin only (D28). If
