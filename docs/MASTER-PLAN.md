@@ -814,7 +814,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `setEnabled(asset, false)` a live non-Aave loan shows "debt with no collateral" on the dashboard while the keeper
    (since `4a4bc54`) values and protects it. Read disabled assets fail-soft, as the keeper does. touches: `web/lib`,
    `web/test`.
-144. [ ] **The dashboard tiles still sum an unproven venue's debt** (review of `32584d8`, Low, display only): an
+144. [~ 2026-12-02 builder] **The dashboard tiles still sum an unproven venue's debt** (review of `32584d8`, Low, display only): an
    "unknown" venue's debt stays in `otherDebtUsdc` (never an under-count), so the Borrowed / Value / LTV tiles show
    about twice the debt while the health factor reads unreadable; nothing is signed from them (`grantDebtUsd`
    refuses). Show those tiles as unreadable too. touches: `web/app/dashboard`, `web/lib`, `web/test`.
