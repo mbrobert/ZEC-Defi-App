@@ -943,7 +943,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    For -20, -27 and -28, a fix that changes only the message text or only the mock leaves the original test
    failing. Money path, plan mode. touches: `agent/src/dispatch`, `agent/src/solana`, `agent/test`,
    `contracts/test/mocks`.
-43. [ ] **A second Solana source before an irreversible Base burn** (RT-20261126-6, Medium, red team 2026-11-26; proof:
+43. [~ 2026-12-02 triage, wave 2] **A second Solana source before an irreversible Base burn** (RT-20261126-6, Medium, red team 2026-11-26; proof:
    local `redteam/RT-20261126-6` @ 4bc05cfd). The bridge route is decided on one Solana RPC (remote procedure
    call) node's simulated obligation (`agent/src/solana/dispatcher.ts:189-233`, `reader.ts:127-160`). Nothing on
    either chain checks the rung before `closeLpAndBurn` on Base. A lying Solana RPC provider can therefore make the
@@ -1057,7 +1057,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    Lines moved (row: `:531`, `:570`, `:972-980`). proof: local `redteam/RT-20261124-25` @ `a5380c71`
    (`web/test/redteam-provider-row.test.ts`). Money path (grant sizing), plan mode.
    touches: `web/lib`, `web/test`.
-53. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-2 (founder-approved triage, 2026-11-29). **A contract-wallet owner's perps margin is stranded on HyperEVM** (RT-20261124-26, Low; latent, no screen calls
+53. [~ 2026-12-02 triage] taken back from `docs/BACKLOG.md` §9 Z-2 (founder 2026-12-02: close every open red-team row). **A contract-wallet owner's perps margin is stranded on HyperEVM** (RT-20261124-26, Low; latent, no screen calls
    it yet): `setPerpRecipient` (`contracts/src/router/StrategyRouter.sol:692-702`) certifies the HyperEVM account
    of any owner, a Safe or a Coinbase Smart Wallet included, and with `PERP_FACTORY` = 0 (the default,
    `contracts/script/Deploy.s.sol:335`) checks nothing; `burnToPerp` (`:713-742`) then mints the margin to an
@@ -1109,7 +1109,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `web/scripts/sync-abi.mjs`) and run the agent's ABI seam. proof: local `redteam/RT-20261126-22` @
    `ccc83378`. Money path, plan mode. touches: `contracts/src/venues`, `contracts/test`, `contracts/abi`,
    `web/lib/abi`, `agent/src/abi`.
-57. [ ] **RT-20261126-23: the health factor (HF) the user is shown is not the HF the open lands at** (Low, red team
+57. [~ 2026-12-02 triage] **RT-20261126-23: the health factor (HF) the user is shown is not the HF the open lands at** (Low, red team
    2026-11-26). The web sizes a fixed USDC borrow from the browser RPC's Aave price and LT (liquidation
    threshold) (`web/lib/reads.ts:295-310`, `web/lib/math.ts:101-102`), `runOpen` (`web/lib/execute.ts:143`)
    re-reads neither, and `OpenParams` / `BorrowOnlyParams` (`contracts/src/router/StrategyRouter.sol:101-125`)
@@ -1122,7 +1122,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `redteam/RT-20261126-23` @ `1babcb5e`. Money path, plan mode (a struct change: regenerate the ABI, run the
    agent's ABI seam). touches: `contracts/src/router`, `contracts/test`, `contracts/abi`, `web/lib`,
    `web/test`, `agent/src/abi`.
-58. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-3 (founder-approved triage, 2026-11-29). **RT-20261126-26: klend's obligation rent is stranded in the Account PDA** (Low, red team 2026-11-26).
+58. [~ 2026-12-02 triage] taken back from `docs/BACKLOG.md` §9 Z-3 (founder 2026-12-02: close every open red-team row). **RT-20261126-26: klend's obligation rent is stranded in the Account PDA** (Low, red team 2026-11-26).
    The wallet pays each obligation's rent (fee payer in `kamino::ix_init_obligation`, `kamino.rs:498`, called
    from `solana/programs/oilskin/src/instructions/deposit.rs:61` on a reopen and `init_account.rs:101` on the
    first open); klend refunds it to the Account PDA (program-derived address) when it closes an emptied
@@ -1134,7 +1134,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    returns where it came from. Take it after item 0's RT-20261124-19 (same program). proof: local
    `redteam/RT-20261126-26` @ `59ccc0a4` (`solana/tests/redteam-rent-sink.spec.ts`, keyless localnet).
    Money path, plan mode. touches: `solana/programs/oilskin`, `solana/tests`, `solana/idl`.
-59. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-4 (founder-approved triage, 2026-11-29). **RT-20261126-31: the cbZEC feed-age override the comment names is ignored** (Low, red team
+59. [~ 2026-12-02 triage] taken back from `docs/BACKLOG.md` §9 Z-4 (founder 2026-12-02: close every open red-team row). **RT-20261126-31: the cbZEC feed-age override the comment names is ignored** (Low, red team
    2026-11-26). The comment on `FEED_AGE_FLOORS_S` (`agent/src/keeper.ts:63-65`) names
    `PRICE_MAX_AGE_S_CBZEC`; `readPriceMaxAgeOverrides` (`agent/src/config.ts:246-254`) keeps the suffix's
    case and stores `CBZEC`; `buildFeedPolicies` looks up the exact symbol `cbZEC` (`agent/src/engine/feeds.ts:128`).
@@ -1145,7 +1145,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    changes). proof: local `redteam/RT-20261126-31` @ `84718ce0`. touches: `agent/src`, `agent/test`.
    **Queued 2026-11-27 from the red team's sixth hunt** (b82255a). RT-20261126-32 (High) is picked up by the builder
    grep, not queued; RT-20261126-39 is Suspected.
-60. [ ] **The Base keeper's slow sends: waits counted as attempts, and a fee nobody raises** (RT-20261126-33,
+60. [~ 2026-12-02 triage, wave 2] **The Base keeper's slow sends: waits counted as attempts, and a fee nobody raises** (RT-20261126-33,
    -34, both Medium, red team 2026-11-26; perps' RV-state-3 fix never reached Base). -33: `recordResult`
    (`agent/src/monitors/healthMonitor.ts:963-964`) adds an attempt for every result except a REFUSED marked
    `waiting` (`agent/src/dispatch/types.ts:61` allows `waiting` on REFUSED only). So each re-confirm of an
@@ -1166,7 +1166,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    RT-20261124-11's fix lands with -34). proof: local `redteam/RT-20261126-33` @ `57bdde77`,
    `redteam/RT-20261126-34` @ `4721e554`. Money path, plan mode. touches: `agent/src/dispatch`,
    `agent/src/monitors`, `agent/src/config.ts`, `agent/test`, `docs/CROSSCHAIN-RUNBOOK-2026-09-13.md`.
-61. [ ] **A burn whose send answer was lost is sent again, or answered twice** (RT-20261126-35, Medium, red
+61. [~ 2026-12-02 triage, wave 2] **A burn whose send answer was lost is sent again, or answered twice** (RT-20261126-35, Medium, red
    team 2026-11-26; latent until `KeeperBaseBurner` is wired). `dispatchBurn` persists `sentNonce` before the
    send (`agent/src/dispatch/keeperDispatcher.ts:870-872`; Solana's write is
    `agent/src/solana/monitor.ts:535`). When the send's answer is lost (a deadline, an RPC (remote procedure
@@ -1184,7 +1184,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    it with item 42 (same crossing records), after item 40 (its `serialised()` wraps this nonce read and send).
    proof: local `redteam/RT-20261126-35` @ `c479df3b`. Money path, plan mode. touches: `agent/src/dispatch`,
    `agent/src/solana`, `agent/test`.
-62. [ ] **A retried rung still unwinds to the ladder the owner just replaced** (RT-20261126-36, Low, red team
+62. [~ 2026-12-02 triage, wave 2] **A retried rung still unwinds to the ladder the owner just replaced** (RT-20261126-36, Low, red team
    2026-11-26): a dispatch record stores `disarmHf` (`agent/src/store/keeperStore.ts:243`) but not the entry
    HF (health factor) it was fired under (the record is `:203-297`; the audit cites `:203-233`). `worldCheck`
    judges a resumed FAILED or REFUSED record only against that `disarmHf`
@@ -1199,7 +1199,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    proof is on Base only. After item 40 (same dispatcher and monitor); coordinate with item 36 (it changes how
    `entryHfWad` is written). proof: local `redteam/RT-20261126-36` @ `d0a84b65`. Money path, plan mode.
    touches: `agent/src/store`, `agent/src/dispatch`, `agent/src/monitors`, `agent/test`.
-63. [ ] **The Solana keeper misreads two Kamino reserve fields** (RT-20261126-37 Low, RT-20261126-38 Low, red team
+63. [~ 2026-12-02 triage, wave 2] **The Solana keeper misreads two Kamino reserve fields** (RT-20261126-37 Low, RT-20261126-38 Low, red team
    2026-11-26). -37: the USDC reserve's `borrowFactorPct` is decoded (`agent/src/solana/layouts.ts:279`) and never
    read. S5 recomputes the HF (health factor) without it (`agent/src/solana/valuation.ts:120-130`) and the policy
    sizes repays without it (`agent/src/solana/policy.ts:57-138`; checker's reading: `usdcNeededFor` `:66-71`, which
@@ -1254,7 +1254,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    **Queued 2026-11-27 from the red team's seventh hunt** (731c1b2, `docs/AUDIT-2026-11-27-redteam.md`).
    RT-20261127-2 (High) is being fixed by the red team on the founder's word; RT-20261127-10 rides with item 0;
    RT-20261127-50 is done (1ac7122); Suspected rows are not queued.
-67. [ ] **A stalled dispatch is never counted on the Solana and perps keepers** (RT-20261127-6, Medium, red team
+67. [~ 2026-12-02 triage, wave 2] **A stalled dispatch is never counted on the Solana and perps keepers** (RT-20261127-6, Medium, red team
    2026-11-27; proof: local `redteam/RT-20261127-6` @ `b011a033`,
    `agent/test/redteam-keeper-dispatch-deadline-silent.test.ts`, 2 pass, 2 fail): when a dispatch or a resumed
    dispatch hits its deadline, `agent/src/solana/monitor.ts:308` (resume) and `:439` (fire), and
@@ -1287,7 +1287,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    note: splitting the window needs no cap value; a test that pins a real provider's cap records it first
    (rule 3). Item 33 changes the same `discover` functions, so land the two one after the other. Money path,
    plan mode. touches: `agent/src/services`, `agent/src/monitors`, `agent/src/perps`, `agent/test`.
-69. [ ] **Empty accounts use up the independent price and switch real perps shorts off** (RT-20261127-7, Medium,
+69. [~ 2026-12-02 triage] **Empty accounts use up the independent price and switch real perps shorts off** (RT-20261127-7, Medium,
    red team 2026-11-27; proof: local `redteam/RT-20261127-7` @ `6ff3d49d`,
    `agent/test/redteam-independent-price-amplification.test.ts`, 2 pass, 1 fail): `PerpsReader.snapshot` fetches
    the independent mark once per account per tick (`agent/src/perps/reader.ts:260-268`; the audit cites
@@ -1322,7 +1322,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    half. When item 10 lands, run the proof against it. The write-up also names a mirror case with no fix of its own:
    a Base keeper unwind spends the loop's `openLpOnly` LP first and leaves the Solana rung a sale or nothing. Test it.
    Money path, plan mode. touches: `contracts/src/router`, `contracts/test`, `agent/src/dispatch`, `agent/test`.
-71. [ ] **The cross-chain reserve never answers the repay rung it exists for** (RT-20261127-5, Medium, red team 2026-11-27;
+71. [~ 2026-12-02 triage] **The cross-chain reserve never answers the repay rung it exists for** (RT-20261127-5, Medium, red team 2026-11-27;
    proof: local `redteam/RT-20261127-5` @ 375b32f0). `reserve_units_for` (`solana/programs/oilskin/src/health.rs:143`)
    sizes the reserve to lift HF (health factor) from exactly the repay rung to its disarm level. The rung fires only
    strictly below the rung (`expected_rung`, `solana/programs/oilskin/src/instructions/keeper_protect.rs:77-85`), so
@@ -1339,7 +1339,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    second fits D29. The agent test covers the plan, and the on-chain `ProtectionIneffective` half needs the program
    change too. Coordinate with item 37 (same instruction) and item 25 (same reserve). Money path, plan mode.
    touches: `solana/programs/oilskin`, `solana/tests`, `agent/src/solana`, `agent/test`, `docs/BACKLOG.md`.
-72. [ ] **The Solana keeper goes blind after a restart while discovery fails** (RT-20261127-9, Low, red team
+72. [~ 2026-12-02 triage, wave 2] **The Solana keeper goes blind after a restart while discovery fails** (RT-20261127-9, Low, red team
    2026-11-27; proof: local `redteam/RT-20261127-9` @ `0d53676f`): the monitor keeps each account's view only in
    memory (`views`, `agent/src/solana/monitor.ts:110`), refilled only by a scan that succeeds (`discover`, `:325`);
    a failed scan is logged and the tick goes on (`:217-222`). In a freshly restarted process every registered
@@ -1350,7 +1350,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    method, decoded with the same `decodeUserAccount` that `discover` uses, `agent/src/solana/reader.ts:96-115`)
    before calling it not found, and keep "not found" for an account the chain answered as missing. After item 0;
    items 34, 38 and 54 change the same monitor. Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
-73. [ ] **The direct Aero venue: a stale staking record, and a stake skipped for want of gas** (RT-20261127-11,
+73. [~ 2026-12-02 triage] **The direct Aero venue: a stale staking record, and a stake skipped for want of gas** (RT-20261127-11,
    RT-20261127-12, both Low, red team 2026-11-27; proof: local `redteam/RT-20261127-11` @ `050eabd8`,
    `redteam/RT-20261127-12` @ `f91a8b33`). -11: while 7b302e7's staking record holds an id, `_ownedBy`
    (`contracts/src/venues/SlipstreamLpVenue.sol:881-884`) answers only from `GAUGE.stakedContains` and never asks
@@ -1368,7 +1368,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    not confirmed: confirm it in `AeroFork.t.sol` first (rule 3). A new error or entry changes the ABI (application
    binary interface): regenerate it and run the agent's ABI seam. Money path, plan mode. touches:
    `contracts/src/venues`, `contracts/test`, maybe `contracts/abi`, `web/lib/abi`, `agent/src/abi`.
-74. [ ] **An unreadable Aero penalty reads as none on the Close review** (RT-20261127-1, Low, red team 2026-11-27;
+74. [~ 2026-12-02 triage] **An unreadable Aero penalty reads as none on the Close review** (RT-20261127-1, Low, red team 2026-11-27;
    proof: local `redteam/RT-20261127-1` @ `b5a8a872`): the venue reverts `PenaltyUnreadable`
    (`contracts/src/venues/SlipstreamLpVenue.sol:499-513`) so a penalty is never reported as none, but
    `readDirectPositions` turns that failed `earlyWithdrawPenalty` row into `earlyPenalty: null` (`web/lib/reads.ts:807-825`),
@@ -1407,12 +1407,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    per-account total, since the agent sends several unwinds and repays on the last, `policy.ts`), and re-size the
    emergency rung's "close everything" in the same commit so the last resort still lands. Founder decision first:
    the slack. Money path, plan mode. touches: `contracts/src/router`, `agent/src/dispatch`, `contracts/test`, `agent/test`.
-79. [ ] **Read the venues' `healthFactor` gas on a Base fork** (item 10's plan, not done): the gate reads every exit
+79. [~ 2026-12-02 triage] **Read the venues' `healthFactor` gas on a Base fork** (item 10's plan, not done): the gate reads every exit
    venue's HF before a keeper LP close (Aave `getUserAccountData`; Morpho once per market). Measure both on a pinned
    Base fork with the deploy's markets and record them in VERIFIED-BASE-FACTS beside Addendum 7. Reading only.
    touches: `contracts/test/fork`, `docs/VERIFIED-BASE-FACTS.md`.
    **Queued 2026-11-27 from the red team's eighth pass** (20f7e93). RT-20261127-20 is Suspected, not queued.
-80. [ ] **An honest keeper in a falling market keeps a leg the pool could have sold** (RT-20261127-21, Low, red team
+80. [~ 2026-12-02 triage] **An honest keeper in a falling market keeps a leg the pool could have sold** (RT-20261127-21, Low, red team
    2026-11-27, eighth pass; proof: local `redteam/RT-20261127-21` @ `2422090a`,
    `contracts/test/redteam/RedTeamHonestKeeperFallingLeg.t.sol`, 3 pass, 1 fail): since `2ebc613` (design A) a
    keeper's leg is kept whenever its swap is refused on price at the full 200 bps (basis points)
@@ -1431,7 +1431,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    (`33a8711`; its §5 line is not ticked yet), so build on it; land in sequence with items 36 and 76 (same router).
    Money path, plan mode. touches: `contracts/src/router` (`_toUsdc`, `_requireKeeperQuoteBound`),
    `contracts/test/audit-regressions`, `docs/RISKS.md`.
-81. [ ] **Verify first: `3d92da8` may already close the perps cap's settle-wait race** (RT-20261127-22, Low, red team
+81. [~ 2026-12-02 triage] **Verify first: `3d92da8` may already close the perps cap's settle-wait race** (RT-20261127-22, Low, red team
    2026-11-27, eighth pass; proof: local `redteam/RT-20261127-22` @ `ca2a683f`,
    `agent/test/redteam-perps-cap-settled-race.test.ts`, 1 pass, 1 fail): `31d5473`'s cap in `recordResult`
    (`agent/src/perps/monitor.ts:739`; `capNonce` read at `:759`, `sendSettled` awaited at `:766-768`, ABANDONED
@@ -1446,7 +1446,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    was set again) while `recordResult` awaited `sendSettled` is not written ABANDONED but held FAILED for the resume
    path's cap, and the control (no concurrent write) still abandons in the cap tick. Money path, plan mode (if
    code). touches: `agent/src/perps`, `agent/test`.
-82. [ ] **An uncurated cbZEC grant line blocks every keeper renewal** (RT-20261127-17, Low, red team 2026-11-27,
+82. [~ 2026-12-02 triage] **An uncurated cbZEC grant line blocks every keeper renewal** (RT-20261127-17, Low, red team 2026-11-27,
    eighth pass; proof: local `redteam/RT-20261127-17` @ `1aa1c2da`,
    `web/test/redteam-regrant-uncurated-cbzec.test.ts`, 2 pass, 1 fail): since `7b1ff61` (item 13) a carried live
    line needs a cap, and `grantLineCaps` (`web/lib/execute.ts:564-575`) gives cbZEC one only from a price it is
@@ -1462,7 +1462,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    the price source with item 1 (it adds the dashboard's own Chainlink ZEC/USD read, founder answers (a) and (e)),
    and land in sequence with item 35 (same merge path). Money path, plan mode. touches: `web/lib`,
    `web/app/dashboard`, `web/test`.
-83. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-5 (founder-approved triage, 2026-11-29). **The Solana position card trusts a stale "live" view** (RT-20261127-19, Low, red team 2026-11-27,
+83. [~ 2026-12-02 triage] taken back from `docs/BACKLOG.md` §9 Z-5 (founder 2026-12-02: close every open red-team row). **The Solana position card trusts a stale "live" view** (RT-20261127-19, Low, red team 2026-11-27,
    eighth pass; proof: local `redteam/RT-20261127-19` @ `2cbb931a`,
    `web/test/redteam-solana-card-stale-view.test.ts`, 1 pass, 2 fail): `SolanaPositionCard.tsx:26-28`
    (`web/components/solana`) prices from any view whose `source` is `live` and never reads `view.stale` or
@@ -1474,7 +1474,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    the card: no numeric HF, no band chip, no "ZEC $X now". A fresh live view still shows all three.
    `canSignWithView` (`web/lib/solana/sign-gate.ts:27`) already holds that rule. Not a money path (display only).
    touches: `web/components/solana`, `web/test`.
-84. [ ] **The Aero cbZEC note leaves out the automated cap operator** (RT-20261127-18, Low, red team 2026-11-27,
+84. [~ 2026-12-02 triage] **The Aero cbZEC note leaves out the automated cap operator** (RT-20261127-18, Low, red team 2026-11-27,
    eighth pass; proof: local `redteam/RT-20261127-18` @ `193c4959`,
    `packages/shared/test/redteam-aero-note-cap-operator.test.ts`, 1 pass, 1 fail): the `aero-xyz-usdc-cbzec` note,
    shown verbatim by the UI and served by `/v1/pools` (`packages/shared/src/pools.ts:275-276`), names only "one Aero
@@ -1632,6 +1632,28 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    **Founder 2026-11-27:** on chain, and the Aero USDC/cbZEC launch pool first: `SlipstreamLpVenue`'s band check
    bounds the pool's live price against the cbZEC guard's `ChainlinkOracleAdapter` (Chainlink ZEC/USD), already in
    the deploy. The engine pools (Aave-priced) are not covered; stage 2 takes them off the menu.
+
+**Triage batch (claimed 2026-12-02; the founder: "29 Medium, 37 Low and 24 Suspected are still marked Open … knock
+them out", fixes without a plan read, parallel agents in worktrees).** Every red-team row still Open on 2026-12-02 that
+no other builder holds. Items above marked `[~ 2026-12-02 triage]` are part of it; the rows below had no item.
+Each group is one worktree branch `triage/<group>`; closing a row needs an independent verifier who did not write the fix.
+Not taken: 42, 56, 68, 147, 149-153 (another builder holds them). Wave 2 (`agent/src/dispatch`, `agent/src/solana`)
+starts after 42 and 147 land, so no file is edited by two builders at once.
+- T1 contracts (router, registry, account): 57, 80, 53; RT-20261129-8 (the LP-closed note as a reason code),
+  RT-20261129-60 (a grant aimed at a lending protocol). touches: `contracts/src`, `contracts/test`, ABI, `web/lib`.
+- T2 venue: 73, 79. touches: `contracts/src/venues`, `contracts/test`, `services/yield`, ABI.
+- T3 web exit/entry: RT-20261124-3, RT-20261124-20, RT-20261129-4, -5, -6, -7. touches: `web/lib`, `web/components`,
+  `web/app/spot`, `packages/shared`, `web/test`.
+- T4 web dashboard/plan: 74, 82, 83; RT-20261124-28, -29, RT-20261126-14, RT-20261128-16, -18, RT-20261129-3.
+  touches: `web/lib`, `web/app`, `web/components`, `web/test`.
+- T5 Solana program: 71, 58; RT-20261127-3, -14, -15. touches: `solana/programs/oilskin`, `solana/tests`, `solana/idl`,
+  `agent/src/solana/pair.ts`.
+- T6 perps keeper and config: 69, 81, 84, 59 (RT-20261126-31); RT-20261127-16, RT-20261126-25. touches: `agent/src/perps`,
+  `agent/src/config.ts`, `agent/src/keeper.ts`, `packages/shared`, `agent/test`.
+- T8 deploy and process: RT-20261124-4, RT-20261126-24 (`contracts/script`), RT-20261124-5 (`.claude/skills/builder`),
+  RT-20261126-16, -17, -18 (`solana/scripts`, `docs/SOLANA-DEPLOY.md`), RT-20261128-13 (the money-path review the
+  two commits skipped).
+- Wave 2: 43, 60, 61, 62, 63, 67, 72; RT-20261126-15, -29, RT-20261128-15.
 
 ### Signatures and friction
 
