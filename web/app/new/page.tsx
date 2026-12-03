@@ -18,7 +18,7 @@ import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { fromAtomic } from "@/lib/math";
 import { buildOpenPlan, deadlineFromNow, lpEntriesClosedLine, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
-import { cbZecCapNeeded, cbZecGrantPriceUsd, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, grantCapPrices, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, needsLowHfAcknowledgment, otherBooksFor, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
@@ -257,7 +257,7 @@ function Wizard() {
       );
       // Next up 13: the most this app would set per token, from the same debt and prices — a live line the open's
       // grant carries forward (another position's leg) is checked against it before the owner re-signs it.
-      const caps = grantLineCaps(debt.usd + borrowUsdc, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH, ...(cbZecPrice !== undefined ? { cbZEC: cbZecPrice } : {}) });
+      const caps = grantLineCaps(debt.usd + borrowUsdc, grantCapPrices({ implied, market, cbZecPrice }));
       return { limits, caps };
     } catch (e) {
       return e as Error;

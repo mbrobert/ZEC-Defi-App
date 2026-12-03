@@ -908,6 +908,24 @@ export function boundCbZecPrice(priceUsd: number | undefined, zecUsd: number | n
 }
 
 /**
+ * The prices `grantLineCaps` is built from on the dashboard's re-grant and /new's open (one rule for both): every pool
+ * price read, cbBTC and WETH at their Aave reserve price, and cbZEC at `cbZecGrantPriceUsd`'s answer when it was read.
+ * RT-20261127-17: a carried live cbZEC line must keep a cap even when that answer is missing (the pinned lane not
+ * readable, a position whose pool left `CURATED_POOLS`), or every renewal is refused and the keeper's line lapses at
+ * expiry — so cbZEC falls back to the pool price read (floored), else to the ZEC/USD floor, a source independent of
+ * the curated list. No cbZEC key only when none of them was read.
+ */
+export function grantCapPrices(i: { implied: Readonly<Partial<Record<string, number>>>; market: Pick<MarketRead, "reserves" | "zecUsd">; cbZecPrice?: number }): Partial<Record<string, number>> {
+  const cbZEC = i.cbZecPrice ?? boundCbZecPrice(i.implied.cbZEC, i.market.zecUsd) ?? cbZecPriceFloorUsd(i.market.zecUsd) ?? undefined;
+  return {
+    ...i.implied,
+    cbBTC: i.market.reserves.cbBTC?.priceUsd ?? i.implied.cbBTC,
+    WETH: i.market.reserves.WETH?.priceUsd ?? i.implied.WETH,
+    ...(cbZEC !== undefined ? { cbZEC } : {}),
+  };
+}
+
+/**
  * The most this app would ever set for each token's keeper line (Next up 13): `grantTokenLimits`'s own rule —
  * 2 × the whole debt at the token's price, in its decimals; USDC 2 × the debt; AERO the fixed line — for every
  * `BASE_TOKENS` token with a price in `pricesUsd` (USDC and AERO need none). A re-grant carries a live line only

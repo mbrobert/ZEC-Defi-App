@@ -14,7 +14,7 @@ import { chainRowsToShow, fromDemo, lpUnreadableNote, mergePositions, type Posit
 import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildKeeperAssetPlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { quoteErrorView, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
-import { cbZecCapNeeded, cbZecGrantPriceUsd, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runKeeperAsset, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, grantCapPrices, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runKeeperAsset, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
 import { cbzecPins } from "@/lib/env";
 import { fmtAgo, fmtAmount, fmtHf, fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import StatTile from "@/components/StatTile";
@@ -495,7 +495,7 @@ export default function DashboardPage() {
       // is known (Next up 35): never from pools the indexer cache filled in, never with a direct list cut off.
       const sizedAll = grantSizingComplete(account ?? null);
       // Next up 13: a carried live line is the read RPC's answer — checked against what this app would ever set.
-      const caps = grantLineCaps(debt.usd, { ...implied, cbBTC: market.reserves.cbBTC?.priceUsd ?? implied.cbBTC, WETH: market.reserves.WETH?.priceUsd ?? implied.WETH, ...(cbZecPrice !== undefined ? { cbZEC: cbZecPrice } : {}) });
+      const caps = grantLineCaps(debt.usd, grantCapPrices({ implied, market, cbZecPrice }));
       const merged = mergeGrantLines(limits, live && live.active && live.expiry > nowS ? live.tokens : [], !sizedAll, caps);
       if (merged instanceof Error) {
         emit({ type: "blocked", step: 1, reason: `The keeper permission was not built, and nothing was signed: ${merged.message}.` });
