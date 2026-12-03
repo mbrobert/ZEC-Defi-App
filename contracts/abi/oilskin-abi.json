@@ -10378,6 +10378,9 @@
         "NoSolanaRecipient(address)": {
           "selector": "0x6c99c2d5"
         },
+        "PerpOwnerIsContract(address)": {
+          "selector": "0xa64d9c7c"
+        },
         "PerpRecipientMismatch(address,address)": {
           "selector": "0xa92b2ae6"
         },
@@ -12115,6 +12118,17 @@
           "inputs": [
             {
               "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "PerpOwnerIsContract",
+          "inputs": [
+            {
+              "name": "owner",
               "type": "address",
               "internalType": "address"
             }

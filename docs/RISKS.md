@@ -1748,7 +1748,14 @@ venue should charge on what a later read shows instead.
 **Risk — the recipient record is the owner's word until the HyperEVM
 deployment is known (D5, 2026-09-26).** `burnToPerp` burns only to the HyperEVM
 account the owner recorded with `setPerpRecipient`, and a keeper grant on the
-burn cannot move that record. Base cannot read HyperEVM state, so whether the
+burn cannot move that record. An owner with code on Base (a Safe, a smart
+wallet, an EIP-7702-delegated wallet) is refused `PerpOwnerIsContract` whatever
+the deployment knows (RT-20261124-26, 2026-12-02): only that contract address
+could operate the HyperEVM account, and nothing is deployed at it on chain 999,
+so a margin burned there would be stranded. The check reads the owner's code
+when the record is set; the owner is fixed at the account's creation, so it holds
+for every later burn (a contract still in its constructor reads as code-less:
+the owner's own choice, not an attack). Base cannot read HyperEVM state, so whether the
 record IS the owner's account there is checked only when the router was
 deployed knowing the HyperEVM factory and its implementation
 (`PERP_FACTORY`, `PERP_ACCOUNT_IMPLEMENTATION`): then the address must be the

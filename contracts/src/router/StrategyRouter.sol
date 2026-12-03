@@ -294,6 +294,10 @@ contract StrategyRouter is Peripheral {
     error NoSolanaRecipient(address account);
     error NoPerpRecipient(address account);
     error PerpRecipientMismatch(address given, address expected);
+    /// @notice RT-20261124-26: the account's owner has code on Base (a Safe, a smart wallet). Its HyperEVM account could
+    ///         be operated only by the same contract address on chain 999, where it has no code, so a margin burned there
+    ///         would be stranded. A perps recipient is recorded only for an owner whose key signs on every chain.
+    error PerpOwnerIsContract(address owner);
     error MaxFeeNotBelowAmount(uint256 maxFee, uint256 amount);
     error MaxFeeTooLarge(uint256 maxFee, uint256 cap);
     error PoolWithoutUsdc(bytes32 poolId);
@@ -757,18 +761,27 @@ contract StrategyRouter is Peripheral {
     ///         account has there — an EIP-1167 clone's CREATE2 address is a pure function of the three, and the
     ///         factory's salt is `keccak256(abi.encode(owner))` — so a mistyped or foreign address is refused by
     ///         name; otherwise it is the owner's word, as the Solana recipient is.
+    ///         An owner with code on Base (a Safe, a smart wallet) is refused `PerpOwnerIsContract` whatever
+    ///         `PERP_FACTORY` says (RT-20261124-26): only that contract address could operate the HyperEVM account, and
+    ///         it has no code there, so `burnToPerp` would strand the margin. The owner is fixed at the account's
+    ///         creation, so checking it here covers every later burn. (An EIP-7702-delegated wallet has code too and is
+    ///         refused the same way; it can clear its delegation first.)
     /// @dev Called BY the account with a plain `exec`. No product flow grants this selector to a keeper: a
     ///      keeper grant for `burnToPerp` alone cannot move the destination.
     function setPerpRecipient(address perpAccount) external {
-        if (perpAccount != address(0) && PERP_FACTORY != address(0)) {
+        if (perpAccount != address(0)) {
             // Aderyn `reentrancy-state-change` (reported at this statement's first line): `owner()` is a `view` on the
             // caller's own account, so it runs as a STATICCALL — nothing can change state, let alone re-enter, during it
             // (CI, 2026-11-30).
             // aderyn-ignore-next-line(reentrancy-state-change)
-            address expected = Clones.predictDeterministicAddress(
-                PERP_ACCOUNT_IMPLEMENTATION, keccak256(abi.encode(IOilskinAccount(msg.sender).owner())), PERP_FACTORY
-            );
-            if (perpAccount != expected) revert PerpRecipientMismatch(perpAccount, expected);
+            address owner_ = IOilskinAccount(msg.sender).owner();
+            if (owner_.code.length != 0) revert PerpOwnerIsContract(owner_);
+            if (PERP_FACTORY != address(0)) {
+                address expected = Clones.predictDeterministicAddress(
+                    PERP_ACCOUNT_IMPLEMENTATION, keccak256(abi.encode(owner_)), PERP_FACTORY
+                );
+                if (perpAccount != expected) revert PerpRecipientMismatch(perpAccount, expected);
+            }
         }
         perpRecipient[msg.sender] = perpAccount;
         emit PerpRecipientSet(msg.sender, perpAccount);
