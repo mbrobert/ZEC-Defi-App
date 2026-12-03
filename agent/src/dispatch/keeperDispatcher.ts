@@ -597,12 +597,18 @@ export function usdcNeededFor(v: OkValuation, targetHf: number, usdc: Address): 
 /** RT-20261126-34: one version of a keeper send under a nonce (see `KeeperDispatcher.sentUnder`). */
 interface SentVersion {
   hash: Hex;
+  /** The dispatch record that signed it (review of 129002f): a receipt under the nonce is that record's only if its key matches. */
+  key: string;
   to: Address;
   data: Hex;
   gas: bigint;
   maxFeePerGas: bigint;
   maxPriorityFeePerGas: bigint;
 }
+
+/** At least 110 % of `x`, rounded up: go-ethereum's txpool `PriceBump` (10), which a replacement must clear on both fees. */
+const bump = (x: bigint) => x + (x + 9n) / 10n;
+const maxOf = (a: bigint, b: bigint) => (a > b ? a : b);
 
 /** RT-20261126-34 (triage bypass cedb472): a keeper send signed here, its hash known before it is broadcast. */
 interface PreparedSend {
@@ -731,7 +737,7 @@ export class KeeperDispatcher implements Dispatcher {
       if (again) return { kind: "receipt", receipt: again };
       // RT-20261126-34: a re-priced send has earlier versions under the same nonce, and the one that mined may be any.
       for (const v of this.sentUnder.get(sent) ?? []) {
-        if (v.hash.toLowerCase() === hash.toLowerCase()) continue;
+        if (v.hash.toLowerCase() === hash.toLowerCase() || v.key !== record.key) continue;
         try {
           const r = await this.call("getTransactionReceipt(version)", signal, () =>
             this.d.client.getTransactionReceipt({ hash: v.hash }).catch((e: unknown) => {
@@ -774,8 +780,8 @@ export class KeeperDispatcher implements Dispatcher {
    * numbers viem's own default would pick), SIGNED here (triage bypass cedb472) — so its hash is known, and persisted
    * with the nonce, before it is broadcast. A send whose answer is lost is then still one the keeper can re-price.
    */
-  private async prepareExec(account: Address, calls: readonly { target: Address; value: bigint; data: Hex; callback: boolean }[], nonce: number, signal?: AbortSignal): Promise<PreparedSend> {
-    const fees = await this.fees(signal);
+  private async prepareExec(record: DispatchRecord, account: Address, calls: readonly { target: Address; value: bigint; data: Hex; callback: boolean }[], nonce: number, signal?: AbortSignal, log?: Logger): Promise<PreparedSend> {
+    const fees = this.overKnown(nonce, await this.fees(signal), log);
     const gas = await this.call("estimateGas", signal, () =>
       this.d.client.estimateContractGas({ address: account, abi: keeperExecAbi, functionName: "execAsKeeper", args: [calls], account: this.d.wallet.account, nonce } as never)
     );
@@ -794,7 +800,32 @@ export class KeeperDispatcher implements Dispatcher {
         chain: this.d.wallet.chain,
       } as never)
     )) as Hex;
-    return { nonce, raw, version: { hash: keccak256(raw), to: account, data, gas, ...fees } };
+    return { nonce, raw, version: { hash: keccak256(raw), key: record.key, to: account, data, gas, ...fees } };
+  }
+
+  /**
+   * Review of 129002f (RT-20261126-34): the fees a send at `nonce` offers when an earlier version under that nonce is
+   * known — any record's, since the node holds whichever it holds. Base's public node keeps nothing in its own pool, so
+   * pending == latest while a send waits at the sequencer: the replay guard reads "never reached the node", the
+   * dispatch re-plans, and a re-send at viem's current fees was answered "replacement transaction underpriced" on every
+   * tick (go-ethereum's replacement rule wants BOTH the max fee and the tip raised by 10 %), a wait that never cleared.
+   * Every re-send at a nonce with a known version now offers at least 110 % of the highest max fee and of the highest
+   * tip offered under it (`bump`, the same rounding as `reprice`), or viem's current fees where higher. A bump past
+   * `repriceMaxFeePerGasWei` goes out at the current fees instead: a send truly dropped is still re-sent, and one still
+   * held is answered "underpriced", an uncounted wait, as before.
+   */
+  private overKnown(nonce: number, now: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }, log?: Logger): { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint } {
+    const known = this.sentUnder.get(nonce) ?? [];
+    if (known.length === 0) return now;
+    const max = (xs: bigint[]) => xs.reduce((a, b) => (b > a ? b : a), 0n);
+    const tip = maxOf(now.maxPriorityFeePerGas, bump(max(known.map((v) => v.maxPriorityFeePerGas))));
+    const maxFee = maxOf(maxOf(now.maxFeePerGas, bump(max(known.map((v) => v.maxFeePerGas)))), tip);
+    const cap = this.d.config.repriceMaxFeePerGasWei;
+    if (cap !== undefined && maxFee > cap) {
+      log?.error("a re-send at a nonce with a known version cannot be priced over it inside the keeper's fee cap — sent at the current fees", { nonce, wouldOffer: maxFee.toString(), cap: cap.toString() });
+      return now;
+    }
+    return { maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
   }
 
   /**
@@ -805,7 +836,8 @@ export class KeeperDispatcher implements Dispatcher {
    */
   private async broadcastExec(p: PreparedSend, signal?: AbortSignal): Promise<Hex> {
     const before = this.sentUnder.get(p.nonce);
-    this.sentUnder.set(p.nonce, [p.version]);
+    // Appended, never replacing (review of 129002f): an earlier version under the nonce may be the one that mines.
+    this.sentUnder.set(p.nonce, [...(before ?? []).filter((v) => v.hash.toLowerCase() !== p.version.hash.toLowerCase()), p.version]);
     try {
       await this.call("sendRawTransaction", signal, () => this.d.wallet.sendRawTransaction({ serializedTransaction: p.raw } as never));
     } catch (e) {
@@ -845,7 +877,7 @@ export class KeeperDispatcher implements Dispatcher {
         const tx = await this.call("getTransaction", signal, () => this.d.client.getTransaction({ hash }));
         if (tx.blockNumber !== null || tx.nonce !== nonce || tx.from.toLowerCase() !== this.d.keeper.toLowerCase() || !tx.to) return null;
         if (tx.maxFeePerGas === undefined || tx.maxPriorityFeePerGas === undefined) return null;
-        last = { hash, to: tx.to, data: tx.input, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas };
+        last = { hash, key: record.key, to: tx.to, data: tx.input, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas };
       } catch {
         return null;
       }
@@ -861,7 +893,6 @@ export class KeeperDispatcher implements Dispatcher {
     if (baseFee === null || baseFee === undefined) return null;
     const tipNow = now.maxPriorityFeePerGas;
     if (last.maxFeePerGas >= baseFee && last.maxPriorityFeePerGas >= tipNow) return null;
-    const bump = (x: bigint) => x + (x + 9n) / 10n;
     const tip = tipNow > bump(last.maxPriorityFeePerGas) ? tipNow : bump(last.maxPriorityFeePerGas);
     let maxFee = now.maxFeePerGas > bump(last.maxFeePerGas) ? now.maxFeePerGas : bump(last.maxFeePerGas);
     if (maxFee < tip) maxFee = tip;
@@ -881,7 +912,7 @@ export class KeeperDispatcher implements Dispatcher {
       log.warn("re-pricing a stuck send failed — it is kept as it is", { nonce, hash, error: errMsg(e) });
       return null;
     }
-    this.sentUnder.set(nonce, [...versions.filter((v) => v.hash.toLowerCase() !== last!.hash.toLowerCase()), last, { hash: next, to: last.to, data: last.data, gas: last.gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }]);
+    this.sentUnder.set(nonce, [...versions.filter((v) => v.hash.toLowerCase() !== last!.hash.toLowerCase()), last, { hash: next, key: record.key, to: last.to, data: last.data, gas: last.gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip }]);
     log.warn("re-priced a send the market had priced out — same nonce, same call", { nonce, was: hash, now: next, baseFee: baseFee.toString(), oldMaxFee: last.maxFeePerGas.toString(), maxFee: maxFee.toString(), tip: tip.toString() });
     return next;
   }
@@ -1092,7 +1123,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     let prepared: PreparedSend;
     try {
-      prepared = await this.prepareExec(account, calls, nonce, signal);
+      prepared = await this.prepareExec(record, account, calls, nonce, signal, log);
     } catch (e) {
       return this.sendFailure(e);
     }
@@ -1271,7 +1302,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     let prepared: PreparedSend;
     try {
-      prepared = await this.prepareExec(account, calls, nonce, signal);
+      prepared = await this.prepareExec(record, account, calls, nonce, signal, log);
     } catch (e) {
       return this.sendFailure(e);
     }
