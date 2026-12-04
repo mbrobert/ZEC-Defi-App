@@ -148,12 +148,14 @@ export class LpMintScanner {
   /**
    * RT-20261129-11, triage bypass 4: past discovery's cursor, the record reads `LpMinted` filtered to the accounts
    * ALREADY registered, so a held discovery cursor no longer freezes their record (review F1's concern — an account's
-   * mints read before it is registered are dropped — does not apply to them, and the registered set only grows). In
-   * memory: `ahead.through` is the last block read for every account in `ahead.accounts`; when an account is added,
-   * the read starts over from `from` (the new account's mints after discovery's cursor have not been read), and a
-   * restart starts over too.
+   * mints read before it is registered are dropped — does not apply to them, and the registered set only grows).
+   *
+   * RT-20261129-11, triage bypass 5 (one shared mark, reset whenever an account was added: one new account per tick
+   * restarted the read for everyone, and it never reached a later mint): the mark is PER ACCOUNT — the last block past
+   * discovery's cursor read for that account. A new account starts at discovery's cursor; the others resume where they
+   * were. In memory: a restart starts every account over at discovery's cursor.
    */
-  private ahead: { through: bigint; accounts: Set<string> } | null = null;
+  private aheadOf = new Map<string, bigint>();
 
   /** The blocks currently passed over (in memory, oldest first). */
   passedOver(): readonly bigint[] {
@@ -462,10 +464,11 @@ export class LpMintScanner {
 
   /**
    * RT-20261129-11, triage bypass 4: read [from, to] — the blocks past discovery's cursor — filtered to `accounts` (the
-   * registered ones), in groups of `LP_MINT_ACCOUNT_GROUP`, resuming where the last read of the same accounts stopped
-   * (`ahead`). `onMints` is awaited per group read with its mints (record them; the record's own cursor does not move:
-   * an account registered later has not been read here). Returns the last block read for every account (`from - 1`
-   * when none).
+   * registered ones), in groups of `LP_MINT_ACCOUNT_GROUP`, each account resuming where its own read stopped
+   * (`aheadOf`). Accounts read to the same block are read together (a cohort); the cohort furthest ahead is read first,
+   * so the accounts registered longest are never held back by new ones (triage bypass 5). `onMints` is awaited per
+   * group read with its mints (record them; the record's own cursor does not move: an account registered later has not
+   * been read here). Returns the last block read for EVERY account (`to` when there are none).
    *
    * Only an account can emit `LpMinted` under its own topic, so a stranger's flood cannot refuse these reads. A refused
    * read is split — the blocks in halves down to one, then the group in halves down to one account — and an account
@@ -493,10 +496,13 @@ export class LpMintScanner {
       set.add(k);
       list.push(k as Address);
     }
-    const prior = this.ahead;
-    const same = prior !== null && [...set].every((a) => prior.accounts.has(a));
-    let through = same && prior!.through >= from - 1n ? prior!.through : from - 1n;
-    this.ahead = { through, accounts: set };
+    // Each account's mark: where its read stopped, never before discovery's cursor; a new account starts there.
+    const marks = new Map<string, bigint>();
+    for (const a of list) {
+      const t = this.aheadOf.get(a);
+      marks.set(a, t !== undefined && t >= from - 1n ? t : from - 1n);
+    }
+    this.aheadOf = marks;
     let found = 0;
     let refusedMs = 0;
     let lastCause: unknown = null;
@@ -561,17 +567,26 @@ export class LpMintScanner {
       await onMints([], [{ block: start, account: group[0]! }]);
     };
     const step = BigInt(this.opts.chunkBlocks);
-    for (let start = through + 1n; start <= to; start += step) {
-      if (Date.now() >= stopAtMs || signal?.aborted) break;
-      const end = start + step - 1n < to ? start + step - 1n : to;
-      for (let i = 0; i < list.length; i += LP_MINT_ACCOUNT_GROUP) await readGroup(start, end, list.slice(i, i + LP_MINT_ACCOUNT_GROUP));
-      through = end;
-      this.ahead = { through, accounts: set };
+    // Cohorts: the accounts whose reads stopped at the same block, furthest ahead first.
+    const cohorts = new Map<bigint, Address[]>();
+    for (const a of list) {
+      const t = marks.get(a)!;
+      const c = cohorts.get(t);
+      if (c) c.push(a);
+      else cohorts.set(t, [a]);
     }
-    if (list.length === 0 && to > through) {
-      through = to;
-      this.ahead = { through, accounts: set };
+    const order = [...cohorts.keys()].sort((x, y) => (x > y ? -1 : x < y ? 1 : 0));
+    outer: for (const mark of order) {
+      const cohort = cohorts.get(mark)!;
+      for (let start = mark + 1n; start <= to; start += step) {
+        if (Date.now() >= stopAtMs || signal?.aborted) break outer;
+        const end = start + step - 1n < to ? start + step - 1n : to;
+        for (let i = 0; i < cohort.length; i += LP_MINT_ACCOUNT_GROUP) await readGroup(start, end, cohort.slice(i, i + LP_MINT_ACCOUNT_GROUP));
+        for (const a of cohort) this.aheadOf.set(a, end);
+      }
     }
+    let through = to;
+    for (const t of this.aheadOf.values()) if (t < through) through = t;
     return { found, through };
   }
 }

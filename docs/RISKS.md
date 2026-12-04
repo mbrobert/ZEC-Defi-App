@@ -1573,7 +1573,8 @@ every third after. A single block refused even alone is passed over
 accounts created after it are registered, while its cursor holds just before
 it and the block is read again every tick (at most 8 such blocks at once).
 The direct venue's mint record no longer waits on that held cursor: past it,
-it reads `LpMinted` filtered to the accounts already registered, and it
+it reads `LpMinted` filtered to the accounts already registered, each from
+where its own read stopped (so a new account never restarts the others'), and it
 vouches for no account while it lags the head by more than a tick.
 **Does not:** an account created IN a block passed over stays unregistered
 and unprotected until the block reads (the operator moves the keeper to an

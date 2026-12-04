@@ -258,3 +258,42 @@ describe("LpMintScanner.vouching follows coverage against the previous tick's he
     assert.equal(scanner.vouching(), false);
   });
 });
+
+describe("RT-20261129-11, triage bypass 5: past discovery's cursor each account resumes from its own mark", () => {
+  it("a new account starts at discovery's cursor; the accounts read before resume where they stopped, furthest ahead first", async () => {
+    const chain = newMockChain();
+    const oil = new MockOilskin(chain, { router: ROUTER, lpVenue: LP_VENUE, lpVenueDirect: LP_VENUE_DIRECT_ADDR });
+    oil.install([ACCOUNT_A]);
+    const reads: { from: bigint; to: bigint; accounts: number }[] = [];
+    const inner = chain.request.bind(chain);
+    chain.request = async (args: { method: string; params?: unknown }) => {
+      if (args.method === "eth_getLogs") {
+        const q = (args.params as { address?: string; topics?: unknown[]; fromBlock: `0x${string}`; toBlock: `0x${string}` }[])[0]!;
+        if (q.address?.toLowerCase() === LP_VENUE_DIRECT_ADDR.toLowerCase()) {
+          const t1 = q.topics?.[1];
+          reads.push({ from: BigInt(q.fromBlock), to: BigInt(q.toBlock), accounts: Array.isArray(t1) ? t1.length : t1 ? 1 : 0 });
+        }
+      }
+      return inner(args);
+    };
+    const scanner = new LpMintScanner(chain.publicClient(), LP_VENUE_DIRECT_ADDR, { chunkBlocks: 1_000, deadlineMs: 500 });
+    const newcomer = getAddress("0x" + "ab".repeat(20)) as Address;
+    const ids: bigint[] = [];
+    const onMints = async (m: { id: bigint }[]) => void ids.push(...m.map((x) => x.id));
+    // Tick 1: ACCOUNT_A read past discovery's cursor (100) to 3,100.
+    let r = await scanner.scanRegistered(101n, 3_100n, [ACCOUNT_A], onMints);
+    assert.equal(r.through, 3_100n);
+    // Tick 2: a new account is registered; the head is 3,600. ACCOUNT_A reads only 3,101-3,600; the newcomer from 101.
+    chain.blockNumber = 3_600n;
+    oil.emitLpMinted(ACCOUNT_A, REAL, false);
+    reads.length = 0;
+    r = await scanner.scanRegistered(101n, 3_600n, [ACCOUNT_A, newcomer], onMints);
+    assert.equal(r.through, 3_600n);
+    assert.deepEqual(reads[0], { from: 3_101n, to: 3_600n, accounts: 1 }, "the account read before resumes first, from its own mark");
+    assert.ok(reads.slice(1).every((x) => x.accounts === 1) && reads[1]!.from === 101n, "the newcomer is read from discovery's cursor");
+    assert.ok(ids.includes(REAL));
+    // A tick that runs out of budget at once: no mark moves, and coverage is the least of them.
+    r = await scanner.scanRegistered(101n, 4_000n, [ACCOUNT_A, newcomer], onMints, undefined, 0);
+    assert.equal(r.through, 3_600n);
+  });
+});
