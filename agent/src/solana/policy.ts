@@ -44,6 +44,11 @@ export interface GrantBounds {
   sellLeft: bigint;
   /** False when the grant's per-period sell budget is ZERO — the owner chose repay-only (Advanced mode), which is not an exhausted budget and does not roll over. */
   sellAllowed: boolean;
+  /**
+   * Why no sale is allowed when it is not the grant (RT-20261126-35 seventh triage, cosmetic): a lost Base burn's hold,
+   * say. Absent = the grant's own repay-only choice.
+   */
+  noSaleWhy?: string;
   maxSellSlippageBps: number;
 }
 
@@ -212,7 +217,7 @@ export function planProtect(i: PlanInput): ProtectPlan {
   const keeperCash = Number(i.keeperUsdc) / USDC_UNIT;
   let note: string | undefined;
   if (Y > C) return refuseOrSpendIdle(`a sale of ${Y.toFixed(4)} ZEC exceeds the ${C.toFixed(4)} ZEC of collateral — the position cannot reach the disarm level`);
-  if (!i.grant.sellAllowed) return refuseOrSpendIdle("the grant allows no sale — the owner chose repay-only — and idle USDC cannot reach the disarm level; only the owner can add USDC, repay or close");
+  if (!i.grant.sellAllowed) return refuseOrSpendIdle(i.grant.noSaleWhy ? `no sale now — ${i.grant.noSaleWhy} — and idle USDC cannot reach the disarm level` : "the grant allows no sale — the owner chose repay-only — and idle USDC cannot reach the disarm level; only the owner can add USDC, repay or close");
   if (sellLeft <= 0) return waitOrSpendIdle("sell budget for this period is exhausted and idle USDC cannot reach the disarm level");
   if (Y > sellLeft) {
     note = `sell budget binds: ${sellLeft.toFixed(4)} of ${Y.toFixed(4)} ZEC (the program accepts an exhausted budget)`;

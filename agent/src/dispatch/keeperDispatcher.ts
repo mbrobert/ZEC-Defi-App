@@ -697,6 +697,9 @@ export class KeeperDispatcher implements Dispatcher {
    * on a host clock — its deadline (`txDeadlineS`, chain time) plus the clock difference the keeper tolerates. Past it,
    * a burn broadcast late can only revert (Expired).
    */
+  /** Seventh triage bypass of RT-20261126-35: the head/host disagreement was told (once per disagreement). */
+  private driftTold = false;
+
   burnValidityS(): number {
     return this.d.config.txDeadlineS + (this.d.config.clockDriftMaxS ?? CONFIG_DEFAULTS.clockDriftMaxS);
   }
@@ -1455,6 +1458,26 @@ export class KeeperDispatcher implements Dispatcher {
     if (!grant.active) return { status: "REFUSED", permanent: true, reason: `no active grant for keeper on ${this.d.router} selector ${selector} (closeLpAndBurn) — the owner must grant the cross-chain protection` };
     if (!grant.allowCallback) return { status: "REFUSED", permanent: true, reason: `grant for ${this.d.router} ${selector} has allowCallback=false — a mis-issued grant` };
     const nowS = await this.chainNowS(signal);
+    // RT-20261126-35 (seventh triage bypass): a burn's on-chain deadline is the plan's head time + txDeadlineS, and the
+    // head comes from this keeper's own Base RPC. A head ahead of the host clock (a lying RPC, or a host clock behind the
+    // chain) made a burn valid long past the burn validity the Solana side's hold allows for. The deadline now counts from
+    // the earlier of the head and the host clock + CLOCK_DRIFT_MAX_S, so it never runs past host time + drift +
+    // txDeadlineS — whatever the RPC says. A head that disagrees with the host clock by more than that drift is told once
+    // (the deadline is already bounded: a head behind makes the burn expire sooner, never later).
+    const hostS = BigInt(Math.floor(this.now().getTime() / 1000));
+    const driftS = BigInt(this.d.config.clockDriftMaxS ?? CONFIG_DEFAULTS.clockDriftMaxS);
+    const gapS = nowS > hostS ? nowS - hostS : hostS - nowS;
+    if (gapS > driftS) {
+      const why = `the Base head's time (${nowS}) and the host clock (${hostS}) differ by ${gapS} s, more than CLOCK_DRIFT_MAX_S (${driftS} s) — a burn's deadline is counted from the host clock + that drift`;
+      log.error("the Base head and the host clock disagree — the burn's deadline is bounded by the host clock", { headS: nowS.toString(), hostS: hostS.toString(), gapS: gapS.toString(), driftS: driftS.toString() });
+      if (!this.driftTold) {
+        this.driftTold = true;
+        await this.d.notifier
+          ?.deliver(eventNow({ kind: "escalation", severity: "critical", account, key: record.key, reasons: [`${why}. Check the keeper's Base RPC and the host clock.`], detail: { chain: "base", leg: "cross-chain" } }, this.now))
+          .catch((e: unknown) => log.warn("could not tell a person about the clock disagreement", { error: errMsg(e) }));
+      }
+    } else this.driftTold = false;
+    const planNowS = nowS < hostS + driftS ? nowS : hostS + driftS;
 
     // 2b. A replay of a burn that may already be out (M-2) — before the LP state is read.
     const inFlight = await this.replayGuard(record, signal, log, intent.persistVersions);
@@ -1515,7 +1538,8 @@ export class KeeperDispatcher implements Dispatcher {
       maxFeeBps: intent.maxFeeBps,
       minFinalityThreshold: intent.minFinalityThreshold,
       bandToleranceBps,
-      nowS,
+      // Seventh triage bypass: the deadline counts from min(head, host + drift).
+      nowS: planNowS,
       txDeadlineS: this.d.config.txDeadlineS,
     });
     if (plan.kind === "NOTHING") return { status: "REFUSED", reason: plan.reason };

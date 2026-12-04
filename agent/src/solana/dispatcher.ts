@@ -552,7 +552,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     const plan = planProtect({
       valuation,
       rung,
-      grant: { live: rem.live, allowedRungs: grant.allowedRungs, repayLeft: rem.repayLeft, sellLeft: rem.sellLeft, sellAllowed: !lostHold && grant.sellZecPerPeriod > 0n && saleOraclesOk, maxSellSlippageBps: grant.maxSellSlippageBps },
+      grant: { live: rem.live, allowedRungs: grant.allowedRungs, repayLeft: rem.repayLeft, sellLeft: rem.sellLeft, sellAllowed: !lostHold && grant.sellZecPerPeriod > 0n && saleOraclesOk, ...(lostHold ? { noSaleWhy: "a Base burn of this record may still be out (held until it can no longer land)" } : {}), maxSellSlippageBps: grant.maxSellSlippageBps },
       keeperUsdc,
       saleDiscountBps: this.d.saleDiscountBps,
       marginBps: this.d.planMarginBps,
