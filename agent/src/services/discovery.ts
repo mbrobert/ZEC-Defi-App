@@ -31,6 +31,12 @@ import { AbortedError, withDeadline } from "./deadline.js";
  * provider that refuses slowly or times out therefore costs at most `deadlineMs` between progress bumps — always under
  * the watchdog's stall time, which the config requires to exceed it — and ends the scan with `DiscoveryRefusedError`, a
  * failure the monitor counts and pages, never an aborted tick that would cost every known account its evaluation.
+ *
+ * Review W10-R1 (a window whose read TIMES OUT was never split — one timeout spends the whole deadline — so a provider
+ * with no result cap that answers a flooded range too slowly held the cursor for good): when the deadline runs out, the
+ * next tick reads in windows half the size of the last read refused (`windowBlocks`, in memory, down to one block), and
+ * a scan that returns with nothing refused doubles it back towards `chunkBlocks`. Each tick therefore makes progress,
+ * and refused time per watchdog bump stays under one read deadline.
  */
 
 /** Blocks discovery passes over unread at once (each read again every tick) before it stops at the next one. */
@@ -119,12 +125,20 @@ export class AccountDiscovery {
    */
   private passed: bigint[] = [];
   private aheadThrough = -1n;
+  /** The window this tick reads in (review W10-R1): `chunkBlocks`, halved after a scan refused for its deadline. */
+  private window: bigint;
 
   constructor(
     private readonly client: PublicClient,
     private readonly opts: DiscoveryOptions
   ) {
     if (!(opts.chunkBlocks >= 1)) throw new RangeError("chunkBlocks must be ≥ 1");
+    this.window = BigInt(opts.chunkBlocks);
+  }
+
+  /** The window the next scan reads in (review W10-R1). */
+  windowBlocks(): number {
+    return Number(this.window);
   }
 
   /** The blocks currently passed over (in memory, oldest first). */
@@ -155,6 +169,10 @@ export class AccountDiscovery {
     let refusedMs = 0;
     let lastCause: unknown = null;
     let newlyPassed = 0;
+    /** The size of the last read the provider refused (review W10-R1). */
+    let lastRefusedSize = 0n;
+    /** True when the scan stopped because refused reads took the whole read deadline (review W10-R1). */
+    let deadlineSpent = false;
 
     /** One read; null when the provider refused it. An aborted tick is never split or passed over: it throws. */
     const read = async (start: bigint, end: bigint) => {
@@ -177,6 +195,7 @@ export class AccountDiscovery {
         refused += 1;
         firstRefused ??= `${start}-${end}`;
         lastCause = e;
+        lastRefusedSize = end - start + 1n;
         return null;
       }
     };
@@ -205,7 +224,10 @@ export class AccountDiscovery {
     };
     const readRange = async (start: bigint, end: bigint): Promise<void> => {
       if (signal?.aborted) return;
-      if (refusedMs >= this.opts.deadlineMs) throw new DiscoveryRefusedError(start, end, lastCause);
+      if (refusedMs >= this.opts.deadlineMs) {
+        deadlineSpent = true;
+        throw new DiscoveryRefusedError(start, end, lastCause);
+      }
       const logs = await read(start, end);
       if (logs !== null) {
         await deliver(logs, end);
@@ -224,11 +246,20 @@ export class AccountDiscovery {
       this.aheadThrough = start;
     };
 
-    const step = BigInt(this.opts.chunkBlocks);
-    for (let start = this.aheadThrough + 1n; start <= to; start += step) {
-      if (signal?.aborted) break;
-      const end = start + step - 1n < to ? start + step - 1n : to;
-      await readRange(start, end);
+    const step = this.window;
+    try {
+      for (let start = this.aheadThrough + 1n; start <= to; start += step) {
+        if (signal?.aborted) break;
+        const end = start + step - 1n < to ? start + step - 1n : to;
+        await readRange(start, end);
+      }
+    } catch (e) {
+      // Refused for the deadline (a timeout, or slow refusals): the next tick reads in half the last refused read's size.
+      if (e instanceof DiscoveryRefusedError && deadlineSpent && lastRefusedSize > 0n) {
+        const half = lastRefusedSize / 2n;
+        this.window = half < 1n ? 1n : half < this.window ? half : this.window;
+      }
+      throw e;
     }
     // The blocks passed over before, read again (after the new ones: a new account is never held behind an old refusal).
     for (const block of [...this.passed]) {
@@ -241,6 +272,10 @@ export class AccountDiscovery {
       await deliver(logs, this.aheadThrough);
     }
     if (this.passed.length > 0) throw new DiscoveryPassedOverError(this.passed, lastCause);
+    if (refused === 0 && this.window < BigInt(this.opts.chunkBlocks)) {
+      const twice = this.window * 2n;
+      this.window = twice < BigInt(this.opts.chunkBlocks) ? twice : BigInt(this.opts.chunkBlocks);
+    }
     return { windows, found, through, refused, firstRefused };
   }
 }

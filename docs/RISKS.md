@@ -1580,6 +1580,16 @@ and unprotected until the block reads (the operator moves the keeper to an
 RPC with a higher `eth_getLogs` limit; the page says so). The blocks passed
 over are kept in memory only, so a restart finds them again from the
 cursor. No provider's real cap is recorded (rule 3).
+A read that times out, or refusals slow enough to spend one read deadline,
+halve the window the next tick reads in (doubled back after a tick with
+nothing refused), so a slow provider still lets discovery move each tick
+(review W10-R1, 2026-12-03). How likely is a block over a cap? The largest
+`createAccount` call in the forge gas report is 95,631 gas
+(`forge test --match-path test/Account.t.sol --gas-report`, 56 calls, contracts
+as at cdb8dd9, run 2026-12-03), and Base's block gas limit is 40,000,000
+(VERIFIED-BASE-FACTS, block 63,928,912), so one block holds roughly 418
+`AccountCreated` logs at most — an estimate from those two figures, set
+against each provider's own result cap.
 
 ## 21 · Model uncertainty at the offer boundary (guarded)
 

@@ -4,6 +4,7 @@
  * block that still fails is passed over (RT-20261129-11, triage bypass 4): discovery reads on past it, but the cursor
  * holds before it — never skipped, since a real account may sit in it — and it is read again every tick. A discovery
  * that fails three ticks running pages the operator critically, again every third tick, on Base and on perps alike.
+ * A read that times out shrinks the next tick's window (review W10-R1), so a slow provider still lets it progress.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -41,6 +42,8 @@ function provider(chain: MockChain, cap: number) {
     down: false,
     onRead: null as null | (() => void),
     hang: null as null | { block: bigint; ms: number },
+    /** A provider with no result cap that answers any range over `blocks` long only after `ms` (review W10-R1). */
+    slowAbove: null as null | { blocks: bigint; ms: number },
   };
   const inner = chain.request.bind(chain);
   chain.request = async (args: { method: string; params?: unknown }) => {
@@ -52,6 +55,7 @@ function provider(chain: MockChain, cap: number) {
       s.onRead?.();
       // A provider that answers a heavy range slowly (and then refuses it) instead of refusing at once.
       if (s.hang && from <= s.hang.block && s.hang.block <= to) await new Promise((r) => setTimeout(r, s.hang!.ms));
+      if (s.slowAbove && to - from + 1n > s.slowAbove.blocks) await new Promise((r) => setTimeout(r, s.slowAbove!.ms));
       const n = chain.logs.filter((l) => l.blockNumber >= from && l.blockNumber <= to).length;
       if (s.down || n > s.cap) {
         s.refused.push(`${from}-${to}`);
@@ -122,7 +126,7 @@ describe("Next up 68: AccountDiscovery reads a refused window in halves, down to
     assert.equal(again.windows.length, 0);
   });
 
-  it("a node that is down costs ⌈log2 2000⌉ + 2 = 13 reads, never 2^11", async () => {
+  it("a node that is down costs ⌈log2 2000⌉ + 2 = 13 reads, never 2^11, and does not shrink the window", async () => {
     const chain = newMockChain();
     const p = provider(chain, CAP);
     p.down = true;
@@ -131,6 +135,36 @@ describe("Next up 68: AccountDiscovery reads a refused window in halves, down to
     assert.ok(r.error instanceof DiscoveryRefusedError, `a DiscoveryRefusedError, got ${String(r.error)}`);
     assert.equal(p.reads.length, 13, JSON.stringify(p.reads));
     assert.equal(r.windows.length, 0);
+    assert.equal(d.windowBlocks(), CHUNK);
+  });
+
+  it("review W10-R1: a provider that answers a long range too slowly (no result cap) still lets every tick make progress", async () => {
+    const chain = newMockChain();
+    for (let i = 0; i < 50; i++) chain.emitAccountCreated(addr("0e0e", i), addr("f100d", i), 100n + BigInt(i));
+    const victim = addr("dead", 1);
+    chain.emitAccountCreated(addr("beef", 1), victim, 2_500n);
+    const p = provider(chain, 1_000_000);
+    p.slowAbove = { blocks: 100n, ms: 300 }; // a range over 100 blocks answers after 300 ms; the read deadline is 150 ms
+    const d = discoveryOn(chain, 150);
+    let cursor = 99n;
+    const cursors: bigint[] = [];
+    const accounts = new Set<string>();
+    let smallest = d.windowBlocks();
+    for (let t = 0; t < 12 && cursor < 3_000n; t++) {
+      const r = await scanAll(d, cursor + 1n, 3_000n);
+      smallest = Math.min(smallest, d.windowBlocks());
+      for (const a of r.accounts) accounts.add(a);
+      if (r.last !== null) cursor = r.last;
+      cursors.push(cursor);
+    }
+    assert.equal(cursor, 3_000n, `the cursor reaches the head: ${cursors.join(",")}`);
+    assert.ok(accounts.has(victim.toLowerCase()));
+    assert.equal(accounts.size, 51);
+    assert.ok(smallest <= 100, `the window shrank to what the provider answers in time: ${smallest}`);
+    // Once the provider is fast again, scans with nothing refused grow the window back to chunkBlocks.
+    p.slowAbove = null;
+    for (let t = 0; t < 12; t++) await scanAll(d, 3_001n, 3_000n + BigInt(t));
+    assert.equal(d.windowBlocks(), CHUNK);
   });
 
   it("an aborted tick is never split: one read, the abort passed on", async () => {
@@ -321,7 +355,7 @@ describe("Next up 68: the perps monitor pages a discovery that keeps failing", (
 });
 
 describe("Next up 68 review (High): refused reads never outlast the watchdog", () => {
-  it("slow refusals: the tick is not aborted, known accounts are still protected, and the 3rd failing tick pages", async () => {
+  it("slow refusals: the tick is not aborted, known accounts are still protected, the 3rd failing tick pages, and discovery still progresses (review W10-R1)", async () => {
     const chain = newMockChain();
     chain.blockNumber = 80n;
     const early = addr("ea1e", 1);
@@ -355,9 +389,13 @@ describe("Next up 68 review (High): refused reads never outlast the watchdog", (
       assert.equal(store.cursor, 80n);
       chain.blockNumber = 3_000n;
       p.hang = { block: 100n, ms: 90 }; // each read over block 100 takes 90 ms, then is refused
+      const victim = addr("dead", 1);
+      chain.emitAccountCreated(addr("beef", 1), victim, 2_500n);
       const pages: number[] = [];
       const aborted: boolean[] = [];
-      for (let t = 0; t < 3; t++) {
+      const cursors: (bigint | null)[] = [];
+      const TICKS = 10;
+      for (let t = 0; t < TICKS; t++) {
         dispatcher.seen.length = 0;
         let rep;
         try {
@@ -370,10 +408,14 @@ describe("Next up 68 review (High): refused reads never outlast the watchdog", (
         aborted.push(rep.aborted);
         assert.ok(dispatcher.seen.includes(early.toLowerCase()), `tick ${t}: the known account at HF 1.02 is still acted on`);
         pages.push(events.filter(isDiscoveryPage).length);
+        cursors.push(store.cursor);
       }
-      assert.deepEqual(aborted, [false, false, false], "no tick is aborted by the watchdog");
-      assert.deepEqual(pages, [0, 0, 1]);
-      assert.equal(store.cursor, 80n, "nothing past the unread block");
+      assert.deepEqual(aborted, Array(TICKS).fill(false), "no tick is aborted by the watchdog");
+      assert.deepEqual(pages.slice(0, 3), [0, 0, 1], "the 3rd failing tick pages");
+      // Review W10-R1: each tick refused for its deadline reads the next in half the window, so discovery progresses:
+      // the cursor reaches the refused block, the block is passed over, and the account after it is registered.
+      assert.equal(store.cursor, 99n, `the cursor moves right up to the refused block: ${cursors.join(",")}`);
+      assert.ok(store.listAccounts().some((a) => a.account.toLowerCase() === victim.toLowerCase()), "the account created after the refused block is registered");
     } finally {
       clearInterval(timer);
     }
