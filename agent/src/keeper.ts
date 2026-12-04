@@ -336,6 +336,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
             ids: (a) => store.lpMintsOf(a, lpVenueDirect!),
             through: () => store.lpMintsCursorFor(lpVenueDirect!),
             incompleteFrom: (a) => store.lpMintsIncompleteFrom(a, lpVenueDirect!),
+            vouching: () => lpMints?.vouching() ?? false,
           }
         : null,
       usdc,

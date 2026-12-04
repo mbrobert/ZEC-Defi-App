@@ -96,8 +96,12 @@ export interface KeeperDispatcherDeps {
    * `through()` is the last block read, null before the first window. Absent: own = the venue's staked record only.
    * `incompleteFrom(account)` (RT-20261129-11, triage bypass 2): the first block whose mints for the account the record
    * left out (it flooded that block with its own mints), or null — its unstaked positions minted there are unknown.
+   * `vouching()` (RT-20261126-20, review W8-R2): false while the record's reader cannot vouch for what it holds — before
+   * its first read in this process, and after a read refused or holding a block passed over (`LpMintScanner.vouching`).
+   * Absent: it vouches once `through()` is set. While the record cannot vouch for an account, a direct-venue id outside
+   * the staked record may be the account's own (not marked `stranger`): it can be its cross-chain burn.
    */
-  ownMints?: { ids: (account: Address) => ReadonlySet<bigint>; through: () => bigint | null; incompleteFrom?: (account: Address) => bigint | null } | null;
+  ownMints?: { ids: (account: Address) => ReadonlySet<bigint>; through: () => bigint | null; incompleteFrom?: (account: Address) => bigint | null; vouching?: () => boolean } | null;
   usdc: Address;
   reader: AaveReader;
   /** Same venue-aware reader the monitor uses; the world check must see every venue the monitor saw. */
@@ -1866,13 +1870,20 @@ export class KeeperDispatcher implements Dispatcher {
       // account's own positions and go first in any close. An unreadable answer ends the prefix there (the order then
       // falls back to probed value, as before), never a refusal.
       let ownPrefix = direct;
+      // An unreadable `positionRange` ends the prefix with its answer unknown: an id after it may be staked (own).
+      let stakedUnknown = false;
       // RT-20261129-11: and every id the venue's mint log names for this account (only the venue emits it, for the
       // account that called `open`), so a position the venue could not stake is still the account's own.
       const minted = direct && this.d.ownMints ? this.d.ownMints.ids(account) : null;
       if (direct && this.d.ownMints && this.d.ownMints.through() === null) {
-        this.d.log.warn("direct venue: the mint record has not been read yet — own positions are the staked ones only", { account });
+        this.d.log.warn("direct venue: the mint record has not been read yet — own positions are the staked ones only, and no other id is taken for a stranger's in a cross-chain burn", { account });
       }
       const incompleteFrom = direct ? (this.d.ownMints?.incompleteFrom?.(account) ?? null) : null;
+      // Review W8-R2: the mint record vouches for this account when it has been read (through set), its reader's last read
+      // held nothing back (`vouching`), and the account is not marked incomplete. With no record kept at all, own is the
+      // staked record alone (as before 26b2ec5) and every other id is a stranger's.
+      const vouches =
+        !this.d.ownMints || (this.d.ownMints.through() !== null && incompleteFrom === null && (this.d.ownMints.vouching?.() ?? true));
       if (incompleteFrom !== null) {
         this.d.log.warn("direct venue: the mint record left this account's own mints out from a block it flooded — an unstaked own position minted there is ranked by value, as anyone's", {
           account,
@@ -1890,6 +1901,7 @@ export class KeeperDispatcher implements Dispatcher {
             own = staked;
           } catch (e) {
             this.d.log.warn("direct venue: positionRange unreadable — the account's own positions are ranked by value from here", { account, id: id.toString(), error: errMsg(e) });
+            stakedUnknown = true;
           }
           if (!own) ownPrefix = false;
         }
@@ -1906,8 +1918,17 @@ export class KeeperDispatcher implements Dispatcher {
           [poolId] = await this.call(`poolOf(${id})`, signal, () =>
             this.d.client.readContract({ address: venue, abi: lpVenueAbi, functionName: "poolOf", args: [id] })
           );
+          // RT-20261126-20 (third bypass): the engine venue lists only the engine's own record for the account
+          // (`userPositions(account, i)`, filled by `deposit`, which takes no recipient: the depositor is the owner,
+          // ISnuggleVault FACT 1/4), and refuses an id whose recorded owner is not the account (`OwnerMismatch`). A
+          // stranger cannot add to it, so every id it lists is a position this account opened.
+          own = true;
         }
-        positions.push(own ? { id, poolId, valueUsdc: null, own: true } : { id, poolId, valueUsdc: null });
+        // RT-20261126-20 (review W8-R2): a direct-venue id that is not own is a STRANGER's only when the records vouch —
+        // the staked prefix was read through, and the mint record has read the account whole (`vouches`). Otherwise it
+        // may be the account's own position that the record cannot yet name, and it is left unplaced.
+        const stranger = direct && !own && vouches && !stakedUnknown;
+        positions.push(own ? { id, poolId, valueUsdc: null, own: true } : stranger ? { id, poolId, valueUsdc: null, stranger: true } : { id, poolId, valueUsdc: null });
         venueOfPool.set(poolId, venue);
       }
       // RT-20261129-11, review F2: the venue lists unstaked tokens only up to its enumeration window, so a stranger's
@@ -2022,7 +2043,15 @@ export class KeeperDispatcher implements Dispatcher {
     const budget = Math.max(0, this.d.config.maxValueProbes);
     let probed = 0;
     let failed = 0;
-    for (const p of positions) {
+    // RT-20261126-20 (third bypass; review W8-R2): the account's own ids are probed first, then ids the records cannot
+    // place (possibly its own), then a vouched stranger's, so a stranger's flood cannot spend the budget before them
+    // (stable: within each group, the order they were listed in). The array is not reordered.
+    const order = [
+      ...positions.filter((p) => p.own === true),
+      ...positions.filter((p) => p.own !== true && p.stranger !== true),
+      ...positions.filter((p) => p.own !== true && p.stranger === true),
+    ];
+    for (const p of order) {
       if (probed >= budget) break;
       const info = pools.get(p.poolId);
       if (!info || info.sqrtPriceX96 <= 0n) continue;
@@ -2041,6 +2070,7 @@ export class KeeperDispatcher implements Dispatcher {
               bandToleranceBps,
               nowS,
               txDeadlineS: this.d.config.txDeadlineS,
+              probe: true, // plan this one id whoever it belongs to: a simulation, never sent
             })
           : planAction({
               account,

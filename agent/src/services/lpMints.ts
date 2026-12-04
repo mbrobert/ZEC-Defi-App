@@ -103,6 +103,17 @@ export class LpMintScanner {
     return [...this.flooded];
   }
 
+  /**
+   * RT-20261126-20 (review W8-R2): whether the record can vouch for what it holds — false before this process's first
+   * scan finishes and after any scan that threw (a read refused for its deadline, a block held or passed over, an
+   * aborted tick); true after one that returned. A scan stopped by its per-tick budget returns and vouches: what it has
+   * not read yet is the newest blocks, as after any tick. In memory, as `passed` is.
+   */
+  vouching(): boolean {
+    return this.lastScanWhole;
+  }
+  private lastScanWhole = false;
+
   /** The blocks currently passed over (in memory, oldest first). */
   passedOver(): readonly bigint[] {
     return [...this.passed];
@@ -158,6 +169,7 @@ export class LpMintScanner {
     /** Wall-clock time (ms) after which no new window is started; the rest is read next time from the cursor. */
     stopAtMs = Number.POSITIVE_INFINITY
   ): Promise<{ found: number; through: bigint }> {
+    this.lastScanWhole = false;
     if (this.passed[0] !== from) {
       this.passed = [];
       this.aheadThrough = from - 1n;
@@ -377,6 +389,7 @@ export class LpMintScanner {
       );
     }
     if (this.passed.length > 0) throw new LpMintPassedOverError(this.passed, lastCause);
+    this.lastScanWhole = true;
     return { found, through };
   }
 }

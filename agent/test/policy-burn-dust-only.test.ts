@@ -94,3 +94,68 @@ describe("RT-20261126-20: a burn whose only closable value is dust is NOTHING", 
     assert.equal(q.leftOver, 0, "the dust pool alone would be NOTHING, so it is not left over");
   });
 });
+
+/**
+ * RT-20261126-20 (third bypass, 1f02c85; review W8-R1/R2 of its fix). An id the keeper's records show is NOT the
+ * account's own (`stranger`: the direct venue's staked and mint records both vouch, and neither names it) counts only
+ * through its probed value, and only when that value alone covers D29's 95 % of the need; unprobed, it is nothing. The
+ * account's own ids, and ids the records cannot yet place, qualify their pool when unprobed or able to carry a fee. Which
+ * pools qualify is decided BEFORE the ids are chosen, so a large stranger id cannot take the selection from an own one.
+ */
+describe("RT-20261126-20 (third bypass): a pool qualifies through the account's own ids, or a stranger's probed value covering 95 % of the need", () => {
+  const gross = grossForFee(NEED, 2);
+  const floor = (gross * 9_500n + 9_999n) / 10_000n;
+  const stranger = (id: bigint, v: bigint | null, poolId: Hex = POOL): PlannedPosition => ({ id, poolId, valueUsdc: v, stranger: true });
+  for (const action of ["burn-emergency", "burn-derisk"] as const) {
+    it(`${action}: a stranger's 100-unit id (a fee cap of 1) is NOTHING against a 3,000 USDC need`, () => {
+      assert.equal(plan([stranger(9n, 100n)], 0n, NEED, action).kind, "NOTHING");
+    });
+    it(`${action}: a stranger's unprobed id counts as nothing, alone or past 24 probed dust ids`, () => {
+      assert.equal(plan([stranger(9n, null)], 0n, NEED, action).kind, "NOTHING");
+      const flood = [...Array.from({ length: 24 }, (_, i) => stranger(100n + BigInt(i), 3n)), stranger(200n, null)];
+      assert.equal(plan(flood, 0n, NEED, action).kind, "NOTHING");
+    });
+    it(`${action}: a stranger's probed value under 95 % of the grossed-up need is NOTHING; at 95 % it crosses`, () => {
+      assert.equal(plan([stranger(9n, floor - 1n)], 0n, NEED, action).kind, "NOTHING");
+      assert.equal(plan([stranger(9n, floor)], 0n, NEED, action).kind, "CALLS");
+    });
+    it(`${action}: the account's own 100-unit id still crosses (no floor on the account's own value), and so does one the records cannot place`, () => {
+      assert.equal(plan([{ id: 1n, poolId: POOL, valueUsdc: 100n, own: true }], 0n, NEED, action).kind, "CALLS");
+      assert.equal(plan([{ id: 1n, poolId: POOL, valueUsdc: 100n }], 0n, NEED, action).kind, "CALLS");
+      assert.equal(plan([{ id: 1n, poolId: POOL, valueUsdc: null }], 0n, NEED, action).kind, "CALLS");
+    });
+    it(`${action}: an own id probed as dust or at 0 does not qualify its pool (as before)`, () => {
+      assert.equal(plan([{ id: 1n, poolId: POOL, valueUsdc: 99n, own: true }], 0n, NEED, action).kind, "NOTHING");
+      assert.equal(plan([{ id: 1n, poolId: POOL, valueUsdc: 0n, own: true }], 0n, NEED, action).kind, "NOTHING");
+    });
+    // review W8-R1 (the reviewer's repro at eecd525): selection by value ran before qualification, so the stranger's 2,500
+    // met burn-derisk's target alone, the own 1,000 was never chosen, and the plan fell through to NOTHING.
+    it(`${action}: a stranger's 2,500 USDC id in another pool does not push out the account's own 1,000 (W8-R1)`, () => {
+      const own = { id: 1n, poolId: POOL, valueUsdc: 1_000_000_000n, own: true };
+      assert.equal(plan([own], 0n, NEED, action).kind, "CALLS");
+      const p = plan([own, stranger(2n, 2_500_000_000n, OTHER)], 0n, NEED, action);
+      assert.equal(p.kind, "CALLS", JSON.stringify(p, (_, v) => (typeof v === "bigint" ? v.toString() : v)));
+      if (p.kind !== "CALLS") return;
+      assert.deepEqual(p.closeIds, [1n]);
+      assert.equal(p.leftOver, 0, "the stranger's pool cannot be the crossing, so it is not left over");
+    });
+    it(`${action}: a pool of a stranger's large ids alone is refused without calling them dust (W8-R1)`, () => {
+      const p = plan([stranger(2n, 2_500_000_000n, OTHER)], 0n, NEED, action);
+      assert.equal(p.kind, "NOTHING");
+      if (p.kind !== "NOTHING") return;
+      assert.doesNotMatch(p.reason, /dust/i);
+      assert.match(p.reason, /2500000000/);
+    });
+  }
+  it("a stranger's 100-unit pool does not outrank the account's own unprobed position in another pool", () => {
+    const p = plan([stranger(9n, 100n), { id: 1n, poolId: OTHER, valueUsdc: null, own: true }], 0n, NEED);
+    assert.equal(p.kind, "CALLS");
+    if (p.kind !== "CALLS") return;
+    assert.deepEqual(p.closeIds, [1n]);
+    assert.equal(p.leftOver, 0);
+  });
+  it("the value probe plans its one id whoever it belongs to", () => {
+    const probe = planBurn({ account: ACCOUNT_A, action: "burn-emergency", router: ROUTER, positions: [stranger(1n, null)], pools: pools(), idleUsdc: 0n, usdcNeeded: null, maxFeeBps: 0, minFinalityThreshold: 1000, bandToleranceBps: 100, nowS: 1_800_000_000n, txDeadlineS: 120, probe: true });
+    assert.equal(probe.kind, "CALLS");
+  });
+});

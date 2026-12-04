@@ -62,9 +62,19 @@ export interface PlannedPosition {
   /**
    * True for an id the direct venue staked for this account itself (its own record, `positionsOf`'s staked prefix):
    * a position Oilskin opened. Strangers can mint NFTs to the account but cannot add to that record, so these ids
-   * go first in every close, whatever their probe said (RT-20261124-23, review of Next up 32).
+   * go first in every close, whatever their probe said (RT-20261124-23, review of Next up 32). Also every id the
+   * direct venue's mint record names (RT-20261129-11) and every id the engine venue lists (its record is the
+   * depositor's only). In a burn plan these, ids the records cannot place, or a pool's probed value covering 95 % of
+   * the need, let a pool be the crossing (RT-20261126-20; see `stranger`).
    */
   own?: boolean;
+  /**
+   * RT-20261126-20 (third bypass; review W8-R2): true when the keeper's records VOUCH that this id is not the account's
+   * own — a direct-venue id outside the staked record while the mint record has read the account whole and does not
+   * name it. In a burn plan such an id counts only through its probed value, and only when that alone covers 95 % of the
+   * need. Absent (and not `own`): the records cannot place it, and it may be the account's own.
+   */
+  stranger?: boolean;
 }
 
 export interface PoolInfo {
@@ -440,6 +450,11 @@ export interface BurnPlanInput {
   bandToleranceBps: number;
   nowS: bigint;
   txDeadlineS: number;
+  /**
+   * The VALUE PROBE (`probeValues`): plan exactly these ids, whoever they belong to — the probe is a simulation that
+   * learns what an id returns and is never sent. A real burn never sets it (RT-20261126-20, third bypass).
+   */
+  probe?: boolean;
 }
 
 /** `needed` grossed up for a fee of `maxFeeBps` taken at delivery: the burn that still delivers `needed`. */
@@ -463,65 +478,71 @@ export function planBurn(input: BurnPlanInput): Plan {
   const fraction = BURN_FRACTION[input.action];
   if (!fraction) return { kind: "REFUSE", reason: `unknown burn action ${input.action}` };
   const grossNeeded = input.usdcNeeded === null ? null : grossForFee(input.usdcNeeded, input.maxFeeBps);
+  // RT-20261126-20: a burn opens a crossing, and while it is in flight every later firing of the rung waits on it
+  // (bridgeDecision) — so one that cannot answer the rung is worse than none. Which pools may be the crossing is decided
+  // FIRST, over every id the account holds in each pool, and the ids are then chosen among those pools only (review
+  // W8-R1: chosen by value first, a stranger's large id in another pool met burn-derisk's target alone, the account's own
+  // id was never chosen, and the plan fell through to NOTHING). A pool may be the crossing when
+  //   (i) an id in it that may be the account's own — `own` (the direct venue's staked or mint record, or the engine
+  //       venue's list), or one the records cannot yet place (not `stranger`: the mint record cannot vouch for the
+  //       account, review W8-R2) — is unprobed or known to carry a fee under the router's cap, with no floor on its value
+  //       (a real position smaller than the need still crosses: Next up 107, RT-20261126-27's later pools); or
+  //  (ii) the pool's PROBED value alone covers D29's TOPUP_SKIP_COVER_BPS (95 %) of what delivers the need after Circle's
+  //       fee — the line the idle-only rule below uses (with no need given: that it can carry a fee at all, as for idle
+  //       USDC; the Solana dispatcher always gives one, only a probe and the unit tests do not).
+  // A `stranger`'s unprobed id counts as nothing (third bypass, 1f02c85): a flood past the probe budget no longer makes
+  // its pool the crossing, nor does a 100-unit NFT (a fee cap of 1) for a 3,000 USDC rung. The probe (`probe`) plans its
+  // one id whoever it belongs to: a simulation, never sent.
+  const feeable = (p: PlannedPosition) => p.valueUsdc !== null && p.valueUsdc > 0n && !unfeeable(p.valueUsdc);
+  const heldIn = new Map<Hex, PlannedPosition[]>();
+  for (const p of input.positions) heldIn.set(p.poolId, [...(heldIn.get(p.poolId) ?? []), p]);
+  const known = (ps: readonly PlannedPosition[]) => ps.reduce((a, p) => a + (p.valueUsdc !== null && p.valueUsdc > 0n ? p.valueUsdc : 0n), 0n);
+  const mayBeCrossing = (ps: readonly PlannedPosition[]) =>
+    input.probe === true ||
+    ps.some((p) => (p.own === true || p.stranger !== true) && (p.valueUsdc === null || feeable(p))) ||
+    (grossNeeded !== null ? known(ps) * BPS >= grossNeeded * BigInt(TOPUP_SKIP_COVER_BPS) : ps.some(feeable));
+  const open = new Set([...heldIn].filter(([, ps]) => mayBeCrossing(ps)).map(([pool]) => pool));
+  const shut = [...heldIn].filter(([pool]) => !open.has(pool));
   let selection: Selection;
   try {
     // selectIds keys the fraction by action name: map the burn's onto the single-chain names it mirrors.
-    selection = selectIds(input.positions, input.action === "burn-emergency" ? "emergency-unwind" : "derisk", grossNeeded, input.idleUsdc, true);
+    selection = selectIds(input.positions.filter((p) => open.has(p.poolId)), input.action === "burn-emergency" ? "emergency-unwind" : "derisk", grossNeeded, input.idleUsdc, true);
   } catch (e) {
     return { kind: "REFUSE", reason: (e as Error).message };
   }
+  // What the shut pools hold, for the refusal: never "dust" by default — a shut pool may hold a stranger's large ids.
+  const lp =
+    shut.length === 0
+      ? "no LP value to close, and"
+      : `no LP position that can be the crossing (${shut.map(([pool, ps]) => `pool ${pool}: ids ${ps.map((p) => p.id).join(", ")}, known value ${known(ps)} base units`).join("; ")} — none is the account's own and unprobed or able to carry a fee, and none covers ${TOPUP_SKIP_COVER_BPS / 100} % of the need on its own), and`;
   if (selection.ids.length === 0 && input.idleUsdc === 0n) {
-    return { kind: "NOTHING", reason: "no LP value to close and no idle USDC to burn — only the owner can add USDC on Base" };
+    return { kind: "NOTHING", reason: `${lp} no idle USDC to burn — only the owner can add USDC on Base` };
   }
   const byPool = new Map<Hex, bigint[]>();
   const poolValue = new Map<Hex, bigint>();
-  /** What each pool's selected ids are KNOWN to return that can carry a fee: dust and 0 add nothing (RT-20261126-20). */
-  const poolFeeable = new Map<Hex, bigint>();
-  const poolUnprobed = new Set<Hex>();
   for (const p of selection.ids) {
     const arr = byPool.get(p.poolId) ?? [];
     arr.push(p.id);
     byPool.set(p.poolId, arr);
     poolValue.set(p.poolId, (poolValue.get(p.poolId) ?? 0n) + (p.valueUsdc ?? 0n));
-    const feeable = p.valueUsdc !== null && p.valueUsdc > 0n && !unfeeable(p.valueUsdc) ? p.valueUsdc : 0n;
-    poolFeeable.set(p.poolId, (poolFeeable.get(p.poolId) ?? 0n) + feeable);
-    if (p.valueUsdc === null) poolUnprobed.add(p.poolId);
   }
-  /** A pool this transaction may close: some id in it is known to carry a fee, or is unprobed (RT-20261126-20). */
-  const qualifies = (pool: Hex) => (poolFeeable.get(pool) ?? 0n) > 0n || poolUnprobed.has(pool);
-  // Review of 9cb19e9: pools that qualify first, then by summed probed value — ranked on value alone, one stranger dust
-  // id in another pool (an unprobed id counts 0) outranked the account's own position and the whole burn was NOTHING.
+  // Every chosen pool may be the crossing; the largest summed probed value goes first (an unprobed id counts 0).
   const pools = [...byPool.keys()].sort((a, b) => {
-    const aq = qualifies(a);
-    const bq = qualifies(b);
-    if (aq !== bq) return aq ? -1 : 1;
     const av = poolValue.get(a) ?? 0n;
     const bv = poolValue.get(b) ?? 0n;
     return bv > av ? 1 : bv < av ? -1 : 0;
   });
-  // RT-20261126-20: a burn opens a crossing, and while it is in flight every later firing of the rung waits on it
-  // (bridgeDecision) — so one that cannot answer the rung is worse than none. A burn with no LP value to close is
-  // planned only when the idle USDC covers at least TOPUP_SKIP_COVER_BPS (D29, 95 %) of what delivers the need after
-  // Circle's fee, or, with no need given, when it can carry a fee under the router's cap at all (`unfeeable`). Anything
-  // less is NOTHING: the Base leg is refused and the Solana side answers the rung (reserve, keeper-funded sale) the same
-  // tick (CC-2).
+  // A burn of idle USDC alone (no pool may be the crossing) is planned only when the idle USDC covers at least
+  // TOPUP_SKIP_COVER_BPS (D29, 95 %) of what delivers the need after Circle's fee, or, with no need given, when it can
+  // carry a fee under the router's cap at all (`unfeeable`). Anything less is NOTHING: the Base leg is refused and the
+  // Solana side answers the rung (reserve, keeper-funded sale) the same tick (CC-2).
   // Review of 935d258: the full grossed-up need as the floor left 99 % of it unused on Base whenever the Solana side
   // had no reserve and no sale allowance. D29 is the founder's line for this same question — is USDC the Account already
   // holds near enough to a rung's need to be the answer rather than another route (there, a crossing or a ZEC sale;
   // here, the reserve or a sale) — so it is reused, not a new number.
-  // Triage bypass a79f537: "no LP value" meant "no ids selected", so a stranger's dust LP NFT sent to an LP-less account
-  // was selected, burned with maxFee 0 and became the crossing. It now means no value KNOWN to carry a fee in the pool
-  // this transaction closes (one pool per transaction, RT-20261126-27): an id probed too small to carry any fee under
-  // the router's cap (`unfeeable`) or at 0 adds nothing, and a plan whose only closable value is that is held to the
-  // idle-only rule. An unprobed id is not nothing — it may be the real position behind a spent probe budget (8124add)
-  // and it is exactly the burn path's value probe — so it keeps the plan, as does any id known to carry a fee: a real
-  // position smaller than the need still crosses (Next up 107, RT-20261126-27's later pools).
-  // A dust-only pool is passed over for the next one that qualifies; the burn is held to the idle-only rule only when no
-  // pool does.
-  const burnPool = pools[0];
-  const dustOnly = burnPool !== undefined && !qualifies(burnPool);
-  if (burnPool === undefined || dustOnly) {
-    const lp = dustOnly ? `only dust or zero-valued LP ids to close (pool ${burnPool}: ${byPool.get(burnPool)!.join(", ")}), and` : "no LP value to close, and";
+  // Triage bypass a79f537: a stranger's dust LP NFT sent to an LP-less account was selected, burned with maxFee 0 and
+  // became the crossing; an id probed too small to carry any fee (`unfeeable`) or at 0 never opens its pool (above).
+  if (pools.length === 0) {
     if (grossNeeded !== null && input.idleUsdc * BPS < grossNeeded * BigInt(TOPUP_SKIP_COVER_BPS)) {
       return { kind: "NOTHING", reason: `${lp} the ${input.idleUsdc} idle USDC base units on Base cover under ${TOPUP_SKIP_COVER_BPS / 100} % of the ${grossNeeded} that delivers the ${input.usdcNeeded} the rung needs after Circle's fee — not worth a crossing; the Solana side answers` };
     }
@@ -577,8 +598,8 @@ export function planBurn(input: BurnPlanInput): Plan {
   const firstPool = closeIds.length > 0 ? pools[0] : undefined;
   // Counted in whole transactions' worth of ids (review of Next up 42, M2): the capped re-arm allows ⌈first leftover /
   // MAX_CLOSE_IDS_PER_TX⌉ free sends, and every remaining pool now needs a send of its own.
-  // A dust-only pool is not left over (review of 9cb19e9): a re-arm that reached it alone would plan NOTHING.
-  const otherIds = pools.slice(firstPool === undefined ? 0 : 1).filter(qualifies).reduce((n, p) => n + Math.ceil((byPool.get(p)?.length ?? 0) / MAX_CLOSE_IDS_PER_TX) * MAX_CLOSE_IDS_PER_TX, 0);
+  // A pool that cannot be the crossing is never chosen, so never left over (review of 9cb19e9, W8-R1).
+  const otherIds = pools.slice(firstPool === undefined ? 0 : 1).reduce((n, p) => n + Math.ceil((byPool.get(p)?.length ?? 0) / MAX_CLOSE_IDS_PER_TX) * MAX_CLOSE_IDS_PER_TX, 0);
   const expectedProceedsUsdc = firstPool === undefined ? selection.expectedProceedsUsdc : (poolValue.get(firstPool) ?? 0n) + input.idleUsdc;
   return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc, sizing: selection.sizing, leftOver: selection.leftOver + otherIds };
 }

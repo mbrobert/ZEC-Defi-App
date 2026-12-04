@@ -159,6 +159,9 @@ function solanaDispatcher(w: ReturnType<typeof world>, baseBurner: KeeperBaseBur
     // Base dispatcher (Next up 50 refuses every burn without one) and a lookup table here (Next up 54 routes no burn
     // without one) — without them the rig stopped before the code the row is about.
     cctpLookupTable: Keypair.generate().publicKey,
+    // Setup (founder's standing permission, 2026-12-02 triage; W8): a second Solana source that agrees (RT-20261126-6).
+    // Without one the Solana dispatcher never asks the Base leg, so the end-to-end case passed whatever planBurn did.
+    crossCheck: { readAccount: async () => (await w.reader.discover())[0]!.view, snapshot: w.reader.snapshot } as unknown as SolanaReader,
     notifier: { channels: ["test"], hasPersonChannel: true, failures: 0, deliver: async (e: KeeperEvent) => (events.push(e), { personReached: true }) } as unknown as Notifier,
   });
   return { d, lines: sink.lines as string[] };
