@@ -190,6 +190,45 @@ describe("RT-20261129-11 triage bypass 2: flooding attacker accounts are set asi
   });
 });
 
+describe("RT-20261129-11 triage bypass 3: a held block's accounts are marked read only after their logs are persisted", () => {
+  it("a write that fails while the victim's logs are handed over leaves it unread: it is read again and recorded; a sweep reports its progress", async () => {
+    const chain = newMockChain();
+    const oil = new MockOilskin(chain, { router: ROUTER, lpVenue: LP_VENUE, lpVenueDirect: LP_VENUE_DIRECT_ADDR });
+    provider(chain, K);
+    const attackers = Array.from({ length: 63 }, (_, i) => addr("ab", i));
+    chain.blockNumber = 100n;
+    oil.emitLpMinted(ACCOUNT_A, 7n, false);
+    let id = 100_000n;
+    for (const a of attackers) for (let j = 0; j < 6; j++) oil.emitLpMinted(a, id++, false); // each under the cap alone
+    const registered = [ACCOUNT_A, ...attackers];
+    const scanner = new LpMintScanner(chain.publicClient(), LP_VENUE_DIRECT_ADDR, { ...OPTS, accounts: () => registered });
+    const record = { cursor: -1n, ids: new Set<bigint>() };
+    let failOnce = true;
+    let progress = 0;
+    const onWindow = async (found: { account: Address; id: bigint }[], last: bigint) => {
+      if (failOnce && found.some((f) => f.id === 7n)) {
+        failOnce = false;
+        throw new Error("mock: store write failed");
+      }
+      record.cursor = last;
+      for (const f of found) if (f.account === ACCOUNT_A.toLowerCase()) record.ids.add(f.id);
+    };
+    const outcomes: string[] = [];
+    for (let t = 0; t < 40 && record.cursor < 1_999n; t++) {
+      try {
+        await scanner.scan(record.cursor + 1n, 1_999n, onWindow, undefined, Number.POSITIVE_INFINITY, () => void progress++);
+        outcomes.push("ok");
+      } catch (e) {
+        outcomes.push((e as Error).message);
+      }
+    }
+    assert.equal(failOnce, false, "the write failed once");
+    assert.equal(record.cursor, 1_999n, JSON.stringify(outcomes));
+    assert.ok(record.ids.has(7n), JSON.stringify(outcomes));
+    assert.ok(progress > 0, "every answered filtered read is reported to the watchdog");
+  });
+});
+
 describe("RT-20261129-11 triage bypass 2: the store's incomplete marks", () => {
   const V = LP_VENUE_DIRECT_ADDR;
   it("one mark per registered account, at the first block left out; an unregistered account is never marked; the mark survives a reload and a malformed one is refused", async () => {

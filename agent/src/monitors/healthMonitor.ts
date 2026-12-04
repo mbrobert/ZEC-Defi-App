@@ -884,7 +884,8 @@ export class HealthMonitor {
         handle.bump();
       },
       handle.signal,
-      stopAtMs
+      stopAtMs,
+      () => handle.bump()
     );
     if (found > 0 || through < to) log.info("direct venue mints recorded", { found, through: through.toString(), behind: through < to });
     // RT-20261129-11 review: an account whose own mints in one block are more than the provider returns even filtered
