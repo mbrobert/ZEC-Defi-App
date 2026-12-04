@@ -848,20 +848,20 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    the prompt, but a change accepted inside the signing window still binds a list the owner never read. Add an
    expected-hash argument that reverts on mismatch (an ABI change; the router has 22 B of EIP-170 margin, so room is
    made first). Money path, plan mode. touches: `contracts/src/router`, `contracts/test`, `web/lib`, the ABI files.
-150. [~ 2026-12-02 builder] **The keeper protects through another allowed collateral when the dominant one is paused** (review of `78b822f`,
+150. [x] 8b47913 (on KeeperAssetNotAllowed with the owner's flag still true — the list changed — the keeper tries the other held collaterals, largest first, whose exit list reaches every venue owing above dust, and sends through the first whose own simulation passes; a revoked or never-allowed collateral, an unreadable flag or no venue reader keeps the hold; one send per dispatch; probes run once; the owner is told by an unawaited warn. Limit: an owing venue redeployed over the SAME book is not counted covered — item 158) **The keeper protects through another allowed collateral when the dominant one is paused** (review of `78b822f`,
    Low): the keeper names the account's largest collateral, so a venue change on it stops all protection until the
    owner re-allows, even when an unchanged collateral's unwind would repay the same debt. On KeeperAssetNotAllowed,
    try the other held collaterals whose exit lists owe that debt. Money path, plan mode. touches: `agent/src/dispatch`,
    `agent/test`.
-151. [~ 2026-12-02 builder] **Mark which lending contracts are new on the re-allow screen** (review of `78b822f`, Low): the list is shown in
+151. [x] db1ff19, f20af0e (the router's keeperVenuesHash read from slot 4, pinned by KeeperVenuesHashSlot.t.sol and cross-checked with keeperAssetAllowed; never / known / unknown, never "none new" when it cannot tell; full addresses in the plain sentence) **Mark which lending contracts are new on the re-allow screen** (review of `78b822f`, Low): the list is shown in
    full, but nothing says which contract arrived since the owner last allowed the keeper (VenueChangeAccepted after the
    account's last KeeperAssetSet). touches: `web/lib`, `web/app/dashboard`, `web/test`.
-152. [~ 2026-12-02 builder] **A reload after an unread open re-offers Start** (review of `867f2f2`, Low): the in-flight record keeps the
+152. [x] 2557897, 19c21ca, 7918969, e1942e5, 3bd6c48, 7d78bca, bc0996f (one guard per wallet written by runOpen; refusal before any prompt; viem's onReplaced kept — a cancelled/replaced send is not run on every flow; the unread/landed panels and their releases; six review rounds, the last converged with nothing Medium or above. Founder's default: an unread open is released by the owner's judgement after a reload and a node "no receipt", not a nonce read. Not covered: another browser/device; a non-refusal wallet error before any hash — item 156) **A reload after an unread open re-offers Start** (review of `867f2f2`, Low): the in-flight record keeps the
    open's hash and the banner says to check Positions, but runOpen itself does not refuse while an open it sent is
    unread; and a wallet-cancelled or replaced open can resolve as the replacement's receipt (viem). Refuse before any
    prompt while an un-completed open record holds a submitted hash; treat a replaced/cancelled open as not opened.
    Money path, plan mode. touches: `web/lib`, `web/components/wizard`, `web/test`.
-153. [~ 2026-12-02 builder] **runOpen signs an empty keeper grant for a caller with no limits** (review of `214eeac`, Low, latent):
+153. [x] 0f7ab94 (encodeGrantWrite refuses an empty list for every caller; runOpen's grant step refuses a missing sizing by name with the position open) **runOpen signs an empty keeper grant for a caller with no limits** (review of `214eeac`, Low, latent):
    `tokenLimits: grantDecision ? … : (grantLimits ?? [])` — a caller that passes no limits (no page does) would re-grant
    with no lines, deleting every budget. Refuse instead. touches: `web/lib`, `web/test`.
 154. [x] ce5225f (read on mainnet: the precompile IS the all-positions `marginSummary`, isolated included — `ntlPos` carries an isolated short, `_short`'s check passes, the owner's reduce is not refused; VERIFIED-PERPS-FACTS §7.2a; no code change) **Read whether HyperCore's margin summary counts an isolated position, before trusting the owner's exit on
@@ -880,6 +880,24 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    `protect` for it. Options: P1 applies to opening only and an existing cross short keeps its ladder; or the venue
    refuses `protect` too when the market is isolated-only. blocked: founder decision. touches: `agent/src/perps`,
    `agent/test` (or `contracts/src/venues`).
+156. [ ] **An open whose wallet call errors after broadcast writes no guard** (final review of Next up 152, Low, older than
+   it — the open's twin of RT-20261128-61): `runOpen` treats every throw before a hash as "nothing was broadcast", so a
+   WalletConnect request that times out while the phone wallet sends leaves no `oilskin.openSent` record and "Try again"
+   can sign a second open of the same size. Use `isEvmWalletRefusal`: a non-refusal throw writes a maybe-sent guard (no
+   hash) whose only release is the owner's after a reload. Money path, plan mode. touches: `web/lib/execute.ts`,
+   `web/lib/inflight.ts`, `web/components/wizard`, `web/test`.
+157. [ ] **An owner's open runs whichever lending contract is current when it mines** (review of the Next up 149 design,
+   Low): 149 binds the keeper's re-allow to the list shown, but `openLeveragedLp` / `openBorrowOnly` still enter
+   `_entryVenueFor(asset)` as it stands at mining, and `_allowOnOwnerOpen` records that one-venue list — a venue swap
+   accepted inside the open's signing window (or a stuck open mined past the timelock) is entered unseen. The web
+   refuses while a change is announced; the router does not. An expected-venue argument needs EIP-170 room (the router
+   has about 28 B). Money path, plan mode, founder decision on room. touches: `contracts/src/router`, `web/lib`, the
+   ABI files.
+158. [ ] **The keeper's fallback collateral must reach every owing venue, even one over the same book** (Next up 150, Low):
+   a venue redeployed over the same Aave pool or Morpho market reports the same debt as the old one, so a fallback
+   collateral whose list holds only the old venue is refused although its repay clears that very book; and candidates
+   are only the worst venue's collateral shares. Count an owing venue as covered when the venue reader shows it reads the
+   same book as a covered one; consider allowed assets held elsewhere. touches: `agent/src/dispatch`, `agent/test`.
 38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
