@@ -96,6 +96,18 @@ export interface Notifier {
   readonly hasPersonChannel: boolean;
 }
 
+/**
+ * What `MultiNotifier.deliver` rejects with when a channel refused the event. `personReached`: a person-facing channel
+ * took it all the same (review W9-R4) — a caller that tells something once may count that as told, so one broken webhook
+ * does not re-send a critical page on every tick.
+ */
+export class NotificationNotDelivered extends Error {
+  constructor(message: string, readonly personReached: boolean) {
+    super(message);
+    this.name = "NotificationNotDelivered";
+  }
+}
+
 /** Fan-out: an event is delivered if EVERY channel accepted it; it reached a person if any person-facing one did. */
 export class MultiNotifier implements Notifier {
   private failed = 0;
@@ -134,7 +146,7 @@ export class MultiNotifier implements Notifier {
         rung: e.rung,
         errors,
       });
-      throw new Error(`notification not delivered (${errors.join("; ")})`);
+      throw new NotificationNotDelivered(`notification not delivered (${errors.join("; ")})`, personReached);
     }
     return { personReached };
   }

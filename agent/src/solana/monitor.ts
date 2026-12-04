@@ -19,7 +19,7 @@ import { OBSERVE_ONLY_SENT_NOTE } from "../dispatch/observeOnly.js";
 import { KAMINO_ZCASH_MARKET, MIN_LADDER_ENTRY_HF, ladderBpsFor } from "@zyo/shared";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import type { Logger } from "../log.js";
-import { eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js";
+import { NotificationNotDelivered, eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js";
 import { AbortedError, DeadlineError, withDeadline } from "../services/deadline.js";
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord, type SentVersionRecord } from "../store/keeperStore.js";
 import type { PersistSentVersions } from "../dispatch/types.js";
@@ -236,17 +236,20 @@ export class SolanaMonitor {
   }
 
   /**
-   * Deliver one event; never throws. Returns whether it was delivered (true with no notifier: there is no one to retry
-   * for) — RT-20261126-39 (triage): a caller that tells a state once marks it told only when this is true.
+   * Deliver one event; never throws. Returns whether it was TOLD — RT-20261126-39 (triage): a caller that tells a state
+   * once marks it told only when this is true. Told = a person-facing channel took it (review W9-R4: even when another
+   * channel, a broken webhook say, refused it — else the critical page went out again every tick), or it was delivered
+   * and no channel reaches a person at all (nobody to retry for; true with no notifier, too).
    */
   private async emit(e: Omit<KeeperEvent, "at">): Promise<boolean> {
-    if (!this.d.notifier) return true;
+    const n = this.d.notifier;
+    if (!n) return true;
     try {
-      await this.d.notifier.deliver(eventNow({ ...e, detail: { chain: "solana", ...(e.detail ?? {}) } }, this.now));
-      return true;
-    } catch {
+      const d = await n.deliver(eventNow({ ...e, detail: { chain: "solana", ...(e.detail ?? {}) } }, this.now));
+      return d.personReached || !n.hasPersonChannel;
+    } catch (err) {
       /* MultiNotifier logged it; delivery never breaks a tick */
-      return false;
+      return err instanceof NotificationNotDelivered && err.personReached;
     }
   }
 

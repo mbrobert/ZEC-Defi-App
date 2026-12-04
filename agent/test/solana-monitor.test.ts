@@ -14,7 +14,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { KAMINO_ZCASH_MARKET, LOAN_DUST_UNITS, rungById } from "@zyo/shared";
 import type { PersistSentVersions } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
-import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
+import { MultiNotifier, type Delivery, type KeeperEvent, type Notifier } from "../src/notify/notifier.js";
 import { SolanaObserveOnlyDispatcher, type SolanaDispatchIntent, type SolanaDispatchRecord, type SolanaDispatchResult, type SolanaDispatcher } from "../src/solana/dispatcher.js";
 import { SOLANA_LADDER } from "../src/solana/keeper.js";
 import { NULL_ORACLE, PK, SF_ONE, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
@@ -1587,6 +1587,26 @@ describe("fresh-eyes review of the lost-burn hold (H2, M1, M2)", () => {
     assert.equal(after.bridge, undefined);
     assert.equal(after.sentNonce, undefined, "the closed crossing's nonce is not a lost burn");
     assert.equal(after.closeIds, undefined);
+    await r.close();
+  });
+});
+
+describe("review W9-R4: a deleveraging warning a person received is told, though another channel refused it", () => {
+  it("a broken webhook beside a person-facing channel that delivered: the critical page goes out once, not every tick", async () => {
+    const r = await rig();
+    r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC); // HF 1.63
+    await r.tick();
+    const paged: KeeperEvent[] = [];
+    const multi = new MultiNotifier(new Logger(memorySink().sink, "debug"), [
+      { name: "pager", reachesAPerson: true, send: async (e) => void paged.push(e) },
+      { name: "webhook", reachesAPerson: true, send: async () => { throw new Error("webhook returned 500"); } },
+    ], 1_000);
+    r.notifier.personReached = true;
+    r.notifier.deliver = (e: KeeperEvent) => multi.deliver(e);
+    r.world.deleverageMarkedAtS = r.world.nowS;
+    for (let i = 0; i < 6; i++) await r.tick();
+    const told = paged.filter((e) => e.kind === "escalation" && (e.reasons ?? []).some((x) => /auto-deleveraging/.test(x)));
+    assert.equal(told.length, 1, `paged ${told.length} times`);
     await r.close();
   });
 });
