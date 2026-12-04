@@ -880,6 +880,7 @@ export class SolanaMonitor {
           if (!d || d.bridge || d.sentNonce !== record.sentNonce) return;
           delete d.sentNonce;
           delete d.sentNonceAt;
+          delete d.latestSendAt;
           delete d.sentTxHash;
           delete d.sentVersions;
           delete d.closeIds;
@@ -960,6 +961,9 @@ export class SolanaMonitor {
         if (info.nonce !== undefined && (!sameNonce || d.sentNonceAt === undefined)) d.sentNonceAt = nowIso;
         // Fourth triage bypass: the FIRST burn's time, never reset by a re-send at a new nonce (only a landed burn clears it).
         if (info.nonce !== undefined && d.firstSentAt === undefined) d.firstSentAt = nowIso;
+        // Sixth triage bypass: every pre-send write is a newly planned burn (a new call, a new deadline), a re-plan at the
+        // same nonce included — its own time bounds the hold by its validity. (A re-price goes through preVersionBurn.)
+        if (info.nonce !== undefined) d.latestSendAt = nowIso;
         d.sentNonce = info.nonce;
         d.sentTxHash = info.txHash;
         d.closeIds = info.closeIds.map(String);
@@ -1094,7 +1098,7 @@ export class SolanaMonitor {
     const patch: Partial<Disp> = { attempts, updatedAt: nowIso, txHash: bridged ? rec.txHash : (sig ?? rec.txHash) };
     // closed: no longer in flight, nothing undelivered — and its nonce is no burn that may be out (fresh-eyes review, H2:
     // left set, the record read as a lost-answer burn the moment its bridge was cleared)
-    const closeLost = () => Object.assign(patch, { sentNonce: undefined, sentNonceAt: undefined, sentTxHash: undefined, sentVersions: undefined, closeIds: undefined, closeLeftOver: undefined });
+    const closeLost = () => Object.assign(patch, { sentNonce: undefined, sentNonceAt: undefined, latestSendAt: undefined, sentTxHash: undefined, sentVersions: undefined, closeIds: undefined, closeLeftOver: undefined });
     if (endCrossing) {
       patch.bridge = undefined;
       closeLost();

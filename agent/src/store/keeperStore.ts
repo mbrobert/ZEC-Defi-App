@@ -270,6 +270,12 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
    * Cleared only when a burn of the record lands (a crossing opens). Absent on a Base record and on older records.
    */
   firstSentAt?: string;
+  /**
+   * RT-20261126-35 (sixth triage bypass): when the LATEST newly planned Base burn of this record was persisted (ISO) —
+   * every pre-send write, a re-plan at the same nonce included (a new call, a new deadline). A re-priced version of the
+   * same transaction keeps it. The lost-burn hold lasts at least that burn's own validity from it.
+   */
+  latestSendAt?: string;
   /** Ids the plan intended to close, persisted with the key. */
   closeIds?: string[];
   /**
@@ -650,6 +656,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
     }
     if (d.sentNonceAt !== undefined && !(typeof d.sentNonceAt === "string" && Number.isFinite(Date.parse(d.sentNonceAt)))) throw new StoreError(`dispatch ${d.key}: sentNonceAt malformed`);
     if (d.firstSentAt !== undefined && !(typeof d.firstSentAt === "string" && Number.isFinite(Date.parse(d.firstSentAt)))) throw new StoreError(`dispatch ${d.key}: firstSentAt malformed`);
+    if (d.latestSendAt !== undefined && !(typeof d.latestSendAt === "string" && Number.isFinite(Date.parse(d.latestSendAt)))) throw new StoreError(`dispatch ${d.key}: latestSendAt malformed`);
     if (d.disarmHf !== undefined && !(typeof d.disarmHf === "number" && Number.isFinite(d.disarmHf) && d.disarmHf > 0)) {
       throw new StoreError(`dispatch ${d.key}: disarmHf malformed`);
     }

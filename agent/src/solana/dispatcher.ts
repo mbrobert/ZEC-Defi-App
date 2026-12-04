@@ -121,7 +121,7 @@ export function lostBurnOf(d: Pick<SolanaDispatchRecord, "sentNonce" | "bridge">
  * RT-20261126-35 (fourth triage bypass): measured from the record's FIRST burn (`firstSentAt`) when it has one — a burn
  * proven not sent and re-sent at a new nonce re-stamped `sentNonceAt`, and the window was renewed for hours.
  */
-export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "createdAt" | "firstSentAt">, nowMs: number, hold?: { stallS: number; validityS: number | null }): number {
+export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "createdAt" | "firstSentAt" | "latestSendAt">, nowMs: number, hold?: { stallS: number; validityS: number | null }): number {
   const first = Date.parse(d.firstSentAt ?? d.sentNonceAt ?? d.createdAt);
   if (!Number.isFinite(first)) return Number.POSITIVE_INFINITY;
   if (!hold) return Math.max(0, Math.floor((nowMs - first) / 1000));
@@ -129,7 +129,9 @@ export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "crea
   // held burn can still land (else the Solana side acts and the burn lands after: both chains answer one need). Without
   // a known validity, the latest burn is held a whole stall window, as before 53ce649. Returned as an effective age, so
   // `age < stallS` is "still held" wherever it is compared.
-  const last = Date.parse(d.sentNonceAt ?? d.createdAt);
+  // Sixth triage bypass: the latest NEWLY PLANNED burn's own time (a re-plan at the same nonce has a new deadline), not
+  // the nonce's first time.
+  const last = Date.parse(d.latestSendAt ?? d.sentNonceAt ?? d.createdAt);
   const lastEnd = Number.isFinite(last) ? last + (hold.validityS ?? hold.stallS) * 1000 : first + hold.stallS * 1000;
   const endMs = Math.max(first + hold.stallS * 1000, lastEnd);
   return Math.max(0, Math.floor((nowMs - (endMs - hold.stallS * 1000)) / 1000));
