@@ -8,7 +8,7 @@ import { ContractFunctionRevertedError, decodeFunctionData, encodeErrorResult } 
 import { ENTRY_CHECK_ABI, entryGuardPlain } from "../lib/entryGuard";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 import { MAX_QUOTE_DIVERGENCE } from "../lib/quote";
-import { buildOpenPlan, DEMO_DEPLOYMENT, type Deployment, type OpenPlanInput } from "../lib/plan";
+import { buildOpenPlan, DEMO_DEPLOYMENT, keeperVenuesHash, type Deployment, type OpenPlanInput } from "../lib/plan";
 import { assessGas, estimateForWrite } from "../lib/gas";
 import { bandFromSqrtPrice, isInRange, isqrt, token1ShareOfValue, usdcShareOfValue } from "../lib/tickmath";
 import { clearInflight, isInterrupted, loadInflight, nextPendingStep, saveInflight, type InflightFlow } from "../lib/inflight";
@@ -1149,6 +1149,8 @@ test("review of Next up 44: the allow step comes after the open and before the g
   assert.deepEqual(writes.map((w) => w.functionName), ["approve", "createAccountAndExec", "exec", "grant"]);
   const inner = decodeFunctionData({ abi: ROUTER_ABI, data: (writes[2].args as unknown as [string, bigint, Hex])[2] });
   assert.equal(inner.functionName, "setKeeperAsset");
+  // Next up 149: /new signs the hash of the list it showed (input.keeperAssetVenues), not of a re-read.
+  assert.deepEqual(inner.args, [BASE_TOKENS.cbBTC.address, keeperVenuesHash([CUR_VENUE as Address, OLD_VENUE as Address])]);
 });
 
 test("review of Next up 44: no list passed adds no allow step; a one-contract list passed (an out-of-date record) adds it", () => {

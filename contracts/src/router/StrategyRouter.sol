@@ -285,6 +285,9 @@ contract StrategyRouter is Peripheral {
     error KeeperAssetNotAllowed(address account, address asset);
     /// @notice `setKeeperAsset` was reached on the keeper path; only the owner widens what a keeper may name.
     error KeeperCannotSetAsset(address account);
+    /// @notice `setKeeperAsset` named a hash that is not the asset's exit-venue list now: the list changed after the owner
+    ///         read it (Next up 149). No arguments: the caller named the asset, and EIP-170 leaves no room for one.
+    error KeeperVenuesChanged();
     error Expired(uint256 deadline);
     error AssetNotRegistered(address asset);
     error AssetDisabled(address asset, string note);
@@ -638,27 +641,34 @@ contract StrategyRouter is Peripheral {
     ///         `keeperVenuesHash`, the asset's exit-venue list as it stood when the owner allowed it.
     mapping(address account => mapping(address asset => bool)) public keeperAssetAllowed;
     /// @dev account => asset => keccak256 of `_exitVenues(asset)` when the owner allowed it (zero = never, or revoked).
-    ///      Set by `setKeeperAsset(asset, true)`; an owner open records it only when none is recorded (founder,
+    ///      Set by `setKeeperAsset(asset, hash)` to the hash the owner read (it must be the list's now, Next up 149);
+    ///      an owner open records it only when none is recorded (founder,
     ///      2026-12-01: an open never accepts a changed list for the keeper). Internal: a getter does not fit EIP-170.
     mapping(address account => mapping(address asset => bytes32)) internal keeperVenuesHash;
 
     // ------------------------------------------------------ cross-chain (BUILD-PLAN D6 / A5)
 
+    /// @notice Allow (or stop allowing) a keeper's `unwind` to name `asset` for the calling account.
+    /// @dev Called BY the account. Refused on the keeper path, so a keeper cannot widen its own reach even
+    ///      under a grant that names this selector. `venuesHash` is keccak256(abi.encode(list)) of the exit-venue
+    ///      list the owner READ (current venue first, then each previous one): zero revokes and never reads the
+    ///      registry; any other value must equal the list's hash when this lands, or `KeeperVenuesChanged` — a list
+    ///      changed after the owner read it (a venue swap accepted inside the signing window, a stuck allow mined
+    ///      after a timelock ran, a lying RPC) is never bound (Next up 149).
+    function setKeeperAsset(address asset, bytes32 venuesHash) external {
+        if (_onKeeperPath(msg.sender)) revert KeeperCannotSetAsset(msg.sender);
+        if (asset == address(0)) revert ZeroAddress();
+        bool allowed = venuesHash != bytes32(0);
+        if (allowed && venuesHash != keccak256(abi.encode(_exitVenues(asset)))) revert KeeperVenuesChanged();
+        keeperAssetAllowed[msg.sender][asset] = allowed;
+        keeperVenuesHash[msg.sender][asset] = venuesHash;
+        emit KeeperAssetSet(msg.sender, asset, allowed);
+    }
+
     /// @notice Record (or clear, with zero) the calling account's Solana USDC token account.
     /// @dev Called BY the account with a plain `exec` (no callback needed). Only the owner can make the
     ///      account call this unless a grant names this selector, which no product flow issues: a
     ///      keeper grant for `closeLpAndBurn` alone cannot move the destination.
-    /// @notice Allow (or stop allowing) a keeper's `unwind` to name `asset` for the calling account.
-    /// @dev Called BY the account. Refused on the keeper path, so a keeper cannot widen its own reach even
-    ///      under a grant that names this selector.
-    function setKeeperAsset(address asset, bool allowed) external {
-        if (_onKeeperPath(msg.sender)) revert KeeperCannotSetAsset(msg.sender);
-        if (asset == address(0)) revert ZeroAddress();
-        keeperAssetAllowed[msg.sender][asset] = allowed;
-        keeperVenuesHash[msg.sender][asset] = allowed ? keccak256(abi.encode(_exitVenues(asset))) : bytes32(0);
-        emit KeeperAssetSet(msg.sender, asset, allowed);
-    }
-
     function setSolanaRecipient(bytes32 recipient) external {
         solanaRecipient[msg.sender] = recipient;
         emit SolanaRecipientSet(msg.sender, recipient);

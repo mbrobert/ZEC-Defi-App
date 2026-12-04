@@ -912,8 +912,9 @@ export async function runKeeperAsset(
     return null;
   }
   if (pending) {
-    // Review of Next up 44: the router records the list as it is when this transaction lands — not the one shown.
-    emit({ type: "blocked", step, reason: `Nothing was signed: ${pending}, and allowing the keeper now could bind it to whatever list is in place when your transaction lands. Allow it after the change takes effect, when you can read the new list.` });
+    // Review of Next up 44, kept by Next up 149 as belt and braces: the router now refuses an allow whose list changed
+    // before it lands, so the owner would only lose the fee — read the new list once the change takes effect.
+    emit({ type: "blocked", step, reason: `Nothing was signed: ${pending}. If it takes effect before your transaction lands, the router refuses the allow and only the network fee is spent. Allow it after the change takes effect, when you can read the new list.` });
     return null;
   }
   const same = now.length === i.shown.length && now.every((v, n) => v.toLowerCase() === i.shown[n]!.toLowerCase());
@@ -921,7 +922,9 @@ export async function runKeeperAsset(
     emit({ type: "blocked", step, reason: "The registry's lending contracts for this collateral changed since you read them, so nothing was signed. Read the new list and try again." });
     return null;
   }
-  return guardedWrite(ctx, step, encodeKeeperAssetWrite(i.account, i.router, i.asset), emit);
+  // Next up 149: the hash of the list SHOWN (equal to the re-read here) — the router refuses it if the list changes
+  // before this lands, so a change accepted inside the signing window, or a lying read, is never bound.
+  return guardedWrite(ctx, step, encodeKeeperAssetWrite(i.account, i.router, i.asset, i.shown), emit);
 }
 
 export async function runRevokeAll(ctx: RunContext, account: Address, emit: Emit): Promise<Hex | null> {

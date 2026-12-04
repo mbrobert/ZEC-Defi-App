@@ -12,6 +12,7 @@ import {ICollateralRegistry} from "../../src/interfaces/ICollateralRegistry.sol"
 import {IMorphoBlue, MarketParams} from "../../src/interfaces/IMorphoBlue.sol";
 import {IPermit2} from "../../src/interfaces/IPermit2.sol";
 import {Call} from "../../src/interfaces/IOilskinAccount.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
 
 /// @notice `EntryFloor.t.sol`, replayed against `MorphoBlueVenue` over the two Base markets read
 ///         from the chain on 2026-09-07 (cbBTC/USDC and WETH/USDC, both 86 % LLTV — VERIFIED-BASE-FACTS).
@@ -247,8 +248,9 @@ contract MorphoEntryFloorRegressionTest is Fixture {
         // Opened at the advertised maximum, floor(8600 × 100 / 125) = 6880 bps: HF 1.25, the floor.
         uint256 offered = _usdc(PRICE_CBBTC_E8, registry.maxOfferedLtvBps(address(cbbtc)));
         _ownerExec(address(router), abi.encodeCall(StrategyRouter.openBorrowOnly, (_borrowOnly(ONE_CBBTC, offered, 5))));
+        bytes32 listHash = exitVenuesHash(registry, address(cbbtc)); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true))); // Next up 44: a list with a previous venue needs the owner's explicit allow
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), listHash))); // Next up 44: a list with a previous venue needs the owner's explicit allow
         vm.prank(alice);
         acct.grant(
             keeper, _perm(address(router), StrategyRouter.unwind.selector, _limits1(address(usdc), 10_000e6), 0)

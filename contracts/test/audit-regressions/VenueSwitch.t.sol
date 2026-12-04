@@ -7,6 +7,7 @@ import {CollateralRegistry} from "../../src/registry/CollateralRegistry.sol";
 import {MorphoBlueVenue} from "../../src/venues/MorphoBlueVenue.sol";
 import {Call} from "../../src/interfaces/IOilskinAccount.sol";
 import {ICollateralVenue} from "../../src/interfaces/ICollateralVenue.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
 
 /// @notice Audit wave 2, M-HIGH-1 (`docs/AUDIT-2026-09-07.md`): a registry venue switch used to
 ///         strand every open position on the previous venue. `StrategyRouter.unwind` resolved the
@@ -96,8 +97,9 @@ contract VenueSwitchRegressionTest is Fixture {
         vm.prank(keeper);
         vm.expectRevert(abi.encodeWithSelector(StrategyRouter.KeeperAssetNotAllowed.selector, address(acct), asset));
         acct.execAsKeeper(_one(_callP(address(router), abi.encodeCall(StrategyRouter.unwind, (probe)))));
+        bytes32 listHash = exitVenuesHash(registry, asset); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (asset, true)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (asset, listHash)));
     }
 
     function _switchToAave(address asset) internal {

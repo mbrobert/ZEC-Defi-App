@@ -6,6 +6,7 @@ import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
 import {AaveV3Venue} from "../../src/venues/AaveV3Venue.sol";
 import {IPoolAddressesProvider} from "../../src/interfaces/IAaveV3.sol";
 import {ICollateralRegistry} from "../../src/interfaces/ICollateralRegistry.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
 
 /// Next up 151: the dashboard marks which lending contracts are new since the owner last allowed the keeper by reading
 /// the router's `keeperVenuesHash` straight from storage (the router has no getter: EIP-170). This pins the slot the
@@ -44,8 +45,9 @@ contract KeeperVenuesHashSlotTest is RedTeamBase {
         registry.acceptVenue(address(cbbtc));
         assertEq(_recorded(), keccak256(abi.encode(_list(address(aaveVenue)))), "a venue change leaves the record as it was");
 
+        bytes32 listHash = exitVenuesHash(registry, address(cbbtc)); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), listHash)));
         assertEq(
             _recorded(),
             keccak256(abi.encode(_list(address(replacement), address(aaveVenue)))),
@@ -54,7 +56,7 @@ contract KeeperVenuesHashSlotTest is RedTeamBase {
         assertTrue(router.keeperAssetAllowed(address(acct), address(cbbtc)));
 
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), false)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), bytes32(0))));
         assertEq(_recorded(), bytes32(0), "a revoke clears the word");
     }
 }

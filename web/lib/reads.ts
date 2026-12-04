@@ -1563,9 +1563,10 @@ export async function readKeeperListSince(client: ReadClient, i: { router: Addre
 
 /**
  * Review of Next up 44: a change to `asset`'s lending-contract list announced and not yet taken effect — a new venue
- * (not a feed-only change, which leaves the list as it is) or the removal of a previous one. The router records the
- * list as it is when a re-allow is MINED, so a re-allow while one is pending could bind the keeper to a list the owner
- * never read. Returns the sentence to refuse with, or null; throws when the registry does not answer.
+ * (not a feed-only change, which leaves the list as it is) or the removal of a previous one. Since Next up 149 the
+ * router refuses a re-allow whose list changed before it is mined (it signs the hash of the list shown), so refusing
+ * while one is pending is belt and braces: it spares the owner a fee spent on an allow that would revert. Returns the
+ * sentence to refuse with, or null; throws when the registry does not answer.
  */
 export async function readPendingListChange(client: ReadClient, registry: Address, asset: Address): Promise<string | null> {
   const pv = (await client.readContract({ address: registry, abi: COLLATERAL_REGISTRY_ABI, functionName: "pendingVenue", args: [asset] })) as { venue?: string; eta?: bigint | number } | null;

@@ -26,6 +26,7 @@ import {SlipstreamLpVenue} from "../../src/venues/SlipstreamLpVenue.sol";
 import {SlipstreamPoolSwapAdapter} from "../../src/swap/SlipstreamPoolSwapAdapter.sol";
 import {ISlipstreamGauge, ISlipstreamNpm} from "../../src/interfaces/ISlipstream.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
 
 /// @notice Drives the whole surface with owner, keeper and adversarial actions, and keeps the
 ///         ghost accounting the invariants are checked against. Since 2026-09-11 (audit wave 3,
@@ -534,7 +535,7 @@ contract Handler is Test {
         (bool ran,) = address(acct).call(abi.encodeCall(OilskinAccount.execAsKeeper, (calls)));
         if (ran) g_keeperRanRightAfterSwitch++;
         // ...until the owner allows it again under the new list, so the keeper's handlers stay live.
-        _execPlain(address(router), abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
+        _execPlain(address(router), abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), exitVenuesHash(registry, address(cbbtc)))));
     }
 
     /// The product's own Close, under a snapshot: `unwind(ids, repay max)` must reach the account's
@@ -1103,8 +1104,9 @@ contract Handler is Test {
         acct.grant(keeper, p);
         // The handler opens on the venue directly, not through the router, so the owner allows the keeper's
         // unwind to name cbBTC explicitly (AUDIT-2026-11-22, keeper asset binding).
+        bytes32 listHash = exitVenuesHash(registry, address(cbbtc)); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), listHash)));
     }
 
     function grantKeeper() external {
