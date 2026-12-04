@@ -52,8 +52,9 @@ function snapshotWithDebt(debtUsdc: bigint): SolanaSnapshot {
 }
 
 /** The keeper's reader over its ONE Solana RPC. The grant it reports is the real, live one. */
+const GRANT: GrantView = { account: ACCOUNT, keeper: KEEPER.publicKey, version: 1, epoch: 0n, expiryTs: NOW_S + 86_400n, periodSecs: 86_400n, periodStartTs: NOW_S, repayUsdcPerPeriod: 10_000n * ONE_USDC, repayUsdcSpent: 0n, sellZecPerPeriod: 10n * ONE_ZEC, sellZecSpent: 0n, maxSellSlippageBps: 200, allowedRungs: 0b1111 };
 function readerOver(snapshot: SolanaSnapshot): SolanaReader {
-  const grant: GrantView = { account: ACCOUNT, keeper: KEEPER.publicKey, version: 1, epoch: 0n, expiryTs: NOW_S + 86_400n, periodSecs: 86_400n, periodStartTs: NOW_S, repayUsdcPerPeriod: 10_000n * ONE_USDC, repayUsdcSpent: 0n, sellZecPerPeriod: 10n * ONE_ZEC, sellZecSpent: 0n, maxSellSlippageBps: 200, allowedRungs: 0b1111 };
+  const grant = GRANT;
   return {
     discover: async () => [{ account: ACCOUNT, view: VIEW }],
     snapshot: async () => snapshot,
@@ -113,9 +114,10 @@ function rig(reader: SolanaReader, crossCheck?: SolanaReader | null) {
 }
 
 
-/** A second, independent RPC: it answers the UserAccount by address and its own refreshed snapshot. */
-function secondOver(snapshot: SolanaSnapshot | Error, view: UserAccountView | null = VIEW): SolanaReader {
+/** A second, independent RPC: it answers the UserAccount by address, its own refreshed snapshot and the grant. */
+function secondOver(snapshot: SolanaSnapshot | Error, view: UserAccountView | null = VIEW, grant: GrantView | null = GRANT): SolanaReader {
   return {
+    readGrant: async () => grant,
     readAccount: async () => view,
     snapshot: async () => {
       if (snapshot instanceof Error) throw snapshot;
@@ -166,5 +168,42 @@ describe("Next up 43 (RT-20261126-6): a Base burn needs a second Solana source t
       await r.d.dispatch({ record: emergencyRecord(ACCOUNT), inFlightAgeS: null });
       assert.equal(r.burnerCalls.length, 0);
     }
+  });
+
+  it("triage of RT-20261126-6: the route is re-read through the second source — the Account's own USDC it sees covering the need (hidden by the first) sends no burn", async () => {
+    const r = rig(readerOver(AT_EMERGENCY), secondOver({ ...AT_EMERGENCY, accountUsdc: 1_000n * ONE_USDC }));
+    await r.d.dispatch({ record: emergencyRecord(ACCOUNT), inFlightAgeS: null });
+    assert.equal(r.burnerCalls.length, 0);
+    assert.ok(r.lines.some((l) => /own USDC .* covering the need/.test(l)), r.lines.join("\n"));
+  });
+
+  it("triage of RT-20261126-6: the grant is re-read through the second source — the rung excluded there, another epoch or expiry, an expired grant, or none: no burn", async () => {
+    const ix = rungIndexOf("emergency")!;
+    const cases: [GrantView | null, RegExp][] = [
+      [{ ...GRANT, allowedRungs: 0b1111 & ~(1 << ix) }, /rung \d+ as not allowed/],
+      [{ ...GRANT, epoch: 1n }, /grant differently/],
+      [{ ...GRANT, expiryTs: GRANT.expiryTs + 1n }, /grant differently/],
+      [null, /no grant/],
+    ];
+    for (const [g, why] of cases) {
+      const r = rig(readerOver(AT_EMERGENCY), secondOver(AT_EMERGENCY, VIEW, g));
+      await r.d.dispatch({ record: emergencyRecord(ACCOUNT), inFlightAgeS: null });
+      assert.equal(r.burnerCalls.length, 0, String(why));
+      assert.ok(r.lines.some((l) => why.test(l)), `${why}: ${r.lines.join("\n")}`);
+    }
+  });
+
+  it("triage of RT-20261126-6: the second source must confirm the rung FIRED — between the fire and disarm levels, and above the HF the record fired at by more than the tolerance: no burn", async () => {
+    // the first source fired the emergency rung at a reported 1.04; the honest second reads ≈ 1.0612 (fire 1.05, disarm 1.07)
+    const second = snapshotWithDebt(6_125n * ONE_USDC);
+    const lied = snapshotWithDebt(6_120n * ONE_USDC);
+    const r = rig(readerOver(lied), secondOver(second));
+    await r.d.dispatch({ record: { ...emergencyRecord(ACCOUNT), hf: 1.04 }, inFlightAgeS: null });
+    assert.equal(r.burnerCalls.length, 0);
+    assert.ok(r.lines.some((l) => /does not confirm the rung fired/.test(l)), r.lines.join("\n"));
+    // the same reads, the record fired at the HF both sources see: the burn goes
+    const ok = rig(readerOver(lied), secondOver(second));
+    await ok.d.dispatch({ record: { ...emergencyRecord(ACCOUNT), hf: 1.0615 }, inFlightAgeS: null });
+    assert.equal(ok.burnerCalls.length, 1, ok.lines.join("\n"));
   });
 });

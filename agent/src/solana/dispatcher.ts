@@ -25,7 +25,7 @@ import { eventNow, type Notifier } from "../notify/notifier.js";
 import { AbortedError, withDeadline } from "../services/deadline.js";
 import type { BridgeInfo, BurnResult, PersistSentVersions } from "../dispatch/types.js";
 import type { Address } from "../types/evm.js";
-import { PK, REPAY_ALL_IDLE, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone, type UserAccountView } from "./layouts.js";
+import { PK, REPAY_ALL_IDLE, accountPda, anchorErrorName, ata, grantPda, grantRemaining, ixCreateAtaIdempotent, ixKeeperProtect, obligationPda, oracleIsNone, type GrantView, type UserAccountView } from "./layouts.js";
 import { FARM_MODE, anyFarm, initFarmIxs, readObligationFarms } from "./farms.js";
 import { readReserveOracles } from "./oracles.js";
 import type { CircleAttestationClient } from "./attestation.js";
@@ -33,7 +33,7 @@ import { CCTP, decodeFeeRecipient, deliveryCostToPayer, feeRecipientTokenAccount
 import { baseAccountOf, bridgeDecision, expectedRecipientOf, TOPUP_SKIP_COVER_BPS, unreadPair, type PairReader, type PairView } from "./pair.js";
 import { planProtect, usdcNeededFor, type ProtectPlan, type RungTarget } from "./policy.js";
 import type { SolanaReader } from "./reader.js";
-import { evaluateSolana, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
+import { evaluateSolana, type SolanaSnapshot, type SolanaValuation, type SolanaValuationParams } from "./valuation.js";
 
 export type SolanaDispatchRecord = DispatchRecord<string, string>;
 
@@ -250,6 +250,23 @@ export function rungDisarmHf(entryHfBps: bigint | number, rungIx: number, floor:
 }
 
 /**
+ * D29's small gap, for one source's valuation: on the record's first attempt, the Account's idle USDC covers at least
+ * `TOPUP_SKIP_COVER_BPS` of the margined need and reaches the bare disarm level by Kamino's count — answered on Solana.
+ * The need is sized with the keeper's own C·P·LT/D; the program judges with Kamino's HF, which the valuation lets differ
+ * by up to `hfToleranceBps`, so the bare target is scaled by how far the keeper's figure sits ABOVE Kamino's.
+ * (Shared by the route and its cross-check, RT-20261126-6 triage.)
+ */
+function hfOverstateOf(valuation: Extract<SolanaValuation, { kind: "OK" }>): number {
+  const recomputedHf = (Number(valuation.collateralZec) / 1e8) * valuation.zecUsd * (valuation.liquidationThresholdBps / 10_000) / ((Number(valuation.debtUsdc) / 1e6) * (valuation.debtBorrowFactor ?? 1));
+  return valuation.hf > 0 && Number.isFinite(recomputedHf) ? Math.max(1, recomputedHf / valuation.hf) : Number.POSITIVE_INFINITY;
+}
+function smallGapOf(valuation: Extract<SolanaValuation, { kind: "OK" }>, rung: RungTarget, needed: bigint, attempts: number): boolean {
+  const overstate = hfOverstateOf(valuation);
+  const bareNeeded = Number.isFinite(overstate) ? usdcNeededFor(valuation, rung.disarmHf * overstate) : needed + 1n;
+  return attempts === 0 && needed > 0n && valuation.idleUsdc < needed && valuation.idleUsdc >= bareNeeded && valuation.idleUsdc * 10_000n >= needed * BigInt(TOPUP_SKIP_COVER_BPS);
+}
+
+/**
  * The level rung `rungIx` fires under on the ladder the program judges this Account by: derived from the entry HF the
  * Account recorded (`ladder_for_recorded`; the monitor's `resolveLadder` rule), the floor's below MIN_LADDER_ENTRY_HF
  * or when it cannot be derived. Undefined only for an index no ladder has. Review of RT-20261127-5: the policy plans a
@@ -392,11 +409,8 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // the valuation lets differ by up to `hfToleranceBps`. Without the margin to absorb that, the bare target is
     // scaled by how far the keeper's figure sits ABOVE Kamino's (review of the D29 change), so a repay sized here
     // still lands at disarm by Kamino's own count.
-    const recomputedHf = (Number(valuation.collateralZec) / 1e8) * valuation.zecUsd * (valuation.liquidationThresholdBps / 10_000) / ((Number(valuation.debtUsdc) / 1e6) * (valuation.debtBorrowFactor ?? 1));
-    const overstate = valuation.hf > 0 && Number.isFinite(recomputedHf) ? Math.max(1, recomputedHf / valuation.hf) : Number.POSITIVE_INFINITY;
-    const bareNeeded = Number.isFinite(overstate) ? usdcNeededFor(valuation, rung.disarmHf * overstate) : needed + 1n;
-    const smallGap =
-      record.attempts === 0 && needed > 0n && valuation.idleUsdc < needed && valuation.idleUsdc >= bareNeeded && valuation.idleUsdc * 10_000n >= needed * BigInt(TOPUP_SKIP_COVER_BPS);
+    const overstate = hfOverstateOf(valuation);
+    const smallGap = smallGapOf(valuation, rung, needed, record.attempts);
     let decision = bridgeDecision({
       action: record.action,
       status: pair.status,
@@ -435,7 +449,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // (the program judges that against the chain itself).
     let crossChecked: { needed: bigint } | { refusal: string } | null = null;
     if (decision.route === "bridge" && pair.baseAccount && valuation.zecChecksWhole && needed > 0n && (grant.allowedRungs & (1 << rungIx)) !== 0) {
-      crossChecked = await this.crossCheckBurn(account, view, valuation, rung, target, signal);
+      crossChecked = await this.crossCheckBurn(account, view, valuation, rung, rungIx, target, grant, record, signal);
       if ("refusal" in crossChecked) {
         baseRefusal = `the Base leg is not taken on one Solana source's word: ${crossChecked.refusal}`;
         log.warn("bridge held: the second Solana source does not confirm the rung (RT-20261126-6)", { reason: crossChecked.refusal });
@@ -1063,15 +1077,30 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
    * the smaller of the two. Anything else — no second source, a read that fails, UNKNOWN, a disagreement — is a refusal,
    * and the Solana path answers the rung.
    */
-  private async crossCheckBurn(account: PublicKey, view: UserAccountView, valuation: Extract<SolanaValuation, { kind: "OK" }>, rung: RungTarget, target: number, signal?: AbortSignal): Promise<{ needed: bigint } | { refusal: string }> {
+  private async crossCheckBurn(
+    account: PublicKey,
+    view: UserAccountView,
+    valuation: Extract<SolanaValuation, { kind: "OK" }>,
+    rung: RungTarget,
+    rungIx: number,
+    target: number,
+    grant: GrantView,
+    record: SolanaDispatchRecord,
+    signal?: AbortSignal
+  ): Promise<{ needed: bigint } | { refusal: string }> {
     const second = this.d.crossCheck;
     if (!second) return { refusal: "no second Solana RPC is configured (SOLANA_CROSSCHECK_RPC_URL), so the rung is answered on Solana" };
     let view2: UserAccountView | null;
     let v2: SolanaValuation;
+    let snap2: SolanaSnapshot;
+    let grant2: GrantView | null;
     try {
       view2 = await second.readAccount(account, signal);
       if (!view2) return { refusal: "the second Solana source has no such Account" };
-      v2 = evaluateSolana(await second.snapshot(account, view2, this.d.keeper.publicKey, signal), this.d.valuationParams);
+      snap2 = await second.snapshot(account, view2, this.d.keeper.publicKey, signal);
+      v2 = evaluateSolana(snap2, this.d.valuationParams);
+      // Triage of RT-20261126-6: the owner's consent (the grant: live, the rung allowed) is read through this source too.
+      grant2 = await second.readGrant(account, this.d.keeper.publicKey, signal);
     } catch (e) {
       if (e instanceof AbortedError) throw e;
       return { refusal: `the second Solana source could not be read: ${errMsg(e)}` };
@@ -1081,12 +1110,30 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       return { refusal: "the second Solana source reads the Account differently (owner, Base account, grant epoch or entry HF)" };
     }
     if (v2.kind !== "OK") return { refusal: v2.kind === "UNKNOWN" ? `the second Solana source values it UNKNOWN: ${v2.reasons.join("; ")}` : "the second Solana source sees no debt" };
+    // Triage of RT-20261126-6: under the level the rung FIRES at, not only under its disarm level.
     if (!(v2.hf < rung.disarmHf)) return { refusal: `the second Solana source reads HF ${v2.hf.toFixed(4)}, at or above the disarm level ${rung.disarmHf}` };
+    // Triage of RT-20261126-6: and the rung's FIRING is confirmed, not only the need — under the level it fires at, or
+    // within the two sources' tolerance of the HF the record fired at, whichever is higher. A rung the first source alone
+    // fired (an HF it reported under the fire level while the account sat between fire and disarm) is not burned for.
+    const fireLevel = rung.fireHf ?? rung.disarmHf;
+    const firedAt = Number.isFinite(record.hf) ? record.hf * (1 + this.d.valuationParams.hfToleranceBps / 10_000) : fireLevel;
+    const fireBound = Math.max(fireLevel, firedAt);
+    if (!(v2.hf < fireBound)) return { refusal: `the second Solana source reads HF ${v2.hf.toFixed(4)}, under the disarm level but not under the level rung ${rungIx} fires at (${fireLevel}) nor within ${this.d.valuationParams.hfToleranceBps} bps of the HF it fired at (${record.hf}) — it does not confirm the rung fired` };
     const dev = Math.abs(v2.hf - valuation.hf) / valuation.hf;
     if (!(dev * 10_000 <= this.d.valuationParams.hfToleranceBps)) {
       return { refusal: `the two Solana sources disagree: HF ${valuation.hf.toFixed(4)} and ${v2.hf.toFixed(4)} (max ${this.d.valuationParams.hfToleranceBps} bps apart)` };
     }
-    return { needed: usdcNeededFor(v2, target) };
+    // Triage of RT-20261126-6: the grant as this source reads it — the same grant (epoch, expiry), live, the rung allowed.
+    if (!grant2) return { refusal: "the second Solana source has no grant for this keeper on this Account" };
+    if (grant2.epoch !== grant.epoch || grant2.expiryTs !== grant.expiryTs) return { refusal: "the second Solana source reads the grant differently (epoch or expiry)" };
+    if (!grantRemaining(grant2, view2.grantEpoch, snap2.nowS).live) return { refusal: "the second Solana source reads the grant as not live (expired, revoked, or an older epoch)" };
+    if ((grant2.allowedRungs & (1 << rungIx)) === 0) return { refusal: `the second Solana source reads rung ${rungIx} as not allowed by the grant` };
+    // Triage of RT-20261126-6: the ROUTE as this source sees it. Where its own idle USDC covers its own need (or D29's
+    // small gap holds), the honest route is a repay on Solana — the Base leg is not taken.
+    const needed2 = usdcNeededFor(v2, target);
+    if (v2.idleUsdc >= needed2) return { refusal: `the second Solana source reads the Account's own USDC (${v2.idleUsdc}) as covering the need (${needed2}) — nothing needs to cross a chain` };
+    if (smallGapOf(v2, rung, needed2, record.attempts)) return { refusal: "the second Solana source reads the Account's own USDC as covering the need without the keeper's margin (D29) — not crossing" };
+    return { needed: needed2 };
   }
 
   private async readUserAccount(account: PublicKey, signal?: AbortSignal) {

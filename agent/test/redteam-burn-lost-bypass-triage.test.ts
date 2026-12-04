@@ -165,7 +165,9 @@ function crossRig(opts: { ids?: bigint[]; fees?: unknown } = {}) {
     cctpLookupTable: Keypair.generate().publicKey,
     // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): since RT-20261126-6 a burn is sent
     // only when a second Solana source agrees — one that reads the same Account and obligation.
-    crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader,
+    // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): since the RT-20261126-6 triage fix the
+    // second source also reads the grant — the same one.
+    crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot, readGrant: w.reader.readGrant } as unknown as SolanaReader,
   };
   const d = new KeeperSolanaDispatcher(deps);
   return { w, b, d, deps };

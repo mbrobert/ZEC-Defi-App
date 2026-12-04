@@ -156,7 +156,9 @@ function crossRig(opts: { ids?: bigint[] } = {}) {
     cctpLookupTable: Keypair.generate().publicKey,
     // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): since RT-20261126-6 (Next up 43) a
     // burn is sent only when a second Solana source agrees — one that reads the same Account and obligation.
-    crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader,
+    // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): since the RT-20261126-6 triage fix the
+    // second source also reads the grant — the same one.
+    crossCheck: { readAccount: async () => w.view, snapshot: async () => w.snapshot, readGrant: w.reader.readGrant } as unknown as SolanaReader,
   });
   return { w, b, d };
 }
@@ -191,6 +193,21 @@ describe("RT-20261126-35: a burn whose send result was lost is treated as nothin
   it("A control: a persisted nonce consumed by something else, no burn of ours out — the replay still burns", async () => {
     const r = baseRig(("0x" + "22".repeat(32)) as Hex);
     r.chain.txCount.set(KEEPER.toLowerCase(), 3);
+    const replay = await r.dispatcher.dispatchBurn({ ...intent, record: { ...rec, status: "FAILED", attempts: 1, sentNonce: pre[0]!.nonce } });
+    await r.mine();
+    assert.equal(r.landed(), 1, `attacker achieved a SECOND closeLpAndBurn against the same unchanged need (replay ${JSON.stringify(replay)}); the first burn's USDC is untracked`);
+    const adopted = (replay.status === "SENT" || replay.status === "CONFIRMED") && replay.bridge?.burnTxHash === firstHash;
+    assert.ok(adopted || (replay.status !== "SENT" && r.relayed.length === 1), `the first burn ${firstHash} was neither adopted nor waited on: ${JSON.stringify(replay)}`);
+  });
+
+  it("A control: a persisted nonce consumed by something else, no burn of ours out — the replay still burns", async () => {
+    const r = baseRig(("0x" + "22".repeat(32)) as Hex);
+    r.chain.txCount.set(KEEPER.toLowerCase(), 3);
+    // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): since the second triage fix of
+    // RT-20261126-35 an absent log is no proof — "consumed by something else" is proven by the mined receipt of the
+    // keeper's send the record persisted under that nonce, which burned nothing.
+    const other = ("0x" + "5e".repeat(32)) as Hex;
+    r.chain.receipts.set(other, { status: "0x1", blockNumber: r.chain.blockNumber, logs: [] });
     const replay = await r.dispatcher.dispatchBurn({ record: baseRecord("burn-derisk", { sentNonce: 1, attempts: 1 }), usdcNeeded: 3_000_000_000n, expectedRecipient: ("0x" + "22".repeat(32)) as Hex, collateralAssetForProbe: CBBTC, maxFeeBps: 2, minFinalityThreshold: 1000 });
     assert.equal(replay.status, "SENT", JSON.stringify(replay));
     await r.mine();

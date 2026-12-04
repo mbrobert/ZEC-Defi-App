@@ -140,7 +140,7 @@ function rig(
     attestation: null,
     bridgeStallS: 1800,
     // Next up 43 (RT-20261126-6): a second Solana source that agrees with the first, so the route tests reach the burner.
-    crossCheck: opts.noCrossCheck ? null : ({ readAccount: async () => w.view, snapshot: async () => w.snapshot } as unknown as SolanaReader),
+    crossCheck: opts.noCrossCheck ? null : ({ readAccount: async () => w.view, snapshot: async () => w.snapshot, readGrant: w.reader.readGrant } as unknown as SolanaReader),
     notifier: { channels: ["test"], hasPersonChannel: true, failures: 0, deliver: async (e: KeeperEvent) => (events.push(e), { personReached: true }) } as unknown as Notifier,
     ...(opts.now ? { now: opts.now } : {}),
   });
