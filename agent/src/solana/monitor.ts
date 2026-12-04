@@ -949,7 +949,9 @@ export class SolanaMonitor {
         // RT-20261126-34 (third triage bypass): one nonce's versions only ever grow (merged, never overwritten).
         if (info.versions) d.sentVersions = sameNonce ? mergeSentVersions(d.sentVersions ?? [], info.versions) : info.versions;
         // Review of RT-20261126-35: when the nonce went on disk — the Solana side's hold on a lost answer is timed from it.
-        if (info.nonce !== undefined) d.sentNonceAt = nowIso;
+        // Third triage bypass: a re-send at the SAME nonce keeps the first time (as preVersionBurn does) — restamped on
+        // every replay inside the hold, the stall window never ended and the last resort was held for ever.
+        if (info.nonce !== undefined && (!sameNonce || d.sentNonceAt === undefined)) d.sentNonceAt = nowIso;
         d.sentNonce = info.nonce;
         d.sentTxHash = info.txHash;
         d.closeIds = info.closeIds.map(String);

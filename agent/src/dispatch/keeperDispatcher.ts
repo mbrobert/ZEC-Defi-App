@@ -1390,8 +1390,12 @@ export class KeeperDispatcher implements Dispatcher {
     // and holds what could duplicate the burn while it is unresolved, so a refusal above stays what it is (permanent ones too).
     // Second triage bypass (ed5ad00): the same search as `searchLostBurn` — an absent log is never proof. A nonce the node
     // never took (`replayGuard` let it through: the replay is pinned to it, so no second burn can mine) needs no proof.
+    // Third triage bypass: whether that search PROVED nothing of this record left Base — only then may a burn of it go out
+    // at any nonce but the one persisted.
+    let lostProvenNotSent = false;
     if (record.sentNonce !== undefined && !record.bridge) {
       const found = await this.searchLostBurn(record, signal);
+      if (found.kind === "not-sent") lostProvenNotSent = true;
       if (found.kind === "landed") {
         log.warn("an earlier burn of this record landed though its send answer was lost — adopted as the crossing, nothing new sent", { sentNonce: record.sentNonce, burnTxHash: found.txHash });
         return { status: "SENT", txHash: found.txHash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: found.txHash, amountUsdc: "0", recipient } };
@@ -1473,6 +1477,19 @@ export class KeeperDispatcher implements Dispatcher {
       nonce = await this.pendingNonce(signal);
     } catch (e) {
       return { status: "FAILED", error: `cannot read the keeper's nonce before sending (fail closed): ${errMsg(e)}` };
+    }
+    // RT-20261126-35 (third triage bypass): a record whose earlier burn may be out is never burned at another nonce — the
+    // held send may have mined since the search above (a second closeLpAndBurn then went out at sent+1 and the record's
+    // nonce was overwritten). Searched again: a landed burn is adopted; proven not sent goes on; anything else waits.
+    if (record.sentNonce !== undefined && !record.bridge && !lostProvenNotSent && nonce !== record.sentNonce) {
+      const again = await this.searchLostBurn(record, signal);
+      if (again.kind === "landed") {
+        log.warn("the earlier burn of this record mined while the replay was being prepared — adopted, nothing new sent", { sentNonce: record.sentNonce, burnTxHash: again.txHash });
+        return { status: "SENT", txHash: again.txHash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: again.txHash, amountUsdc: "0", recipient } };
+      }
+      if (again.kind !== "not-sent") {
+        return { status: "FAILED", waiting: true, error: `a burn of this record may be out under nonce ${record.sentNonce} and the keeper's next nonce is now ${nonce}: ${again.why} — never a second burn at another nonce` };
+      }
     }
     let prepared: PreparedSend;
     try {
