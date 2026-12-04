@@ -1125,12 +1125,12 @@ export function buildKeeperAssetPlan(i: { account: Address | null; deployment: D
   const sinceSentence = !i.since
     ? ""
     : i.since.kind === "never"
-      ? ` The keeper is not allowed on ${i.symbol} now, so every contract listed is new to it.`
+      ? ` The keeper is not allowed on ${i.symbol} now, so read every contract listed.`
       : i.since.kind === "known"
         ? i.since.fresh.length === 0
-          ? " None of them is new since you last allowed the keeper."
-          : ` New since you last allowed the keeper: ${i.since.fresh.join(", ")}.`
-        : ` Which of them is new since you last allowed the keeper could not be checked (${i.since.reason}), so read every one.`;
+          ? " None of them is new since the keeper was last allowed."
+          : ` New since the keeper was last allowed: ${i.since.fresh.join(", ")}.`
+        : ` Which of them is new since the keeper was last allowed could not be checked (${i.since.reason}), so read every one.`;
   return [
     {
       step: 1,
@@ -1143,7 +1143,7 @@ export function buildKeeperAssetPlan(i: { account: Address | null; deployment: D
       functionName: "exec → setKeeperAsset",
       args: [
         { name: "collateral", value: `${i.symbol} (${short(i.asset)})` },
-        ...i.venues.map((v, n) => ({ name: n === 0 ? "current lending contract" : `previous lending contract ${n}`, value: fresh?.has(v.toLowerCase()) ? `${v} (new since you last allowed the keeper)` : v })),
+        ...i.venues.map((v, n) => ({ name: n === 0 ? "current lending contract" : `previous lending contract ${n}`, value: fresh?.has(v.toLowerCase()) ? `${v} (new since the keeper was last allowed)` : v })),
       ],
       note: "router.setKeeperAsset(asset, true) records the hash of this exact list; a keeper's unwind on this collateral is refused whenever the registry's list differs from it.",
       required: true,

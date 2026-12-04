@@ -88,14 +88,16 @@ test("151: fail soft — an unanswered router, a missing reader, a flag that dis
 test("151: the plan marks the new contract by name and in the plain sentence; unknown says so and never 'none'", () => {
   const plan = (since?: KeeperListSince) => buildKeeperAssetPlan({ account: ACCOUNT, deployment: LIVE, symbol: "cbBTC", asset: CBBTC, venues: [B, A], since })[0]!;
   const known = plan({ kind: "known", fresh: [B] });
-  assert.match(known.args[1]!.value, /new since you last allowed the keeper/);
+  assert.match(known.args[1]!.value, /new since the keeper was last allowed/);
   assert.doesNotMatch(known.args[2]!.value, /new since/);
   // Full addresses: Simple mode shows no args rows, and a short form (16 bits each end) can be ground with CREATE2.
-  assert.ok(known.plain.includes(`New since you last allowed the keeper: ${B}.`), known.plain);
+  assert.ok(known.plain.includes(`New since the keeper was last allowed: ${B}.`), known.plain);
   assert.ok(known.plain.includes(`${B}, ${A}`), "every contract the keeper would run is named in the plain sentence");
 
-  assert.match(plan({ kind: "known", fresh: [] }).plain, /None of them is new since you last allowed the keeper\./);
-  assert.match(plan({ kind: "never" }).plain, /The keeper is not allowed on cbBTC now, so every contract listed is new to it\./);
+  assert.match(plan({ kind: "known", fresh: [] }).plain, /None of them is new since the keeper was last allowed\./);
+  assert.match(plan({ kind: "never" }).plain, /The keeper is not allowed on cbBTC now, so read every contract listed\./);
+  // A zero record cannot tell never-allowed from revoked (review of 151): no claim about which contract is new.
+  assert.doesNotMatch(plan({ kind: "never" }).plain, /new to it|is new/);
 
   const unk = plan({ kind: "unknown", reason: "the router did not answer" });
   assert.match(unk.plain, /could not be checked \(the router did not answer\), so read every one\./);
@@ -103,7 +105,7 @@ test("151: the plan marks the new contract by name and in the plain sentence; un
   assert.ok(unk.args.every((a) => !/new since/.test(a.value)));
 
   // /new passes no `since`: the plan reads as before.
-  assert.doesNotMatch(plan().plain, /since you last allowed/);
+  assert.doesNotMatch(plan().plain, /since the keeper was last allowed/);
   for (const p of [known, unk, plan({ kind: "never" }), plan({ kind: "known", fresh: [] })]) assert.deepEqual(bannedWordsIn(p.plain), []);
 });
 

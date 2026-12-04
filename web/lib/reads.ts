@@ -1510,7 +1510,7 @@ const MAX_LIST_TO_MATCH = 6;
 
 /**
  * Next up 151: what the keeper on `asset` was last allowed under, against the list read now (`venues`, `readExitVenues`).
- * "never": nothing recorded (never allowed, or revoked) — every contract is new to the keeper. "known": `fresh` holds the
+ * "never": nothing recorded (never allowed, or revoked — a zero word cannot tell which). "known": `fresh` holds the
  * contracts of `venues` that were not on the allowed list (empty = none new). "unknown": the record could not be read or
  * matched — never reported as "none new".
  */
