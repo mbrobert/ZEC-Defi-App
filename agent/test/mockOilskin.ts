@@ -105,6 +105,17 @@ export class MockOilskin {
   twapGuard: { kind: "far"; pool: Address; spotTick: number; twapTick: number } | { kind: "unavailable"; pool: Address } | null = null;
   /** The router's keeper-path swap binding (RT-20261124-6): when set, a keeper unwind that closes ids reverts with it. */
   routerGuard: { name: "KeeperQuoteOffSpot" | "RouteNotLpPool" | "PoolWithoutUsdc" | "KeeperSlippageAboveCap" | "KeeperAccountHealthy"; args: readonly unknown[] } | null = null;
+  /**
+   * Next up 44/150: collateral assets (lowercase) whose exit list changed since the owner allowed them — a keeper unwind
+   * naming one reverts KeeperAssetNotAllowed before anything else, as the router's hash check does.
+   */
+  keeperPaused = new Set<string>();
+  /** Next up 150: the collateral every keeper unwind named, in order, with whether it was the sent transaction. */
+  unwindNamed: { asset: Address; mutate: boolean }[] = [];
+  /** Next up 150: collateral assets (lowercase) the owner never allowed or revoked — keeperAssetAllowed reads false. */
+  keeperRevoked = new Set<string>();
+  /** Next up 150: keeperAssetAllowed reverts (an unreadable flag). */
+  keeperFlagUnreadable = false;
   /** Next up 10: when set, the router refuses a keeper burn because the account owes on Base (KeeperBurnWithBaseDebt). */
   burnBaseDebt: { venue: Address; owed: bigint } | null = null;
   poolPrices = new Map<Hex, bigint>();
@@ -436,6 +447,12 @@ export class MockOilskin {
         const [acct] = args as unknown as [Address];
         return encodeFunctionResult({ abi: strategyRouterAbi, functionName, result: this.solanaRecipients.get(acct.toLowerCase()) ?? (("0x" + "00".repeat(32)) as `0x${string}`) });
       }
+      if (functionName === "keeperAssetAllowed") {
+        if (this.keeperFlagUnreadable) throw revert("mock router: keeperAssetAllowed unreadable");
+        const { args } = decodeFunctionData({ abi: strategyRouterAbi, data });
+        const [, asset] = args as unknown as [Address, Address];
+        return encodeFunctionResult({ abi: strategyRouterAbi, functionName, result: !this.keeperRevoked.has(asset.toLowerCase()) });
+      }
       throw revert("mock router: not callable directly");
     });
     if (this.opts.lpVenueDirect) {
@@ -731,7 +748,7 @@ export class MockOilskin {
           if (!g.allowCallback) {
             throw revertWith(encodeErrorResult({ abi: oilskinAccountAbi, errorName: "NotActivePeripheral" }));
           }
-          results.push(this.runRootCall(account, call.target, call.data));
+          results.push(this.runRootCall(account, call.target, call.data, mutate));
         }
       } finally {
         if (snap) this.restore(snap);
@@ -742,7 +759,7 @@ export class MockOilskin {
     throw revert("mock account: unsupported");
   }
 
-  private runRootCall(account: Address, target: Address, data: Hex): Hex {
+  private runRootCall(account: Address, target: Address, data: Hex, mutate = false): Hex {
     const acct = account.toLowerCase();
     if (target.toLowerCase() !== this.opts.router.toLowerCase()) {
       // After D5 the keeper's ONLY root call is StrategyRouter.unwind. Anything
@@ -764,6 +781,10 @@ export class MockOilskin {
       },
     ];
     if (p.deadline < this.chain.nowS) throw revertWith(encodeErrorResult({ abi: strategyRouterAbi, errorName: "Expired", args: [p.deadline] }));
+    this.unwindNamed.push({ asset: p.collateralAsset, mutate });
+    if (this.keeperPaused.has(p.collateralAsset.toLowerCase())) {
+      throw revertWith(encodeErrorResult({ abi: strategyRouterAbi, errorName: "KeeperAssetNotAllowed", args: [account, p.collateralAsset] }));
+    }
     if (p.withdrawAmount !== 0n) throw revert("mock router: keeper must not withdraw");
     // KeeperTwapGuard (RC-2): the venue refuses a keeper's close while the pool's live tick is far from its average.
     if (this.twapGuard && p.positionIds.length > 0) {

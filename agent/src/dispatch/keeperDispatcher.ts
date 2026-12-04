@@ -35,7 +35,7 @@ import {
 import { CCTP_V2_BASE, decodeCctpBurnMessageV2, describeLpEnumerationFault, hfFromWad, isLoanDust } from "@zyo/shared";
 import { ladderOf } from "./ladderNow.js";
 import type { LadderRung } from "../engine/ladder.js";
-import { WAD, type Valuation } from "../engine/valuation.js";
+import { WAD, type CollateralShare, type Valuation } from "../engine/valuation.js";
 import type { Logger } from "../log.js";
 import { eventNow, type Notifier } from "../notify/notifier.js";
 import { readTickContexts, valueAccount } from "../services/accountValuer.js";
@@ -160,6 +160,11 @@ const GRANT_ERRORS = new Set(["NotGranted", "TokenNotBudgeted", "TokenBudgetExce
  * it is a waiting refusal told at once, so no rung is abandoned and protection resumes when the owner allows again.)
  */
 const CONFIG_ERRORS = new Set(["NotActivePeripheral", "CallbackNotPermitted", "UnbudgetableSelector"]);
+
+/** One refusal or failure in a line, for the hold's reason (Next up 150). */
+function resultText(r: DispatchResult): string {
+  return r.status === "FAILED" ? r.error : "reason" in r ? r.reason : r.status;
+}
 
 /**
  * RT-20261128-15: a plan held by a pool priced where the router accepts no keeper quote. Before a0516f4 the venue's TWAP
@@ -1244,76 +1249,43 @@ export class KeeperDispatcher implements Dispatcher {
 
     const disarmHf = world.disarmHf;
     const bandToleranceBps = this.bandToleranceFor(record.attempts);
-
-    // Value every id the plan might close, by simulating what the router would
-    // hand back for it. Bounded; unprobed ids sort last.
-    if (positions.length > 0) {
-      await this.probeValues(account, valuation.dominantCollateral.asset, positions, pools, nowS, bandToleranceBps, signal, log);
-    }
-
     const usdcNeeded = disarmHf !== null ? usdcNeededFor(valuation, disarmHf, this.d.usdc) : null;
+    const step = { account, record, valuation, positions, pools, idleUsdc, usdcNeeded, bandToleranceBps, nowS, selector, signal, log };
 
-    // 4. Plan — one unwind per pool, one selector, one grant.
-    const plan = planAction({
-      account,
-      action: record.action,
-      collateralAsset: valuation.dominantCollateral.asset,
-      router: this.d.router,
-      positions,
-      pools,
-      idleUsdc,
-      usdcNeeded,
-      bandToleranceBps,
-      nowS,
-      txDeadlineS: this.d.config.txDeadlineS,
-    });
-    if (plan.kind === "NOTHING") return { status: "REFUSED", reason: plan.reason };
-    if (plan.kind === "REFUSE") return plan.held ? quoteHold(plan.reason) : { status: "REFUSED", reason: plan.reason };
-    // RT-20261124-23: one transaction closes at most MAX_CLOSE_IDS_PER_TX ids, most valuable first; the rest wait for a
-    // later tick. Many ids beyond the bound are most likely a stranger's dust minted to the account.
-    if (plan.leftOver > 0) log.warn("close capped for one transaction: ids left for a later tick", { leftOver: plan.leftOver, closing: plan.closeIds.length });
-
-    const outside = plan.grantsNeeded.filter((g) => g.target !== this.d.router || g.selector !== selector);
-    if (outside.length) {
-      // Defensive: this is the C-HIGH-1 class (a plan reaching outside the
-      // user's single signed Permission). It must never happen again.
-      return {
-        status: "REFUSED",
-        permanent: true,
-        reason: `plan needs a grant outside the signed one: ${outside.map((g) => `${g.target}:${g.selector}`).join(", ")}`,
-      };
-    }
-
-    // 5. Simulate from the keeper address.
-    const calls = plan.calls.map((c: KeeperCall) => ({ target: c.target, value: c.value, data: c.data, callback: c.callback }));
-    try {
-      await this.call("simulate execAsKeeper", signal, () =>
-        this.d.client.simulateContract({
-          address: account,
-          abi: keeperExecAbi,
-          functionName: "execAsKeeper",
-          args: [calls],
-          account: this.d.keeper,
-        })
-      );
-    } catch (e) {
-      const rv = revertName(e);
-      if (rv && GRANT_ERRORS.has(rv.name)) return { status: "REFUSED", reason: `simulation reverted ${rv.name}(${rv.args.join(",")})` };
-      const assetHold = keeperAssetHold(rv);
-      if (assetHold) return assetHold;
-      if (rv && CONFIG_ERRORS.has(rv.name)) {
-        return { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}(${rv.args.join(",")}) — mis-issued grant` };
+    // 3b–5 through the dominant collateral. Next up 150: when the router names it paused (KeeperAssetNotAllowed) because
+    // its lending contracts CHANGED since the owner allowed it, the same steps through each other held collateral whose
+    // exit list reaches every book the account owes, largest first. One is used only when its own simulation passes;
+    // otherwise the dominant's hold stands, as before, with what each other collateral answered. A collateral the owner
+    // never allowed or revoked is the owner's word: no other is used in its place. Nothing is sent in between.
+    const dominant = valuation.dominantCollateral;
+    let ready = await this.planAndSimulate(step, dominant.asset, true);
+    let through: CollateralShare | null = null;
+    if (ready.kind === "PAUSED") {
+      const hold = ready.hold;
+      const allowed = await this.keeperAllowedFlag(account, dominant.asset, signal);
+      if (allowed === false) {
+        return { ...hold, reason: `the owner has not allowed the keeper on ${dominant.symbol} (never allowed, or revoked), so the keeper does not act through it, nor through another collateral in its place. Only the owner can allow it — on the dashboard, "Keep the keeper on" it, after reading the contracts it lists. The keeper tries again every tick and acts as soon as they do` };
       }
-      const held = twapGuardRefusal(rv);
-      if (held?.status === "REFUSED" && rv?.name === "KeeperAccountHealthy" && valuation.oracleDisagreement?.direction === "venue-optimistic") {
-        // Next up 10, the founder's rule of 2026-11-27: the chain's gate reads the venue's own HF, and the venue's oracle
-        // values this collateral higher than the keeper's feed. The keeper judges the rung fired; the chain will not let
-        // it act until the venue's oracle agrees. A person hears this at once, not after a wait.
-        return { ...held, escalateNow: true, reason: `${held.reason}. The venue's oracle reads this collateral higher than the keeper's price feed (venue HF ${formatUnits(valuation.oracleDisagreement.venueHfWad, 18)}, the feed implies at least ${formatUnits(valuation.oracleDisagreement.impliedFloorWad, 18)}): the keeper's protection is held until the venue's own price moves — the owner can repay or close now` };
+      if (allowed !== true) return { ...hold, reason: `${hold.reason}. Whether the owner revoked the keeper on ${dominant.symbol} could not be read, so no other collateral is used in its place` };
+      const { candidates, why } = await this.alternateCollaterals(account, valuation, signal);
+      // The ids' values do not depend on which allowed collateral is named (only the router's gate does): probed through
+      // the first collateral that is not paused itself, then reused — the paused path stays near one probe round.
+      let probed = false;
+      for (const c of candidates) {
+        const next = await this.planAndSimulate(step, c.asset, !probed);
+        if (next.kind !== "PAUSED") probed = true;
+        if (next.kind === "READY") {
+          ready = next;
+          through = c;
+          break;
+        }
+        why.push(`${c.symbol}: ${next.kind === "PAUSED" ? "paused too (KeeperAssetNotAllowed)" : resultText(next.result)}`);
       }
-      if (held) return held;
-      return { status: "FAILED", error: `simulation failed: ${rv ? `${rv.name}(${rv.args.join(",")})` : errMsg(e)}` };
+      if (!through) return why.length ? { ...hold, reason: `${hold.reason}. No other collateral could carry the protection: ${why.join("; ")}` } : hold;
+      log.warn("the dominant collateral is paused for the keeper: protecting through another", { paused: dominant.symbol, through: through.symbol });
     }
+    if (ready.kind !== "READY") return ready.kind === "STOP" ? ready.result : ready.hold;
+    const { plan, calls } = ready;
 
     // 6. Persist what we are about to broadcast BEFORE broadcasting it — the nonce, the ids, and
     //    every book the account has right now (slice 5), which is what confirm() judges an
@@ -1329,7 +1301,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     // RT-20261124-12 (Next up 40, PK-4 ported): from the nonce read to the broadcast, one send at a time — dispatches run
     // in parallel, and two reading the same pending nonce lost the second send to the node ("replacement underpriced").
-    return this.serialised(async (): Promise<DispatchResult> => {
+    const sent = await this.serialised(async (): Promise<DispatchResult> => {
     if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
       return { status: "FAILED", error: "the dispatch deadline passed while this send was queued behind others — not broadcast; the next attempt re-plans" };
     }
@@ -1365,6 +1337,7 @@ export class KeeperDispatcher implements Dispatcher {
     }
     // 7. Broadcast.
     log.warn("sending execAsKeeper", {
+      collateral: (through ?? dominant).symbol,
       closeIds: plan.closeIds.map(String),
       calls: calls.length,
       hf: valuation.hf,
@@ -1383,6 +1356,22 @@ export class KeeperDispatcher implements Dispatcher {
     log.info("sent", { txHash });
     return { status: "SENT", txHash };
     });
+    if (through && sent.status === "SENT") {
+      // Next up 150: the owner still has to re-allow the dominant collateral — the next rung may find no other way. Not
+      // awaited: a notifier slow past the dispatch deadline must never turn this SENT into a stall the monitor counts.
+      void this.deliver({
+        kind: "grant-misconfigured",
+        severity: "warn",
+        account,
+        rung: record.rung,
+        action: record.action,
+        key: record.key,
+        txHash: sent.txHash,
+        reasons: [`the keeper is paused on ${dominant.symbol} (its lending contracts changed since the owner allowed it), so this protection went through ${through.symbol}, whose contracts reach the same debt. Only the owner can allow the keeper on ${dominant.symbol} again — on the dashboard, "Keep the keeper on" it`],
+        detail: { pausedAsset: dominant.asset, pausedSymbol: dominant.symbol, throughAsset: through.asset, throughSymbol: through.symbol },
+      }).catch(() => undefined);
+    }
+    return sent;
   }
 
   // ------------------------------------------------------------------ the cross-chain burn (D6 / A5.2)
@@ -2239,6 +2228,155 @@ export class KeeperDispatcher implements Dispatcher {
    * simulation is an `eth_call`: nothing is broadcast, nothing is mutated, and
    * the number is the router's own answer rather than an estimate of ours.
    */
+  /**
+   * Steps 3b–5 of `dispatch` for one collateral asset: probe the ids' values through it, plan, keep the plan inside the
+   * signed grant, simulate. PAUSED: the router refused the keeper on this asset (KeeperAssetNotAllowed), so another
+   * held collateral may still carry the protection (Next up 150); STOP: any other refusal, as before.
+   */
+  private async planAndSimulate(
+    s: {
+      account: Address;
+      record: DispatchRecord;
+      valuation: OkValuation;
+      positions: PlannedPosition[];
+      pools: Map<Hex, PoolInfo>;
+      idleUsdc: bigint;
+      usdcNeeded: bigint | null;
+      bandToleranceBps: number;
+      nowS: bigint;
+      selector: Hex;
+      signal?: AbortSignal;
+      log: Logger;
+    },
+    collateralAsset: Address,
+    /** false: reuse the values an earlier collateral's probes set (Next up 150 — they do not depend on the asset). */
+    probe: boolean
+  ): Promise<
+    | { kind: "READY"; plan: Extract<ReturnType<typeof planAction>, { kind: "CALLS" }>; calls: { target: Address; value: bigint; data: Hex; callback: boolean }[] }
+    | { kind: "PAUSED"; hold: Extract<DispatchResult, { status: "REFUSED" }> }
+    | { kind: "STOP"; result: DispatchResult }
+  > {
+    const { account, valuation, positions, pools, bandToleranceBps, nowS, signal, log } = s;
+    // Value every id the plan might close, by simulating what the router would
+    // hand back for it. Bounded; unprobed ids sort last.
+    if (probe && positions.length > 0) {
+      await this.probeValues(account, collateralAsset, positions, pools, nowS, bandToleranceBps, signal, log);
+    }
+
+    // 4. Plan — one unwind per pool, one selector, one grant.
+    const plan = planAction({
+      account,
+      action: s.record.action,
+      collateralAsset,
+      router: this.d.router,
+      positions,
+      pools,
+      idleUsdc: s.idleUsdc,
+      usdcNeeded: s.usdcNeeded,
+      bandToleranceBps,
+      nowS,
+      txDeadlineS: this.d.config.txDeadlineS,
+    });
+    if (plan.kind === "NOTHING") return { kind: "STOP", result: { status: "REFUSED", reason: plan.reason } };
+    if (plan.kind === "REFUSE") return { kind: "STOP", result: plan.held ? quoteHold(plan.reason) : { status: "REFUSED", reason: plan.reason } };
+    // RT-20261124-23: one transaction closes at most MAX_CLOSE_IDS_PER_TX ids, most valuable first; the rest wait for a
+    // later tick. Many ids beyond the bound are most likely a stranger's dust minted to the account.
+    if (plan.leftOver > 0) log.warn("close capped for one transaction: ids left for a later tick", { leftOver: plan.leftOver, closing: plan.closeIds.length });
+
+    const outside = plan.grantsNeeded.filter((g) => g.target !== this.d.router || g.selector !== s.selector);
+    if (outside.length) {
+      // Defensive: this is the C-HIGH-1 class (a plan reaching outside the
+      // user's single signed Permission). It must never happen again.
+      return {
+        kind: "STOP",
+        result: {
+          status: "REFUSED",
+          permanent: true,
+          reason: `plan needs a grant outside the signed one: ${outside.map((g) => `${g.target}:${g.selector}`).join(", ")}`,
+        },
+      };
+    }
+
+    // 5. Simulate from the keeper address.
+    const calls = plan.calls.map((c: KeeperCall) => ({ target: c.target, value: c.value, data: c.data, callback: c.callback }));
+    try {
+      await this.call("simulate execAsKeeper", signal, () =>
+        this.d.client.simulateContract({
+          address: account,
+          abi: keeperExecAbi,
+          functionName: "execAsKeeper",
+          args: [calls],
+          account: this.d.keeper,
+        })
+      );
+    } catch (e) {
+      const rv = revertName(e);
+      if (rv && GRANT_ERRORS.has(rv.name)) return { kind: "STOP", result: { status: "REFUSED", reason: `simulation reverted ${rv.name}(${rv.args.join(",")})` } };
+      const assetHold = keeperAssetHold(rv);
+      if (assetHold) return { kind: "PAUSED", hold: assetHold as Extract<DispatchResult, { status: "REFUSED" }> };
+      if (rv && CONFIG_ERRORS.has(rv.name)) {
+        return { kind: "STOP", result: { status: "REFUSED", permanent: true, reason: `simulation reverted ${rv.name}(${rv.args.join(",")}) — mis-issued grant` } };
+      }
+      const held = twapGuardRefusal(rv);
+      if (held?.status === "REFUSED" && rv?.name === "KeeperAccountHealthy" && valuation.oracleDisagreement?.direction === "venue-optimistic") {
+        // Next up 10, the founder's rule of 2026-11-27: the chain's gate reads the venue's own HF, and the venue's oracle
+        // values this collateral higher than the keeper's feed. The keeper judges the rung fired; the chain will not let
+        // it act until the venue's oracle agrees. A person hears this at once, not after a wait.
+        return { kind: "STOP", result: { ...held, escalateNow: true, reason: `${held.reason}. The venue's oracle reads this collateral higher than the keeper's price feed (venue HF ${formatUnits(valuation.oracleDisagreement.venueHfWad, 18)}, the feed implies at least ${formatUnits(valuation.oracleDisagreement.impliedFloorWad, 18)}): the keeper's protection is held until the venue's own price moves — the owner can repay or close now` } };
+      }
+      if (held) return { kind: "STOP", result: held };
+      return { kind: "STOP", result: { status: "FAILED", error: `simulation failed: ${rv ? `${rv.name}(${rv.args.join(",")})` : errMsg(e)}` } };
+    }
+    return { kind: "READY", plan, calls };
+  }
+
+  /** Next up 150: the router's allow flag for the keeper on `asset`; null when it cannot be read (fail closed: the hold stands). */
+  private async keeperAllowedFlag(account: Address, asset: Address, signal?: AbortSignal): Promise<boolean | null> {
+    try {
+      const v = await this.call("keeperAssetAllowed", signal, () =>
+        this.d.client.readContract({ address: this.d.router, abi: strategyRouterAbi, functionName: "keeperAssetAllowed", args: [account, asset] })
+      );
+      return typeof v === "boolean" ? v : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Next up 150: the account's other held collaterals, largest first, a keeper's unwind may name instead of a paused
+   * dominant one — only those whose exit list (the registry's current venue and every previous one, the router's
+   * `_exitVenues`) contains EVERY venue the account owes above dust on, so the repay reaches the same books and
+   * `confirm()` never meets a book skipped for want of a list. No venue reader, or any registry or venue read that
+   * fails: none, and the dominant's hold stands. `why` says what each collateral left out lacked.
+   */
+  private async alternateCollaterals(account: Address, valuation: OkValuation, signal?: AbortSignal): Promise<{ candidates: CollateralShare[]; why: string[] }> {
+    const dominant = valuation.dominantCollateral.asset.toLowerCase();
+    const others = valuation.collateral.filter((c) => c.asset.toLowerCase() !== dominant);
+    if (others.length === 0) return { candidates: [], why: [] };
+    if (!this.d.venues) return { candidates: [], why: ["no venue reader to prove another collateral's lending contracts reach the debt"] };
+    let ctx;
+    let snap;
+    try {
+      ctx = await this.d.venues.readContext(signal);
+      snap = await this.d.venues.readAccount(account, ctx, signal);
+    } catch (e) {
+      return { candidates: [], why: [`the registry's lending contracts could not be read (${errMsg(e)})`] };
+    }
+    const problems = [...ctx.unreadableAssets.map((u) => `registry ${u.symbol}: ${u.reason}`), ...snap.unreadable.map((u) => `venue ${u.venue}: ${u.reason}`)];
+    if (problems.length) return { candidates: [], why: [`the registry's lending contracts could not be read (${problems.join("; ")})`] };
+    const owing = snap.venues.filter((v) => !isLoanDust(v.debtUsdc)).map((v) => v.venue.toLowerCase());
+    if (owing.length === 0) return { candidates: [], why: ["no lending contract reads as owing"] };
+    const candidates: CollateralShare[] = [];
+    const why: string[] = [];
+    for (const c of others) {
+      const list = new Set(ctx.venues.filter((v) => v.assets.some((a) => a.asset.toLowerCase() === c.asset.toLowerCase())).map((v) => v.venue.toLowerCase()));
+      const missing = owing.filter((v) => !list.has(v));
+      if (missing.length) why.push(`${c.symbol}: its lending contracts do not reach the debt on ${missing.join(", ")}`);
+      else candidates.push(c);
+    }
+    return { candidates, why };
+  }
+
   private async probeValues(
     account: Address,
     collateralAsset: Address,
@@ -2315,6 +2453,11 @@ export class KeeperDispatcher implements Dispatcher {
       } catch (e) {
         failed += 1;
         p.valueUsdc = null;
+        if (revertName(e)?.name === "KeeperAssetNotAllowed") {
+          // Next up 150: the router refuses the keeper on this collateral before any id; the simulation names it.
+          log.info("value probes stopped: the keeper is paused on this collateral (KeeperAssetNotAllowed)", { id: p.id.toString(), collateralAsset });
+          break;
+        }
         if (revertName(e)?.name === "KeeperAccountHealthy") {
           // Next up 10: the health gate refuses every id alike; the send will be held the same way, so stop probing.
           log.info("value probes stopped: the router's health gate holds the keeper's LP close (KeeperAccountHealthy)", { id: p.id.toString() });

@@ -226,6 +226,11 @@ export const strategyRouterAbi = [
       { name: "burned", type: "uint256" },
     ],
   },
+  /**
+   * Next up 150: the owner's allow flag for the keeper on a collateral (set with the list hash, cleared by a revoke).
+   * true + KeeperAssetNotAllowed = the list changed since the allow; false = never allowed, or revoked.
+   */
+  { type: "function", name: "keeperAssetAllowed", stateMutability: "view", inputs: [{ name: "account", type: "address" }, { name: "asset", type: "address" }], outputs: [{ name: "", type: "bool" }] },
   /** The account's USDC token account on Solana as CCTP's mintRecipient (bytes32); zero = none recorded. */
   { type: "function", name: "solanaRecipient", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ name: "recipient", type: "bytes32" }] },
   /** Circle's TokenMessengerV2 on this chain; the zero address = the loop is off on this deployment. */
