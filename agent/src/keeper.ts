@@ -358,6 +358,18 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
         grantExpiryWarnS: config.grantExpiryWarnS,
       },
       notifier,
+      // RT-20261126-34 (second triage bypass): a send held under a lower keeper nonce is re-priced whatever its record's
+      // status — a SUPERSEDED, ended or ABANDONED record is never resumed — and the re-priced version is written onto it.
+      heldSends: () =>
+        store
+          .listDispatches()
+          .filter((d) => d.sentNonce !== undefined && d.status !== "CONFIRMED")
+          .map((d) => ({
+            record: d,
+            persist: async (info) => {
+              await store.updateDispatch(d.key, { sentNonce: info.nonce, sentTxHash: info.txHash, sentVersions: info.versions }, new Date());
+            },
+          })),
     });
     log.info("keeper mode", { keeper: account.address, router: config.routerAddress, lpVenue, lpVenueDirect, usdc });
   } else {

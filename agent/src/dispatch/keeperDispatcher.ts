@@ -134,6 +134,13 @@ export interface KeeperDispatcherDeps {
   now?: () => Date;
   notifier?: Notifier;
   /**
+   * RT-20261126-34 (second triage bypass): every stored record that persisted a send under a keeper nonce, whatever its
+   * status (a SUPERSEDED or ABANDONED one included), with the write that records a re-priced version on it. A send still
+   * held under a lower nonce is re-priced from these before any later keeper send or confirm, so it never holds the
+   * next rung's send behind it — after a restart too. Absent = this process's own sends only.
+   */
+  heldSends?: () => { record: DispatchRecord; persist?: PersistSentVersions }[];
+  /**
    * The Oilskin account factory (RT-20261124-15, Next up 50). A burn is only signed for an account this factory made
    * (`accountOf(account.owner()) == account`); without it, every burn is refused — never sent to a contract posing as one.
    */
@@ -707,6 +714,8 @@ export class KeeperDispatcher implements Dispatcher {
       // clears the nonce.
       // Review of 129002f: the new version is persisted before its broadcast (`persist`), and after a restart the held
       // version is looked up by every hash the record persisted (`reprice`).
+      // RT-20261126-34 (second triage bypass): and a send held under a LOWER nonce (another record's) before this one.
+      await this.repriceHeldBelow(sent, sent, signal, log);
       const known = this.ownVersions(record, sent).at(-1)?.hash ?? record.sentTxHash;
       const next = known ? await this.reprice(record, known as Hex, signal, log, persist) : null;
       return { status: "FAILED", waiting: true, error: `a transaction under the persisted nonce ${sent} is still unmined (latest ${latest}, pending ${pending}) — ${next ? `re-priced as ${next}, ` : ""}waiting for it rather than sending a second` };
@@ -774,6 +783,54 @@ export class KeeperDispatcher implements Dispatcher {
     // Never final: Base nodes forward to the sequencer and often keep nothing in their own pool.
     if (pending <= sent) return { kind: "dead", final: false, why: `dropped: the node holds nothing under the keeper's nonce ${sent} (pending ${pending}), so transaction ${hash} will not mine — re-planning` };
     return { kind: "out" };
+  }
+
+  /**
+   * RT-20261126-34 (second triage bypass): a keeper send still held under a nonce BELOW `upTo` (or below the next send's,
+   * when `upTo` is absent) — `latest ≤ n < pending` — is re-priced by `reprice` from any version known under it, whatever
+   * the status of the record that made it: a record superseded by a more severe rung, ended with its episode or
+   * abandoned is never resumed, so its own replay guard never re-prices it, and every later keeper nonce (the next
+   * rung's send included) queues behind it. `skip` is the caller's own nonce (its own path re-prices that one). Best
+   * effort: a read that fails, or a send that is not priced out, leaves everything as it is. Never throws.
+   */
+  private async repriceHeldBelow(upTo: number | undefined, skip: number | undefined, signal: AbortSignal | undefined, log: Logger): Promise<void> {
+    if (!this.d.wallet?.account) return;
+    let held: { record: DispatchRecord; persist?: PersistSentVersions }[] = [];
+    try {
+      held = this.d.heldSends?.() ?? [];
+    } catch (e) {
+      log.warn("could not list the stored sends to re-price (this process's own are still re-priced)", { error: errMsg(e) });
+    }
+    const nonces = new Set<number>(this.sentUnder.keys());
+    for (const h of held) if (h.record.sentNonce !== undefined) nonces.add(h.record.sentNonce);
+    const wanted = [...nonces].filter((n) => n !== skip && (upTo === undefined || n < upTo));
+    if (wanted.length === 0) return;
+    let latest: number;
+    let pending: number;
+    try {
+      latest = await this.call("getTransactionCount(latest)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "latest" }));
+      pending = await this.call("getTransactionCount(pending)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "pending" }));
+    } catch {
+      return;
+    }
+    // Only a nonce the node holds a send under (a node that keeps nothing in its own pool shows none: the next send then
+    // goes out AT that nonce and replaces it, priced over it by `overKnown`). Bounded: the lowest few.
+    const lower = wanted.filter((n) => n >= latest && n < pending).sort((a, b) => a - b).slice(0, 8);
+    for (const n of lower) {
+      const mine = this.sentUnder.get(n) ?? [];
+      const last = mine.at(-1);
+      const stored = held.find((h) => h.record.sentNonce === n && (!last || h.record.key === last.key)) ?? held.find((h) => h.record.sentNonce === n);
+      // A version this process signed needs no stored record: the re-price reads only its key and nonce.
+      const record = stored?.record ?? (last ? ({ key: last.key, sentNonce: n } as unknown as DispatchRecord) : undefined);
+      const hash = (last?.hash ?? stored?.record.sentVersions?.at(-1)?.hash ?? stored?.record.sentTxHash) as Hex | undefined;
+      if (!record || !hash) continue;
+      try {
+        const next = await this.reprice(record, hash, signal, log, stored?.persist);
+        if (next) log.warn("re-priced a keeper send held under a lower nonce, whatever its record's status — it no longer holds the later sends behind it (RT-20261126-34)", { nonce: n, key: record.key, status: stored?.record.status ?? "this process's", now: next });
+      } catch (e) {
+        log.warn("could not re-price a keeper send held under a lower nonce", { nonce: n, error: errMsg(e) });
+      }
+    }
   }
 
   /** The keeper's pending nonce, which every send is pinned to and persisted with (M-2). Throws if unreadable. */
@@ -1197,6 +1254,9 @@ export class KeeperDispatcher implements Dispatcher {
     }
     // RT-20261124-12 (Next up 40, PK-4 ported): from the nonce read to the broadcast, one send at a time — dispatches run
     // in parallel, and two reading the same pending nonce lost the second send to the node ("replacement underpriced").
+    // RT-20261126-34 (second triage bypass): a send held under a lower nonce — whatever its record's status — is re-priced
+    // first, so this one is not queued behind it.
+    await this.repriceHeldBelow(undefined, record.sentNonce, signal, log);
     return this.serialised(async (): Promise<DispatchResult> => {
     if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
       return { status: "FAILED", error: "the dispatch deadline passed while this send was queued behind others — not broadcast; the next attempt re-plans" };
@@ -1382,6 +1442,8 @@ export class KeeperDispatcher implements Dispatcher {
       return { status: "FAILED", error: `simulation failed: ${errMsg(e)}` };
     }
     // RT-20261124-12 (Next up 40): one send at a time from the nonce read to the broadcast, as `dispatch`.
+    // RT-20261126-34 (second triage bypass): as `dispatch` — a send held under a lower nonce is re-priced first.
+    await this.repriceHeldBelow(undefined, record.sentNonce, signal, log);
     return this.serialised(async (): Promise<BurnResult> => {
     if (intent.sendByMs !== undefined && this.now().getTime() > intent.sendByMs) {
       return { status: "FAILED", error: "the dispatch deadline passed while this burn was queued behind others — not broadcast; the next attempt re-plans" };
@@ -1618,8 +1680,11 @@ export class KeeperDispatcher implements Dispatcher {
       }
       if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
       if (v.kind === "out") {
-        // RT-20261126-34: a burn the market priced out is re-sent at its nonce; the crossing follows the new hash.
-        const next = await this.reprice(record, hash, signal, this.d.log.child({ account: record.account, key: record.key }), opts?.persistVersions);
+        // RT-20261126-34: a burn the market priced out is re-sent at its nonce; the crossing follows the new hash. A send held
+        // under a lower nonce (any record's, whatever its status) is re-priced first: it holds this one behind it.
+        const clog = this.d.log.child({ account: record.account, key: record.key });
+        if (record.sentNonce !== undefined) await this.repriceHeldBelow(record.sentNonce, record.sentNonce, signal, clog);
+        const next = await this.reprice(record, hash, signal, clog, opts?.persistVersions);
         if (next) return { status: "SENT", txHash: next, ...(record.bridge ? { bridge: { ...(record.bridge as BridgeInfo), burnTxHash: next } } : {}) };
         return { status: "SENT", txHash: hash };
       }
@@ -1681,8 +1746,11 @@ export class KeeperDispatcher implements Dispatcher {
       const v = await this.unminedVerdict(record, sentHash, signal);
       if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
       if (v.kind === "out") {
-        // RT-20261126-34: a send the market priced out holds every later keeper nonce behind it: re-price it in place.
-        const next = await this.reprice(record, sentHash, signal, this.d.log.child({ account: record.account, key: record.key }), opts?.persistVersions);
+        // RT-20261126-34: a send the market priced out holds every later keeper nonce behind it: re-price it in place —
+        // after any send held under a lower nonce (any record's, a superseded one included), which holds this one.
+        const clog = this.d.log.child({ account: record.account, key: record.key });
+        if (record.sentNonce !== undefined) await this.repriceHeldBelow(record.sentNonce, record.sentNonce, signal, clog);
+        const next = await this.reprice(record, sentHash, signal, clog, opts?.persistVersions);
         return { status: "SENT", txHash: next ?? sentHash };
       }
       receipt = v.receipt;
