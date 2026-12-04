@@ -8,6 +8,8 @@ import {
   getAbiItem,
   keccak256,
   parseEventLogs,
+  parseTransaction,
+  recoverTransactionAddress,
   type Account,
   type Chain,
   type Hex,
@@ -618,13 +620,15 @@ interface SentVersion {
   gas: bigint;
   maxFeePerGas: bigint;
   maxPriorityFeePerGas: bigint;
+  /** RT-20261203-1: the signed transaction itself, persisted with the version — a replacement is rebuilt only from it. */
+  raw?: Hex;
 }
 
 /** At least 110 % of `x`, rounded up: go-ethereum's txpool `PriceBump` (10), which a replacement must clear on both fees. */
 const bump = (x: bigint) => x + (x + 9n) / 10n;
 const maxOf = (a: bigint, b: bigint) => (a > b ? a : b);
 /** A version as the store persists it. */
-const persisted = (v: { hash: Hex; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }): SentVersionRecord => ({ hash: v.hash, maxFeePerGas: v.maxFeePerGas.toString(), maxPriorityFeePerGas: v.maxPriorityFeePerGas.toString() });
+const persisted = (v: { hash: Hex; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; raw?: Hex }): SentVersionRecord => ({ hash: v.hash, maxFeePerGas: v.maxFeePerGas.toString(), maxPriorityFeePerGas: v.maxPriorityFeePerGas.toString(), ...(v.raw ? { raw: v.raw } : {}) });
 
 /** RT-20261126-34 (triage bypass cedb472): a keeper send signed here, its hash known before it is broadcast. */
 interface PreparedSend {
@@ -838,7 +842,7 @@ export class KeeperDispatcher implements Dispatcher {
       for (const { h, hash } of tries) {
         if (!hash) continue;
         try {
-          const next = await this.reprice(h.record, hash, signal, log, h.persist, queued);
+          const next = await this.reprice(h.record, hash, signal, log, h.persist, queued, true);
           if (next) {
             log.warn("re-priced a keeper send held under a lower nonce, whatever its record's status — it no longer holds the later sends behind it (RT-20261126-34)", { nonce: n, key: h.record.key, status: h.record.status, now: next });
             break;
@@ -885,7 +889,7 @@ export class KeeperDispatcher implements Dispatcher {
         chain: this.d.wallet.chain,
       } as never)
     )) as Hex;
-    return { nonce, raw, version: { hash: keccak256(raw), key: record.key, to: account, data, gas, ...fees } };
+    return { nonce, raw, version: { hash: keccak256(raw), key: record.key, to: account, data, gas, ...fees, raw } };
   }
 
   /**
@@ -973,6 +977,32 @@ export class KeeperDispatcher implements Dispatcher {
   }
 
   /**
+   * RT-20261203-1: the signed transactions this record persisted under `nonce`, newest first — each one checked: it
+   * hashes to its persisted hash, sits at `nonce`, names a target, is on this chain, and is signed by the keeper (so a
+   * store edit cannot hand the keeper a call it never signed).
+   */
+  private async storedSends(record: DispatchRecord, nonce: number): Promise<{ hash: Hex; raw: Hex; to: Address; data: Hex; gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }[]> {
+    if (record.sentNonce !== nonce) return [];
+    const out: { hash: Hex; raw: Hex; to: Address; data: Hex; gas: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint }[] = [];
+    for (const v of [...(record.sentVersions ?? [])].reverse()) {
+      if (!v.raw) continue;
+      try {
+        const raw = v.raw as Hex;
+        if (keccak256(raw).toLowerCase() !== v.hash.toLowerCase()) continue;
+        const tx = parseTransaction(raw);
+        if (tx.nonce !== nonce || !tx.to || tx.gas === undefined || tx.maxFeePerGas === undefined || tx.maxPriorityFeePerGas === undefined) continue;
+        if (this.d.wallet.chain?.id !== undefined && tx.chainId !== this.d.wallet.chain.id) continue;
+        const signer = await recoverTransactionAddress({ serializedTransaction: raw as never });
+        if (signer.toLowerCase() !== this.d.keeper.toLowerCase()) continue;
+        out.push({ hash: v.hash as Hex, raw, to: tx.to as Address, data: (tx.data ?? "0x") as Hex, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas });
+      } catch {
+        continue;
+      }
+    }
+    return out;
+  }
+
+  /**
    * RT-20261126-34: a send still unmined under its nonce that the market has priced out — its max fee under the
    * latest base fee, or its tip under the node's suggestion — is re-sent at the SAME nonce, same call and gas limit,
    * at viem's fees for now, raised to at least 110 % of the highest offered under the nonce (the node's replacement
@@ -984,30 +1014,55 @@ export class KeeperDispatcher implements Dispatcher {
    * earlier version) BEFORE it is broadcast — kept only in memory, a restart left the record naming the replaced hash,
    * which the node no longer returns, and the send was never re-priced again.
    */
-  private async reprice(record: DispatchRecord, hash: Hex, signal: AbortSignal | undefined, log: Logger, persist?: PersistSentVersions, queued = false): Promise<Hex | null> {
+  private async reprice(record: DispatchRecord, hash: Hex, signal: AbortSignal | undefined, log: Logger, persist?: PersistSentVersions, queued = false, requireHeld = false): Promise<Hex | null> {
     const nonce = record.sentNonce;
     if (nonce === undefined || !this.d.wallet?.account) return null;
     const versions = this.sentUnder.get(nonce) ?? [];
     let last: SentVersion | undefined = versions.find((v) => v.hash.toLowerCase() === hash.toLowerCase());
     if (!last) {
-      // After a restart: the node's copy, looked up by the given hash and then by every one the record persisted,
-      // newest first — the one it still holds is the version to replace.
-      const candidates = [hash, ...this.ownVersions(record, nonce).map((v) => v.hash).reverse(), record.sentTxHash, record.txHash as Hex | undefined].filter((h): h is Hex => typeof h === "string" && /^0x[0-9a-fA-F]{64}$/.test(h));
-      const tried = new Set<string>();
-      for (const h of candidates) {
-        if (tried.has(h.toLowerCase())) continue;
-        tried.add(h.toLowerCase());
+      // After a restart (RT-20261203-1): the replacement is rebuilt ONLY from a signed transaction the record persisted —
+      // never from the node's copy, whose to / input / gas a lying RPC chooses (the keeper once signed the attacker's call
+      // at its own nonce). Each stored transaction must hash to its persisted hash, be signed by the keeper and sit at
+      // this nonce. The node is consulted only to tell which stored version it holds, and its copy only counts when every
+      // field matches the stored one. A record persisted before signed transactions were kept is not re-priced from here
+      // (its replay re-plans normally).
+      const stored = await this.storedSends(record, nonce);
+      if (stored.length === 0) {
+        log.warn("a send of this record may be priced out, but the record keeps no signed transaction for it (persisted before RT-20261203-1) — not re-priced from the node's copy; its replay re-plans", { nonce, hash });
+        return null;
+      }
+      let pick: (typeof stored)[number] | undefined;
+      for (const st of stored) {
+        let copy: Awaited<ReturnType<PublicClient["getTransaction"]>> | null = null;
         try {
-          const tx = await this.call("getTransaction", signal, () => this.d.client.getTransaction({ hash: h }));
-          if (tx.blockNumber !== null || tx.nonce !== nonce || tx.from.toLowerCase() !== this.d.keeper.toLowerCase() || !tx.to) continue;
-          if (tx.maxFeePerGas === undefined || tx.maxPriorityFeePerGas === undefined) continue;
-          last = { hash: h, key: record.key, to: tx.to, data: tx.input, gas: tx.gas, maxFeePerGas: tx.maxFeePerGas, maxPriorityFeePerGas: tx.maxPriorityFeePerGas };
-          break;
+          copy = await this.call("getTransaction", signal, () => this.d.client.getTransaction({ hash: st.hash }));
         } catch {
+          copy = null;
+        }
+        if (!copy) continue;
+        const same =
+          copy.nonce === nonce &&
+          copy.from.toLowerCase() === this.d.keeper.toLowerCase() &&
+          !!copy.to && copy.to.toLowerCase() === st.to.toLowerCase() &&
+          copy.input.toLowerCase() === st.data.toLowerCase() &&
+          copy.gas === st.gas &&
+          copy.maxFeePerGas === st.maxFeePerGas &&
+          copy.maxPriorityFeePerGas === st.maxPriorityFeePerGas;
+        if (!same) {
+          log.warn("the node's copy of a keeper send does not match the signed transaction the record keeps — not trusted", { nonce, hash: st.hash });
           continue;
         }
+        if (copy.blockNumber !== null) return null; // that version mined: nothing to re-price
+        pick = st;
+        break;
       }
-      if (!last) return null;
+      // Another record's nonce (`requireHeld`) is re-priced only when the node verifiably holds this record's version; a
+      // record's own send falls back to its newest stored version (what it last broadcast).
+      if (!pick) {
+        if (requireHeld) return null;
+        pick = stored[0];
+      }
+      last = { hash: pick.hash, key: record.key, to: pick.to, data: pick.data, gas: pick.gas, maxFeePerGas: pick.maxFeePerGas, maxPriorityFeePerGas: pick.maxPriorityFeePerGas, raw: pick.raw };
     }
     let baseFee: bigint | null | undefined;
     let now: { maxFeePerGas: bigint; maxPriorityFeePerGas: bigint };
@@ -1040,7 +1095,7 @@ export class KeeperDispatcher implements Dispatcher {
       log.warn("re-pricing a stuck send failed — it is kept as it is", { nonce, hash, error: errMsg(e) });
       return null;
     }
-    const version: SentVersion = { hash: keccak256(raw), key: record.key, to: held.to, data: held.data, gas: held.gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip };
+    const version: SentVersion = { hash: keccak256(raw), key: record.key, to: held.to, data: held.data, gas: held.gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: tip, raw };
     if (persist) {
       const own = this.ownVersions(record, nonce);
       const all = own.some((v) => v.hash.toLowerCase() === held.hash.toLowerCase()) ? own : [...own, persisted(held)];

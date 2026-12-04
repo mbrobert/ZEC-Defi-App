@@ -14,7 +14,7 @@ import { base } from "viem/chains";
 import { ladderFor } from "@zyo/shared";
 import { GRANT_SELECTORS } from "../src/abi/oilskin.js";
 import { KeeperDispatcher } from "../src/dispatch/keeperDispatcher.js";
-import type { DispatchRecord } from "../src/store/keeperStore.js";
+import type { DispatchRecord, SentVersionRecord } from "../src/store/keeperStore.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
 import { Logger, memorySink } from "../src/log.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
@@ -111,13 +111,14 @@ describe("RT-20261126-34: a send is known by hash before it is broadcast", () =>
 
   it("after a restart, the persisted hash lets the replay guard re-price a lost-answer send the base fee priced out", async () => {
     const r = rig();
-    const pre: { nonce?: number; txHash?: Hex }[] = [];
+    const pre: { nonce?: number; txHash?: Hex; versions?: SentVersionRecord[] }[] = [];
     r.answer.next = "lose";
     const first = await r.dispatcher().dispatch({ record: record(), valuation: await r.valuation(), persistBeforeSend: async (i) => void pre.push(i) });
     assert.equal(first.status, "FAILED");
     r.chain.gasPrice *= 3n;
-    // a new process: nothing in memory, only the store's nonce and hash
-    const res = await r.dispatcher().dispatch({ record: record({ status: "FAILED", sentNonce: pre[0]!.nonce, sentTxHash: pre[0]!.txHash }), valuation: null });
+    // a new process: nothing in memory, only the store's nonce, hash and (RT-20261203-1) the signed version it persisted —
+    // a re-price is rebuilt from that, never from the node's copy
+    const res = await r.dispatcher().dispatch({ record: record({ status: "FAILED", sentNonce: pre[0]!.nonce, sentTxHash: pre[0]!.txHash, sentVersions: pre[0]!.versions }), valuation: null });
     assert.equal(res.status, "FAILED");
     assert.equal((res as { waiting?: boolean }).waiting, true, JSON.stringify(res));
     assert.equal(r.broadcasts.length, 2, "the stuck nonce re-sent once");

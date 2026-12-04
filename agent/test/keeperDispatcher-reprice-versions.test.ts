@@ -193,7 +193,10 @@ describe("RT-20261126-34 review: every version of a send is persisted before its
     const res = await r.dispatcher().dispatch({ record: s.st.rec, valuation: await r.valuation(), persistBeforeSend: s.persistBeforeSend });
     assert.equal(res.status, "SENT");
     const held = r.heldAt(0)!;
-    assert.deepEqual(s.st.rec.sentVersions, [{ hash: held.hash, maxFeePerGas: held.maxFeePerGas!.toString(), maxPriorityFeePerGas: held.maxPriorityFeePerGas!.toString() }]);
+    // RT-20261203-1: the version also carries its signed transaction, the only thing a later re-price is rebuilt from.
+    const raw = s.st.rec.sentVersions?.[0]?.raw;
+    assert.equal(raw && keccak256(raw), held.hash, "the persisted signed transaction is the one held");
+    assert.deepEqual(s.st.rec.sentVersions?.map(({ raw: _raw, ...v }) => v), [{ hash: held.hash, maxFeePerGas: held.maxFeePerGas!.toString(), maxPriorityFeePerGas: held.maxPriorityFeePerGas!.toString() }]);
   });
 
   it("a re-price is persisted before it is broadcast, and a restarted process re-prices the version the node holds (the reviewer's repro)", async () => {

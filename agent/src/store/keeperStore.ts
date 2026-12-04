@@ -215,6 +215,11 @@ export interface SentVersionRecord {
   hash: `0x${string}`;
   maxFeePerGas: string;
   maxPriorityFeePerGas: string;
+  /**
+   * RT-20261203-1: the signed transaction (hex). A replacement after a restart is rebuilt only from it, never from a
+   * node's copy. Absent on records persisted before; those are not re-priced from the node.
+   */
+  raw?: `0x${string}`;
 }
 
 export interface DispatchRecord<Id extends string = Address, Tx extends string = Hex> {
@@ -632,7 +637,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
       const ok =
         Array.isArray(d.sentVersions) &&
         d.sentVersions.every(
-          (v) => !!v && typeof v === "object" && typeof v.hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(v.hash) && typeof v.maxFeePerGas === "string" && /^\d{1,78}$/.test(v.maxFeePerGas) && typeof v.maxPriorityFeePerGas === "string" && /^\d{1,78}$/.test(v.maxPriorityFeePerGas)
+          (v) => !!v && typeof v === "object" && typeof v.hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(v.hash) && typeof v.maxFeePerGas === "string" && /^\d{1,78}$/.test(v.maxFeePerGas) && typeof v.maxPriorityFeePerGas === "string" && /^\d{1,78}$/.test(v.maxPriorityFeePerGas) && (v.raw === undefined || (typeof v.raw === "string" && /^0x(?:[0-9a-fA-F]{2}){1,131072}$/.test(v.raw)))
         );
       if (!ok) throw new StoreError(`dispatch ${d.key}: sentVersions malformed`);
     }
