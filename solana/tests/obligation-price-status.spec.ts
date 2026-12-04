@@ -70,6 +70,16 @@ describe("Next up 133: keeper_protect asks the obligation for the rung's price c
   const mockScope = new Program(require("../target/idl/mock_scope.json"), provider);
   const conn = provider.connection;
   let releaseWs: () => Promise<void> = async () => {};
+  // The USDC TWAP this spec pulls off USDC spot (setUsdcTwap below) is put back as it was before the next spec runs on
+  // the same validator: klend refuses every borrow whose reserves lack any of the six price checks (ReserveStale), and
+  // no other spec writes a USDC Scope entry, so nothing else would restore it. Registered before releaseWs so it runs
+  // while the keepalive still holds.
+  let usdcTwapBefore: { value: bigint; exp: bigint } | undefined;
+  after(async () => {
+    if (!usdcTwapBefore) return;
+    await mockScope.methods.setPrice(R.USDC.scopeTwapChain[0], new BN(usdcTwapBefore.value.toString()), new BN(usdcTwapBefore.exp.toString())).accounts({ oraclePrices: SCOPE_PRICES, payer: provider.wallet.publicKey }).rpc();
+    await stamp();
+  });
   after(async () => releaseWs());
 
   const owner = Keypair.generate();
@@ -207,6 +217,11 @@ describe("Next up 133: keeper_protect asks the obligation for the rung's price c
   const ownerRepay = (amount: bigint) =>
     program.methods.repay(new BN(amount.toString())).accounts({ usdcFarm: { farmState: null, userState: null }, owner: owner.publicKey, account, obligation, accountUsdc, kamino } as any).preInstructions(cu).signers([owner]).rpc();
   const setUsdcTwap = async (usd: number) => {
+    if (!usdcTwapBefore) {
+      const d = (await conn.getAccountInfo(SCOPE_PRICES, "processed"))!.data;
+      const o = 40 + R.USDC.scopeTwapChain[0] * 56; // OraclePrices: header 40, DatedPrice 56 { value u64, exp u64, … }
+      usdcTwapBefore = { value: d.readBigUInt64LE(o), exp: d.readBigUInt64LE(o + 8) };
+    }
     await mockScope.methods.setPrice(R.USDC.scopeTwapChain[0], new BN(Math.round(usd * 1e8)), new BN(8)).accounts({ oraclePrices: SCOPE_PRICES, payer: provider.wallet.publicKey }).rpc();
     await stamp();
   };
