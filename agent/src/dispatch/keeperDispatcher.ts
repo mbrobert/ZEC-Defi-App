@@ -102,8 +102,9 @@ export interface KeeperDispatcherDeps {
    * left out (it flooded that block with its own mints), or null — its unstaked positions minted there are unknown.
    * `vouching()` (RT-20261126-20, review W8-R2): false while the record's reader cannot vouch for what it holds — before
    * its first read in this process, after a read refused or holding a block passed over, and while it does not cover the
-   * current tick's head (`LpMintScanner.vouching`). A dispatch that reads the account's own mints since `through()` up
-   * to the head itself (`ownMintsSince`, RT-20261129-11 triage bypass 6) needs no vouching from the reader.
+   * current tick's head (`LpMintScanner.vouching`). A dispatch vouches only when it has also read the account's own
+   * mints since `through()` up to its pinned head itself (`ownMintsSince`, RT-20261129-11 triage bypasses 6-8); when
+   * that read does not complete, nothing is vouched for that dispatch.
    * Absent: it vouches once `through()` is set. While the record cannot vouch for an account, a direct-venue id outside
    * the staked record may be the account's own (not marked `stranger`): it can be its cross-chain burn.
    */
@@ -2126,7 +2127,7 @@ export class KeeperDispatcher implements Dispatcher {
         try {
           planHead = await this.call("eth_blockNumber(lp state)", signal, () => this.d.client.getBlockNumber({ cacheTime: 0 }));
         } catch (e) {
-          this.d.log.warn("direct venue: the head could not be read — the account's own mints since the record are not read this dispatch", { account, error: errMsg(e) });
+          this.d.log.warn("direct venue: the head could not be read — the account's own mints since the record are not read, and every unplaced id is possibly its own this dispatch", { account, error: errMsg(e) });
         }
       }
       try {
@@ -2139,7 +2140,7 @@ export class KeeperDispatcher implements Dispatcher {
             planPinned = true;
           } catch (e) {
             if (signal?.aborted) throw e;
-            this.d.log.warn("direct venue: positionsOf at the planning head failed — read at latest; the own-mint read cannot vouch this dispatch", { account, block: planHead.toString(), error: errMsg(e) });
+            this.d.log.warn("direct venue: positionsOf at the planning head failed — read at latest; every unplaced id is possibly the account's own this dispatch", { account, block: planHead.toString(), error: errMsg(e) });
           }
         }
         ids = pinnedIds
@@ -2207,18 +2208,24 @@ export class KeeperDispatcher implements Dispatcher {
           for (const id of since.ids) minted.add(id);
           sinceRead = since.complete && planPinned;
         } catch (e) {
-          this.d.log.warn("direct venue: this account's mints since the record's cursor could not be read — the record vouches only if it covers the head", { account, error: errMsg(e) });
+          this.d.log.warn("direct venue: this account's mints since the record's cursor could not be read — every unplaced id is possibly its own this dispatch", { account, error: errMsg(e) });
         }
       }
       const incompleteFrom = direct ? (this.d.ownMints?.incompleteFrom?.(account) ?? null) : null;
       // Review W8-R2: the mint record vouches for this account when it has been read (through set), the account is not
-      // marked incomplete, and its reader vouches (`vouching`: its last read held nothing back and covers this tick's
-      // head) — or (triage bypass 6) its reader's last read held nothing back short of the head (`wholeToCoverage`) and
-      // this dispatch read the account's own mints from the record's cursor to the head itself. With no record kept at
-      // all, own is the staked record alone (as before 26b2ec5) and every other id is a stranger's.
+      // marked incomplete, this dispatch read the account's own mints from the record's cursor to the pinned head itself
+      // (triage bypass 6, 7), and the record's reader held nothing back (`vouching`, or `wholeToCoverage` short of the
+      // head). Triage bypass 8: when that own-mint read did not complete — the head unreadable, the pinned block refused,
+      // the range longer than `OWN_MINTS_SINCE_READS` windows — the record does NOT vouch for this dispatch, whatever its
+      // reader says (the reader's coverage is judged against the tick's head, which a dispatch before the tick's head
+      // read, or one at latest, may pass): every unplaced direct-venue id is then possibly the account's own. With no
+      // record kept at all, own is the staked record alone (as before 26b2ec5) and every other id is a stranger's.
       const vouches =
         !this.d.ownMints ||
-        (recordThrough !== null && incompleteFrom === null && ((this.d.ownMints.vouching?.() ?? true) || (sinceRead && (this.d.ownMints.wholeToCoverage?.() ?? false))));
+        (recordThrough !== null &&
+          incompleteFrom === null &&
+          sinceRead &&
+          ((this.d.ownMints.vouching?.() ?? true) || (this.d.ownMints.wholeToCoverage?.() ?? false)));
       if (incompleteFrom !== null) {
         this.d.log.warn("direct venue: the mint record left this account's own mints out from a block it flooded — an unstaked own position minted there is ranked by value, as anyone's", {
           account,
