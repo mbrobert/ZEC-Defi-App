@@ -1602,7 +1602,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    parked at HF 1.14 would switch it on for everyone. Move those budgets to wall-clock time first, decide the fast
    poll per position from its own ladder, then add it. Money path (keeper rungs). touches: `agent/src`
    (`monitors/healthMonitor.ts`, `solana/monitor.ts`, `perps/monitor.ts`, `config.ts`), `agent/test`.
-90. [~ 2026-12-03 builder] **A cap on the registry's asset list** (fresh-eyes review of item 86, Low, possibly Medium): after bootstrap
+90. [x] 8464a52 (`MAX_ASSETS` = 16, the founder's number 2026-12-03; the 17th `register` refused by name, pending ones count, a cancel frees a slot; measured in 559d76e: a full list keeps an owner unwind at ~1.06M gas; not capped: `previousVenues` per asset, one timelocked change at a time) **A cap on the registry's asset list** (fresh-eyes review of item 86, Low, possibly Medium): after bootstrap
    `CollateralRegistry.register` pushes to `_assets` at once, with no timelock, no cap and no listing check for a
    disabled asset, and the keeper-burn debt check (`StrategyRouter._requireNoBaseDebt`) is O(n) over `assets()`, so
    the registry owner can register enough junk disabled assets to run every keeper `closeLpAndBurn` out of gas,
