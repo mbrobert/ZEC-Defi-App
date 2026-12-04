@@ -304,8 +304,17 @@ test("152: SignStep — a reload shows the unread-open panel (account unknown) o
   // Review of 152: never on a mount that started a flow (a reconnect or flicker mid-flow), and a wallet switch drops
   // the previous wallet's after-reload panels.
   assert.match(mount, /if \(mode !== "live" \|\| startedHere\.current\) return;/);
-  // Round two: a wallet switch remounts SignStep on /new, so no state of the previous wallet's flow carries over.
-  assert.match(NEW, /<SignStep key=\{s\.address\} calls=\{calls\}/);
+  // Round two/three: a real wallet switch remounts SignStep on /new, so nothing of the previous wallet's flow carries
+  // over — keyed by the last CONNECTED wallet, never s.address (a lock maps it to the demo owner and back, and a remount
+  // then would forget a running flow, its panel or its done card).
+  assert.match(NEW, /<SignStep key=\{signWallet\} calls=\{calls\}/);
+  assert.match(NEW, /if \(s\.connected\) setSignWallet\(s\.address\.toLowerCase\(\)\);/);
+  assert.doesNotMatch(NEW, /<SignStep key=\{s\.address\}/);
+  // Round three: one open run at a time from this tab, across remounts — Start stays shut while another is unsettled.
+  const startFn = SIGN.slice(SIGN.indexOf("async function start"), SIGN.indexOf("return (\n"));
+  assert.match(startFn, /if \(countsAsOpenRun\) addOpenRun\(1\);/);
+  assert.match(startFn, /finally \{\s*if \(countsAsOpenRun\) addOpenRun\(-1\);/);
+  assert.match(SIGN, /disabled=\{running \|\| openRunBusy \|\| !signable\}/);
   assert.match(SIGN.slice(SIGN.indexOf("async function start")), /startedHere\.current = true;/);
   assert.doesNotMatch(SIGN, /goes on on-chain either way/, "a sent open may still be dropped: the words never say it goes on");
   // Start is offered only when neither panel is up.

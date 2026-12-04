@@ -45,6 +45,13 @@ function Wizard() {
   const params = useSearchParams();
   const initial = params.get("collateral");
   const s = useSession();
+  // Review of Next up 152 (round three): SignStep is keyed by the last CONNECTED wallet, not by s.address — a lock or a
+  // dropped session maps s.address to the demo owner and back, and a remount then would forget a running flow, its
+  // in-session panel or its done card and offer Start again. Only a real switch to another wallet remounts it.
+  const [signWallet, setSignWallet] = useState("");
+  useEffect(() => {
+    if (s.connected) setSignWallet(s.address.toLowerCase());
+  }, [s.connected, s.address]);
   const { mode } = useMode();
   const { market, source } = useMarket();
   const { gate: servedGate } = useGate();
@@ -547,7 +554,7 @@ function Wizard() {
             </div>
           )}
           {step === 4 && review && planInput && (
-            <SignStep key={s.address} calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
+            <SignStep key={signWallet} calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
           )}
           </BlurFade>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { Address, Hex } from "viem";
 import { shortAddress } from "@zyo/shared";
 import { BASE_CHAIN } from "@/lib/chain";
@@ -15,6 +15,22 @@ import type { SigningOff } from "@/lib/signingOff";
 import Chip from "@/components/Chip";
 
 type StepState = InflightStep["state"];
+
+/**
+ * Review of Next up 152 (round three): open runs in flight in this tab, across SignStep mounts. A wallet switch remounts
+ * SignStep while the previous wallet's run may still be driving wallet prompts; Start stays shut until it settles, so
+ * two opens never run at once from one page.
+ */
+let openRunsInFlight = 0;
+const openRunListeners = new Set<() => void>();
+function addOpenRun(d: 1 | -1) {
+  openRunsInFlight += d;
+  for (const l of openRunListeners) l();
+}
+function subscribeOpenRuns(l: () => void) {
+  openRunListeners.add(l);
+  return () => void openRunListeners.delete(l);
+}
 
 /**
  * Sign: one wallet prompt per step, each introduced by ONE plain sentence,
@@ -87,6 +103,7 @@ export default function SignStep({
    * in-session panel for the after-reload one, whose release is reload-only).
    */
   const startedHere = useRef(false);
+  const openRunBusy = useSyncExternalStore(subscribeOpenRuns, () => openRunsInFlight > 0, () => false);
   /**
    * Next up 152: the unread-open panel for an open this wallet sent from this browser whose result this page never read
    * (after a reload, or refused in-session because another tab sent it) — Check again and, once the node says it has no
@@ -246,6 +263,8 @@ export default function SignStep({
     setBlocked(null);
     setResumed(null);
     startedHere.current = true;
+    const countsAsOpenRun = mode === "live" && flowKind === "open";
+    if (countsAsOpenRun) addOpenRun(1);
     try {
       if (mode === "demo") {
         for (const c of calls) {
@@ -278,6 +297,7 @@ export default function SignStep({
     } catch (e) {
       setBlocked({ step: nextStep?.step ?? 0, reason: (e as Error).message ?? String(e) });
     } finally {
+      if (countsAsOpenRun) addOpenRun(-1);
       setRunning(false);
     }
   }
@@ -478,7 +498,7 @@ export default function SignStep({
         </div>
       ) : !finished ? (
         <div className="flex flex-wrap items-center gap-3">
-          <button className="btn-brass btn-lg" onClick={start} disabled={running || !signable} data-testid="sign-run">
+          <button className="btn-brass btn-lg" onClick={start} disabled={running || openRunBusy || !signable} data-testid="sign-run">
             {running ? (mode === "demo" ? "Simulating…" : "Follow the prompts in your wallet…") : mode === "demo" ? "Simulate signing (demo)" : blocked ? "Try again from where it stopped" : `Start — step 1 of ${calls.filter((c) => c.required).length}`}
           </button>
           {mode === "demo" && <span className="text-[12.5px] text-oil-ink3">Nothing is sent anywhere.</span>}
