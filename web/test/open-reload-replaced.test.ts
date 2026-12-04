@@ -307,7 +307,7 @@ test("152: SignStep — a reload shows the unread-open panel (account unknown) o
   // Round two/three: a real wallet switch remounts SignStep on /new, so nothing of the previous wallet's flow carries
   // over — keyed by the last CONNECTED wallet, never s.address (a lock maps it to the demo owner and back, and a remount
   // then would forget a running flow, its panel or its done card).
-  assert.match(NEW, /<SignStep key=\{signWallet\} calls=\{calls\}/);
+  assert.match(NEW, /<SignStep key=\{signWallet\} calls=\{/);
   assert.match(NEW, /if \(s\.connected\) setSignWallet\(s\.address\.toLowerCase\(\)\);/);
   assert.doesNotMatch(NEW, /<SignStep key=\{s\.address\}/);
   // Round three: one open run at a time from this tab, across remounts — Start stays shut while another is unsettled.
@@ -317,10 +317,18 @@ test("152: SignStep — a reload shows the unread-open panel (account unknown) o
   // Round four: the count holds only an OPEN (never a dashboard close, revoke or grant), said in a sentence; and while the
   // wallet is locked the kept mount stays live under the last connected wallet, paused — no simulation, prompt or release.
   assert.match(SIGN, /const blockedByOtherOpen = flowKind === "open" && openRunBusy && !running;/);
-  assert.match(SIGN, /disabled=\{running \|\| blockedByOtherOpen \|\| paused \|\| !signable\}/);
   assert.match(SIGN, /data-testid="sign-other-open"/);
-  assert.match(NEW, /mode=\{signWallet && !s\.connected \? "live" : s\.mode\} paused=\{!!signWallet && !s\.connected\}/);
-  assert.match(NEW, /owner=\{signWallet && !s\.connected \? \(signWallet as Address\) : s\.address\}/);
+  assert.match(NEW, /const signLocked = !!signWallet && !s\.connected;/);
+  assert.match(NEW, /mode=\{signLocked \? "live" : s\.mode\} paused=\{signLocked\}/);
+  assert.match(NEW, /owner=\{signLocked \? \(signWallet as Address\) : s\.address\}/);
+  // Round five: while locked the Sign step keeps the last LIVE plan (never the demo owner's rebuilt one), the
+  // signing-off note is not shown for it, and after a reconnect Start waits for the live reads Review's Next waits for.
+  assert.match(NEW, /if \(s\.connected\) lastLivePlan\.current = \{ calls, summary \};/);
+  assert.match(NEW, /calls=\{signLocked && lastLivePlan\.current \? lastLivePlan\.current\.calls : calls\}/);
+  assert.match(NEW, /s\.mode === "live" && \(!!accountUnread \|\| \(state\.keeperProtection && keeperAssetVenues === undefined\)\)/);
+  assert.match(NEW, /waiting=\{liveReadsPending\}/);
+  assert.match(SIGN, /disabled=\{running \|\| blockedByOtherOpen \|\| paused \|\| !!waiting \|\| !signable\}/);
+  assert.match(SIGN, /\{!signable && !finished && !paused && \(/);
   assert.match(SIGN, /disabled=\{recheck\.busy \|\| paused\}/);
   assert.match(SIGN, /!openReverted && !openLanded && !paused && \(/);
   assert.match(SIGN, /\{!paused && \(\s*<button className="btn-ghost" data-testid="sign-open-landed-dismiss"/);

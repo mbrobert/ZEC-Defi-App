@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import type { Address } from "viem";
@@ -480,7 +480,18 @@ function Wizard() {
     );
   };
 
+  // Round five of the review of Next up 152: while the last connected wallet is locked the session reads as demo and the
+  // plan is rebuilt for the demo owner — the paused Sign step keeps showing the last LIVE plan. And after a (re)connect,
+  // Start waits for the live reads the plan depends on (the account, the keeper's allow on this collateral), the same
+  // ones Review's Next waits for: an open must never go out without an allow step the chain needs.
+  const signLocked = !!signWallet && !s.connected;
+  const liveReadsPending =
+    s.mode === "live" && (!!accountUnread || (state.keeperProtection && keeperAssetVenues === undefined))
+      ? "Reading your account and this collateral's lending contracts again before anything is signed."
+      : null;
   const summary = review ? `${state.amount} ${state.collateral} → borrow ${fmtUsd(review.loan.borrowUsdc)} USDC → ${state.strategy?.kind === "lp" ? `${state.strategy.entry.pool.token0}/${state.strategy.entry.pool.token1}` : "hold"}` : "";
+  const lastLivePlan = useRef<{ calls: typeof calls; summary: string } | null>(null);
+  if (s.connected) lastLivePlan.current = { calls, summary };
 
   const advanced = mode === "advanced";
   return (
@@ -556,7 +567,7 @@ function Wizard() {
             </div>
           )}
           {step === 4 && review && planInput && (
-            <SignStep key={signWallet} calls={calls} mode={signWallet && !s.connected ? "live" : s.mode} paused={!!signWallet && !s.connected} flowKind="open" summary={summary} owner={signWallet && !s.connected ? (signWallet as Address) : s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
+            <SignStep key={signWallet} calls={signLocked && lastLivePlan.current ? lastLivePlan.current.calls : calls} mode={signLocked ? "live" : s.mode} paused={signLocked} waiting={liveReadsPending} flowKind="open" summary={signLocked && lastLivePlan.current ? lastLivePlan.current.summary : summary} owner={signLocked ? (signWallet as Address) : s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
           )}
           </BlurFade>
 

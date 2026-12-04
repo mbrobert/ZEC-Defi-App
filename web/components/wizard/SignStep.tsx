@@ -55,6 +55,7 @@ export default function SignStep({
   doneBody,
   offReason = null,
   paused = false,
+  waiting = null,
 }: {
   calls: PlannedCall[];
   mode: "demo" | "live";
@@ -79,6 +80,8 @@ export default function SignStep({
    * prompted, simulated or released until the same wallet is back.
    */
   paused?: boolean;
+  /** Round five: a live read the plan depends on is not back yet (after a reconnect) — Start waits, with this sentence. */
+  waiting?: string | null;
 }) {
   const { mode: uiMode } = useMode();
   const [states, setStates] = useState<Record<number, StepState>>(() => Object.fromEntries(calls.map((c) => [c.step, c.required ? "todo" : "skipped"])));
@@ -322,6 +325,11 @@ export default function SignStep({
             Your wallet is locked or disconnected. Reconnect the same wallet to go on; a transaction already sent is mined or dropped whether or not your wallet is connected.
           </p>
         )}
+        {waiting && !paused && !running && (
+          <p className="note mt-2" role="status" data-testid="sign-waiting">
+            {waiting}
+          </p>
+        )}
         {blockedByOtherOpen && !paused && (
           <p className="note note-warn mt-2" role="status" data-testid="sign-other-open">
             An open started on this page is still waiting for your wallet or the network. Finish or reject it in your wallet first.
@@ -428,7 +436,7 @@ export default function SignStep({
         </div>
       )}
 
-      {!signable && !finished && (
+      {!signable && !finished && !paused && (
         <div className="note note-warn" data-testid="sign-blocked" data-reason={offReason?.kind}>
           {offReason ? (
             <>
@@ -518,7 +526,7 @@ export default function SignStep({
         </div>
       ) : !finished ? (
         <div className="flex flex-wrap items-center gap-3">
-          <button className="btn-brass btn-lg" onClick={start} disabled={running || blockedByOtherOpen || paused || !signable} data-testid="sign-run">
+          <button className="btn-brass btn-lg" onClick={start} disabled={running || blockedByOtherOpen || paused || !!waiting || !signable} data-testid="sign-run">
             {running ? (mode === "demo" ? "Simulating…" : "Follow the prompts in your wallet…") : mode === "demo" ? "Simulate signing (demo)" : blocked ? "Try again from where it stopped" : `Start — step 1 of ${calls.filter((c) => c.required).length}`}
           </button>
           {mode === "demo" && <span className="text-[12.5px] text-oil-ink3">Nothing is sent anywhere.</span>}
