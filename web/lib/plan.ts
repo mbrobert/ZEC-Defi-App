@@ -1082,6 +1082,9 @@ export function grantExpiry(nowSeconds: number): number {
 
 export function encodeGrantWrite(i: GrantPlanInput): WriteSpec {
   if (!i.deployment.keeper) throw new Error("keeper not configured");
+  // Next up 153: `account.grant` replaces every line, so a grant with none deletes every budget the keeper holds
+  // (taking the keeper's permission back is `revokeAll`, its own step). Refused for every caller.
+  if (i.tokenLimits.length === 0) throw new Error("the keeper permission has no token budgets — signing it would delete every budget the keeper holds.");
   // The chain refuses a TokenLimit with amountPerPeriod == 0 (it read as "listed"
   // and behaved as "not budgeted") and refuses duplicates. Fail here, loudly.
   const seen = new Set<string>();

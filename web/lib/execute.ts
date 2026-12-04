@@ -553,8 +553,10 @@ export async function runOpen(
       // From here the position is OPEN: a grant that fails must not return null, or SignStep's
       // "Try again from where it stopped" re-runs the whole flow and opens a second position.
       const opened = { account: input.predictedAccount };
-      if (grantLimits instanceof Error) {
-        emit({ type: "blocked", step: c.step, reason: `The keeper permission was not built: ${grantLimits.message}. Your position is open; you can grant it later from the dashboard.` });
+      if (grantLimits instanceof Error || !grantDecision) {
+        // Next up 153: no sizing at all (a caller that passed no limits) is refused by name, never signed with no
+        // lines — `account.grant` replaces every line, so an empty grant deletes every budget the keeper holds.
+        emit({ type: "blocked", step: c.step, reason: `The keeper permission was not built: ${grantLimits instanceof Error ? grantLimits.message : "it has no budgets to set"}. Your position is open; you can grant it later from the dashboard.` });
         return opened;
       }
       // Next up 130 (review): the wallet prompts and the open took time — another tab may have opened a position or
@@ -570,7 +572,7 @@ export async function runOpen(
       }
       let spec: WriteSpec;
       try {
-        spec = encodeGrantWrite({ account: input.predictedAccount, deployment: d, tokenLimits: grantDecision ? grantDecision.lines : (grantLimits ?? []), nowSeconds: ctx.nowSeconds() });
+        spec = encodeGrantWrite({ account: input.predictedAccount, deployment: d, tokenLimits: grantDecision.lines, nowSeconds: ctx.nowSeconds() });
       } catch (e) {
         emit({ type: "blocked", step: c.step, reason: `The keeper permission could not be built: ${(e as Error).message} Your position is open; you can grant it later from the dashboard.` });
         return opened;

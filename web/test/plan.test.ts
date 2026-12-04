@@ -344,6 +344,8 @@ test("grant: account.grant(keeper, Permission{router, unwind selector, 0 ETH, to
 });
 
 test("grant refuses the token-limit shapes the chain refuses (zero line, duplicate)", () => {
+  // Next up 153: account.grant replaces every line, so an empty list would delete every keeper budget.
+  assert.throws(() => encodeGrantWrite({ account: ACCOUNT, deployment: LIVE, tokenLimits: [], nowSeconds: 0 }), /no token budgets/);
   assert.throws(
     () => encodeGrantWrite({ account: ACCOUNT, deployment: LIVE, tokenLimits: [{ token: BASE_TOKENS.USDC.address, amountPerPeriod: 0n }], nowSeconds: 0 }),
     /zero/,

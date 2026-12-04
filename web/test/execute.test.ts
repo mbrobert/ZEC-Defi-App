@@ -1181,3 +1181,29 @@ test("review of Next up 44: an allow refused after the open never fails the open
   assert.ok(events.some((e) => e.type === "failed" && /allow it from the dashboard/.test(e.error)));
   assert.equal(writes.filter((w) => w.functionName === "createAccountAndExec").length, 1);
 });
+
+test("Next up 153: a keeper grant with no sized lines is never signed — the open goes ahead and the grant is refused by name", async () => {
+  // account.grant replaces every line: a grant with none deletes every budget the keeper holds. A caller that passes no
+  // limits (undefined) or an empty list must never reach a grant write.
+  for (const limits of [undefined, []] as const) {
+    const { ctx, writes } = fakeCtx();
+    const { events, emit } = collect();
+    const res = await runOpen(ctx, openInput, buildOpenPlan(openInput), emit, limits as never);
+    assert.ok(!writes.some((w) => w.functionName === "grant"), `no grant write for limits ${JSON.stringify(limits)}`);
+    assert.equal(writes.filter((w) => w.functionName === "createAccountAndExec").length, 1, "the open went out once");
+    assert.deepEqual(res, { account: openInput.predictedAccount }, "the position is open, so it is not reported as nothing");
+    const grantStep = buildOpenPlan(openInput).find((c) => c.kind === "grant")!.step;
+    const blocked = events.find((e) => e.type === "blocked" && e.step === grantStep) as { reason: string } | undefined;
+    assert.ok(blocked, "the grant step is refused by name");
+    assert.match(blocked!.reason, /no (token )?budgets.*Your position is open/);
+  }
+});
+
+test("Next up 153: runGrant refuses an empty token list (it would delete every keeper budget) and sends nothing", async () => {
+  const { ctx, writes } = fakeCtx();
+  const { events, emit } = collect();
+  assert.equal(await runGrant(ctx, { account: ACCOUNT, deployment: LIVE, tokenLimits: [] }, emit), null);
+  assert.equal(writes.length, 0);
+  assert.equal(events[0].type, "blocked");
+  assert.match((events[0] as { reason: string }).reason, /no token budgets/);
+});
