@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { KAMINO_ZCASH_MARKET, LOAN_DUST_UNITS, rungById } from "@zyo/shared";
+import type { PersistSentVersions } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import type { Delivery, KeeperEvent, Notifier } from "../src/notify/notifier.js";
 import { SolanaObserveOnlyDispatcher, type SolanaDispatchIntent, type SolanaDispatchRecord, type SolanaDispatchResult, type SolanaDispatcher } from "../src/solana/dispatcher.js";
@@ -181,11 +182,11 @@ class FakeDispatcher implements SolanaDispatcher {
     return fn ? fn(intent) : this.default(intent);
   }
   /** Scripted answers for `confirm`, in order; empty = CONFIRMED with the record's signature. */
-  confirmScript: ((record: SolanaDispatchRecord) => Promise<SolanaDispatchResult> | SolanaDispatchResult)[] = [];
-  async confirm(record: SolanaDispatchRecord): Promise<SolanaDispatchResult> {
+  confirmScript: ((record: SolanaDispatchRecord, opts?: { persistBaseVersions?: PersistSentVersions }) => Promise<SolanaDispatchResult> | SolanaDispatchResult)[] = [];
+  async confirm(record: SolanaDispatchRecord, _signal?: AbortSignal, opts?: { persistBaseVersions?: PersistSentVersions }): Promise<SolanaDispatchResult> {
     this.confirms.push(record);
     const fn = this.confirmScript.shift();
-    if (fn) return fn(record);
+    if (fn) return fn(record, opts);
     return { status: "CONFIRMED", signature: record.txHash! };
   }
 }
@@ -943,6 +944,36 @@ describe("a crossing in flight is never forgotten (AUDIT 2026-11-16 H-1, M-3, L-
     assert.equal(rec.bridge?.burnTxHash, BASE_HASH, "the first burn is still the one tracked");
     assert.ok(r.escalations.some((e) => e.reasons.some((x) => x.includes(OTHER_HASH))), "and the second is escalated by hash");
     await r.close();
+  });
+
+  it("RT-20261126-34 (triage): a re-priced burn whose OLDER or NEWER version mines is the same crossing — it advances to burn-confirmed and is delivered, never escalated as a second burn", async () => {
+    for (const mined of ["older", "newer"] as const) {
+      const r = await rig();
+      const { id, key } = await openBurn(r);
+      const NEWER = ("0x" + "9c".repeat(32)) as `0x${string}`;
+      const v = (hash: string, fee: string) => ({ hash: hash as `0x${string}`, maxFeePerGas: fee, maxPriorityFeePerGas: "1" });
+      // the confirm re-prices the burn at its nonce: the new version is written before its broadcast, and SENT names it
+      r.fake.confirmScript.push(async (_rec, opts) => {
+        await opts!.persistBaseVersions!({ nonce: 7, txHash: NEWER, versions: [v(BASE_HASH, "100"), v(NEWER, "330")] });
+        return { status: "SENT", signature: NEWER, bridge: { ...sent, burnTxHash: NEWER } };
+      });
+      await r.tick();
+      let rec = r.store.listDispatches({ account: id }).find((d) => d.key === key)!;
+      assert.equal(rec.bridge?.burnTxHash, NEWER, `${mined}: the crossing follows the re-priced version`);
+      const minedHash = mined === "older" ? BASE_HASH : NEWER;
+      r.fake.confirmScript.push(() => ({ status: "SENT", signature: minedHash, bridge: { ...confirmed, burnTxHash: minedHash } }));
+      await r.tick();
+      rec = r.store.listDispatches({ account: id }).find((d) => d.key === key)!;
+      assert.equal(rec.bridge?.stage, "burn-confirmed", `${mined}: the crossing advanced`);
+      assert.equal(rec.bridge?.burnTxHash, minedHash, `${mined}: it names the version that mined`);
+      r.fake.confirmScript.push(() => ({ status: "CONFIRMED", signature: SIG(3), note: "delivered", bridge: { ...confirmed, burnTxHash: minedHash, stage: "delivered", deliveryTx: SIG(3) } }));
+      await r.tick();
+      rec = r.store.listDispatches({ account: id }).find((d) => d.key === key)!;
+      assert.equal(rec.status, "CONFIRMED", mined);
+      assert.equal(rec.bridge?.stage, "delivered", `${mined}: delivered`);
+      assert.ok(!r.escalations.some((e) => e.reasons.some((x) => /second burn/.test(x))), `${mined}: no second-burn escalation`);
+      await r.close();
+    }
   });
 
   it("M-3: health recovering while a burn awaits attestation does not supersede the crossing — the USDC is still delivered", async () => {

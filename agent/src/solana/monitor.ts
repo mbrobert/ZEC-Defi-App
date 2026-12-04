@@ -1084,7 +1084,20 @@ export class SolanaMonitor {
       closeLost();
     }
     let escalation: string | null = null;
-    if (bridged && crossing && bridged.burnTxHash !== rec.bridge!.burnTxHash) {
+    // RT-20261126-34 (triage of a regression its re-pricing caused): a re-priced burn has several versions under ONE
+    // nonce, and the one that mines may be any. A hash the record persisted among its versions (`sentTxHash`,
+    // `sentVersions` — read again from the store: a confirm persists a re-priced version on the way) is THIS burn, not a
+    // second one: the crossing follows the version reported and advances. Only a hash outside them is a second burn.
+    const ownVersion = (h: string | undefined): boolean => {
+      if (!h) return false;
+      const lc = h.toLowerCase();
+      const on = this.d.store.getDispatch(rec.key) ?? rec;
+      return [on, rec].some((d) => d.sentTxHash?.toLowerCase() === lc || (d.sentVersions ?? []).some((v) => v.hash.toLowerCase() === lc));
+    };
+    if (bridged && crossing && bridged.burnTxHash !== rec.bridge!.burnTxHash && ownVersion(bridged.burnTxHash)) {
+      l.warn("another version of the same burn (one nonce, re-priced) is the one reported — the crossing follows it", { was: rec.bridge!.burnTxHash, now: bridged.burnTxHash, stage: bridged.stage });
+      patch.bridge = bridged;
+    } else if (bridged && crossing && bridged.burnTxHash !== rec.bridge!.burnTxHash) {
       // A different burn reported for a record already tracking one: the record keeps the FIRST (it is the one
       // whose USDC is out and undelivered); the second is named where a person reads it (H-1).
       escalation = `a second burn ${bridged.burnTxHash} was reported for ${rec.key}, which is already delivering ${rec.bridge!.burnTxHash} — the record keeps the first; check the second by hand`;
