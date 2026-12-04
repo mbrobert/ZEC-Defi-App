@@ -63,7 +63,8 @@ test("the plan lists every contract the keeper would run, before the button", ()
   assert.equal(call!.kind, "keeper-asset");
   const values = call!.args.map((a) => a.value);
   assert.ok(values.includes(A) && values.includes(B));
-  assert.match(call!.plain, /only the 2 lending contracts listed below/);
+  // Simple mode shows no args rows: the plain sentence itself names every contract (Next up 151).
+  assert.ok(call!.plain.includes(`only these 2 lending contracts: ${A}, ${B}.`), call!.plain);
   assert.deepEqual(bannedWordsIn(call!.plain + call!.title), []);
 });
 

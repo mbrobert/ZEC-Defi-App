@@ -36,6 +36,8 @@ export type ReadClient = {
   multicall: (args: { contracts: readonly unknown[]; allowFailure: true }) => Promise<{ status: "success" | "failure"; result?: unknown }[]>;
   readContract: (args: { address: Address; abi: readonly unknown[]; functionName: string; args?: readonly unknown[]; account?: Address }) => Promise<unknown>;
   getCode: (args: { address: Address }) => Promise<`0x${string}` | undefined>;
+  /** Next up 151: one storage word (viem's `getStorageAt`). Optional: a client without it reads "unknown", never "none new". */
+  getStorageAt?: (args: { address: Address; slot: Hex }) => Promise<Hex | undefined>;
 };
 
 export type ReadSource = "live" | "snapshot";
@@ -1494,6 +1496,68 @@ export async function readExitVenues(client: ReadClient, registry: Address, asse
     if (!out.some((x) => x.toLowerCase() === p.toLowerCase())) out.push(p as Address);
   }
   return out;
+}
+
+
+/**
+ * Next up 151: the router's storage slot of `keeperVenuesHash` (account => asset => keccak256 of the exit-venue list the
+ * owner last allowed the keeper under). The router has no getter for it (EIP-170), so the word is read directly. Pinned
+ * by contracts/test/audit-regressions/KeeperVenuesHashSlot.t.sol; a layout change there must change this too.
+ */
+export const KEEPER_VENUES_HASH_SLOT = 4n;
+/** More contracts than this and the allowed list is not searched for: "unknown" (1,956 orderings at 6). */
+const MAX_LIST_TO_MATCH = 6;
+
+/**
+ * Next up 151: what the keeper on `asset` was last allowed under, against the list read now (`venues`, `readExitVenues`).
+ * "never": nothing recorded (never allowed, or revoked) — every contract is new to the keeper. "known": `fresh` holds the
+ * contracts of `venues` that were not on the allowed list (empty = none new). "unknown": the record could not be read or
+ * matched — never reported as "none new".
+ */
+export type KeeperListSince = { kind: "never" } | { kind: "known"; fresh: Address[] } | { kind: "unknown"; reason: string };
+
+/** Every ordering of every non-empty sub-list of `xs` (the allowed list was a past `_exitVenues`: a current venue, then previous ones). */
+function orderedSubLists<T>(xs: readonly T[]): T[][] {
+  const out: T[][] = [];
+  const walk = (prefix: T[], rest: readonly T[]) => {
+    for (let n = 0; n < rest.length; n++) {
+      const next = [...prefix, rest[n]!];
+      out.push(next);
+      walk(next, [...rest.slice(0, n), ...rest.slice(n + 1)]);
+    }
+  };
+  walk([], xs);
+  return out;
+}
+
+export async function readKeeperListSince(client: ReadClient, i: { router: Address; account: Address; asset: Address; venues: readonly Address[] }): Promise<KeeperListSince> {
+  const unknown = (reason: string): KeeperListSince => ({ kind: "unknown", reason });
+  if (!client.getStorageAt) return unknown("this connection cannot read the router's record");
+  if (i.venues.length === 0 || i.venues.length > MAX_LIST_TO_MATCH) return unknown("the list is too long to match");
+  const inner = keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [i.account, KEEPER_VENUES_HASH_SLOT]));
+  const slot = keccak256(encodeAbiParameters([{ type: "address" }, { type: "bytes32" }], [i.asset, inner]));
+  let word: Hex | undefined;
+  let allowed: unknown;
+  try {
+    word = await client.getStorageAt({ address: i.router, slot });
+    allowed = await client.readContract({ address: i.router, abi: ROUTER_ABI, functionName: "keeperAssetAllowed", args: [i.account, i.asset] });
+  } catch {
+    return unknown("the router did not answer");
+  }
+  if (typeof word !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(word) || typeof allowed !== "boolean") return unknown("the router did not answer");
+  const empty = /^0x0{64}$/.test(word);
+  // The router sets the flag and the record together (setKeeperAsset, an owner's first open): a word that disagrees with
+  // the flag is not the record — a layout this read does not know — so nothing is claimed.
+  if (empty !== !allowed) return unknown("the router's record did not match its allow flag");
+  if (empty) return { kind: "never" };
+  const lower = i.venues.map((v) => v.toLowerCase() as Address);
+  for (const list of orderedSubLists(lower)) {
+    if (keccak256(encodeAbiParameters([{ type: "address[]" }], [list])).toLowerCase() === word.toLowerCase()) {
+      return { kind: "known", fresh: i.venues.filter((v) => !list.includes(v.toLowerCase() as Address)) };
+    }
+  }
+  // The allowed list held a contract no longer on the registry's list (a removed previous venue): not worked out here.
+  return unknown("the list you last allowed is not a part of today's list");
 }
 
 

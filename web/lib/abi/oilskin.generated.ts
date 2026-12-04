@@ -1524,6 +1524,30 @@ export const STRATEGY_ROUTER_ABI = [
   },
   {
     "type": "function",
+    "name": "keeperAssetAllowed",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "asset",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bool",
+        "internalType": "bool"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "openBorrowOnly",
     "inputs": [
       {
@@ -7595,6 +7619,7 @@ export const SELECTORS = {
     "SWAP()": "0x04d84108",
     "SWAP_DIRECT()": "0x44757dfe",
     "USDC()": "0x89a30271",
+    "keeperAssetAllowed(address,address)": "0x8c228df1",
     "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256,uint256))": "0x65e45981",
     "openLeveragedLp((address,uint256,(uint256,uint256,bytes),uint256,uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": "0x35de68fd",
     "openLpOnly((uint256,bytes32,uint24,uint64,bool,(uint160,uint160),uint256))": "0x7d24b87e",

@@ -29,7 +29,7 @@ import SignStep from "@/components/wizard/SignStep";
 import KeeperPanel from "@/components/KeeperPanel";
 import { grantDebtUsd, grantSizingComplete, mergeGrantLines, sizingBasisOf, sizingChanged } from "@/lib/keeper";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
-import { collateralPriceUsd, debtSumUnproven, readExitVenues, readHoldCloseNeeds, readKeeperGrant, readKeeperPaused } from "@/lib/reads";
+import { collateralPriceUsd, debtSumUnproven, readExitVenues, readHoldCloseNeeds, readKeeperGrant, readKeeperListSince, readKeeperPaused, type KeeperListSince } from "@/lib/reads";
 import { readCbZecExit } from "@/lib/cbzec";
 import ZecExitStep from "@/components/ZecExitStep";
 import { runBaseExit } from "@/lib/exit";
@@ -54,7 +54,7 @@ type Action =
   /** Next up 1b: close a borrow-only loan (no LP) for one collateral asset. */
   | { kind: "hold-close"; position?: undefined; collateral: CollateralSymbol }
   /** Next up 44: allow the keeper on a collateral again, bound to the lending contracts read and shown. */
-  | { kind: "keeper-asset"; position?: undefined; collateral: CollateralSymbol; venues: Address[] }
+  | { kind: "keeper-asset"; position?: undefined; collateral: CollateralSymbol; venues: Address[]; since: KeeperListSince }
   | null;
 
 export default function DashboardPage() {
@@ -317,7 +317,7 @@ export default function DashboardPage() {
     if (!action) return [];
     if (action.kind === "grant") return buildGrantPlan({ deployment, account: view.accountAddr, collateral: primary?.symbol ?? "cbBTC", nowSeconds: Math.floor(Date.now() / 1000) });
     if (action.kind === "revoke") return buildRevokeAllPlan({ account: view.accountAddr, deployment });
-    if (action.kind === "keeper-asset") return buildKeeperAssetPlan({ account: view.accountAddr, deployment, symbol: action.collateral, asset: BASE_TOKENS[action.collateral].address as Address, venues: action.venues });
+    if (action.kind === "keeper-asset") return buildKeeperAssetPlan({ account: view.accountAddr, deployment, symbol: action.collateral, asset: BASE_TOKENS[action.collateral].address as Address, venues: action.venues, since: action.since });
     if (action.kind === "hold-close") return holdInput ? buildHoldClosePlan(holdInput) : [];
     const p = action.position!;
     const ids = p.positionId !== undefined ? [p.positionId] : [];
@@ -767,8 +767,13 @@ export default function DashboardPage() {
                           if (!c) return;
                           setKeeperAssetError(null);
                           try {
-                            const venues = await readExitVenues(c.read, deployment.registry, BASE_TOKENS[sym as CollateralSymbol].address as Address);
-                            setAction({ kind: "keeper-asset", collateral: sym as CollateralSymbol, venues });
+                            const asset = BASE_TOKENS[sym as CollateralSymbol].address as Address;
+                            const venues = await readExitVenues(c.read, deployment.registry, asset);
+                            // Next up 151: mark what arrived since the last allow; an unreadable record is "unknown", never "none new".
+                            const since: KeeperListSince = view.accountAddr
+                              ? await readKeeperListSince(c.read, { router: deployment.router, account: view.accountAddr, asset, venues })
+                              : { kind: "unknown", reason: "no account address" };
+                            setAction({ kind: "keeper-asset", collateral: sym as CollateralSymbol, venues, since });
                           } catch (e) {
                             setKeeperAssetError((e as Error).message);
                           }

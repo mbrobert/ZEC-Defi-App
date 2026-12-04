@@ -32,7 +32,7 @@ import { ERC20_ABI } from "./abi/aave";
 import { ABI_STATUS, ACCOUNT_ABI, FACTORY_ABI, LP_VENUE_ABI, ROUTER_ABI, SELECTORS } from "./abi/oilskin";
 import { toAtomic } from "./math";
 import type { PriceBand } from "./tickmath";
-import type { EarlyPenalty, EarlyPenaltyRead } from "./reads";
+import type { EarlyPenalty, EarlyPenaltyRead, KeeperListSince } from "./reads";
 import type { SizingBasis } from "./keeper";
 import { CBZEC_SIZING_MARGIN_BPS } from "./cbzec";
 
@@ -1118,21 +1118,32 @@ export function encodeGrantWrite(i: GrantPlanInput): WriteSpec {
  * registry changes a collateral's contracts the router refuses the keeper on it until the owner signs this, having read
  * every contract the keeper's repay would run.
  */
-export function buildKeeperAssetPlan(i: { account: Address | null; deployment: Deployment | null; symbol: string; asset: Address; venues: readonly Address[] }): PlannedCall[] {
+export function buildKeeperAssetPlan(i: { account: Address | null; deployment: Deployment | null; symbol: string; asset: Address; venues: readonly Address[]; since?: KeeperListSince }): PlannedCall[] {
   const d = i.deployment;
+  // Next up 151: which of these arrived since the owner last allowed the keeper (the dashboard's re-allow passes it).
+  const fresh = i.since?.kind === "known" ? new Set(i.since.fresh.map((v) => v.toLowerCase())) : null;
+  const sinceSentence = !i.since
+    ? ""
+    : i.since.kind === "never"
+      ? ` The keeper is not allowed on ${i.symbol} now, so every contract listed is new to it.`
+      : i.since.kind === "known"
+        ? i.since.fresh.length === 0
+          ? " None of them is new since you last allowed the keeper."
+          : ` New since you last allowed the keeper: ${i.since.fresh.join(", ")}.`
+        : ` Which of them is new since you last allowed the keeper could not be checked (${i.since.reason}), so read every one.`;
   return [
     {
       step: 1,
       kind: "keeper-asset",
       wallet: "transaction",
       title: `Keep the keeper on ${i.symbol} under these lending contracts`,
-      plain: `One transaction that lets the keeper repay, de-risk or close through your ${i.symbol}, running only the ${i.venues.length} lending contract${i.venues.length === 1 ? "" : "s"} listed below. Before you allow it: a lending contract can move your account's other collateral when the keeper repays through it, so allow only contracts you recognise. If you do not, do not allow it — the keeper then does not act through ${i.symbol}. If the registry changes the list again, the keeper stops until you allow it again.`,
+      plain: `One transaction that lets the keeper repay, de-risk or close through your ${i.symbol}, running only ${i.venues.length === 1 ? "this lending contract" : `these ${i.venues.length} lending contracts`}: ${i.venues.join(", ")}.${sinceSentence} Before you allow it: a lending contract can move your account's other collateral when the keeper repays through it, so allow only contracts you recognise. If you do not, do not allow it — the keeper then does not act through ${i.symbol}. If the registry changes the list again, the keeper stops until you allow it again.`,
       to: i.account,
       toLabel: `your Oilskin account (${i.account ? short(i.account) : "…"}), calling the Oilskin router`,
       functionName: "exec → setKeeperAsset",
       args: [
         { name: "collateral", value: `${i.symbol} (${short(i.asset)})` },
-        ...i.venues.map((v, n) => ({ name: n === 0 ? "current lending contract" : `previous lending contract ${n}`, value: v })),
+        ...i.venues.map((v, n) => ({ name: n === 0 ? "current lending contract" : `previous lending contract ${n}`, value: fresh?.has(v.toLowerCase()) ? `${v} (new since you last allowed the keeper)` : v })),
       ],
       note: "router.setKeeperAsset(asset, true) records the hash of this exact list; a keeper's unwind on this collateral is refused whenever the registry's list differs from it.",
       required: true,
