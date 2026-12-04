@@ -379,11 +379,11 @@ export async function runBaseExit(
   if (late) throw new Error(late);
   if (q.refundTo.toLowerCase() !== ctx.owner.toLowerCase()) throw new Error("This quote refunds to another wallet, so it is not sent from this one. Nothing has been sent.");
   let stopped: string | null = null;
-  let transferNotRun = false;
+  let transferNotRun: "cancelled" | "replaced" | null = null;
   const emit: Emit = (e) => {
     if (e.type === "blocked") stopped = e.reason;
     if (e.type === "failed") stopped = e.error;
-    if (e.type === "failed" && e.step === 2 && e.notRun) transferNotRun = true;
+    if (e.type === "failed" && e.step === 2 && e.notRun) transferNotRun = e.notRun;
     // The transfer is out the moment it is submitted, whatever its confirmation does (fresh-eyes review H1).
     if (e.type === "submitted" && e.step === 2) onSubmitted(e.hash);
   };
@@ -413,7 +413,16 @@ export async function runBaseExit(
   if (!hash && transferNotRun) {
     // Review of Next up 152: the wallet cancelled or replaced the transfer at its nonce, so it never ran — said as that,
     // not as "Sent" (Send stays shut for this address all the same: take a fresh quote).
-    throw Object.assign(new Error(`${stopped} Nothing went to the bridge; your USDC is in your own wallet. Take a fresh quote to send again.`), { exitCancelled: true as const });
+    // Only a cancel (a 0-value self-send) proves nothing went out; viem's "replaced" is any other transaction at that
+    // nonce, which this page cannot read (round two).
+    throw Object.assign(
+      new Error(
+        transferNotRun === "cancelled"
+          ? `${stopped} Nothing went to the bridge; your USDC is in your own wallet. Take a fresh quote to send again.`
+          : `${stopped} This page cannot tell what that transaction did: check your wallet's activity. Do not send again to this address; the status below follows the bridge.`
+      ),
+      { exitCancelled: transferNotRun }
+    );
   }
   if (!hash) throw new Error(stopped ?? "The transfer did not complete.");
   return hash;
@@ -438,8 +447,9 @@ export function isEvmWalletRefusal(e: unknown): boolean {
  * `maybeSentUntilHeight` (RT-20261128-2) or the Base transfer's `exitMaybeSent` (RT-20261128-61).
  */
 /** Review of Next up 152: the exit transfer was cancelled or replaced in the wallet — it never ran. */
-export function exitSendCancelled(e: unknown): boolean {
-  return e !== null && typeof e === "object" && (e as { exitCancelled?: unknown }).exitCancelled === true;
+export function exitSendCancelled(e: unknown): "cancelled" | "replaced" | null {
+  const v = e !== null && typeof e === "object" ? (e as { exitCancelled?: unknown }).exitCancelled : undefined;
+  return v === "cancelled" || v === "replaced" ? v : null;
 }
 
 export function exitSendMayHaveGone(e: unknown): boolean {

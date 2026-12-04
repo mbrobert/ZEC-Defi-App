@@ -110,7 +110,7 @@ export type StepEvent =
   /** A planned step the chain showed was not needed at sign time (reduction 1: the Permit2 allowance already covers it). */
   | { type: "skipped"; step: number }
   /** `notRun` (review of Next up 152): the wallet cancelled or replaced it at its nonce — it never ran. */
-  | { type: "failed"; step: number; error: string; notRun?: true }
+  | { type: "failed"; step: number; error: string; notRun?: "cancelled" | "replaced" }
   /**
    * Next up 46 (RT-20261126-7): the open was SENT (its hash is known) but its result could not be read. The flow ends
    * here: nothing is signed again, the owner is told to check Positions.
@@ -229,7 +229,7 @@ export async function guardedWrite(ctx: RunContext, step: number, spec: WriteSpe
   const r = await ctx.wallet.waitForReceipt(hash);
   if (r.replaced === "cancelled" || r.replaced === "replaced") {
     // Next up 152: the receipt viem handed back is the replacement's — this transaction never ran.
-    emit({ type: "failed", step, notRun: true, error: `Your wallet ${r.replaced} this transaction before it ran, so it did nothing. Another transaction from your wallet took its place (it paid its own network fee).` });
+    emit({ type: "failed", step, notRun: r.replaced, error: `Your wallet ${r.replaced} this transaction before it ran, so it did nothing. Another transaction from your wallet took its place (it paid its own network fee).` });
     return null;
   }
   if (r.status !== "success") {

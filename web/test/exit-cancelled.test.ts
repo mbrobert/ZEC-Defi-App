@@ -65,9 +65,14 @@ test("review of 152: a cancelled exit transfer is reported as never run (exitCan
     let err: unknown;
     await exit.runBaseExit(context(r), null, ROUTER, liveQuote(), (h) => submitted.push(h)).catch((e: unknown) => (err = e));
     assert.deepEqual(submitted, [HASH], "it was submitted first");
-    assert.equal(exit.exitSendCancelled(err), true, r);
+    assert.equal(exit.exitSendCancelled(err), r);
     assert.equal(exit.exitSendMayHaveGone(err), false);
-    assert.match((err as Error).message, new RegExp(`Your wallet ${r} this transaction.*Nothing went to the bridge`));
+    // Only a cancel (a 0-value self-send) proves nothing went out; viem's "replaced" is any other transaction there.
+    if (r === "cancelled") assert.match((err as Error).message, /Your wallet cancelled this transaction.*Nothing went to the bridge/);
+    else {
+      assert.match((err as Error).message, /Your wallet replaced this transaction.*cannot tell what that transaction did/);
+      assert.doesNotMatch((err as Error).message, /Nothing went to the bridge|in your own wallet/);
+    }
   }
 });
 
@@ -78,8 +83,8 @@ test("review of 152 control: a sped-up (repriced) transfer is the transfer — i
 
 test("review of 152: ZecExitStep drops 'Sent' for a cancelled transfer and keeps Send shut", () => {
   const src = readFileSync(join(__dirname, "..", "components", "ZecExitStep.tsx"), "utf8");
-  const branch = src.slice(src.indexOf("if (exitSendCancelled(e)) {"), src.indexOf("if (exitSendCancelled(e)) {") + 600);
-  assert.match(branch, /fateUnknown = true;/, "the latch stays shut");
-  assert.match(branch, /setSubmitted\(null\);/);
-  assert.match(branch, /setMaybeSent\("Your wallet cancelled the transfer, so nothing went to the bridge\./);
+  const branch = src.slice(src.indexOf("const notRun = exitSendCancelled(e);"), src.indexOf("if (exitSendMayHaveGone(e))"));
+  assert.equal((branch.match(/fateUnknown = true;/g) ?? []).length, 2, "the latch stays shut in both cases");
+  assert.match(branch, /if \(notRun === "cancelled"\) \{[\s\S]*setMaybeSent\("Your wallet cancelled the transfer, so nothing went to the bridge\./);
+  assert.match(branch, /else if \(notRun === "replaced"\) \{[\s\S]*setMaybeSent\("Another transaction from your wallet took this transfer's place, and this page cannot tell what it did\./);
 });

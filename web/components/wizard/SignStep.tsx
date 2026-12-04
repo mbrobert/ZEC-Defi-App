@@ -87,6 +87,17 @@ export default function SignStep({
    * in-session panel for the after-reload one, whose release is reload-only).
    */
   const startedHere = useRef(false);
+  /**
+   * Next up 152: the unread-open panel for an open this wallet sent from this browser whose result this page never read
+   * (after a reload, or refused in-session because another tab sent it) — Check again and, once the node says it has no
+   * receipt, the releases. `account: null` marks it as not this page's own send.
+   */
+  function showUnreadOpen(sent: OpenSent) {
+    const step = calls.find((c) => c.kind === "open")?.step ?? sent.step;
+    setStates((st) => ({ ...st, [step]: "submitted" }));
+    setTxs((t) => ({ ...t, [step]: sent.hash }));
+    setUnconfirmed({ step, hash: sent.hash, grantLeft: false, account: null, reason: `An open from this browser was sent (transaction ${sent.hash}) and its result was never read on this page. Do not sign again. Check again, or check Positions; once sent, a transaction is mined or dropped whether or not this page is open.` });
+  }
   const signable = mode === "demo" || planIsSignable(calls);
   const finished = account !== null;
   const nextStep = calls.find((c) => c.required && states[c.step] !== "done" && states[c.step] !== "skipped");
@@ -112,21 +123,14 @@ export default function SignStep({
 
   // Resume: a previous flow was interrupted (tab closed while signing / waiting).
   useEffect(() => {
+    // A wallet switch remounts this component (/new keys it by wallet, review of Next up 152 round two), so nothing of the
+    // previous wallet's flow or panels carries over and this read runs for the new wallet.
     if (mode !== "live" || startedHere.current) return;
-    // Review of Next up 152: a wallet switch drops the previous wallet's after-reload panels (its guard stays in its own
-    // record, and comes back with that wallet); an in-session panel (account known) is never one of them.
-    setLandedOpen(null);
-    setOpenLanded(false);
-    setRecheck({ busy: false, note: null });
-    setUnconfirmed((u) => (u && u.account === null ? null : u));
     // Next up 152: an open this browser sent and never saw finish is shown first, in place of Start (runOpen refuses
     // anyway; the owner should see why before pressing anything).
     const sent = flowKind === "open" ? sentOpenOf(owner) : null;
     if (sent && !sent.landed) {
-      const step = calls.find((c) => c.kind === "open")?.step ?? sent.step;
-      setStates((st) => ({ ...st, [step]: "submitted" }));
-      setTxs((t) => ({ ...t, [step]: sent.hash }));
-      setUnconfirmed({ step, hash: sent.hash, grantLeft: false, account: null, reason: `You left this page after your open was sent (transaction ${sent.hash}); its result was never read here. Do not sign again. Check again, or check Positions; once sent, a transaction is mined or dropped whether or not this page is open.` });
+      showUnreadOpen(sent);
       return;
     }
     if (sent?.landed) setLandedOpen(sent);
@@ -264,6 +268,7 @@ export default function SignStep({
         // finished — show the landed panel its words point to (its release is the owner saying they checked).
         const g = sentOpenOf(owner);
         if (g?.landed) setLandedOpen(g);
+        else if (g) showUnreadOpen(g); // round two: the refusal's "Check it again on this page" has its panel
       } else if (res) {
         setAccount(res.account);
         persist({ ...states }, txs, res.account);
@@ -439,7 +444,7 @@ export default function SignStep({
           {unconfirmed.account === null && recheck.notFound && !recheck.busy && !openReverted && !openLanded && (
             <div className="mt-3 text-[12.5px] text-oil-ink3" data-testid="sign-forget-note">
               <p>
-                A sped-up open lands under a new transaction, so this link can find nothing while Positions shows the position: if Positions shows it, it landed.{" "}
+                A sped-up open lands under a new transaction, so this one is never found. If the transaction link says it was replaced (sped up) — not pending — and Positions shows this position, it landed.{" "}
                 <a className="btn-quiet text-[12.5px]" href="/dashboard" data-testid="sign-open-seen" onClick={() => clearOpenSent(owner, unconfirmed.hash)}>
                   Positions shows it — go there
                 </a>

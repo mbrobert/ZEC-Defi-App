@@ -547,7 +547,7 @@ function Wizard() {
             </div>
           )}
           {step === 4 && review && planInput && (
-            <SignStep calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
+            <SignStep key={s.address} calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
           )}
           </BlurFade>
 

@@ -308,12 +308,18 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       setSent(await send(issued, (id) => setSubmitted(id), recheckNow));
     } catch (e) {
       setSendError(e instanceof Error ? e.message : "The transfer was not sent.");
-      if (exitSendCancelled(e)) {
+      const notRun = exitSendCancelled(e);
+      if (notRun === "cancelled") {
         // Review of Next up 152: the wallet cancelled the transfer after it was submitted — it never ran, so it is not
         // shown as "Sent"; Send stays shut for this address (a fresh quote sends again).
         fateUnknown = true;
         setSubmitted(null);
         setMaybeSent("Your wallet cancelled the transfer, so nothing went to the bridge. Take a fresh quote to send again.");
+      } else if (notRun === "replaced") {
+        // Another transaction took the transfer's place at its nonce: this page cannot tell what it did (round two).
+        fateUnknown = true;
+        setSubmitted(null);
+        setMaybeSent("Another transaction from your wallet took this transfer's place, and this page cannot tell what it did. Do not send again to this address; check your wallet's activity — the status below follows the bridge.");
       }
       // The wallet signed but could not say whether the transfer reached the network: it may still land, so Send stays
       // shut for this address, as after a broadcast (RT-20261128-2, the exit's half).

@@ -297,12 +297,15 @@ test("152: /new and the dashboard wait for receipts through waitForOwnReceipt (v
 test("152: SignStep — a reload shows the unread-open panel (account unknown) or the landed panel in place of Start", () => {
   const mount = SIGN.slice(SIGN.indexOf("// Resume:"), SIGN.indexOf("// Persist every change"));
   assert.match(mount, /sentOpenOf\(owner\)/);
-  assert.match(mount, /setUnconfirmed\(\{[^}]*account: null/);
+  assert.match(mount, /showUnreadOpen\(sent\)/);
+  const helper = SIGN.slice(SIGN.indexOf("function showUnreadOpen"), SIGN.indexOf("function showUnreadOpen") + 900);
+  assert.match(helper, /setUnconfirmed\(\{[^}]*account: null/);
   assert.match(mount, /setLandedOpen\(/);
   // Review of 152: never on a mount that started a flow (a reconnect or flicker mid-flow), and a wallet switch drops
   // the previous wallet's after-reload panels.
   assert.match(mount, /if \(mode !== "live" \|\| startedHere\.current\) return;/);
-  assert.match(mount, /setUnconfirmed\(\(u\) => \(u && u\.account === null \? null : u\)\)/);
+  // Round two: a wallet switch remounts SignStep on /new, so no state of the previous wallet's flow carries over.
+  assert.match(NEW, /<SignStep key=\{s\.address\} calls=\{calls\}/);
   assert.match(SIGN.slice(SIGN.indexOf("async function start")), /startedHere\.current = true;/);
   assert.doesNotMatch(SIGN, /goes on on-chain either way/, "a sent open may still be dropped: the words never say it goes on");
   // Start is offered only when neither panel is up.
@@ -322,6 +325,8 @@ test("152: forgetting an unread open is offered only after a reload AND a node t
   // A sped-up open landed under another hash: the owner who sees it on Positions has an honest release too.
   assert.match(SIGN, /data-testid="sign-open-seen" onClick=\{\(\) => clearOpenSent\(owner, unconfirmed\.hash\)\}/);
   assert.match(SIGN, /replaced by a cancel/);
+  // Round two: the "shows it" release has the same not-pending condition as the forget one.
+  assert.match(SIGN, /If the transaction link says it was replaced \(sped up\) — not pending — and Positions shows this position, it landed\./);
   assert.doesNotMatch(SIGN, /clearOpenSent\(\)/, "every release names its wallet");
   assert.match(SIGN, /notFound: isReceiptNotFound\(e\)/, "the flag comes from the error itself, not its words");
   // The in-session panel has no way back to Start on this page (Next up 46).
@@ -334,12 +339,12 @@ test("152: the landed panel's release is an explicit Dismiss, and start() does n
   const start = SIGN.slice(SIGN.indexOf("async function start"), SIGN.indexOf("return (\n"));
   assert.doesNotMatch(start, /setLandedOpen\(null\)/, "start() never hides the landed panel");
   // Review of 152: a refusal for a landed open shows the panel its words point to.
-  assert.match(start, /const g = sentOpenOf\(owner\);\s*if \(g\?\.landed\) setLandedOpen\(g\);/);
+  assert.match(start, /const g = sentOpenOf\(owner\);\s*if \(g\?\.landed\) setLandedOpen\(g\);\s*else if \(g\) showUnreadOpen\(g\);/);
 });
 
 test("152: runOpen reads the browser only through the four open-guard helpers, and only to refuse", () => {
   // Every way execute.ts could reach the browser record: one named import, exactly these four names.
-  const all = [...EXEC.matchAll(/(?:from|import\()\s*["'](?:\.\/inflight|@\/lib\/inflight|\.\.\/lib\/inflight)["']/g)];
+  const all = [...EXEC.matchAll(/["'][^"']*\binflight(?:\.[jt]sx?)?["']/g)];
   assert.equal(all.length, 1, "one import of the browser record");
   const imp = EXEC.match(/import \{([^}]*)\} from "\.\/inflight";/);
   assert.ok(imp, "execute.ts imports from ./inflight by name");

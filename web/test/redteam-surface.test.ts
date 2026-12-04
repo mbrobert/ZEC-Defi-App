@@ -108,10 +108,10 @@ test("attack: tamper with localStorage (XSS or an extension) to change what is s
   // import onto the signing path fails here, so the regex above cannot be passed by moving a read behind ./inflight.
   // Review of 152: the importer set is measured over every lib file, not a hand-written list, so a new signing-path
   // module that reached the record would fail here.
-  const libImporters = SRC.filter((f) => rel(f).startsWith("lib/") && rel(f) !== "lib/inflight.ts" && /["'](?:\.{1,2}\/(?:lib\/)?inflight|@\/lib\/inflight)["']/.test(read(f))).map(rel).sort();
+  const libImporters = SRC.filter((f) => rel(f).startsWith("lib/") && rel(f) !== "lib/inflight.ts" && /["'][^"']*\binflight(?:\.[jt]sx?)?["']/.test(read(f))).map(rel).sort();
   assert.deepEqual(libImporters, ["lib/execute.ts"]);
   const exec = read(join(WEB, "lib/execute.ts"));
-  assert.equal([...exec.matchAll(/(?:from|import\()\s*["'](?:\.\/inflight|@\/lib\/inflight)["']/g)].length, 1);
+  assert.equal([...exec.matchAll(/["'][^"']*\binflight(?:\.[jt]sx?)?["']/g)].length, 1);
   const imp = exec.match(/import \{([^}]*)\} from "\.\/inflight";/);
   assert.deepEqual(imp ? imp[1]!.split(",").map((x) => x.trim()).filter(Boolean).sort() : [], ["clearOpenSent", "markOpenLanded", "markOpenSent", "sentOpenOf"]);
 });
