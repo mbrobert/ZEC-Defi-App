@@ -54,6 +54,7 @@ export default function SignStep({
   doneTitle = "Your account",
   doneBody,
   offReason = null,
+  paused = false,
 }: {
   calls: PlannedCall[];
   mode: "demo" | "live";
@@ -73,6 +74,11 @@ export default function SignStep({
   doneBody?: string;
   /** Why signing is off, from the deployment read (Next up 15, `lib/signingOff.ts`); null = the generic sentence. */
   offReason?: SigningOff | null;
+  /**
+   * Review of Next up 152 (round four): the wallet is locked or disconnected on a mount that belongs to it — nothing is
+   * prompted, simulated or released until the same wallet is back.
+   */
+  paused?: boolean;
 }) {
   const { mode: uiMode } = useMode();
   const [states, setStates] = useState<Record<number, StepState>>(() => Object.fromEntries(calls.map((c) => [c.step, c.required ? "todo" : "skipped"])));
@@ -116,6 +122,8 @@ export default function SignStep({
     setUnconfirmed({ step, hash: sent.hash, grantLeft: false, account: null, reason: `An open from this browser was sent (transaction ${sent.hash}) and its result was never read on this page. Do not sign again. Check again, or check Positions; once sent, a transaction is mined or dropped whether or not this page is open.` });
   }
   const signable = mode === "demo" || planIsSignable(calls);
+  /** Round four: only an OPEN waits on another open run in this tab; every other flow (a close, a revoke) never does. */
+  const blockedByOtherOpen = flowKind === "open" && openRunBusy && !running;
   const finished = account !== null;
   const nextStep = calls.find((c) => c.required && states[c.step] !== "done" && states[c.step] !== "skipped");
 
@@ -309,6 +317,16 @@ export default function SignStep({
         <p className="mt-1 text-[13.5px] text-oil-ink2">
           {mode === "demo" ? "Demo mode: the steps below are simulated. Nothing moves." : "Your wallet opens once per step, in this order. You can stop at any point."}
         </p>
+        {paused && (
+          <p className="note note-warn mt-2" role="status" data-testid="sign-paused">
+            Your wallet is locked or disconnected. Reconnect the same wallet to go on; a transaction already sent is mined or dropped whether or not your wallet is connected.
+          </p>
+        )}
+        {blockedByOtherOpen && !paused && (
+          <p className="note note-warn mt-2" role="status" data-testid="sign-other-open">
+            An open started on this page is still waiting for your wallet or the network. Finish or reject it in your wallet first.
+          </p>
+        )}
       </div>
 
       {resumed && (
@@ -448,7 +466,7 @@ export default function SignStep({
               </a>
             )}
             {checkReceipt && !openReverted && !openLanded && (
-              <button className="btn-brass" onClick={checkAgain} disabled={recheck.busy} data-testid="sign-check-again">
+              <button className="btn-brass" onClick={checkAgain} disabled={recheck.busy || paused} data-testid="sign-check-again">
                 {recheck.busy ? "Reading…" : "Check again"}
               </button>
             )}
@@ -461,7 +479,7 @@ export default function SignStep({
               when the node itself answered "no receipt" — never after a 429 or a timeout — may the owner, having checked
               Positions and the transaction link, forget it; that leads to a fresh page. A still-pending open reads the
               same, so the words say to check the link says dropped or replaced, not pending. */}
-          {unconfirmed.account === null && recheck.notFound && !recheck.busy && !openReverted && !openLanded && (
+          {unconfirmed.account === null && recheck.notFound && !recheck.busy && !openReverted && !openLanded && !paused && (
             <div className="mt-3 text-[12.5px] text-oil-ink3" data-testid="sign-forget-note">
               <p>
                 A sped-up open lands under a new transaction, so this one is never found. If the transaction link says it was replaced (sped up) — not pending — and Positions shows this position, it landed.{" "}
@@ -491,14 +509,16 @@ export default function SignStep({
             <Link href="/dashboard" className="btn-brass">
               Go to Positions
             </Link>
-            <button className="btn-ghost" data-testid="sign-open-landed-dismiss" onClick={() => { clearOpenSent(owner, landedOpen.hash); setLandedOpen(null); }}>
-              I have checked — open another
-            </button>
+            {!paused && (
+              <button className="btn-ghost" data-testid="sign-open-landed-dismiss" onClick={() => { clearOpenSent(owner, landedOpen.hash); setLandedOpen(null); }}>
+                I have checked — open another
+              </button>
+            )}
           </div>
         </div>
       ) : !finished ? (
         <div className="flex flex-wrap items-center gap-3">
-          <button className="btn-brass btn-lg" onClick={start} disabled={running || openRunBusy || !signable} data-testid="sign-run">
+          <button className="btn-brass btn-lg" onClick={start} disabled={running || blockedByOtherOpen || paused || !signable} data-testid="sign-run">
             {running ? (mode === "demo" ? "Simulating…" : "Follow the prompts in your wallet…") : mode === "demo" ? "Simulate signing (demo)" : blocked ? "Try again from where it stopped" : `Start — step 1 of ${calls.filter((c) => c.required).length}`}
           </button>
           {mode === "demo" && <span className="text-[12.5px] text-oil-ink3">Nothing is sent anywhere.</span>}

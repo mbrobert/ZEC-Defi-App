@@ -52,6 +52,8 @@ function Wizard() {
   useEffect(() => {
     if (s.connected) setSignWallet(s.address.toLowerCase());
   }, [s.connected, s.address]);
+  // Round four: while that wallet is locked the kept mount stays LIVE under it and paused — nothing simulates, prompts
+  // or releases under the demo owner.
   const { mode } = useMode();
   const { market, source } = useMarket();
   const { gate: servedGate } = useGate();
@@ -554,7 +556,7 @@ function Wizard() {
             </div>
           )}
           {step === 4 && review && planInput && (
-            <SignStep key={signWallet} calls={calls} mode={s.mode} flowKind="open" summary={summary} owner={s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
+            <SignStep key={signWallet} calls={calls} mode={signWallet && !s.connected ? "live" : s.mode} paused={!!signWallet && !s.connected} flowKind="open" summary={summary} owner={signWallet && !s.connected ? (signWallet as Address) : s.address} demoAccount={DEMO_ACCOUNT} run={run} offReason={offReason} checkReceipt={publicClient ? async (hash) => ({ status: (await publicClient.getTransactionReceipt({ hash })).status }) : undefined} />
           )}
           </BlurFade>
 

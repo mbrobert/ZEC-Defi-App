@@ -314,7 +314,17 @@ test("152: SignStep — a reload shows the unread-open panel (account unknown) o
   const startFn = SIGN.slice(SIGN.indexOf("async function start"), SIGN.indexOf("return (\n"));
   assert.match(startFn, /if \(countsAsOpenRun\) addOpenRun\(1\);/);
   assert.match(startFn, /finally \{\s*if \(countsAsOpenRun\) addOpenRun\(-1\);/);
-  assert.match(SIGN, /disabled=\{running \|\| openRunBusy \|\| !signable\}/);
+  // Round four: the count holds only an OPEN (never a dashboard close, revoke or grant), said in a sentence; and while the
+  // wallet is locked the kept mount stays live under the last connected wallet, paused — no simulation, prompt or release.
+  assert.match(SIGN, /const blockedByOtherOpen = flowKind === "open" && openRunBusy && !running;/);
+  assert.match(SIGN, /disabled=\{running \|\| blockedByOtherOpen \|\| paused \|\| !signable\}/);
+  assert.match(SIGN, /data-testid="sign-other-open"/);
+  assert.match(NEW, /mode=\{signWallet && !s\.connected \? "live" : s\.mode\} paused=\{!!signWallet && !s\.connected\}/);
+  assert.match(NEW, /owner=\{signWallet && !s\.connected \? \(signWallet as Address\) : s\.address\}/);
+  assert.match(SIGN, /disabled=\{recheck\.busy \|\| paused\}/);
+  assert.match(SIGN, /!openReverted && !openLanded && !paused && \(/);
+  assert.match(SIGN, /\{!paused && \(\s*<button className="btn-ghost" data-testid="sign-open-landed-dismiss"/);
+  assert.match(SIGN, /data-testid="sign-paused"/);
   assert.match(SIGN.slice(SIGN.indexOf("async function start")), /startedHere\.current = true;/);
   assert.doesNotMatch(SIGN, /goes on on-chain either way/, "a sent open may still be dropped: the words never say it goes on");
   // Start is offered only when neither panel is up.
