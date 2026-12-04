@@ -66,10 +66,9 @@ contract PerpIsolatedMarginTest is PerpVenueRig {
         assertEq(coreWriter.count(), n + 1, "control: protect acts on a cross short");
     }
 
-    /// Pins that THIS change gates no exit: neither isolated flag stops the owner's reduce. What it does not prove: the
-    /// rig's margin summary carries the isolated short's notional; if HyperCore's `accountMarginSummary` is the cross
-    /// summary and leaves isolated positions out, `_short`'s `OtherPositionsOpen` check would refuse this reduce on
-    /// chain — older than this change, an unread fact (review of Next up 56; MASTER-PLAN item 154).
+    /// Pins that THIS change gates no exit: neither isolated flag stops the owner's reduce. The rig's margin summary
+    /// carries the isolated short's notional, as HyperCore's does: `accountMarginSummary` is the all-positions
+    /// `marginSummary`, isolated included (read on mainnet 2026-12-03, VERIFIED-PERPS-FACTS §7.2a; Next up 154).
     function test_theOwnersReduceOfAnIsolatedShort_isNotGated() public {
         _scene(MARK, 0, A0);
         _open(SZ);

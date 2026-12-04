@@ -262,7 +262,7 @@ A trader found through `recentTrades` (`0x7717a7a245d9f950e586822b8c9b46863ed7bd
 |---|---|---|---|---|
 | `0x…0801` spotBalance | `(user, uint64 0)` | (154,956,382, 0, 0) | **10^8 (`weiDecimals`)**: 1.54956382 USDC | `spotClearinghouseState` USDC `total` "1.54956382" ✔ |
 | `0x…0803` withdrawable | `(user)` | 1,510,976,428,420 | **10^6**: 1,510,976.43 | 1,509,018.63 two seconds earlier on a $31 M book |
-| `0x…080f` accountMarginSummary | `(uint32 0, user)` | (8,326,374,359,126; 6,611,248,254,435; 31,173,438,173,085; 26,393,270,272,055) | **`(int64 accountValue, uint64 marginUsed, uint64 ntlPos, int64 rawUsd)`, 10^6** | `crossMarginSummary` (8,325,817.57; 6,611,180.02; 31,173,296.86; 26,392,911.07) — each within 0.01 % |
+| `0x…080f` accountMarginSummary | `(uint32 0, user)` | (8,326,374,359,126; 6,611,248,254,435; 31,173,438,173,085; 26,393,270,272,055) | **`(int64 accountValue, uint64 marginUsed, uint64 ntlPos, int64 rawUsd)`, 10^6** | `crossMarginSummary` (8,325,817.57; 6,611,180.02; 31,173,296.86; 26,392,911.07) — each within 0.01 % (an account with cross positions only, where the two summaries are equal: it is the ALL-positions `marginSummary`, §7.2a) |
 | `0x…080f` for HLP `0xdfc2…d303` | `(0, HLP)` | marginUsed 477,867,397; ntlPos 0 | 477.867397 | `marginSummary.totalMarginUsed` "477.867397" ✔ — the dex-0 summary; `marginUsed` is INITIAL margin |
 | `0x…080a` perpAssetInfo | `(uint32 214)` | dynamic tuple | **("ZEC", marginTableId 52, szDecimals 2, maxLeverage 10, onlyIsolated false)** | `meta` ✔ |
 | `0x…080c` tokenInfo | `(uint32 0)` | dynamic tuple | **("USDC", spots [], 0, deployer 0x0, evmContract `0x6b9e…0a24`, szDecimals 8, weiDecimals 8, evmExtraWeiDecimals −2)** | `spotMeta.tokens[0]` ✔ |
@@ -272,6 +272,25 @@ A trader found through `recentTrades` (`0x7717a7a245d9f950e586822b8c9b46863ed7bd
 
 So the keeper's account value comes from one read (`accountMarginSummary`), the venue's parameters from another
 (`perpAssetInfo`), and neither needs the API.
+
+### 7.2a `accountMarginSummary` counts isolated positions — it is `marginSummary`, not `crossMarginSummary` (read 2026-12-03)
+
+The row above compared against `crossMarginSummary` on an account holding cross positions only, where the API's two
+summaries are equal, so it could not tell them apart. Re-read (Next up 154) on accounts holding ISOLATED positions,
+found through `recentTrades` → `clearinghouseState`: `cast call 0x…080F (uint32 0, user)` on
+`https://rpc.hyperliquid.xyz/evm`, each beside a `clearinghouseState` fetched within a second.
+
+| User | Positions | HyperEVM block | Precompile (accountValue; marginUsed; ntlPos; rawUsd), 10^6 | API `marginSummary` | API `crossMarginSummary` |
+|---|---|---|---|---|---|
+| `0x6647d4ac6299d2575ddf13a2059f77c604393509` | 1 isolated | 52,954,009 (00:09:41Z) | 9,473.596419; 2,626.638087; 16,191.7202; −6,718.123781 | identical, all four | 6,846.958332; 0; **0**; 6,846.958332 |
+| `0xd80adf681abe30a3d644db1daae9abaa2d25a895` | 5 isolated | 52,954,011 (00:09:44Z) | 1,199.202574; 1,199.202574; 24,158.07628; −22,958.873706 | identical, all four | 0; 0; **0**; 0 |
+| `0x285b7eea81a5b66b62e7276a24c1e0f83f7409c1` | 2 isolated, 1 cross | 52,954,014 (00:09:46Z) | 6,546.300732; 6,548.388599; 31,144.91581; −24,598.615078 | identical, all four | 723.028226; 725.116093; **2,175.34828**; −1,452.320054 |
+
+**`accountMarginSummary(0, user)` is the API's `marginSummary` — every position, isolated ones included.** So an
+isolated short's notional IS in `ntlPos`: the venue's `_short` check (`OtherPositionsOpen` unless `ntlPos` matches the
+short) passes for an account whose only position is that isolated short, and the owner's `reduce` is not refused on
+chain by it. `accountValue` likewise includes isolated margin. §7.5's liquidation check is unaffected (it used the
+API's own `crossMarginSummary` for cross positions).
 
 ### 7.3 USDC on HyperEVM: two contracts, and the adapter between them — D0b item 4's addresses CLOSED
 
