@@ -378,3 +378,14 @@ test("152: runOpen reads the browser only through the four open-guard helpers, a
   assert.deepEqual(imp![1]!.split(",").map((s) => s.trim()).filter(Boolean).sort(), ["clearOpenSent", "markOpenLanded", "markOpenSent", "sentOpenOf"]);
   assert.equal((EXEC.match(/sentOpenOf\(/g) ?? []).length, 1, "read once, at the top of runOpen");
 });
+
+test("final review of 152: a reviewed plan's open, once broadcast, uses up the review in the page — a remounted Sign step cannot sign it again", () => {
+  const run = NEW.slice(NEW.indexOf("const run = async (emit: Emit) => {"), NEW.indexOf("// Round five of the review of Next up 152"));
+  // Tapped in the page (which outlives every Sign step mount), on the open step's broadcast.
+  assert.match(run, /const openStep = calls\.find\(\(c\) => c\.kind === "open"\)\?\.step;/);
+  assert.match(run, /if \(e\.type === "submitted" && e\.step === openStep\) \{\s*setSignedFor\(null\);\s*setOpenedFromHere\(true\);\s*setState\(\(st\) => \(\{ \.\.\.st, acknowledged: false \}\)\);/);
+  assert.match(run, /planInput,\s*calls,\s*tap,/, "runOpen gets the tapped emit");
+  // The next Start for that plan fails run()'s existing check (signedFor !== ackKey) and goes back to Review, saying why.
+  assert.match(run, /signedFor !== ackKey/);
+  assert.match(NEW, /An open of this plan was already sent from this page, so nothing was signed again\./);
+});

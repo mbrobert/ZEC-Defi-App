@@ -428,6 +428,12 @@ function Wizard() {
   // that re-sizes the cbZEC borrow changes the ack key and un-ticks the acknowledgment; run() then refuses.
   const [signedFor, setSignedFor] = useState<string | null>(null);
   const [staleSign, setStaleSign] = useState(false);
+  /**
+   * Final review of Next up 152: once an open of the reviewed plan has been broadcast from this page, that review is
+   * used up — held here, in the page, which outlives every Sign step mount (a wallet switch remounts it fresh). A second
+   * Start for the same plan, after a switch back or while the first lands in the background, goes back to Review.
+   */
+  const [openedFromHere, setOpenedFromHere] = useState(false);
   useEffect(() => {
     if (state.acknowledged) setStaleSign(false);
   }, [state.acknowledged]);
@@ -450,6 +456,17 @@ function Wizard() {
       setStep(3);
       return null;
     }
+    // Final review of Next up 152: the review is used up the moment this plan's open is broadcast — whatever the Sign
+    // step's mount does afterwards (and in whichever mount the run's events land).
+    const openStep = calls.find((c) => c.kind === "open")?.step;
+    const tap: Emit = (e) => {
+      if (e.type === "submitted" && e.step === openStep) {
+        setSignedFor(null);
+        setOpenedFromHere(true);
+        setState((st) => ({ ...st, acknowledged: false })); // a second open of it is a fresh, deliberate review
+      }
+      emit(e);
+    };
     const sized = await sizeOpenGrant(planInput.borrowUsdc);
     return runOpen(
       {
@@ -472,7 +489,7 @@ function Wizard() {
       },
       planInput,
       calls,
-      emit,
+      tap,
       sized instanceof Error ? sized : sized.limits,
       sized instanceof Error ? undefined : sized.caps,
       // Next up 130: the page's own account query, refetched — a refusal leaves the page showing the fresh read.
@@ -594,7 +611,9 @@ function Wizard() {
           )}
           {staleSign && step === 3 && (
             <div className="note note-warn mt-4" role="alert" data-testid="sign-stale">
-              The loan&apos;s numbers changed after you reviewed them, so nothing was signed. Read the new numbers above and tick the acknowledgment again.
+              {openedFromHere
+                ? "An open of this plan was already sent from this page, so nothing was signed again. Check Positions first; to open another, read the numbers above and tick the acknowledgment again."
+                : "The loan's numbers changed after you reviewed them, so nothing was signed. Read the new numbers above and tick the acknowledgment again."}
             </div>
           )}
           {laneSuspect && step === 3 && lane?.status === "shut" && (
