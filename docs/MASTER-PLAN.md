@@ -864,7 +864,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
 153. [~ 2026-12-02 builder] **runOpen signs an empty keeper grant for a caller with no limits** (review of `214eeac`, Low, latent):
    `tokenLimits: grantDecision ? … : (grantLimits ?? [])` — a caller that passes no limits (no page does) would re-grant
    with no lines, deleting every budget. Refuse instead. touches: `web/lib`, `web/test`.
-154. [~ 2026-12-03 builder] **Read whether HyperCore's margin summary counts an isolated position, before trusting the owner's exit on
+154. [x] ce5225f (read on mainnet: the precompile IS the all-positions `marginSummary`, isolated included — `ntlPos` carries an isolated short, `_short`'s check passes, the owner's reduce is not refused; VERIFIED-PERPS-FACTS §7.2a; no code change) **Read whether HyperCore's margin summary counts an isolated position, before trusting the owner's exit on
    one** (review of `fe1ba32`, Medium, older than it; facts first, rule 3): `reduce`, `addMargin` and `withdrawToEvm`
    with a position open call `_short`, which reverts `OtherPositionsOpen` unless `accountMarginSummary.ntlPos` matches
    the short. `VERIFIED-PERPS-FACTS-2026-09-14.md` maps that precompile to the API's `crossMarginSummary`, which on
