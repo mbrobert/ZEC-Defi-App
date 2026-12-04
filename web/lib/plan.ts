@@ -1144,7 +1144,7 @@ export function buildKeeperAssetPlan(i: { account: Address | null; deployment: D
       args: [
         { name: "collateral", value: `${i.symbol} (${short(i.asset)})` },
         ...i.venues.map((v, n) => ({ name: n === 0 ? "current lending contract" : `previous lending contract ${n}`, value: fresh?.has(v.toLowerCase()) ? `${v} (new since the keeper was last allowed)` : v })),
-        ...(i.venues.length > 0 ? [{ name: "list fingerprint (the long number your wallet shows)", value: keeperVenuesHash(i.venues) }] : []),
+        ...(i.venues.length > 0 ? [{ name: "list fingerprint (inside the data your wallet shows)", value: keeperVenuesHash(i.venues) }] : []),
       ],
       note: "router.setKeeperAsset(asset, fingerprint): the long number is a fingerprint of exactly the lending contracts listed, in this order. The router refuses it (KeeperVenuesChanged) if the list changed before your transaction lands, so the keeper is only ever allowed under the list you read; a keeper's unwind on this collateral is refused whenever the registry's list differs from it.",
       required: true,
