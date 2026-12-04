@@ -9,7 +9,7 @@ import { HF_LADDER, evmAddressToBytes32, KAMINO_ZCASH_MARKET } from "@zyo/shared
 import type { BurnResult } from "../src/dispatch/types.js";
 import { Logger, memorySink } from "../src/log.js";
 import { KeeperSolanaDispatcher, type BaseBurner, type SolanaDispatchRecord } from "../src/solana/dispatcher.js";
-import { OILSKIN_ERRORS, NULL_ORACLE, PK, SF_ONE, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { OILSKIN_ERRORS, NULL_ORACLE, PK, PRICE_STATUS_LIQUIDATION_CHECKS, SF_ONE, obligationPda, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { expectedRecipientOf, type PairReader, type PairView } from "../src/solana/pair.js";
 import type { SolanaReader } from "../src/solana/reader.js";
 import { evaluateSolana, type SolanaSnapshot, type SolanaValuationParams } from "../src/solana/valuation.js";
@@ -205,5 +205,18 @@ describe("Next up 43 (RT-20261126-6): a Base burn needs a second Solana source t
     const ok = rig(readerOver(lied), secondOver(second));
     await ok.d.dispatch({ record: { ...emergencyRecord(ACCOUNT), hf: 1.0615 }, inFlightAgeS: null });
     assert.equal(ok.burnerCalls.length, 1, ok.lines.join("\n"));
+  });
+
+  it("triage of RT-20261126-6 (red team pass 13): the ZEC reserve's klend price checks are re-read through the second source — a first source that reports them whole while the second reads one clear sends no burn", async () => {
+    const clear = { ...AT_EMERGENCY, zecReserve: { ...AT_EMERGENCY.zecReserve, priceStatus: PRICE_STATUS_LIQUIDATION_CHECKS } };
+    assert.equal(evaluateSolana(clear, PARAMS).kind, "OK", "premise: the second source still values the account, under the rung");
+    const r = rig(readerOver(AT_EMERGENCY), secondOver(clear));
+    await r.d.dispatch({ record: emergencyRecord(ACCOUNT), inFlightAgeS: null });
+    assert.equal(r.burnerCalls.length, 0);
+    assert.ok(r.lines.some((l) => /price check clear on the ZEC reserve/.test(l)), r.lines.join("\n"));
+    // control: both read the checks whole — the burn goes
+    const ok = rig(readerOver(AT_EMERGENCY), secondOver(AT_EMERGENCY));
+    await ok.d.dispatch({ record: emergencyRecord(ACCOUNT), inFlightAgeS: null });
+    assert.equal(ok.burnerCalls.length, 1);
   });
 });

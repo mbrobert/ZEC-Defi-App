@@ -1070,7 +1070,9 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
   }
 
   /**
-   * RT-20261126-6 (Next up 43): the second Solana source's word before a Base burn. Reads the UserAccount and Kamino's
+   * RT-20261126-6 (Next up 43): the second Solana source's word before a Base burn. Triage: the route's three gates —
+   * the Account's own USDC (and D29's small gap), the grant's rung bit, and the ZEC reserve's klend price checks — are
+   * each re-derived from this source's own reads, and any disagreement refuses the Base leg. Reads the UserAccount and Kamino's
    * refreshed obligation through `crossCheck` and values them with the same rules. The burn may go only when that source
    * names the same Account (owner, Base account, grant epoch, entry HF), values it OK, puts it under the rung's disarm
    * level too, and agrees with the first source's HF within `hfToleranceBps`; its need is returned so the burn asks for
@@ -1110,6 +1112,9 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       return { refusal: "the second Solana source reads the Account differently (owner, Base account, grant epoch or entry HF)" };
     }
     if (v2.kind !== "OK") return { refusal: v2.kind === "UNKNOWN" ? `the second Solana source values it UNKNOWN: ${v2.reasons.join("; ")}` : "the second Solana source sees no debt" };
+    // Red team pass 13 (RT-20261126-6, the third route gate): every klend price check set on the ZEC reserve, as this
+    // source reads the reserve — the first source's word alone (a TWAP check it reports set) never opens the Base leg.
+    if (!v2.zecChecksWhole) return { refusal: "the second Solana source reads a klend price check clear on the ZEC reserve (its TWAP lags spot) — the Base leg waits" };
     // Triage of RT-20261126-6: under the level the rung FIRES at, not only under its disarm level.
     if (!(v2.hf < rung.disarmHf)) return { refusal: `the second Solana source reads HF ${v2.hf.toFixed(4)}, at or above the disarm level ${rung.disarmHf}` };
     // Triage of RT-20261126-6: and the rung's FIRING is confirmed, not only the need — under the level it fires at, or
