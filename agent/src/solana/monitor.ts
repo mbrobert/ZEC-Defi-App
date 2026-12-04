@@ -21,7 +21,7 @@ import { stepLadder, validateLadder, type LadderRung, type LadderState } from ".
 import type { Logger } from "../log.js";
 import { NotificationNotDelivered, eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js";
 import { AbortedError, DeadlineError, withDeadline } from "../services/deadline.js";
-import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord, type SentVersionRecord } from "../store/keeperStore.js";
+import { DuplicateIdError, isFatalStoreError, KeeperStore, mergeSentVersions, type AccountRecord, type DispatchRecord, type SentVersionRecord } from "../store/keeperStore.js";
 import type { PersistSentVersions } from "../dispatch/types.js";
 import type { TickHandle } from "../watchdog.js";
 import { lostBurnAgeS, lostBurnOf, type SolanaDispatcher, type SolanaDispatchIntent, type SolanaDispatchResult } from "./dispatcher.js";
@@ -930,9 +930,10 @@ export class SolanaMonitor {
         if (!d) throw new Error(`dispatch ${rec.key} vanished`);
         // A re-priced version is the same nonce: its time stays the first broadcast's (review of RT-20261126-35).
         if (info.nonce !== undefined && (d.sentNonce !== info.nonce || d.sentNonceAt === undefined)) d.sentNonceAt = this.now().toISOString();
+        // RT-20261126-34 (third triage bypass): one nonce's versions only ever grow (merged, never overwritten).
+        d.sentVersions = d.sentNonce === info.nonce ? mergeSentVersions(d.sentVersions ?? [], info.versions) : info.versions;
         d.sentNonce = info.nonce;
         d.sentTxHash = info.txHash;
-        d.sentVersions = info.versions;
         d.updatedAt = this.now().toISOString();
       });
     };
@@ -944,11 +945,13 @@ export class SolanaMonitor {
       await this.d.store.mutate((s) => {
         const d = this.assertLive(s, rec.key, attempt);
         const nowIso = this.now().toISOString();
-        d.sentNonce = info.nonce;
+        const sameNonce = info.nonce !== undefined && d.sentNonce === info.nonce;
+        // RT-20261126-34 (third triage bypass): one nonce's versions only ever grow (merged, never overwritten).
+        if (info.versions) d.sentVersions = sameNonce ? mergeSentVersions(d.sentVersions ?? [], info.versions) : info.versions;
         // Review of RT-20261126-35: when the nonce went on disk — the Solana side's hold on a lost answer is timed from it.
         if (info.nonce !== undefined) d.sentNonceAt = nowIso;
+        d.sentNonce = info.nonce;
         d.sentTxHash = info.txHash;
-        if (info.versions) d.sentVersions = info.versions;
         d.closeIds = info.closeIds.map(String);
         d.closeLeftOver = info.leftOver ?? 0;
         d.updatedAt = nowIso;

@@ -8,19 +8,10 @@
  * with [V0, V2] lost V1, the one that mined.
  */
 import type { PersistSentVersions } from "./types.js";
-import type { DispatchRecord, KeeperStore, SentVersionRecord } from "../store/keeperStore.js";
+import { mergeSentVersions, type DispatchRecord, type KeeperStore } from "../store/keeperStore.js";
 
-export function mergeVersions(before: readonly SentVersionRecord[], after: readonly SentVersionRecord[]): SentVersionRecord[] {
-  const out: SentVersionRecord[] = [];
-  const seen = new Set<string>();
-  for (const v of [...before, ...after]) {
-    const h = v.hash.toLowerCase();
-    if (seen.has(h)) continue;
-    seen.add(h);
-    out.push(v);
-  }
-  return out;
-}
+/** Kept for its callers: the store's own merge (one nonce's versions only ever grow). */
+export const mergeVersions = mergeSentVersions;
 
 export function heldSendsFromStore(store: KeeperStore, now: () => Date = () => new Date()): () => { record: DispatchRecord; persist: PersistSentVersions }[] {
   return () =>
@@ -36,7 +27,7 @@ export function heldSendsFromStore(store: KeeperStore, now: () => Date = () => n
             const before = x.sentNonce === info.nonce ? (x.sentVersions ?? []) : [];
             x.sentNonce = info.nonce;
             x.sentTxHash = info.txHash;
-            x.sentVersions = mergeVersions(before, info.versions);
+            x.sentVersions = mergeSentVersions(before, info.versions);
             x.updatedAt = now().toISOString();
           });
         },

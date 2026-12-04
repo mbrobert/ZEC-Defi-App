@@ -1536,10 +1536,26 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
     return this.mutate((s) => {
       const d = s.dispatches.find((x) => x.key === key);
       if (!d) throw new StoreError(`dispatch ${key} not found`);
-      Object.assign(d, patch, { updatedAt: now.toISOString() });
+      // RT-20261126-34 (third triage bypass): versions under ONE nonce only ever grow — a write racing another re-price
+      // of the same nonce merges, never drops the version the node may hold.
+      const versions = Array.isArray(patch.sentVersions) && d.sentNonce !== undefined && (patch.sentNonce ?? d.sentNonce) === d.sentNonce ? mergeSentVersions(d.sentVersions ?? [], patch.sentVersions) : patch.sentVersions;
+      Object.assign(d, patch, "sentVersions" in patch ? { sentVersions: versions } : {}, { updatedAt: now.toISOString() });
       return structuredClone(d);
     });
   }
+}
+
+/** The versions under one nonce, oldest first, each hash once: `before` then whatever `after` adds (RT-20261126-34). */
+export function mergeSentVersions(before: readonly SentVersionRecord[], after: readonly SentVersionRecord[]): SentVersionRecord[] {
+  const out: SentVersionRecord[] = [];
+  const seen = new Set<string>();
+  for (const v of [...before, ...after]) {
+    const h = v.hash.toLowerCase();
+    if (seen.has(h)) continue;
+    seen.add(h);
+    out.push(v);
+  }
+  return out;
 }
 
 export function dispatchKey(account: Address, episode: number, seq: number, action: string): string {
