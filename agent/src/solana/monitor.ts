@@ -930,6 +930,7 @@ export class SolanaMonitor {
         if (!d) throw new Error(`dispatch ${rec.key} vanished`);
         // A re-priced version is the same nonce: its time stays the first broadcast's (review of RT-20261126-35).
         if (info.nonce !== undefined && (d.sentNonce !== info.nonce || d.sentNonceAt === undefined)) d.sentNonceAt = this.now().toISOString();
+        if (info.nonce !== undefined && d.firstSentAt === undefined) d.firstSentAt = d.sentNonceAt ?? this.now().toISOString();
         // RT-20261126-34 (third triage bypass): one nonce's versions only ever grow (merged, never overwritten).
         d.sentVersions = d.sentNonce === info.nonce ? mergeSentVersions(d.sentVersions ?? [], info.versions) : info.versions;
         d.sentNonce = info.nonce;
@@ -952,6 +953,8 @@ export class SolanaMonitor {
         // Third triage bypass: a re-send at the SAME nonce keeps the first time (as preVersionBurn does) — restamped on
         // every replay inside the hold, the stall window never ended and the last resort was held for ever.
         if (info.nonce !== undefined && (!sameNonce || d.sentNonceAt === undefined)) d.sentNonceAt = nowIso;
+        // Fourth triage bypass: the FIRST burn's time, never reset by a re-send at a new nonce (only a landed burn clears it).
+        if (info.nonce !== undefined && d.firstSentAt === undefined) d.firstSentAt = nowIso;
         d.sentNonce = info.nonce;
         d.sentTxHash = info.txHash;
         d.closeIds = info.closeIds.map(String);
@@ -1109,7 +1112,11 @@ export class SolanaMonitor {
       // A different burn reported for a record already tracking one: the record keeps the FIRST (it is the one
       // whose USDC is out and undelivered); the second is named where a person reads it (H-1).
       escalation = `a second burn ${bridged.burnTxHash} was reported for ${rec.key}, which is already delivering ${rec.bridge!.burnTxHash} — the record keeps the first; check the second by hand`;
-    } else if (bridged) patch.bridge = bridged;
+    } else if (bridged) {
+      patch.bridge = bridged;
+      // RT-20261126-35 (fourth triage bypass): a burn of this record landed — its failing-burn clock starts again.
+      if (!crossing) patch.firstSentAt = undefined;
+    }
     switch (result.status) {
       case "NOTIFIED":
       case "CONFIRMED":

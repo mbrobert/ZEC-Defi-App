@@ -263,6 +263,13 @@ export interface DispatchRecord<Id extends string = Address, Tx extends string =
    * burn went out would otherwise be held for nothing). Absent on a Base record and on one from before this field.
    */
   sentNonceAt?: string;
+  /**
+   * RT-20261126-35 (fourth triage bypass): when this record first persisted a Base burn nonce (ISO). Unlike `sentNonceAt`
+   * it is never reset by a re-send at a new nonce or by a search that proved a burn not sent, so the Solana side's hold
+   * on a lost burn, and its patience with burns that keep failing, are bounded by ONE stall window from the first send.
+   * Cleared only when a burn of the record lands (a crossing opens). Absent on a Base record and on older records.
+   */
+  firstSentAt?: string;
   /** Ids the plan intended to close, persisted with the key. */
   closeIds?: string[];
   /**
@@ -642,6 +649,7 @@ export function validateState<Id extends string = Address, Tx extends string = H
       if (!ok) throw new StoreError(`dispatch ${d.key}: sentVersions malformed`);
     }
     if (d.sentNonceAt !== undefined && !(typeof d.sentNonceAt === "string" && Number.isFinite(Date.parse(d.sentNonceAt)))) throw new StoreError(`dispatch ${d.key}: sentNonceAt malformed`);
+    if (d.firstSentAt !== undefined && !(typeof d.firstSentAt === "string" && Number.isFinite(Date.parse(d.firstSentAt)))) throw new StoreError(`dispatch ${d.key}: firstSentAt malformed`);
     if (d.disarmHf !== undefined && !(typeof d.disarmHf === "number" && Number.isFinite(d.disarmHf) && d.disarmHf > 0)) {
       throw new StoreError(`dispatch ${d.key}: disarmHf malformed`);
     }

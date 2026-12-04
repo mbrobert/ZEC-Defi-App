@@ -239,6 +239,21 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.ok(r.lines.some((l) => l.includes("CCTP_LOOKUP_TABLE")), "the route names why");
   });
 
+  it("RT-20261126-35 (fourth triage bypass): Base burns that have not landed for the stall window since the record's FIRST one — the rung goes on Solana in full and a person is told once", async () => {
+    const w = world();
+    const r = rig(w, () => ({ status: "REFUSED", reason: "should not be asked" }));
+    const firstSentAt = new Date(Date.now() - 31 * 60_000).toISOString(); // stall window 1,800 s
+    const out = await r.d.dispatch({ record: { ...record(w.account), attempts: 3, firstSentAt }, inFlightAgeS: null });
+    assert.equal(r.burnerCalls.length, 0, `the Base leg is not taken again: ${JSON.stringify(out)}`);
+    assert.notEqual(out.status, "FAILED", JSON.stringify(out));
+    await r.d.dispatch({ record: { ...record(w.account), attempts: 4, firstSentAt }, inFlightAgeS: null });
+    assert.equal(r.events.filter((e) => (e.reasons ?? []).some((x) => /have not landed/.test(x))).length, 1, "a person is told once");
+    // inside the window the bridge is still taken
+    const fresh = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }));
+    await fresh.d.dispatch({ record: { ...record(w.account), attempts: 1, firstSentAt: new Date(Date.now() - 10 * 60_000).toISOString() }, inFlightAgeS: null });
+    assert.equal(fresh.burnerCalls.length, 1);
+  });
+
   it("a linked pair below the de-risk rung with no idle USDC goes to the Base leg, with the burn action named and the pre-burn write forwarded; a SENT burn comes back as the bridge record", async () => {
     const w = world();
     const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }));

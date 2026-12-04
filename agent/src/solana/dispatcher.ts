@@ -118,9 +118,11 @@ export function lostBurnOf(d: Pick<SolanaDispatchRecord, "sentNonce" | "bridge">
  * Seconds since a lost-answer burn's nonce was persisted (`sentNonceAt`; a record from before that field: its creation,
  * which is earlier — the hold then ends sooner, never later). The hold on the Solana side is bounded by the stall window:
  * a last resort is never held for ever by a burn nobody can find.
+ * RT-20261126-35 (fourth triage bypass): measured from the record's FIRST burn (`firstSentAt`) when it has one — a burn
+ * proven not sent and re-sent at a new nonce re-stamped `sentNonceAt`, and the window was renewed for hours.
  */
-export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "createdAt">, nowMs: number): number {
-  const at = Date.parse(d.sentNonceAt ?? d.createdAt);
+export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "createdAt" | "firstSentAt">, nowMs: number): number {
+  const at = Date.parse(d.firstSentAt ?? d.sentNonceAt ?? d.createdAt);
   return Number.isFinite(at) ? Math.max(0, Math.floor((nowMs - at) / 1000)) : Number.POSITIVE_INFINITY;
 }
 
@@ -293,6 +295,8 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
   private readonly now: () => Date;
   /** Records whose unresolved lost-answer burn a person was told about when the hold ended (in memory, once per process). */
   private readonly lostBurnTold = new Set<string>();
+  /** RT-20261126-35 (fourth triage bypass): records whose Base burns kept failing past the stall window, told once. */
+  private readonly burnsFailingTold = new Set<string>();
   /** Held records whose permanent Base refusal reached the owner (in memory): a hold's waits are uncounted (review). */
   private readonly permanentBaseTold = new Set<string>();
   constructor(private readonly d: KeeperSolanaDispatcherDeps) {
@@ -431,6 +435,23 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     if (lostPast && decision.route === "bridge") {
       decision = { route: "solana", reason: lostPast };
       baseRefusal = lostPast;
+    }
+    // RT-20261126-35 (fourth triage bypass): this record's Base burns have kept failing (lost, reverted, re-sent) for the
+    // whole stall window since its FIRST one, and none landed: the last resort is not bridged for ever — it goes on Solana
+    // in full (the reserve or the keeper-funded sale), and a person is told once.
+    const firstAt = record.firstSentAt ? Date.parse(record.firstSentAt) : NaN;
+    const failingS = Number.isFinite(firstAt) ? Math.floor((this.now().getTime() - firstAt) / 1000) : null;
+    if (decision.route === "bridge" && !record.bridge && failingS !== null && failingS >= (this.d.bridgeStallS ?? 1800)) {
+      const why = `this record's Base burns have not landed in ${failingS} s since its first one (stall window ${this.d.bridgeStallS ?? 1800} s) — the Base leg is not taken again; the rung is answered on Solana`;
+      decision = { route: "solana", reason: why };
+      baseRefusal = why;
+      log.error("the Base burns of this record keep failing past the stall window — the rung is answered on Solana in full", { failingS, sentNonce: record.sentNonce ?? null });
+      if (!this.burnsFailingTold.has(record.key)) {
+        this.burnsFailingTold.add(record.key);
+        await this.d.notifier
+          ?.deliver(eventNow({ kind: "escalation", severity: "critical", account: record.account, owner: intent.owner, rung: record.rung, action: record.action, hf: record.hf, key: record.key, reasons: [`the keeper's Base burns for ${record.key} have not landed in ${failingS} s since the first one (each lost, reverted or re-sent); the rung is answered on Solana now — check the keeper's Base RPC`], detail: { chain: "base", leg: "cross-chain" } }, this.now))
+          .catch((e: unknown) => log.warn("could not tell a person about the failing burns", { error: errMsg(e) }));
+      }
     }
     log.info("route", { route: decision.route, reason: decision.reason, pair: pair.status, baseAccount: pair.baseAccount });
     if (decision.route === "wait") return { status: "REFUSED", waiting: true, reason: decision.reason };
