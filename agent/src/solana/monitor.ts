@@ -844,7 +844,7 @@ export class SolanaMonitor {
       // clears the nonce (proven not sent) or adopts the burn (an open crossing then) — aged from when its nonce was
       // persisted (fresh-eyes review, L2), whatever its status inside the hold, and past it only while it is still resumed
       // and searched (H2): a terminal record nobody searches any more would otherwise switch the bridge off for good.
-      const lostAge = d.key !== own && lostBurnOf(d) ? lostBurnAgeS(d, nowMs) : null;
+      const lostAge = d.key !== own && lostBurnOf(d) ? lostBurnAgeS(d, nowMs, this.holdOf()) : null;
       const lostBurn = lostAge !== null && (lostAge < (this.d.config.lostBurnHoldS ?? 1800) || RESUMABLE.has(d.status));
       if (!openBridge(d) && !unrecordedBurn(d) && !lostBurn) continue;
       const age = lostBurn && !openBridge(d) && !unrecordedBurn(d) ? lostAge! : Math.max(0, Math.floor((nowMs - Date.parse(d.createdAt)) / 1000));
@@ -900,7 +900,12 @@ export class SolanaMonitor {
 
   /** Review of RT-20261126-35: a record whose Base burn answer was lost, still inside the hold window. */
   private lostHeld(rec: Disp): boolean {
-    return lostBurnOf(rec) && lostBurnAgeS(rec, this.now().getTime()) < (this.d.config.lostBurnHoldS ?? 1800);
+    return lostBurnOf(rec) && lostBurnAgeS(rec, this.now().getTime(), this.holdOf()) < (this.d.config.lostBurnHoldS ?? 1800);
+  }
+
+  /** RT-20261126-35 (fifth triage bypass): the hold's window and a burn's own validity (the dispatcher's, when it knows). */
+  private holdOf(): { stallS: number; validityS: number | null } {
+    return { stallS: this.d.config.lostBurnHoldS ?? 1800, validityS: this.d.dispatcher.burnValidityS?.() ?? null };
   }
 
   /** `lostHeld` on the record as stored NOW — an attempt may have persisted a nonce, or its search cleared one. */

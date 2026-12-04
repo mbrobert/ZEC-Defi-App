@@ -33,6 +33,7 @@ import {
   GRANT_SELECTORS,
 } from "../abi/oilskin.js";
 import { CCTP_V2_BASE, decodeCctpBurnMessageV2, describeLpEnumerationFault, hfFromWad, isLoanDust } from "@zyo/shared";
+import { CONFIG_DEFAULTS } from "../config.js";
 import { ladderOf } from "./ladderNow.js";
 import type { LadderRung } from "../engine/ladder.js";
 import { WAD, type CollateralShare, type Valuation } from "../engine/valuation.js";
@@ -116,6 +117,12 @@ export interface KeeperDispatcherDeps {
     /** Ceiling when a retry widens the band (a wider band on an emergency exit beats not exiting). */
     bandMaxToleranceBps: number;
     txDeadlineS: number;
+    /**
+     * RT-20261126-35 (fifth triage bypass): the host-vs-chain clock difference the keeper already tolerates
+     * (CLOCK_DRIFT_MAX_S). A burn's deadline is chain time (`txDeadlineS` after the plan's head); measured on a host
+     * clock it may end this much later. Absent = the configured default.
+     */
+    clockDriftMaxS?: number;
     priceMaxAgeS: number;
     priceMaxAgeBySymbol?: ReadonlyMap<string, number>;
     oracleDeviationBps: number;
@@ -666,6 +673,15 @@ export class KeeperDispatcher implements Dispatcher {
 
   constructor(private readonly d: KeeperDispatcherDeps) {
     this.now = d.now ?? (() => new Date());
+  }
+
+  /**
+   * RT-20261126-35 (fifth triage bypass): how long after it is persisted a burn this dispatcher signed can still land,
+   * on a host clock — its deadline (`txDeadlineS`, chain time) plus the clock difference the keeper tolerates. Past it,
+   * a burn broadcast late can only revert (Expired).
+   */
+  burnValidityS(): number {
+    return this.d.config.txDeadlineS + (this.d.config.clockDriftMaxS ?? CONFIG_DEFAULTS.clockDriftMaxS);
   }
 
   /**

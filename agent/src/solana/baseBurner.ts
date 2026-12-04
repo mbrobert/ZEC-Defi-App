@@ -33,6 +33,8 @@ export interface BurnDispatcherLike {
   confirmBurn(record: DispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult>;
   /** Review of RT-20261126-35: a lost-answer burn's fate, read with no precondition. Absent = it cannot be searched (unresolved). */
   searchLostBurn?(record: DispatchRecord, signal?: AbortSignal): Promise<LostBurnSearch>;
+  /** RT-20261126-35 (fifth triage bypass): how long a burn it signed can still land after it is persisted (host seconds). */
+  burnValidityS?(): number;
 }
 
 export interface KeeperBaseBurnerDeps {
@@ -129,6 +131,11 @@ export class KeeperBaseBurner implements BaseBurner {
     }
     if (s.kind !== "landed") return s;
     return { kind: "landed", result: { status: "SENT", txHash: s.txHash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: s.txHash, amountUsdc: "0", recipient: input.expectedRecipient, baseAccount } } };
+  }
+
+  /** RT-20261126-35 (fifth triage bypass): the Base dispatcher's burn validity, or null when it cannot say. */
+  burnValidityS(): number | null {
+    return this.d.base.burnValidityS?.() ?? null;
   }
 
   async confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistVersions?: PersistSentVersions }): Promise<BurnResult> {

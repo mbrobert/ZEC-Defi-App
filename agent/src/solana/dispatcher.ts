@@ -121,9 +121,18 @@ export function lostBurnOf(d: Pick<SolanaDispatchRecord, "sentNonce" | "bridge">
  * RT-20261126-35 (fourth triage bypass): measured from the record's FIRST burn (`firstSentAt`) when it has one — a burn
  * proven not sent and re-sent at a new nonce re-stamped `sentNonceAt`, and the window was renewed for hours.
  */
-export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "createdAt" | "firstSentAt">, nowMs: number): number {
-  const at = Date.parse(d.firstSentAt ?? d.sentNonceAt ?? d.createdAt);
-  return Number.isFinite(at) ? Math.max(0, Math.floor((nowMs - at) / 1000)) : Number.POSITIVE_INFINITY;
+export function lostBurnAgeS(d: Pick<SolanaDispatchRecord, "sentNonceAt" | "createdAt" | "firstSentAt">, nowMs: number, hold?: { stallS: number; validityS: number | null }): number {
+  const first = Date.parse(d.firstSentAt ?? d.sentNonceAt ?? d.createdAt);
+  if (!Number.isFinite(first)) return Number.POSITIVE_INFINITY;
+  if (!hold) return Math.max(0, Math.floor((nowMs - first) / 1000));
+  // Fifth triage bypass: the hold ends at max(first burn + stall window, LATEST burn + its own validity) — never before a
+  // held burn can still land (else the Solana side acts and the burn lands after: both chains answer one need). Without
+  // a known validity, the latest burn is held a whole stall window, as before 53ce649. Returned as an effective age, so
+  // `age < stallS` is "still held" wherever it is compared.
+  const last = Date.parse(d.sentNonceAt ?? d.createdAt);
+  const lastEnd = Number.isFinite(last) ? last + (hold.validityS ?? hold.stallS) * 1000 : first + hold.stallS * 1000;
+  const endMs = Math.max(first + hold.stallS * 1000, lastEnd);
+  return Math.max(0, Math.floor((nowMs - (endMs - hold.stallS * 1000)) / 1000));
 }
 
 /** What a lost-answer burn's search says, as the Solana dispatcher needs it (`KeeperBaseBurner.searchLost`). */
@@ -158,9 +167,13 @@ export interface BaseBurner {
    * factory read). Absent = it cannot be searched, and the record is held as unresolved for the stall window.
    */
   searchLost?(input: { record: SolanaDispatchRecord; baseAccount: Address; expectedRecipient: `0x${string}` }, signal?: AbortSignal): Promise<LostBurnOutcome>;
+  /** RT-20261126-35 (fifth triage bypass): how long a burn it sends can still land after it is persisted; null = unknown. */
+  burnValidityS?(): number | null;
 }
 
 export interface SolanaDispatcher {
+  /** RT-20261126-35 (fifth triage bypass): how long a Base burn can still land after it is persisted; null/absent = unknown. */
+  burnValidityS?(): number | null;
   dispatch(intent: SolanaDispatchIntent, signal?: AbortSignal): Promise<SolanaDispatchResult>;
   confirm(record: SolanaDispatchRecord, signal?: AbortSignal, opts?: { persistBaseVersions?: PersistSentVersions }): Promise<SolanaDispatchResult>;
   /** "observe-only" when this process holds no KEEPER_SOLANA_KEYPAIR (K-8, Next up 54). */
@@ -308,6 +321,11 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
    * Solana Account records (the pair as the program holds it — the burn was made from it); with no burner, no search, an
    * unlinked Account or a search that throws, it is unresolved.
    */
+  /** RT-20261126-35 (fifth triage bypass): how long a Base burn this process sends can still land, or null when unknown. */
+  burnValidityS(): number | null {
+    return this.d.baseBurner?.burnValidityS?.() ?? null;
+  }
+
   private async searchLostBurn(record: SolanaDispatchRecord, account: PublicKey, view: UserAccountView, signal?: AbortSignal): Promise<LostBurnOutcome> {
     const baseAccount = baseAccountOf(view);
     if (!this.d.baseBurner?.searchLost) return { kind: "unresolved", why: "this process holds no Base burner that can search for it" };
@@ -357,7 +375,7 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
         await intent.onLostBurnResolved?.(found.why).catch((e: unknown) => log.warn("could not clear the record's lost-burn state (it is searched again next time)", { error: errMsg(e) }));
       } else {
         const holdS = this.d.bridgeStallS ?? 1800;
-        const ageS = lostBurnAgeS(record, this.now().getTime());
+        const ageS = lostBurnAgeS(record, this.now().getTime(), { stallS: holdS, validityS: this.burnValidityS() });
         if (ageS < holdS) {
           lostHold = `a Base burn of this record may be out under nonce ${record.sentNonce} (its send answer was lost) and is not found yet: ${found.why} — held ${ageS} s of the ${holdS} s stall window`;
           log.warn("a Base burn of this record may be out and is not resolved — only a repay from the Account's own USDC may go on Solana meanwhile", { sentNonce: record.sentNonce, ageS, holdS, why: found.why });
@@ -441,6 +459,8 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     // in full (the reserve or the keeper-funded sale), and a person is told once.
     const firstAt = record.firstSentAt ? Date.parse(record.firstSentAt) : NaN;
     const failingS = Number.isFinite(firstAt) ? Math.floor((this.now().getTime() - firstAt) / 1000) : null;
+    // Fifth triage bypass: no burn is sent from the window's end, so a held burn's own validity bounds the hold above —
+    // it ends by first burn + stall window + one burn's validity at the latest.
     if (decision.route === "bridge" && !record.bridge && failingS !== null && failingS >= (this.d.bridgeStallS ?? 1800)) {
       const why = `this record's Base burns have not landed in ${failingS} s since its first one (stall window ${this.d.bridgeStallS ?? 1800} s) — the Base leg is not taken again; the rung is answered on Solana`;
       decision = { route: "solana", reason: why };

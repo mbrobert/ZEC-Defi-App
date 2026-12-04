@@ -350,6 +350,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
         bandToleranceBps: config.bandToleranceBps,
         bandMaxToleranceBps: config.bandMaxToleranceBps,
         txDeadlineS: config.txDeadlineS,
+        clockDriftMaxS: config.clockDriftMaxS,
         priceMaxAgeS: config.priceMaxAgeS,
         priceMaxAgeBySymbol,
         oracleDeviationBps: config.oracleDeviationBps,
