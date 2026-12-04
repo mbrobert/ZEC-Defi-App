@@ -22,7 +22,7 @@ import { stepLadder, validateLadder, type LadderRung, type LadderState } from ".
 import type { Logger } from "../log.js";
 import { eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js";
 import { AbortedError, DeadlineError, withDeadline } from "../services/deadline.js";
-import type { AccountDiscovery } from "../services/discovery.js";
+import { discoveryFailurePage, type AccountDiscovery, type DiscoverResult } from "../services/discovery.js";
 import { DuplicateIdError, isFatalStoreError, KeeperStore, type AccountRecord, type DispatchRecord } from "../store/keeperStore.js";
 import type { Address, Hex } from "../types/evm.js";
 import type { TickHandle } from "../watchdog.js";
@@ -164,6 +164,8 @@ export class PerpsMonitor {
   private pendingBook = new Map<Address, Partial<Omit<Rec, "account" | "owner">>>();
   /** True while a tick runs: only then is bookkeeping queued; a callback after its tick (a dispatch that outlived its deadline) writes at once. */
   private inTick = false;
+  /** RT-20261127-8 (Next up 68): consecutive ticks whose discovery did not reach the head; paged every 3rd. */
+  private discoveryFailures = 0;
   /**
    * Per account, the cautions a person was last told about (a re-tiered margin table, valuation P1). Told once per
    * change, logged every tick while they last, forgotten when they clear so a later move is told again. In memory: a
@@ -262,10 +264,20 @@ export class PerpsMonitor {
       handle.bump();
 
       try {
-        report.discovered = await this.discover(head.number, handle, log);
+        const d = await this.discover(head.number, handle, log);
+        report.discovered = d.registered;
+        this.afterDiscovery(d, log);
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
-        log.error("discovery failed — evaluating the accounts already registered", { error: errMsg(e) });
+        if (this.fatal(e)) throw e;
+        this.discoveryFailures += 1;
+        log.error("discovery failed — evaluating the accounts already registered", {
+          error: errMsg(e),
+          cursor: this.d.store.cursor?.toString() ?? null,
+          consecutive: this.discoveryFailures,
+        });
+        const page = discoveryFailurePage(this.discoveryFailures, e, this.d.store.cursor);
+        if (page) await this.emit({ kind: "escalation", severity: "critical", reasons: [page] });
       }
 
       const tick = await this.d.store.nextTick();
@@ -476,12 +488,24 @@ export class PerpsMonitor {
 
   // ---- 2. discover -----------------------------------------------------------
 
-  private async discover(head: bigint, handle: TickHandle, log: Logger): Promise<number> {
+  /**
+   * Next up 68: the failure count resets only on a scan that reached the head (one cut short by an abort does not), and
+   * a window the provider refused — read again in halves — is told once per tick: a flood, or an RPC whose limits are
+   * below `chunkBlocks`.
+   */
+  private afterDiscovery(d: DiscoverResult, log: Logger): void {
+    if (d.refused > 0) log.warn("the provider refused a factory log window — read again in halves", { refused: d.refused, first: d.firstRefused });
+    if (!d.complete) return;
+    if (this.discoveryFailures > 0) log.info("discovery resumed", { afterFailingTicks: this.discoveryFailures });
+    this.discoveryFailures = 0;
+  }
+
+  private async discover(head: bigint, handle: TickHandle, log: Logger): Promise<DiscoverResult> {
     const cursor = this.d.store.cursor;
     const from = cursor === null ? this.d.config.discoveryFromBlock : cursor + 1n;
-    if (from > head) return 0;
+    if (from > head) return { registered: 0, complete: true, refused: 0, firstRefused: null };
     let registered = 0;
-    await this.d.discovery.scan(
+    const r = await this.d.discovery.scan(
       from,
       head,
       async (found, lastBlock) => {
@@ -503,7 +527,7 @@ export class PerpsMonitor {
       },
       handle.signal
     );
-    return registered;
+    return { registered, complete: r.through >= head, refused: r.refused, firstRefused: r.firstRefused };
   }
 
   // ---- 4/5. evaluate one account -------------------------------------------

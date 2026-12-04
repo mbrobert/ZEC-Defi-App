@@ -8,7 +8,7 @@ import { eventNow, type KeeperEvent, type Notifier } from "../notify/notifier.js
 import type { AccountValuation } from "../engine/venueValuation.js";
 import { readTickContexts, valueAccount, type TickContexts } from "../services/accountValuer.js";
 import type { AaveReader } from "../services/chain.js";
-import type { AccountDiscovery } from "../services/discovery.js";
+import { discoveryFailurePage, type AccountDiscovery, type DiscoverResult } from "../services/discovery.js";
 import type { LpMintScanner } from "../services/lpMints.js";
 import type { EntryHfReader } from "../services/entryHf.js";
 import { isKnownRefusal, type GuardCheck } from "../services/entryGuard.js";
@@ -215,6 +215,8 @@ export class HealthMonitor {
   private inTick = false;
   private lastHead: bigint | null = null;
   private headFailures = 0;
+  /** RT-20261127-8 (Next up 68): consecutive ticks whose discovery did not reach the head; paged every 3rd. */
+  private discoveryFailures = 0;
   /** Dispatch keys this tick already acted on — never re-armed in the same pass. */
   private handledThisTick = new Set<string>();
   /** Dispatch keys whose hold by the router's health gate (a venue-optimistic oracle, Next up 10) a person was told of. */
@@ -444,11 +446,20 @@ export class HealthMonitor {
       // ---- discovery: isolated too.
       if (head > 0n) {
         try {
-          report.discovered = await this.discover(head, handle, log);
+          const d = await this.discover(head, handle, log);
+          report.discovered = d.registered;
+          this.afterDiscovery(d, log);
         } catch (e) {
           if (signal.aborted || e instanceof AbortedError) throw e;
           if (this.fatal(e)) throw e;
-          log.error("discovery failed — evaluating the accounts already known", { error: errMsg(e) });
+          this.discoveryFailures += 1;
+          log.error("discovery failed — evaluating the accounts already known", {
+            error: errMsg(e),
+            cursor: this.d.store.cursor?.toString() ?? null,
+            consecutive: this.discoveryFailures,
+          });
+          const page = discoveryFailurePage(this.discoveryFailures, e, this.d.store.cursor);
+          if (page) await this.emit({ kind: "escalation", severity: "critical", reasons: [page] });
         }
 
       }
@@ -833,12 +844,24 @@ export class HealthMonitor {
 
   // ---- 2. discover ----------------------------------------------------------
 
-  private async discover(head: bigint, handle: TickHandle, log: Logger): Promise<number> {
+  /**
+   * Next up 68: the failure count resets only on a scan that reached the head (one cut short by an abort does not), and
+   * a window the provider refused — read again in halves — is told once per tick: a flood, or an RPC whose limits are
+   * below `chunkBlocks`.
+   */
+  private afterDiscovery(d: DiscoverResult, log: Logger): void {
+    if (d.refused > 0) log.warn("the provider refused a factory log window — read again in halves", { refused: d.refused, first: d.firstRefused });
+    if (!d.complete) return;
+    if (this.discoveryFailures > 0) log.info("discovery resumed", { afterFailingTicks: this.discoveryFailures });
+    this.discoveryFailures = 0;
+  }
+
+  private async discover(head: bigint, handle: TickHandle, log: Logger): Promise<DiscoverResult> {
     const cursor = this.d.store.cursor;
     const from = cursor === null ? this.d.config.discoveryFromBlock : cursor + 1n;
-    if (from > head) return 0;
+    if (from > head) return { registered: 0, complete: true, refused: 0, firstRefused: null };
     let registered = 0;
-    await this.d.discovery.scan(
+    const r = await this.d.discovery.scan(
       from,
       head,
       async (found, lastBlock) => {
@@ -861,7 +884,7 @@ export class HealthMonitor {
       },
       handle.signal
     );
-    return registered;
+    return { registered, complete: r.through >= head, refused: r.refused, firstRefused: r.firstRefused };
   }
 
   private async readLpMints(head: bigint, handle: TickHandle, log: Logger): Promise<void> {

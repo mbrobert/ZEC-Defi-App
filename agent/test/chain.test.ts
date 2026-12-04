@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { AAVE_V3, AAVE_V3_RESERVES, BASE_TOKENS, CHAINLINK_FEEDS } from "@zyo/shared";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
-import { AccountDiscovery } from "../src/services/discovery.js";
+import { AccountDiscovery, DiscoveryStuckError } from "../src/services/discovery.js";
 import { DeadlineError } from "../src/services/deadline.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
 import { accountCreatedEvent } from "../src/abi/oilskin.js";
@@ -168,7 +168,7 @@ describe("AccountDiscovery", () => {
     assert.ok(chain.calls.every((c) => c.method !== "eth_getLogs" || /eth_getLogs\(\d+-\d+\)/.test(c.label)));
   });
 
-  it("ignores logs from other contracts and foreign topics; a getLogs fault throws (cursor not advanced)", async () => {
+  it("ignores logs from other contracts and foreign topics; a faulted window is read in halves, and a faulted single block throws (cursor not advanced)", async () => {
     const chain = newMockChain();
     chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 5n);
     chain.logs.push({ address: "0x9999999999999999999999999999999999999999", topics: chain.logs[0].topics, data: "0x", blockNumber: 6n, logIndex: 1 });
@@ -183,9 +183,15 @@ describe("AccountDiscovery", () => {
     let found = 0;
     await d.scan(0n, 10n, async (f) => void (found += f.length));
     assert.equal(found, 1);
+    // Next up 68: a refused window is read again as two halves (0-5, 6-10), so the account is still found.
     chain.faults.set("eth_getLogs(0-10)", { kind: "revert" });
+    found = 0;
+    await d.scan(0n, 10n, async (f) => void (found += f.length));
+    assert.equal(found, 1);
+    // A fault down the whole leftmost path to block 0: discovery stops at block 0 and nothing is handed on.
+    for (const label of ["eth_getLogs(0-5)", "eth_getLogs(0-2)", "eth_getLogs(0-1)", "eth_getLogs(0-0)"]) chain.faults.set(label, { kind: "revert" });
     let called = false;
-    await assert.rejects(d.scan(0n, 10n, async () => void (called = true)));
+    await assert.rejects(d.scan(0n, 10n, async () => void (called = true)), (e: unknown) => e instanceof DiscoveryStuckError && e.block === 0n);
     assert.equal(called, false);
   });
 

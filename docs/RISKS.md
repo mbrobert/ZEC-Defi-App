@@ -1560,6 +1560,20 @@ protection fired, not one that asserts the code ran** — which is why the
 harvested proofs of concept are kept as regressions with their attack setups
 intact.
 
+**A flooded discovery window (RT-20261127-8, Next up 68, 2026-12-02).** Anyone
+can create accounts with the factory, so one block window can hold more
+`AccountCreated` logs than the RPC (remote procedure call) provider returns
+for one `eth_getLogs`. That used to stop discovery for good with only a log
+line: every account created afterwards went unregistered and unprotected.
+Now a refused window is read again in halves, down to a single block, and
+the cursor advances right up to the block that cannot be read; the Base and
+perps keepers page the operator critically on the third failing tick and
+every third after. **Does not:** a single block holding more logs than the
+provider's cap still stops discovery at that block (it is never skipped — a
+real account may be in it). Accounts created from that block on wait, unprotected,
+until the operator moves the keeper to an RPC with a higher `eth_getLogs`
+limit; the page says so. No provider's real cap is recorded (rule 3).
+
 ## 21 · Model uncertainty at the offer boundary (guarded)
 
 **Risk (was High).** The served closed form is **7–32 points optimistic at the
