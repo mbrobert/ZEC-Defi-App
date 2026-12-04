@@ -1,23 +1,13 @@
 /**
- * The fix's own test for the RT-20261126-35 seventh-pass bypass (verifier proof 64ba56b,
- * redteam-burn-lost-future-head-triage.test.ts, kept unchanged beside it). Same rig and scene; the one difference is the
- * premise at the re-plan under the lying head: with the deadline bounded, that re-plan is refused before it is sent
- * (its simulation, at the RPC's own time, finds the deadline past) instead of being withheld — which the proof asserts
- * as FAILED. The final assertion (no double action) is the proof's own.
- */
-/**
- * VERIFIER BYPASS (sixth triage pass, 2026-12-03) of the RT-20261126-35 fix on main e135a12. The rig is
- * redteam-burn-lost-late-resend-triage.test.ts's (copied: not exported), plus `withheld`: the raw sends a withholding RPC
- * kept (never relayed to the node) and can broadcast later. Only this header, that rig field and the describe block are new.
+ * VERIFIER BYPASS (eighth triage pass, 2026-12-03) of the RT-20261126-35 fix on main ea6435a. Rig: the seventh-pass file's
+ * (redteam-burn-lost-future-head-triage.test.ts @ 64ba56b), copied unchanged; only this header and the describe block are new.
  *
- * e135a12 holds a lost burn until max(firstSentAt + stall window, sentNonceAt + one burn's validity), where sentNonceAt is
- * meant to be the LATEST burn's time. But a re-send at the SAME nonce keeps sentNonceAt (third-pass rule, right for a
- * re-priced version: same call, same deadline). A withholding RPC that never relays the send leaves pending == latest, so
- * `replayGuard` reads "never reached the node" and the replay RE-PLANS a fresh closeLpAndBurn pinned to the same nonce, with
- * a fresh deadline (txDeadlineS from now). sentNonceAt stays at the first send, so the hold ends at first + stall window
- * while that fresh burn is valid until its own sentAt + validity. Re-sent at t+1790 and withheld, the burn is still valid at
- * t+1810, when the record goes lostPast and the Solana side acts in full; the RPC then broadcasts it and it lands. Both chains
- * answered one need (the row's Case B). Attack 2: the same across records through bridgeInFlightAgeS.
+ * ea6435a bounds a burn's deadline at min(head, host + CLOCK_DRIFT_MAX_S) + txDeadlineS — in CHAIN seconds — and the hold
+ * ends at the re-plan's HOST time + txDeadlineS + CLOCK_DRIFT_MAX_S. The two agree only when the host clock is not ahead of
+ * the real chain. With the host clock δ seconds ahead of Base (within the tolerated drift: no alert anywhere), a withholding
+ * RPC that reports its "latest" head at exactly host + drift (gap == drift: not "more than", so not even told) and answers the
+ * simulation at the real chain time gets a burn whose deadline, in host time, is re-plan + txDeadlineS + drift + δ: δ seconds
+ * past the hold. The Solana side acts when the hold ends; the RPC then broadcasts the burn and it lands.
  *
  * Passing = the attack fails.
  */
@@ -331,72 +321,75 @@ async function releaseLast(x: ReturnType<typeof crossRig>) {
   await x.b.execute(raw);
 }
 
-/**
- * VERIFIER BYPASS (seventh triage pass, 2026-12-03) of the RT-20261126-35 fix on main e370acc. Rig: the sixth-pass file's,
- * copied above unchanged. The hold assumes a burn signed at host time T cannot land after T + txDeadlineS +
- * CLOCK_DRIFT_MAX_S (`burnValidityS`). But the burn's deadline is `head.timestamp + txDeadlineS`, and the head is the
- * keeper's Base RPC's answer (`chainNowS` -> `AaveReader.head`, eth_getBlockByNumber(latest)); a drift beyond
- * CLOCK_DRIFT_MAX_S is only logged by the Base health monitor, never refused before a burn is planned. The withholding
- * RPC of this row reports a "latest" block 600 s in the future while it withholds the re-plan: the burn's deadline is then
- * real time + 720 s, the hold ends at re-plan + 240 s, the Solana side acts, and the RPC broadcasts the burn, which lands.
- * In the rig the Base dispatcher's own clock is the host clock (as in production, keeper.ts passes none), not chain time.
- *
- * Passing = the attack fails.
- */
-describe("RT-20261126-35 seventh pass, the fix: a burn's deadline is bounded by the host clock, so a lying head never outlives the hold", () => {
-  async function scene(name: string, liedS: number) {
+describe("RT-20261126-35 bypass (verifier, eighth pass): the host-clock bound is in chain seconds, the hold in host seconds; a host clock ahead of Base opens the gap", () => {
+  async function scene(name: string, hostAheadS: number, lie: boolean, releaseAfterS = 60) {
     const clock = { ms: 0 };
     const x = crossRig({ now: () => new Date(clock.ms) });
-    clock.ms = Number(x.b.chain.nowS) * 1000;
-    // production: the Base dispatcher's clock is the host's (keeper.ts gives it no `now`)
+    clock.ms = (Number(x.b.chain.nowS) + hostAheadS) * 1000; // the host clock is hostAheadS ahead of Base (|δ| ≤ drift)
     (x.b.dispatcher as unknown as { now: () => Date }).now = () => new Date(clock.ms);
+    // The RPC lies only on the "latest" head's timestamp (exactly host + drift: no gap above the drift, so not told); every
+    // other answer, the simulation included, is the real chain's.
+    const lieOn = { on: false };
+    const inner = x.b.chain.request.bind(x.b.chain);
+    x.b.chain.request = (async (args: { method: string; params?: unknown }) => {
+      const out = await inner(args as never);
+      const p = (args.params ?? []) as unknown[];
+      if (lieOn.on && args.method === "eth_getBlockByNumber" && p[0] === "latest") {
+        return { ...(out as object), timestamp: "0x" + (BigInt(Math.floor(clock.ms / 1000)) + 120n).toString(16) };
+      }
+      return out;
+    }) as typeof x.b.chain.request;
     const m = await twoRecordRig(x, clock, name);
     await m.store.mutate((s) => { s.dispatches = s.dispatches.filter((d) => d.key !== m.derisk); });
     const trace: string[] = [];
     x.b.faults.dropSends = 1;
     assert.equal((await m.attempt(m.emergency)).out.status, "FAILED");
     advance(x, clock, 1_790);
-    // the RPC answers eth_getBlockByNumber(latest) with a timestamp `liedS` ahead, only while the burn is planned
-    x.b.chain.nowS += BigInt(liedS);
+    lieOn.on = lie;
     x.b.faults.dropSends = 1;
     const replan = await m.attempt(m.emergency);
-    x.b.chain.nowS -= BigInt(liedS);
-    // The fix: a burn's deadline counts from min(head, host + CLOCK_DRIFT_MAX_S). Under an honest head the re-plan goes
-    // out (withheld: FAILED); under a head 600 s ahead the bounded deadline is already past at the lying RPC's own time,
-    // so the simulation refuses it and nothing is sent (REFUSED) — either way no burn outlives the hold.
-    if (liedS === 0) assert.equal(replan.out.status, "FAILED");
-    else assert.ok(replan.out.status === "FAILED" || replan.out.status === "REFUSED", JSON.stringify(replan.out));
-    assert.equal(m.stored(m.emergency).sentNonce, 0, "the record's nonce is still 0");
-    trace.push(`t+1790 re-plan latestSendAt ${m.stored(m.emergency).latestSendAt}`);
-    advance(x, clock, 239); // t+2029: inside re-plan + validity (240 s)
+    lieOn.on = false;
+    trace.push(`t+1790 re-plan ${replan.out.status} latestSendAt ${m.stored(m.emergency).latestSendAt}`);
+    assert.equal(replan.out.status, "FAILED", `premise: the re-plan goes out and is withheld: ${JSON.stringify(replan.out)}`);
+    advance(x, clock, 239); // t+2029
     const held = await m.attempt(m.emergency);
     trace.push(`t+2029 ${held.out.status} sent ${x.w.sent.length}`);
-    // Only a re-plan that went out holds the last resort to its own validity; one refused before it was sent holds nothing.
-    if (replan.out.status === "FAILED") assert.equal(x.w.sent.length, 0, `the hold must still stand at t+2029: ${JSON.stringify(held.out)}`);
-    advance(x, clock, 2); // t+2031: past re-plan + validity
-    // (with the re-plan refused, the Solana side has already answered at t+2029: nothing is left to attempt)
-    const out = x.w.sent.length > 0 ? held : await m.attempt(m.emergency);
+    assert.equal(x.w.sent.length, 0, `premise: the hold still stands at t+2029: ${JSON.stringify(held.out)}`);
+    advance(x, clock, 2); // t+2031: the hold has ended
+    const out = await m.attempt(m.emergency);
     trace.push(`t+2031 ${out.out.status}`);
     const solanaActs = x.w.sent.length;
-    advance(x, clock, 60); // t+2091: the RPC broadcasts the withheld re-plan
+    advance(x, clock, releaseAfterS); // t+2091 host (by default): the RPC broadcasts the withheld re-plan
     await releaseLast(x);
     const landed = okBurns(x);
     trace.push(`solana sends ${solanaActs}, Base burns landed ${landed}`);
     await m.close();
-    return { out, solanaActs, landed, trace };
+    return { solanaActs, landed, trace };
   }
 
-  it("control (honest head): re-planned at t+1790, held at t+2029, the Solana side acts at t+2031; the withheld re-plan, broadcast at t+2091, reverts (Expired)", async () => {
-    const r = await scene("future-head-control", 0);
-    console.log(`FUTURE-HEAD CONTROL: ${r.trace.join(" | ")}`);
-    assert.equal(r.out.out.status, "CONFIRMED", JSON.stringify(r.out.out));
+  it("control A (host clock agrees with Base, head lies to host + drift): the Solana side acts at t+2031; the withheld re-plan then reverts", async () => {
+    const r = await scene("host-ahead-control-a", 0, true);
+    console.log(`HOST-AHEAD CONTROL A: ${r.trace.join(" | ")}`);
     assert.equal(r.solanaActs > 0, true);
-    assert.equal(r.landed, 0, "no burn lands");
+    assert.equal(r.landed, 0);
   });
 
-  it("attack: the RPC's latest block is 600 s ahead while it withholds the re-plan; the Solana side acts at t+2031 and the re-plan then lands", async () => {
-    const r = await scene("future-head-attack", 600);
-    console.log(`FUTURE-HEAD ATTACK: ${r.trace.join(" | ")}`);
+  it("control B (host clock 100 s ahead of Base, honest head): the Solana side acts at t+2031; the withheld re-plan then reverts", async () => {
+    const r = await scene("host-ahead-control-b", 100, false);
+    console.log(`HOST-AHEAD CONTROL B: ${r.trace.join(" | ")}`);
+    assert.equal(r.solanaActs > 0, true);
+    assert.equal(r.landed, 0);
+  });
+
+  it("attack: host clock 100 s ahead of Base (inside the 120 s drift), head reported at host + drift; the Solana side acts and the re-plan then lands", async () => {
+    const r = await scene("host-ahead-attack", 100, true);
+    console.log(`HOST-AHEAD ATTACK: ${r.trace.join(" | ")}`);
+    assert.ok(!(r.solanaActs > 0 && r.landed > 0), `both chains answered one need: Solana acted (${r.solanaActs}) and the Base burn then landed (${r.landed}). Trace: ${r.trace.join(" | ")}`);
+  });
+
+  it("attack, small skew: host clock 5 s ahead of Base; the RPC broadcasts 3 s after the Solana side acts (t+2034) and the re-plan lands", async () => {
+    const r = await scene("host-ahead-attack-5s", 5, true, 3);
+    console.log(`HOST-AHEAD ATTACK 5s: ${r.trace.join(" | ")}`);
     assert.ok(!(r.solanaActs > 0 && r.landed > 0), `both chains answered one need: Solana acted (${r.solanaActs}) and the Base burn then landed (${r.landed}). Trace: ${r.trace.join(" | ")}`);
   });
 });
