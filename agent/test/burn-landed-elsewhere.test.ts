@@ -104,7 +104,11 @@ describe("RT-20261126-35: a burn is not judged 'never left Base' while one for t
     const { r, fresh, record } = await landedThenForgotten();
     // The record was made after that burn: ten blocks on, at the head's time.
     r.chain.blockNumber += 10n;
-    const res = await fresh.confirmBurn({ ...record, createdAt: new Date(Number(r.chain.nowS) * 1000).toISOString() });
+    // Setup (since the ninth triage fix of RT-20261126-35 an absent receipt and an empty log read prove nothing): the
+    // record's version under that nonce is known and mined, and burned nothing.
+    const other = ("0x" + "5f".repeat(32)) as Hex;
+    r.chain.receipts.set(other, { status: "0x1", blockNumber: r.chain.blockNumber, logs: [] });
+    const res = await fresh.confirmBurn({ ...record, createdAt: new Date(Number(r.chain.nowS) * 1000).toISOString(), sentVersions: [{ hash: other, maxFeePerGas: "1", maxPriorityFeePerGas: "1" }] });
     assert.equal(res.status, "FAILED", JSON.stringify(res));
     assert.equal(res.notSent, true);
   });
@@ -146,7 +150,11 @@ describe("review of e3611bc: an earlier crossing of the account is never adopted
     const lost = ("0x" + "9b".repeat(32)) as Hex;
     // Something else of the keeper's mined under the emergency's nonce; its own version never did.
     r.chain.txCount.set(KEEPER.toLowerCase(), deriskNonce + 2);
-    const rec: DispatchRecord = { ...emergency, status: "SENT", attempts: 1, sentNonce: deriskNonce + 1, txHash: lost, bridge: { chain: "base", stage: "burn-sent", burnTxHash: lost, amountUsdc: "0", recipient: RECIPIENT } };
+    // Setup (since the ninth triage fix of RT-20261126-35 an absent receipt and an empty log read prove nothing): the
+    // "something else" that took the nonce is a known version of the record, proven by its own mined receipt (no burn).
+    const tookIt = ("0x" + "5e".repeat(32)) as Hex;
+    r.chain.receipts.set(tookIt, { status: "0x1", blockNumber: r.chain.blockNumber, logs: [] });
+    const rec: DispatchRecord = { ...emergency, status: "SENT", attempts: 1, sentNonce: deriskNonce + 1, txHash: lost, sentVersions: [{ hash: tookIt, maxFeePerGas: "1", maxPriorityFeePerGas: "1" }], bridge: { chain: "base", stage: "burn-sent", burnTxHash: lost, amountUsdc: "0", recipient: RECIPIENT } };
     const res = await r.dispatcher.confirmBurn(rec);
     assert.notEqual(res.bridge?.burnTxHash, deriskHash, `the earlier de-risk burn was confirmed as the emergency burn: ${JSON.stringify(res)}`);
     assert.equal(res.status, "FAILED", JSON.stringify(res));

@@ -1660,8 +1660,18 @@ export class KeeperDispatcher implements Dispatcher {
    *      one: `unresolved` (the caller holds inside its stall window), never `not-sent`.
    */
   async searchLostBurn(record: DispatchRecord, signal?: AbortSignal): Promise<LostBurnSearch> {
-    const sent = record.sentNonce;
-    if (sent === undefined || record.bridge) return { kind: "not-sent", why: "no burn of this record can be out: no nonce was persisted for it, or its crossing is already tracked" };
+    if (record.sentNonce === undefined || record.bridge) return { kind: "not-sent", why: "no burn of this record can be out: no nonce was persisted for it, or its crossing is already tracked" };
+    return this.burnFate(record, record.sentNonce, [], signal);
+  }
+
+  /**
+   * RT-20261126-35 (ninth triage bypass): what became of the burn persisted under `sent`, ONE rule shared by
+   * `searchLostBurn` and `confirmBurn`'s "dead, final" path — confirmBurn used to accept an absent receipt plus an empty
+   * log read as "never sent", the rule 42e6ca3 removed from the search. Not sent ONLY on a mined receipt of a known
+   * version (`extra` hashes, the record's sentTxHash / sentVersions, this process's versions under the nonce) that burned
+   * nothing, read against one pinned safe block; anything else that is not a landed burn is unresolved. Never throws.
+   */
+  private async burnFate(record: DispatchRecord, sent: number, extra: readonly (string | undefined)[], signal?: AbortSignal): Promise<LostBurnSearch> {
     let safeBlock: bigint;
     let atSafe: number;
     try {
@@ -1685,6 +1695,7 @@ export class KeeperDispatcher implements Dispatcher {
       seen.add(h.toLowerCase());
       hashes.push(h as Hex);
     };
+    for (const h of extra) add(h);
     for (const v of record.sentVersions ?? []) add(v.hash);
     add(record.sentTxHash);
     for (const v of this.sentUnder.get(sent) ?? []) add(v.hash);
@@ -1797,28 +1808,25 @@ export class KeeperDispatcher implements Dispatcher {
       // answering SENT for ever left the burn silently gone.
       let v = await this.unminedVerdict(record, hash, signal);
       if (v.kind === "dead" && v.final) {
-        // RT-20261126-35: "never left Base" is final only when no burn of this record landed under ANOTHER hash — an
-        // earlier version this process no longer remembers (a re-price, then a restart) or a send whose answer was
-        // lost. A router BurnedToSolana for the account from the keeper's transaction at the record's nonce is that burn
-        // (never an earlier crossing of the account's): it is judged instead.
-        let landed: { hash: Hex } | null;
-        try {
-          landed = await this.landedBurnSince(record.account, record.createdAt, record.sentNonce!, signal);
-        } catch (e) {
-          return { status: "FAILED", waiting: true, error: `${v.why}; the router's burns since the record was made cannot be read, so it is not judged final yet: ${errMsg(e)}` };
-        }
+        // RT-20261126-35 (ninth triage bypass): "never left Base" is judged by the search's own rule (`burnFate`): a burn of
+        // this record landed under any hash is judged instead; not sent ONLY on a mined receipt of a known version that
+        // burned nothing; an absent or unreadable receipt, or a log read short of the pinned safe block, is unresolved —
+        // the crossing stays open (its stall-window fallback and notice take over), never closed as never sent.
+        const fate = await this.burnFate(record, record.sentNonce!, [hash, record.bridge?.burnTxHash, record.txHash], signal);
+        if (fate.kind === "not-sent") return { status: "FAILED", waiting: true, notSent: true, error: `${v.why}; ${fate.why}` };
+        if (fate.kind === "unresolved") return { status: "FAILED", waiting: true, error: `${v.why}; not judged final: ${fate.why}` };
         let other: TransactionReceipt | null = null;
-        if (landed) {
-          try {
-            other = await this.call("getTransactionReceipt(landed)", signal, () => this.d.client.getTransactionReceipt({ hash: landed!.hash }));
-          } catch (e) {
-            return { status: "FAILED", waiting: true, error: `${v.why}; a burn for this account landed in ${landed.hash} and its receipt cannot be read yet: ${errMsg(e)}` };
-          }
+        try {
+          other = await this.call("getTransactionReceipt(landed)", signal, () =>
+            this.d.client.getTransactionReceipt({ hash: fate.txHash }).catch((e: unknown) => {
+              if (e instanceof BaseError && /not be found|not found/i.test(e.shortMessage)) return null;
+              throw e;
+            })
+          );
+        } catch (e) {
+          return { status: "FAILED", waiting: true, error: `${v.why}; a burn for this account landed in ${fate.txHash} and its receipt cannot be read yet: ${errMsg(e)}` };
         }
-        if (!other) {
-          if (landed) return { status: "FAILED", waiting: true, error: `${v.why}; but a burn for this account landed in ${landed.hash} and its receipt is not readable yet — not judged final` };
-          return { status: "FAILED", waiting: true, notSent: true, error: v.why };
-        }
+        if (!other) return { status: "FAILED", waiting: true, error: `${v.why}; but a burn for this account landed in ${fate.txHash} and its receipt is not readable yet — not judged final` };
         v = { kind: "receipt", receipt: other };
       }
       if (v.kind === "dead") return { status: "FAILED", waiting: true, error: v.why };
