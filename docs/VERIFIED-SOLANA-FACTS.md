@@ -945,8 +945,10 @@ offset below sits between neighbours Addendum 2 already pinned, and all read 0 o
 | Debt maturity | the debt reserve's `debt_maturity_timestamp` reached and the market's mature-debt liquidation enabled | same file `check_reserve_debt_maturity_reached` |
 | Obligation offsets | `borrowingDisabled` u8 **2,320**, `autodeleverageTargetLtvPct` u8 **2,321**, `numOfObsoleteBorrowReserves` u8 2,323, `autodeleverageMarginCallStartedTimestamp` u64 **2,336** | klend-sdk 12.0.0 `Obligation.layout` |
 | Reserve offsets | `liquidity.depositLimitCrossedTimestamp` / `borrowLimitCrossedTimestamp` u64 **280 / 288**; `config.autodeleverageEnabled` u8 **5,502**; `config.debtMaturityTimestamp` / `debtTermSeconds` u64 **5,776 / 5,784** | klend-sdk 12.0.0 `ReserveLiquidity`, `ReserveConfig` |
+| Debt term (read 2026-12-03, triage of RT-20261126-39) | `check_borrow_reserve_debt_term_reached` makes the obligation liquidatable once `timestamp ≥ last_borrowed_at_timestamp + debt_term_seconds` (`ObligationLiquidity::get_debt_term_end_timestamp`; none when the reserve's term is 0, and a borrow whose `last_borrowed_at_timestamp` is 0 is ignored, untracked), only when the market's `is_obligation_borrow_debt_term_liquidation_enabled()` | klend c3258aa `state/liquidation_operations.rs`, `state/obligation.rs` |
+| Obligation borrow offset | `ObligationLiquidity.lastBorrowedAtTimestamp` u64 at the borrow slot **+ 80** (slots of 200 bytes from 1,208; `borrowedAmountSf` at + 88, as Addendum 2) | klend-sdk 12.0.0 `ObligationLiquidity.layout()` `offsetOf` |
 
-Not read: the LendingMarket's `individualAutodeleverageMarginCallPeriodSecs` and mature-debt flag offsets (the keeper's
+Not read: the LendingMarket's `individualAutodeleverageMarginCallPeriodSecs`, mature-debt and debt-term liquidation flag offsets (the keeper's
 snapshot reads no LendingMarket); `autodeleverageEnabled` at 123 is in Addendum 2 (0 at that read).
 
 

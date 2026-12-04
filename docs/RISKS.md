@@ -1688,12 +1688,16 @@ for the keeper paid in cTokens (kZEC) rather than ZEC.
 **Residual — Kamino can liquidate a healthy position by deleveraging it (RT-20261126-39, read 2026-12-03).** klend
 liquidates not only under HF 1.0 but also an obligation its risk council marked for auto-deleveraging (after the
 market's margin-call period, down to a target LTV, loan-to-value), positions in a reserve whose deposit or borrow limit
-was crossed with auto-deleveraging on, and debt past its reserve's maturity — each at any health factor
-(VERIFIED-SOLANA-FACTS Addendum 16). The ZCASH market has all of them off today (`autodeleverageEnabled` 0, no debt
-maturity, the 2026-09-12 read). What is built: the keeper reads the obligation's mark, the USDC reserve's maturity and
-both reserves' limit-crossed times and tells the owner once per state, critically, with what avoids it; the ladder still
+was crossed with auto-deleveraging on, debt past its reserve's maturity, and a borrow past its reserve's debt term
+(`debtTermSeconds` after the borrow's `lastBorrowedAtTimestamp`, klend `check_borrow_reserve_debt_term_reached`) — each at
+any health factor (VERIFIED-SOLANA-FACTS Addendum 16). The ZCASH market has all of them off today (`autodeleverageEnabled` 0, no debt
+maturity, the 2026-09-12 read). What is built: the keeper reads the obligation's mark and USDC borrow time, the USDC
+reserve's maturity and debt term and both reserves' limit-crossed times, and tells the owner once per state, critically,
+with what avoids it — a state is marked told only once a delivery of it succeeded, so a failed delivery is tried again
+on the next tick while the state lasts (triage of RT-20261126-39); the ladder still
 runs on HF, so it does not repay to a deleveraging target by itself (a founder decision if wanted). Not read: the
-LendingMarket's own `autodeleverageEnabled` gate and margin-call period, so each state is said as what Kamino may do.
+LendingMarket's own `autodeleverageEnabled` gate, margin-call period and debt-term flag, so each state is said as what
+Kamino may do. The told marks are in memory: a restart tells each standing state once more.
 
 **Residual — a second burn on a read that lags its own delivery (Next up 113, recorded 2026-11-30, no code).** A
 delivered crossing moves no health factor: the USDC lands idle in the Account and the repay is the rung firing again

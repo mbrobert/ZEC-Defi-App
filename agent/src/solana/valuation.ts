@@ -142,6 +142,15 @@ export function deleveragingReasons(s: SolanaSnapshot): { key: string; text: str
     if (s.nowS >= mat) out.push({ key: `matured:${mat}`, text: `the USDC debt reached its maturity at ${mat} (unix): Kamino may liquidate it whatever the health factor — repay or close` });
     else if (mat - s.nowS <= DEBT_MATURITY_WARN_S) out.push({ key: `maturing:${mat}`, text: `the USDC debt matures at ${mat} (unix), in ${(Number(mat - s.nowS) / 3600).toFixed(1)} h: after that Kamino may liquidate it whatever the health factor — repay or close before then` });
   }
+  // Triage of RT-20261126-39: klend `check_borrow_reserve_debt_term_reached` — a borrow is liquidatable at any HF from
+  // `last_borrowed_at_timestamp + debtTermSeconds` (klend `get_debt_term_end_timestamp`; an untracked 0 is ignored by klend).
+  const term = s.usdcReserve.debtTermSeconds ?? 0n;
+  const lastBorrowed = ob?.usdcLastBorrowedAtS ?? 0n;
+  if (term > 0n && lastBorrowed > 0n && (ob?.usdcBorrowedAmountSf ?? 0n) > 0n) {
+    const end = lastBorrowed + term;
+    if (s.nowS >= end) out.push({ key: `term:${end}`, text: `the USDC borrow's debt term ended at ${end} (unix; borrowed at ${lastBorrowed} with a ${term} s term): Kamino may liquidate it whatever the health factor — repay or close` });
+    else if (end - s.nowS <= DEBT_MATURITY_WARN_S) out.push({ key: `term-ending:${end}`, text: `the USDC borrow's debt term ends at ${end} (unix), in ${(Number(end - s.nowS) / 3600).toFixed(1)} h: after that Kamino may liquidate it whatever the health factor — repay or close before then` });
+  }
   for (const [r, name, crossed] of [[s.zecReserve, "ZEC deposit", s.zecReserve.depositLimitCrossedAtS], [s.usdcReserve, "USDC borrow", s.usdcReserve.borrowLimitCrossedAtS]] as const) {
     if ((r.autodeleverageEnabled ?? 0) !== 0 && crossed && crossed > 0n) out.push({ key: `limit:${name}:${crossed}`, text: `the ${name} limit was crossed at ${crossed} (unix) with auto-deleveraging on for that reserve: after its margin-call period Kamino may deleverage positions whatever their health factor` });
   }

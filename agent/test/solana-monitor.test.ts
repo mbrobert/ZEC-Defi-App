@@ -78,6 +78,9 @@ class FakeWorld {
   /** RT-20261126-39: Kamino's deleveraging inputs — the obligation's mark, the USDC debt's maturity. 0 = none. */
   deleverageMarkedAtS = 0n;
   debtMaturityTimestamp = 0n;
+  /** Triage of RT-20261126-39: the USDC reserve's debt term (0 = open term) and the borrow's last-borrowed time (0 = untracked). */
+  debtTermSeconds = 0n;
+  usdcLastBorrowedAtS = 0n;
   positions = new Map<string, Position>();
 
   add(collateralZec: bigint, debtUsdc: bigint, idleUsdc = 0n): string {
@@ -102,6 +105,7 @@ class FakeWorld {
       priceStatus: 63,
       status: zec ? this.zecStatus : this.usdcStatus,
       debtMaturityTimestamp: zec ? 0n : this.debtMaturityTimestamp,
+      debtTermSeconds: zec ? 0n : this.debtTermSeconds,
       loanToValuePct: 40,
       liquidationThresholdPct: 65,
       borrowFactorPct: 100n,
@@ -146,6 +150,7 @@ class FakeWorld {
       hasDebt: p.debtUsdc > 0n,
       deleverageMarkedAtS: this.deleverageMarkedAtS,
       deleverageTargetLtvPct: this.deleverageMarkedAtS > 0n ? 30 : 0,
+      usdcLastBorrowedAtS: this.usdcLastBorrowedAtS,
     };
     const scope = (index: number, priceUsd: number): ScopeEntry => ({ index, value: BigInt(Math.round(priceUsd * 1e8)), exp: 8, lastUpdatedSlot: this.slot, unixTimestamp: this.nowS - BigInt(this.scopeAgeS), priceUsd });
     return { slot: this.slot, nowS: this.nowS, obligation, zecReserve: this.reserve(true), usdcReserve: this.reserve(false), scopeZec: scope(430, this.zecUsd), scopeUsdc: scope(13, 1), independent: null, accountUsdc: p.idleUsdc, accountZec: p.idleZec };
@@ -325,6 +330,32 @@ describe("Solana monitor: Kamino's deleveraging (RT-20261126-39)", () => {
     assert.equal(told().length, 3, "past maturity is a new state");
     assert.match(told()[2]!.reasons.join(" "), /reached its maturity/);
     assert.ok(r.notifier.events.some((e) => e.kind === "escalation" && e.severity === "critical" && e.owner === r.store.getAccount(id)!.owner));
+    await r.close();
+  });
+
+  it("triage: a USDC borrow near or past the end of its reserve's debt term (last borrowed + debtTermSeconds) is told once per state; an open term or an untracked borrow is not", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC); // HF 1.63: nothing fires
+    await r.tick();
+    const told = () => r.escalations.filter((e) => e.account === id && e.reasons.some((x) => /debt term/.test(x)));
+    r.world.usdcLastBorrowedAtS = r.world.nowS - 1_000n;
+    await r.tick();
+    assert.equal(told().length, 0, "an open-term reserve (debtTermSeconds 0): nothing said");
+    r.world.debtTermSeconds = 1_000n + 3_600n * 10n; // ends in 10 h
+    r.world.usdcLastBorrowedAtS = 0n;
+    await r.tick();
+    assert.equal(told().length, 0, "an untracked borrow (last borrowed 0), which klend ignores: nothing said");
+    r.world.usdcLastBorrowedAtS = r.world.nowS - 1_000n;
+    const rep = await r.tick();
+    assert.equal(rep.outcomes[0]!.fired, null, "the ladder is unchanged");
+    assert.equal(told().length, 1);
+    assert.match(told()[0]!.reasons.join(" "), /debt term ends at .* in (10\.0|9\.9) h/);
+    await r.tick();
+    assert.equal(told().length, 1, "once per state");
+    r.world.usdcLastBorrowedAtS = r.world.nowS - r.world.debtTermSeconds - 1n;
+    await r.tick();
+    assert.equal(told().length, 2, "past the term is a new state");
+    assert.match(told()[1]!.reasons.join(" "), /debt term ended at .*whatever the health factor/);
     await r.close();
   });
 });
@@ -1525,6 +1556,70 @@ describe("fresh-eyes review of the lost-burn hold (H2, M1, M2)", () => {
     assert.equal(after.bridge, undefined);
     assert.equal(after.sentNonce, undefined, "the closed crossing's nonce is not a lost burn");
     assert.equal(after.closeIds, undefined);
+    await r.close();
+  });
+});
+
+describe("VERIFIER RT-20261126-39 (triage): probes", () => {
+  it("control: a reserve's borrow limit crossed with auto-deleveraging on is told once, at a healthy HF", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC);
+    await r.tick();
+    const orig = r.world.snapshot.bind(r.world);
+    const crossedAt = r.world.nowS - 10n;
+    r.world.snapshot = (a: string) => {
+      const s = orig(a);
+      return { ...s, usdcReserve: { ...s.usdcReserve, autodeleverageEnabled: 1, borrowLimitCrossedAtS: crossedAt } };
+    };
+    const rep = await r.tick();
+    assert.equal(rep.outcomes[0]!.valuation, "OK");
+    assert.equal(rep.outcomes[0]!.fired, null);
+    const told = r.notifier.events.filter((e) => e.kind === "escalation" && (e.reasons ?? []).some((x) => /USDC borrow limit was crossed/.test(x)));
+    assert.equal(told.length, 1);
+    await r.tick();
+    assert.equal(r.notifier.events.filter((e) => e.kind === "escalation" && (e.reasons ?? []).some((x) => /USDC borrow limit was crossed/.test(x))).length, 1);
+    void id;
+    await r.close();
+  });
+
+  it("bypass probe: the one delivery of a deleveraging mark fails (webhook timeout) — is the owner ever told on a later tick?", async () => {
+    const r = await rig();
+    r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC); // HF 1.63
+    await r.tick();
+    let failNext = true;
+    const delivered: KeeperEvent[] = [];
+    const inner = r.notifier.deliver.bind(r.notifier);
+    r.notifier.deliver = async (e: KeeperEvent) => {
+      if (failNext && e.kind === "escalation") {
+        failNext = false;
+        throw new Error("notification not delivered (webhook: deadline)");
+      }
+      delivered.push(e);
+      return inner(e);
+    };
+    r.world.deleverageMarkedAtS = r.world.nowS;
+    for (let i = 0; i < 20; i++) await r.tick();
+    const toldOwner = delivered.filter((e) => e.kind === "escalation" && (e.reasons ?? []).some((x) => /auto-deleveraging/.test(x)));
+    // A fix that keeps the told mark only after a delivery would make this 1.
+    // Triage fix: the probe's observation (0, the bypass) inverted to the outcome its own comment names — told exactly once.
+    assert.equal(toldOwner.length, 1, "the owner is told on a later tick, once");
+    await r.close();
+  });
+
+  it("probe: a marked obligation whose valuation is UNKNOWN is not reported OK — the UNKNOWN streak escalates instead", async () => {
+    const r = await rig();
+    r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC);
+    await r.tick();
+    r.world.deleverageMarkedAtS = r.world.nowS;
+    r.world.scopeAgeS = 10_000;
+    const a = await r.tick();
+    const b = await r.tick();
+    assert.equal(a.outcomes[0]!.valuation, "UNKNOWN");
+    assert.equal(b.outcomes[0]!.valuation, "UNKNOWN");
+    assert.ok(r.escalations.length >= 1);
+    r.world.scopeAgeS = 0;
+    await r.tick();
+    assert.ok(r.notifier.events.some((e) => e.kind === "escalation" && (e.reasons ?? []).some((x) => /auto-deleveraging/.test(x))), "told once valuable again");
     await r.close();
   });
 });

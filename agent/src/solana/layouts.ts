@@ -220,6 +220,12 @@ export interface ObligationView {
    */
   deleverageMarkedAtS?: bigint;
   deleverageTargetLtvPct?: number;
+  /**
+   * RT-20261126-39 (triage): the USDC borrow's `lastBorrowedAtTimestamp` (u64 at the borrow slot + 80, klend-sdk 12.0.0
+   * `ObligationLiquidity.layout()`; VERIFIED-SOLANA-FACTS Addendum 16) — klend's debt-term clock (0 = untracked, which
+   * klend ignores). Absent = not read (fixtures that predate it) or no USDC borrow.
+   */
+  usdcLastBorrowedAtS?: bigint;
 }
 export const OBLIGATION_LEN = 3344;
 export function decodeObligation(b: Buffer): ObligationView {
@@ -235,12 +241,16 @@ export function decodeObligation(b: Buffer): ObligationView {
   }
   const borrowReserves: PublicKey[] = [];
   let usdcBorrowedAmountSf = 0n;
+  let usdcLastBorrowedAtS: bigint | undefined;
   for (let i = 0; i < 5; i++) {
     const base = 1208 + i * 200;
     const r = pk(b, base);
     if (r.equals(PublicKey.default)) continue;
     borrowReserves.push(r);
-    if (r.equals(PK.usdcReserve)) usdcBorrowedAmountSf = u128(b, base + 88);
+    if (r.equals(PK.usdcReserve)) {
+      usdcBorrowedAmountSf = u128(b, base + 88);
+      usdcLastBorrowedAtS = u64(b, base + 80);
+    }
   }
   return {
     slot: u64(b, 16),
@@ -260,6 +270,7 @@ export function decodeObligation(b: Buffer): ObligationView {
     hasDebt: b[2287] !== 0,
     deleverageMarkedAtS: u64(b, 2336),
     deleverageTargetLtvPct: b[2321],
+    ...(usdcLastBorrowedAtS !== undefined ? { usdcLastBorrowedAtS } : {}),
   };
 }
 
@@ -308,6 +319,12 @@ export interface ReserveView {
    * Absent = not read (fixtures that predate it).
    */
   debtMaturityTimestamp?: bigint;
+  /**
+   * RT-20261126-39 (triage): `config.debtTermSeconds` (u64 at 5,784; 0 = open term), klend-sdk 12.0.0 — klend's
+   * `check_borrow_reserve_debt_term_reached` makes a borrow liquidatable at any HF once `last_borrowed_at_timestamp +
+   * debtTermSeconds` has passed (when the market enables it). Absent = not read.
+   */
+  debtTermSeconds?: bigint;
   autodeleverageEnabled?: number;
   depositLimitCrossedAtS?: bigint;
   borrowLimitCrossedAtS?: bigint;
@@ -359,6 +376,7 @@ export function decodeReserve(b: Buffer): ReserveView {
     farmDebt: pk(b, 96),
     depositWithdrawalCap: { configCapacity: b.readBigInt64LE(5416), currentTotal: b.readBigInt64LE(5424), lastIntervalStartTimestamp: u64(b, 5432), configIntervalLengthSeconds: u64(b, 5440) },
     debtMaturityTimestamp: u64(b, 5776),
+    debtTermSeconds: u64(b, 5784),
     autodeleverageEnabled: b[5502],
     depositLimitCrossedAtS: u64(b, 280),
     borrowLimitCrossedAtS: u64(b, 288),

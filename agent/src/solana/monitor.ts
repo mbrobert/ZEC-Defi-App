@@ -235,23 +235,29 @@ export class SolanaMonitor {
     }
   }
 
-  private async emit(e: Omit<KeeperEvent, "at">): Promise<void> {
-    if (!this.d.notifier) return;
+  /**
+   * Deliver one event; never throws. Returns whether it was delivered (true with no notifier: there is no one to retry
+   * for) — RT-20261126-39 (triage): a caller that tells a state once marks it told only when this is true.
+   */
+  private async emit(e: Omit<KeeperEvent, "at">): Promise<boolean> {
+    if (!this.d.notifier) return true;
     try {
       await this.d.notifier.deliver(eventNow({ ...e, detail: { chain: "solana", ...(e.detail ?? {}) } }, this.now));
+      return true;
     } catch {
       /* MultiNotifier logged it; delivery never breaks a tick */
+      return false;
     }
   }
 
-  private async escalate(account: string, reasons: string[], streak: number, kind: KeeperEvent["kind"] = "escalation"): Promise<void> {
+  private async escalate(account: string, reasons: string[], streak: number, kind: KeeperEvent["kind"] = "escalation"): Promise<boolean> {
     try {
       this.d.onEscalate?.({ account, reasons, streak });
     } catch (e) {
       this.d.log.error("escalation hook threw", { error: errMsg(e) });
     }
     // The owner rides on every account event, so whatever receives the webhook can route by owner (2026-11-23).
-    await this.emit({ kind, severity: "critical", account, owner: this.d.store.getAccount(account)?.owner, reasons, detail: { streak } });
+    return this.emit({ kind, severity: "critical", account, owner: this.d.store.getAccount(account)?.owner, reasons, detail: { streak } });
   }
 
   /**
@@ -568,13 +574,15 @@ export class SolanaMonitor {
       return { account: rec.account, valuation: "UNKNOWN", hf: null, fired: null, dispatch: null };
     }
 
-    // RT-20261126-39: a state under which Kamino may liquidate at ANY health factor is told to the owner, once per state.
+    // RT-20261126-39: a state under which Kamino may liquidate at ANY health factor is told to the owner, once per state —
+    // marked told only once a delivery of it succeeded (triage: a failed delivery is tried again next tick while the
+    // state lasts, never dropped).
     if (valuation.kind === "OK" && valuation.deleveraging?.length) {
       const fresh = valuation.deleveraging.filter((d) => !this.deleveragingTold.has(`${rec.account}|${d.key}`));
-      for (const d of fresh) this.deleveragingTold.add(`${rec.account}|${d.key}`);
       if (fresh.length) {
         l.error("Kamino may liquidate this position whatever its health factor (RT-20261126-39)", { states: fresh.map((d) => d.key) });
-        await this.escalate(rec.account, fresh.map((d) => d.text), 0);
+        if (await this.escalate(rec.account, fresh.map((d) => d.text), 0)) for (const d of fresh) this.deleveragingTold.add(`${rec.account}|${d.key}`);
+        else l.warn("the deleveraging warning was not delivered — told again next tick while the state lasts", { states: fresh.map((d) => d.key) });
       }
     }
 
