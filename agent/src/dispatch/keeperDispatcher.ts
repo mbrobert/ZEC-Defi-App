@@ -42,7 +42,8 @@ import { eventNow, type Notifier } from "../notify/notifier.js";
 import { readTickContexts, valueAccount } from "../services/accountValuer.js";
 import type { AaveReader } from "../services/chain.js";
 import { withDeadline } from "../services/deadline.js";
-import { scanLogs } from "../services/namedScan.js";
+import { scanLogs, NAMED_SCAN_CHUNK } from "../services/namedScan.js";
+import { lpMintedEvent } from "../services/lpMints.js";
 import type { VenueReader } from "../services/venues.js";
 import type { DispatchRecord, SentVersionRecord, VenueBook } from "../store/keeperStore.js";
 import type { Address } from "../types/evm.js";
@@ -100,11 +101,20 @@ export interface KeeperDispatcherDeps {
    * `incompleteFrom(account)` (RT-20261129-11, triage bypass 2): the first block whose mints for the account the record
    * left out (it flooded that block with its own mints), or null — its unstaked positions minted there are unknown.
    * `vouching()` (RT-20261126-20, review W8-R2): false while the record's reader cannot vouch for what it holds — before
-   * its first read in this process, and after a read refused or holding a block passed over (`LpMintScanner.vouching`).
+   * its first read in this process, after a read refused or holding a block passed over, and while it does not cover the
+   * current tick's head (`LpMintScanner.vouching`). A dispatch that reads the account's own mints since `through()` up
+   * to the head itself (`ownMintsSince`, RT-20261129-11 triage bypass 6) needs no vouching from the reader.
    * Absent: it vouches once `through()` is set. While the record cannot vouch for an account, a direct-venue id outside
    * the staked record may be the account's own (not marked `stranger`): it can be its cross-chain burn.
    */
-  ownMints?: { ids: (account: Address) => ReadonlySet<bigint>; through: () => bigint | null; incompleteFrom?: (account: Address) => bigint | null; vouching?: () => boolean } | null;
+  ownMints?: {
+    ids: (account: Address) => ReadonlySet<bigint>;
+    through: () => bigint | null;
+    incompleteFrom?: (account: Address) => bigint | null;
+    vouching?: () => boolean;
+    /** Triage bypass 6: the reader's last read held nothing back, though it may not reach this tick's head (`LpMintScanner.wholeToCoverage`). */
+    wholeToCoverage?: () => boolean;
+  } | null;
   usdc: Address;
   reader: AaveReader;
   /** Same venue-aware reader the monitor uses; the world check must see every venue the monitor saw. */
@@ -206,6 +216,13 @@ export function keeperAssetHold(rv: { name: string; args: readonly unknown[] } |
  * adapter revert data untouched), so a revert decodes to its real name.
  */
 export const keeperExecAbi = [...oilskinAccountAbi, ...lpVenueAbi, ...directLpVenueAbi, ...strategyRouterAbi, ...swapAdapterAbi, ...poolSwapAdapterAbi] as const;
+
+/**
+ * RT-20261129-11, triage bypass 6: windows of `NAMED_SCAN_CHUNK` blocks a dispatch reads of the account's own `LpMinted`
+ * log since the mint record's cursor (newest first). A keeper policy number, not a chain fact: it bounds one dispatch's
+ * extra reads; a longer gap falls back to the record's own vouching.
+ */
+export const OWN_MINTS_SINCE_READS = 8;
 
 /**
  * The venue's keeper-path guard, by name (AUDIT-2026-11-22 RC-2). Before these were named a simulation that hit
@@ -2028,6 +2045,33 @@ export class KeeperDispatcher implements Dispatcher {
     return { active, maxValuePerPeriod, valueSpent, expiry: Number(expiry), allowCallback };
   }
 
+  /**
+   * RT-20261129-11, triage bypass 6: the ids the direct venue minted for `account` from block `from` to the current head,
+   * from its `LpMinted` log filtered to the account's own topic (only the venue emits it, for the account that called
+   * `open`, so no stranger can add an id). Read newest first in windows of `NAMED_SCAN_CHUNK`, at most
+   * `OWN_MINTS_SINCE_READS` of them; `complete` is false when the range was longer than that (the older blocks are the
+   * record's to read).
+   */
+  private async ownMintsSince(venue: Address, account: Address, from: bigint, signal?: AbortSignal): Promise<{ ids: Set<bigint>; complete: boolean }> {
+    const head = await this.call("eth_blockNumber(own mints)", signal, () => this.d.client.getBlockNumber());
+    const ids = new Set<bigint>();
+    let end = head;
+    for (let reads = 0; end >= from; reads++) {
+      if (reads >= OWN_MINTS_SINCE_READS) return { ids, complete: false };
+      const start = end - NAMED_SCAN_CHUNK + 1n > from ? end - NAMED_SCAN_CHUNK + 1n : from;
+      const logs = (await this.call(`eth_getLogs LpMinted(${start}-${end}, own)`, signal, () =>
+        this.d.client.getLogs({ address: venue, event: lpMintedEvent, args: { account }, fromBlock: start, toBlock: end, strict: true })
+      )) as { args?: Record<string, unknown> }[];
+      for (const log of logs) {
+        const who = log.args?.account;
+        const id = log.args?.positionId;
+        if (typeof who === "string" && who.toLowerCase() === account.toLowerCase() && typeof id === "bigint") ids.add(id);
+      }
+      end = start - 1n;
+    }
+    return { ids, complete: true };
+  }
+
   private async readLpState(
     account: Address,
     signal?: AbortSignal
@@ -2090,16 +2134,34 @@ export class KeeperDispatcher implements Dispatcher {
       let stakedUnknown = false;
       // RT-20261129-11: and every id the venue's mint log names for this account (only the venue emits it, for the
       // account that called `open`), so a position the venue could not stake is still the account's own.
-      const minted = direct && this.d.ownMints ? this.d.ownMints.ids(account) : null;
-      if (direct && this.d.ownMints && this.d.ownMints.through() === null) {
+      const minted = direct && this.d.ownMints ? new Set(this.d.ownMints.ids(account)) : null;
+      const recordThrough = direct && this.d.ownMints ? this.d.ownMints.through() : null;
+      if (direct && this.d.ownMints && recordThrough === null) {
         this.d.log.warn("direct venue: the mint record has not been read yet — own positions are the staked ones only, and no other id is taken for a stranger's in a cross-chain burn", { account });
       }
+      // RT-20261129-11, triage bypass 6: the record is read once a tick, after the tick's dispatches, and past a held
+      // discovery cursor it may lag further; an open minted since is not in it. This account's own LpMinted logs since
+      // the record's cursor are read here, up to the head this dispatch plans against, so its own positions are known
+      // whatever the record's lag (`ownMintsSince`).
+      let sinceRead = false;
+      if (minted && recordThrough !== null) {
+        try {
+          const since = await this.ownMintsSince(venue, account, recordThrough + 1n, signal);
+          for (const id of since.ids) minted.add(id);
+          sinceRead = since.complete;
+        } catch (e) {
+          this.d.log.warn("direct venue: this account's mints since the record's cursor could not be read — the record vouches only if it covers the head", { account, error: errMsg(e) });
+        }
+      }
       const incompleteFrom = direct ? (this.d.ownMints?.incompleteFrom?.(account) ?? null) : null;
-      // Review W8-R2: the mint record vouches for this account when it has been read (through set), its reader's last read
-      // held nothing back (`vouching`), and the account is not marked incomplete. With no record kept at all, own is the
-      // staked record alone (as before 26b2ec5) and every other id is a stranger's.
+      // Review W8-R2: the mint record vouches for this account when it has been read (through set), the account is not
+      // marked incomplete, and its reader vouches (`vouching`: its last read held nothing back and covers this tick's
+      // head) — or (triage bypass 6) its reader's last read held nothing back short of the head (`wholeToCoverage`) and
+      // this dispatch read the account's own mints from the record's cursor to the head itself. With no record kept at
+      // all, own is the staked record alone (as before 26b2ec5) and every other id is a stranger's.
       const vouches =
-        !this.d.ownMints || (this.d.ownMints.through() !== null && incompleteFrom === null && (this.d.ownMints.vouching?.() ?? true));
+        !this.d.ownMints ||
+        (recordThrough !== null && incompleteFrom === null && ((this.d.ownMints.vouching?.() ?? true) || (sinceRead && (this.d.ownMints.wholeToCoverage?.() ?? false))));
       if (incompleteFrom !== null) {
         this.d.log.warn("direct venue: the mint record left this account's own mints out from a block it flooded — an unstaked own position minted there is ranked by value, as anyone's", {
           account,

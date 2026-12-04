@@ -1591,6 +1591,17 @@ as at cdb8dd9, run 2026-12-03), and Base's block gas limit is 40,000,000
 (VERIFIED-BASE-FACTS, block 63,928,912), so one block holds roughly 418
 `AccountCreated` logs at most — an estimate from those two figures, set
 against each provider's own result cap.
+The registered accounts' mint read past a held cursor goes furthest-behind
+account group first, and always reads one window a tick, so every tick moves
+the lowest mark; a dispatch also reads the account's own `LpMinted` log since
+the record's cursor up to its own head (RT-20261129-11, triage bypass 6). The
+starvation that bypass showed, a huge attacker group taking the whole
+per-tick budget, was costed by the triage verifier: at the 50 ms it measured
+for one 64-account filtered `eth_getLogs` (base-rpc.publicnode.com,
+2026-12-04) it needs about 64 × 60,000 / 50 = 76,800 registered accounts,
+about 76,800 × 95,631 ≈ 7.3 × 10⁹ gas of `createAccount`, and a provider
+whose result cap is below the roughly 418 logs a block can hold, to hold
+discovery at all.
 
 ## 21 · Model uncertainty at the offer boundary (guarded)
 

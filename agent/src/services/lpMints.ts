@@ -110,29 +110,38 @@ export class LpMintScanner {
    *
    * RT-20261129-11, triage bypass 4 (the record was held behind discovery's cursor and kept vouching from its last whole
    * read): it also vouches only while what it covers (`noteCoverage`: the last block read for every registered account)
-   * reaches the head of the PREVIOUS tick (`noteHead`). A record that lags the head by more than a tick, for any reason
-   * — a scan stopped by its per-tick budget, a read that threw, a tick that never reached it — does not vouch until it
-   * catches up. The monitor warns when it lags.
+   * reaches the head of the CURRENT tick (`noteHead`) — the head a dispatch in this tick plans against (triage bypass 6:
+   * against the previous tick's head, an open minted between the last read and this tick's dispatch was a vouched
+   * stranger's for one dispatch). A record behind that head, for any reason — the blocks since the last read, a scan
+   * stopped by its per-tick budget, a read that threw, a tick that never reached it — does not vouch until it catches
+   * up, and the monitor warns when it lags. A dispatch reads the account's own mints since the record's cursor itself
+   * (`KeeperDispatcher.ownMintsSince`) and then needs only `wholeToCoverage`.
    */
   vouching(): boolean {
     if (!this.lastScanWhole || this.covered === null) return false;
-    return this.prevHead === null || this.covered >= this.prevHead;
+    return this.lastHead === null || this.covered >= this.lastHead;
   }
   private lastScanWhole = false;
+
+  /**
+   * Triage bypass 6: the record's last reads held nothing back (no read refused or thrown, no block passed over), though
+   * what they cover may stop short of this tick's head — so a dispatch that reads the account's own mints from the
+   * record's cursor to its head itself may vouch for it (`KeeperDispatcher.ownMintsSince`).
+   */
+  wholeToCoverage(): boolean {
+    return this.lastScanWhole && this.covered !== null;
+  }
   /**
    * The last block the record has read for every registered account (in memory; see `vouching`). Null from the start
    * of each read (`scan`, `scanRegistered`) until the monitor notes it: a read that throws leaves it null.
    */
   private covered: bigint | null = null;
-  /** The heads of the last two ticks (`noteHead`). */
-  private prevHead: bigint | null = null;
+  /** The head of the current tick (`noteHead`). */
   private lastHead: bigint | null = null;
 
-  /** The monitor's head at the start of each tick: `vouching` compares coverage with the previous tick's. */
+  /** The monitor's head at the start of each tick: `vouching` compares coverage with it. */
   noteHead(head: bigint): void {
-    if (this.lastHead !== null && head === this.lastHead) return;
-    this.prevHead = this.lastHead;
-    this.lastHead = head;
+    if (this.lastHead === null || head > this.lastHead) this.lastHead = head;
   }
 
   /** What the record covers after this tick's reads: the last block read for every registered account. */
@@ -465,8 +474,11 @@ export class LpMintScanner {
   /**
    * RT-20261129-11, triage bypass 4: read [from, to] — the blocks past discovery's cursor — filtered to `accounts` (the
    * registered ones), in groups of `LP_MINT_ACCOUNT_GROUP`, each account resuming where its own read stopped
-   * (`aheadOf`). Accounts read to the same block are read together (a cohort); the cohort furthest ahead is read first,
-   * so the accounts registered longest are never held back by new ones (triage bypass 5). `onMints` is awaited per
+   * (`aheadOf`), so a new account never restarts the others' reads (triage bypass 5). Accounts read to the same block
+   * are read together (a cohort); the cohort furthest BEHIND is read first, and its first window is read even past the
+   * budget (triage bypass 6: a large cohort read first took the whole budget every tick and starved one behind it), so
+   * every tick moves the lowest mark and coverage rises every tick. No new window is started past `stopAtMs` after
+   * that first one. `onMints` is awaited per
    * group read with its mints (record them; the record's own cursor does not move: an account registered later has not
    * been read here). Returns the last block read for EVERY account (`to` when there are none).
    *
@@ -476,7 +488,7 @@ export class LpMintScanner {
    * block, is flooding it with its OWN mints: it is handed to `onMints` as left out from that block (its record is then
    * incomplete, never "none"). When the node does not answer the zero-address read, or refused reads have taken one
    * read deadline since the last that answered, the read stops (`LpMintRefusedError`) and goes on next tick from where
-   * it stopped. No new window is started past `stopAtMs`.
+   * it stopped.
    */
   async scanRegistered(
     from: bigint,
@@ -567,7 +579,7 @@ export class LpMintScanner {
       await onMints([], [{ block: start, account: group[0]! }]);
     };
     const step = BigInt(this.opts.chunkBlocks);
-    // Cohorts: the accounts whose reads stopped at the same block, furthest ahead first.
+    // Cohorts: the accounts whose reads stopped at the same block.
     const cohorts = new Map<bigint, Address[]>();
     for (const a of list) {
       const t = marks.get(a)!;
@@ -575,11 +587,15 @@ export class LpMintScanner {
       if (c) c.push(a);
       else cohorts.set(t, [a]);
     }
-    const order = [...cohorts.keys()].sort((x, y) => (x > y ? -1 : x < y ? 1 : 0));
+    // Triage bypass 6: the cohort furthest BEHIND first, and its first window even past the budget, so every tick moves
+    // the lowest mark — no cohort, however large, can take the whole budget and hold another back.
+    const order = [...cohorts.keys()].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+    let windows = 0;
     outer: for (const mark of order) {
       const cohort = cohorts.get(mark)!;
       for (let start = mark + 1n; start <= to; start += step) {
-        if (Date.now() >= stopAtMs || signal?.aborted) break outer;
+        if (signal?.aborted || (windows > 0 && Date.now() >= stopAtMs)) break outer;
+        windows += 1;
         const end = start + step - 1n < to ? start + step - 1n : to;
         for (let i = 0; i < cohort.length; i += LP_MINT_ACCOUNT_GROUP) await readGroup(start, end, cohort.slice(i, i + LP_MINT_ACCOUNT_GROUP));
         for (const a of cohort) this.aheadOf.set(a, end);

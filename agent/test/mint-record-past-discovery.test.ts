@@ -238,8 +238,8 @@ describe("RT-20261129-11, triage bypass 4: the mint record does not wait for a h
   });
 });
 
-describe("LpMintScanner.vouching follows coverage against the previous tick's head", () => {
-  it("vouches while coverage reaches the previous tick's head; not after a tick that left it behind; again once caught up", async () => {
+describe("LpMintScanner.vouching follows coverage against the current tick's head (triage bypass 6)", () => {
+  it("vouches only while coverage reaches the head this tick plans against; again once caught up; never after a read that threw", async () => {
     const chain = newMockChain();
     const scanner = new LpMintScanner(chain.publicClient(), LP_VENUE_DIRECT_ADDR, { chunkBlocks: CHUNK, deadlineMs: 500 });
     chain.blockNumber = 100n;
@@ -247,12 +247,12 @@ describe("LpMintScanner.vouching follows coverage against the previous tick's he
     scanner.noteHead(100n);
     scanner.noteCoverage(100n);
     assert.equal(scanner.vouching(), true);
-    scanner.noteHead(110n); // tick 2 starts: coverage still reaches the previous tick's head
-    assert.equal(scanner.vouching(), true);
-    scanner.noteHead(120n); // tick 3 starts and tick 2 never covered 110
+    scanner.noteHead(110n); // the next tick starts: the record has not read blocks 101-110 yet
     assert.equal(scanner.vouching(), false);
-    assert.equal(scanner.lagging(120n), true);
-    scanner.noteCoverage(120n);
+    assert.equal(scanner.lagging(110n), true);
+    scanner.noteCoverage(110n);
+    assert.equal(scanner.vouching(), true);
+    scanner.noteHead(105n); // a head that goes backwards changes nothing
     assert.equal(scanner.vouching(), true);
     scanner.noteCoverage(null); // a read that threw
     assert.equal(scanner.vouching(), false);
@@ -260,7 +260,7 @@ describe("LpMintScanner.vouching follows coverage against the previous tick's he
 });
 
 describe("RT-20261129-11, triage bypass 5: past discovery's cursor each account resumes from its own mark", () => {
-  it("a new account starts at discovery's cursor; the accounts read before resume where they stopped, furthest ahead first", async () => {
+  it("a new account starts at discovery's cursor; the accounts read before resume where they stopped; the furthest behind is read first", async () => {
     const chain = newMockChain();
     const oil = new MockOilskin(chain, { router: ROUTER, lpVenue: LP_VENUE, lpVenueDirect: LP_VENUE_DIRECT_ADDR });
     oil.install([ACCOUNT_A]);
@@ -289,11 +289,17 @@ describe("RT-20261129-11, triage bypass 5: past discovery's cursor each account 
     reads.length = 0;
     r = await scanner.scanRegistered(101n, 3_600n, [ACCOUNT_A, newcomer], onMints);
     assert.equal(r.through, 3_600n);
-    assert.deepEqual(reads[0], { from: 3_101n, to: 3_600n, accounts: 1 }, "the account read before resumes first, from its own mark");
-    assert.ok(reads.slice(1).every((x) => x.accounts === 1) && reads[1]!.from === 101n, "the newcomer is read from discovery's cursor");
+    // Triage bypass 6: the account furthest behind (the newcomer, from discovery's cursor) is read first; the account read
+    // before resumes from its own mark, never from discovery's cursor.
+    assert.equal(reads[0]!.from, 101n, "the newcomer is read first, from discovery's cursor");
+    assert.deepEqual(reads.at(-1), { from: 3_101n, to: 3_600n, accounts: 1 }, "the account read before resumes from its own mark");
+    assert.equal(reads.filter((x) => x.from <= 3_100n && x.to >= 3_101n).length, 0, "no window spans the old mark");
     assert.ok(ids.includes(REAL));
-    // A tick that runs out of budget at once: no mark moves, and coverage is the least of them.
-    r = await scanner.scanRegistered(101n, 4_000n, [ACCOUNT_A, newcomer], onMints, undefined, 0);
-    assert.equal(r.through, 3_600n);
+    // Triage bypass 6: a tick whose budget is spent still reads one window of the cohort furthest behind, so coverage
+    // rises every tick.
+    r = await scanner.scanRegistered(101n, 6_000n, [ACCOUNT_A, newcomer], onMints, undefined, 0);
+    assert.equal(r.through, 4_600n);
+    r = await scanner.scanRegistered(101n, 6_000n, [ACCOUNT_A, newcomer], onMints, undefined, 0);
+    assert.equal(r.through, 5_600n);
   });
 });

@@ -419,7 +419,7 @@ export class HealthMonitor {
         head = h.number;
         chainNowS = h.timestamp;
         this.lastHead = head;
-        // RT-20261129-11, triage bypass 4: the mint record vouches only while it covers the previous tick's head.
+        // RT-20261129-11, triage bypasses 4 and 6: the mint record vouches only while it covers this tick's head.
         this.d.lpMints?.noteHead(head);
         this.headFailures = 0;
         const driftS = Math.abs(Math.floor(this.now().getTime() / 1000) - Number(chainNowS));
