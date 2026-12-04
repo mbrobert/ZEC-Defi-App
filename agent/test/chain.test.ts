@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { AAVE_V3, AAVE_V3_RESERVES, BASE_TOKENS, CHAINLINK_FEEDS } from "@zyo/shared";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
-import { AccountDiscovery, DiscoveryStuckError } from "../src/services/discovery.js";
+import { AccountDiscovery, DiscoveryPassedOverError } from "../src/services/discovery.js";
 import { DeadlineError } from "../src/services/deadline.js";
 import { evaluateSnapshot } from "../src/engine/valuation.js";
 import { accountCreatedEvent } from "../src/abi/oilskin.js";
@@ -168,7 +168,7 @@ describe("AccountDiscovery", () => {
     assert.ok(chain.calls.every((c) => c.method !== "eth_getLogs" || /eth_getLogs\(\d+-\d+\)/.test(c.label)));
   });
 
-  it("ignores logs from other contracts and foreign topics; a faulted window is read in halves, and a faulted single block throws (cursor not advanced)", async () => {
+  it("ignores logs from other contracts and foreign topics; a faulted window is read in halves, and a faulted single block is passed over (cursor held before it)", async () => {
     const chain = newMockChain();
     chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 5n);
     chain.logs.push({ address: "0x9999999999999999999999999999999999999999", topics: chain.logs[0].topics, data: "0x", blockNumber: 6n, logIndex: 1 });
@@ -188,11 +188,25 @@ describe("AccountDiscovery", () => {
     found = 0;
     await d.scan(0n, 10n, async (f) => void (found += f.length));
     assert.equal(found, 1);
-    // A fault down the whole leftmost path to block 0: discovery stops at block 0 and nothing is handed on.
+    // A fault down the whole leftmost path to block 0 (RT-20261129-11, triage bypass 4): block 0 is passed over, the
+    // blocks after it are read (the account at 5 is found), the cursor stays before block 0, and the scan throws.
     for (const label of ["eth_getLogs(0-5)", "eth_getLogs(0-2)", "eth_getLogs(0-1)", "eth_getLogs(0-0)"]) chain.faults.set(label, { kind: "revert" });
-    let called = false;
-    await assert.rejects(d.scan(0n, 10n, async () => void (called = true)), (e: unknown) => e instanceof DiscoveryStuckError && e.block === 0n);
-    assert.equal(called, false);
+    found = 0;
+    const lasts: bigint[] = [];
+    await assert.rejects(
+      d.scan(0n, 10n, async (f, last) => void ((found += f.length), lasts.push(last))),
+      (e: unknown) => e instanceof DiscoveryPassedOverError && e.blocks.length === 1 && e.blocks[0] === 0n
+    );
+    assert.equal(found, 1);
+    assert.ok(lasts.length > 0 && lasts.every((b) => b === -1n), `the cursor never passes the block passed over: ${lasts.join(",")}`);
+    assert.deepEqual(d.passedOver(), [0n]);
+    // Next tick: block 0 still refused — read again, nothing new handed on past it; once it reads, the cursor moves.
+    await assert.rejects(d.scan(0n, 10n, async () => undefined), DiscoveryPassedOverError);
+    chain.faults.delete("eth_getLogs(0-0)");
+    const after: bigint[] = [];
+    await d.scan(0n, 10n, async (_f, last) => void after.push(last));
+    assert.deepEqual(after, [10n]);
+    assert.deepEqual(d.passedOver(), []);
   });
 
   it("stops scanning when the signal aborts", async () => {

@@ -106,13 +106,54 @@ export class LpMintScanner {
   /**
    * RT-20261126-20 (review W8-R2): whether the record can vouch for what it holds — false before this process's first
    * scan finishes and after any scan that threw (a read refused for its deadline, a block held or passed over, an
-   * aborted tick); true after one that returned. A scan stopped by its per-tick budget returns and vouches: what it has
-   * not read yet is the newest blocks, as after any tick. In memory, as `passed` is.
+   * aborted tick); true after one that returned. In memory, as `passed` is.
+   *
+   * RT-20261129-11, triage bypass 4 (the record was held behind discovery's cursor and kept vouching from its last whole
+   * read): it also vouches only while what it covers (`noteCoverage`: the last block read for every registered account)
+   * reaches the head of the PREVIOUS tick (`noteHead`). A record that lags the head by more than a tick, for any reason
+   * — a scan stopped by its per-tick budget, a read that threw, a tick that never reached it — does not vouch until it
+   * catches up. The monitor warns when it lags.
    */
   vouching(): boolean {
-    return this.lastScanWhole;
+    if (!this.lastScanWhole || this.covered === null) return false;
+    return this.prevHead === null || this.covered >= this.prevHead;
   }
   private lastScanWhole = false;
+  /**
+   * The last block the record has read for every registered account (in memory; see `vouching`). Null from the start
+   * of each read (`scan`, `scanRegistered`) until the monitor notes it: a read that throws leaves it null.
+   */
+  private covered: bigint | null = null;
+  /** The heads of the last two ticks (`noteHead`). */
+  private prevHead: bigint | null = null;
+  private lastHead: bigint | null = null;
+
+  /** The monitor's head at the start of each tick: `vouching` compares coverage with the previous tick's. */
+  noteHead(head: bigint): void {
+    if (this.lastHead !== null && head === this.lastHead) return;
+    this.prevHead = this.lastHead;
+    this.lastHead = head;
+  }
+
+  /** What the record covers after this tick's reads: the last block read for every registered account. */
+  noteCoverage(through: bigint | null): void {
+    this.covered = through;
+  }
+
+  /** True when the coverage last noted lags `head` (the monitor's warn). */
+  lagging(head: bigint): boolean {
+    return this.covered === null || this.covered < head;
+  }
+
+  /**
+   * RT-20261129-11, triage bypass 4: past discovery's cursor, the record reads `LpMinted` filtered to the accounts
+   * ALREADY registered, so a held discovery cursor no longer freezes their record (review F1's concern — an account's
+   * mints read before it is registered are dropped — does not apply to them, and the registered set only grows). In
+   * memory: `ahead.through` is the last block read for every account in `ahead.accounts`; when an account is added,
+   * the read starts over from `from` (the new account's mints after discovery's cursor have not been read), and a
+   * restart starts over too.
+   */
+  private ahead: { through: bigint; accounts: Set<string> } | null = null;
 
   /** The blocks currently passed over (in memory, oldest first). */
   passedOver(): readonly bigint[] {
@@ -175,6 +216,7 @@ export class LpMintScanner {
     onProgress?: () => void
   ): Promise<{ found: number; through: bigint }> {
     this.lastScanWhole = false;
+    this.covered = null;
     if (this.passed[0] !== from) {
       this.passed = [];
       this.aheadThrough = from - 1n;
@@ -414,6 +456,122 @@ export class LpMintScanner {
     }
     if (this.passed.length > 0) throw new LpMintPassedOverError(this.passed, lastCause);
     this.lastScanWhole = true;
+    this.covered = through;
+    return { found, through };
+  }
+
+  /**
+   * RT-20261129-11, triage bypass 4: read [from, to] — the blocks past discovery's cursor — filtered to `accounts` (the
+   * registered ones), in groups of `LP_MINT_ACCOUNT_GROUP`, resuming where the last read of the same accounts stopped
+   * (`ahead`). `onMints` is awaited per group read with its mints (record them; the record's own cursor does not move:
+   * an account registered later has not been read here). Returns the last block read for every account (`from - 1`
+   * when none).
+   *
+   * Only an account can emit `LpMinted` under its own topic, so a stranger's flood cannot refuse these reads. A refused
+   * read is split — the blocks in halves down to one, then the group in halves down to one account — and an account
+   * refused alone at one block, twice, while a read filtered to no account's topic (the zero address) answers at that
+   * block, is flooding it with its OWN mints: it is handed to `onMints` as left out from that block (its record is then
+   * incomplete, never "none"). When the node does not answer the zero-address read, or refused reads have taken one
+   * read deadline since the last that answered, the read stops (`LpMintRefusedError`) and goes on next tick from where
+   * it stopped. No new window is started past `stopAtMs`.
+   */
+  async scanRegistered(
+    from: bigint,
+    to: bigint,
+    accounts: readonly Address[],
+    onMints: (found: LpMint[], leftOut: readonly { block: bigint; account: Address }[]) => Promise<void>,
+    signal?: AbortSignal,
+    stopAtMs = Number.POSITIVE_INFINITY,
+    onProgress?: () => void
+  ): Promise<{ found: number; through: bigint }> {
+    this.covered = null;
+    const set = new Set<string>();
+    const list: Address[] = [];
+    for (const a of accounts) {
+      const k = a.toLowerCase();
+      if (set.has(k)) continue;
+      set.add(k);
+      list.push(k as Address);
+    }
+    const prior = this.ahead;
+    const same = prior !== null && [...set].every((a) => prior.accounts.has(a));
+    let through = same && prior!.through >= from - 1n ? prior!.through : from - 1n;
+    this.ahead = { through, accounts: set };
+    let found = 0;
+    let refusedMs = 0;
+    let lastCause: unknown = null;
+    const read = async (start: bigint, end: bigint, group: readonly Address[]) => {
+      if (refusedMs >= this.opts.deadlineMs) throw new LpMintRefusedError(start, end, lastCause);
+      const t0 = Date.now();
+      try {
+        const logs = await withDeadline(`eth_getLogs LpMinted(${start}-${end}, ${group.length} account(s))`, this.opts.deadlineMs - refusedMs, signal, () =>
+          this.client.getLogs({ address: this.venue, event: lpMintedEvent, args: { account: [...group] }, fromBlock: start, toBlock: end, strict: true })
+        );
+        refusedMs = 0;
+        return logs as { args?: Record<string, unknown> }[];
+      } catch (e) {
+        if (signal?.aborted || e instanceof AbortedError) throw e;
+        refusedMs += Date.now() - t0;
+        lastCause = e;
+        return null;
+      }
+    };
+    const readGroup = async (start: bigint, end: bigint, group: readonly Address[]): Promise<void> => {
+      const logs = await read(start, end, group);
+      if (logs !== null) {
+        const mints: LpMint[] = [];
+        for (const log of logs) {
+          const account = log.args?.account;
+          const id = log.args?.positionId;
+          if (typeof account !== "string" || typeof id !== "bigint") continue;
+          mints.push({ account: account.toLowerCase() as Address, id });
+        }
+        await onMints(mints, []);
+        found += mints.length;
+        onProgress?.();
+        return;
+      }
+      if (end > start) {
+        const mid = start + (end - start) / 2n;
+        await readGroup(start, mid, group);
+        await readGroup(mid + 1n, end, group);
+        return;
+      }
+      if (group.length > 1) {
+        const mid = Math.ceil(group.length / 2);
+        await readGroup(start, end, group.slice(0, mid));
+        await readGroup(start, end, group.slice(mid));
+        return;
+      }
+      // One account, one block: once more, then ask whether the node answers filtered reads at this block at all.
+      const again = await read(start, end, group);
+      if (again !== null) {
+        await onMints(
+          again.flatMap((log) => {
+            const account = log.args?.account;
+            const id = log.args?.positionId;
+            return typeof account === "string" && typeof id === "bigint" ? [{ account: account.toLowerCase() as Address, id }] : [];
+          }),
+          []
+        );
+        onProgress?.();
+        return;
+      }
+      if ((await read(start, end, [ZERO_ADDRESS])) === null) throw new LpMintRefusedError(start, end, lastCause);
+      await onMints([], [{ block: start, account: group[0]! }]);
+    };
+    const step = BigInt(this.opts.chunkBlocks);
+    for (let start = through + 1n; start <= to; start += step) {
+      if (Date.now() >= stopAtMs || signal?.aborted) break;
+      const end = start + step - 1n < to ? start + step - 1n : to;
+      for (let i = 0; i < list.length; i += LP_MINT_ACCOUNT_GROUP) await readGroup(start, end, list.slice(i, i + LP_MINT_ACCOUNT_GROUP));
+      through = end;
+      this.ahead = { through, accounts: set };
+    }
+    if (list.length === 0 && to > through) {
+      through = to;
+      this.ahead = { through, accounts: set };
+    }
     return { found, through };
   }
 }

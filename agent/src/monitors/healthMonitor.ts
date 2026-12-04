@@ -419,6 +419,8 @@ export class HealthMonitor {
         head = h.number;
         chainNowS = h.timestamp;
         this.lastHead = head;
+        // RT-20261129-11, triage bypass 4: the mint record vouches only while it covers the previous tick's head.
+        this.d.lpMints?.noteHead(head);
         this.headFailures = 0;
         const driftS = Math.abs(Math.floor(this.now().getTime() / 1000) - Number(chainNowS));
         if (driftS > this.d.config.clockDriftMaxS) {
@@ -560,7 +562,7 @@ export class HealthMonitor {
         } catch (e) {
           if (this.fatal(e)) throw e;
           if (signal.aborted || e instanceof AbortedError) log.info("mint record read stopped at the tick's end — it resumes next tick", { error: errMsg(e) });
-          else log.warn("the direct venue's mint record could not be read this tick — 'own' LP positions are the staked ones until it is", { error: errMsg(e) });
+          else log.warn("the direct venue's mint record could not be read this tick — it vouches for no account until it is read, and 'own' LP positions are the staked ones until then", { error: errMsg(e) });
         }
       }
     } catch (e) {
@@ -895,28 +897,63 @@ export class HealthMonitor {
     // registered before its mints are read — discovery's windows come first.
     const disc = this.d.store.cursor;
     const to = disc === null ? -1n : disc < head ? disc : head;
-    if (from > to) return;
     // A per-tick budget (review F3): one dispatch's wall clock. A long first read (a store from before the record)
     // goes on next tick from the persisted cursor; it never holds the next tick back.
     const stopAtMs = Date.now() + this.d.config.dispatchDeadlineMs;
-    const { found, through } = await scanner.scan(
-      from,
-      to,
-      async (mints, lastBlock, leftOut) => {
-        await this.d.store.recordLpMints(scanner.venue, mints, lastBlock, leftOut);
-        handle.bump();
-      },
-      handle.signal,
-      stopAtMs,
-      () => handle.bump()
-    );
-    if (found > 0 || through < to) log.info("direct venue mints recorded", { found, through: through.toString(), behind: through < to });
-    // RT-20261129-11 review: an account whose own mints in one block are more than the provider returns even filtered
-    // to it alone. Only it can emit under its own topic, so only its own record misses those ids.
-    for (const f of scanner.selfFlooded())
-      log.warn("an account's own LpMinted logs in one block were refused even read alone (or it was set aside for flooding and its reads ran out) — its mints there are not in the record, which marks it incomplete", {
-        account: f.account,
-        block: f.block.toString(),
+    if (from <= to) {
+      const { found, through } = await scanner.scan(
+        from,
+        to,
+        async (mints, lastBlock, leftOut) => {
+          await this.d.store.recordLpMints(scanner.venue, mints, lastBlock, leftOut);
+          handle.bump();
+        },
+        handle.signal,
+        stopAtMs,
+        () => handle.bump()
+      );
+      if (found > 0 || through < to) log.info("direct venue mints recorded", { found, through: through.toString(), behind: through < to });
+      // RT-20261129-11 review: an account whose own mints in one block are more than the provider returns even filtered
+      // to it alone. Only it can emit under its own topic, so only its own record misses those ids.
+      for (const f of scanner.selfFlooded())
+        log.warn("an account's own LpMinted logs in one block were refused even read alone (or it was set aside for flooding and its reads ran out) — its mints there are not in the record, which marks it incomplete", {
+          account: f.account,
+          block: f.block.toString(),
+        });
+    }
+    // RT-20261129-11, triage bypass 4: discovery's cursor can be held (a block over the provider's cap, passed over and
+    // read again every tick), and the record must not be held with it. Past discovery's cursor it reads the accounts
+    // ALREADY registered, filtered to their own topics: F1's concern is only for accounts not registered yet.
+    let covered = this.d.store.lpMintsCursorFor(scanner.venue);
+    if (covered !== null && disc !== null && disc < head) {
+      const ahead = await scanner.scanRegistered(
+        disc + 1n,
+        head,
+        this.d.store.listAccounts().map((a) => a.account),
+        async (mints, leftOut) => {
+          // The record's own cursor does not move: an account registered later has not been read past discovery's.
+          await this.d.store.recordLpMints(scanner.venue, mints, this.d.store.lpMintsCursorFor(scanner.venue) ?? covered!, leftOut);
+          handle.bump();
+          for (const f of leftOut)
+            log.warn("an account's own LpMinted logs in one block were refused even read alone — its mints there are not in the record, which marks it incomplete", {
+              account: f.account,
+              block: f.block.toString(),
+            });
+        },
+        handle.signal,
+        stopAtMs,
+        () => handle.bump()
+      );
+      covered = this.d.store.lpMintsCursorFor(scanner.venue);
+      if (covered !== null && covered >= disc && ahead.through > covered) covered = ahead.through;
+    }
+    // RT-20261129-11, triage bypass 4: a record that lags the head does not vouch (`LpMintScanner.vouching`).
+    scanner.noteCoverage(covered);
+    if (scanner.lagging(head))
+      log.warn("the direct venue's mint record lags the head — it vouches for no account until it catches up, so an LP id it cannot place is never taken for a stranger's", {
+        covered: covered?.toString() ?? null,
+        head: head.toString(),
+        discoveryCursor: disc?.toString() ?? null,
       });
   }
 

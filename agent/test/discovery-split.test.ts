@@ -1,7 +1,8 @@
 /**
  * Next up 68 (RT-20261127-8): a factory-log window the provider refuses is read again in halves, down to a single
  * block. Every half that reads is registered (the cursor advances right up to the block that cannot be read); a single
- * block that still fails stops discovery there — never skipped, since a real account may sit in it — and a discovery
+ * block that still fails is passed over (RT-20261129-11, triage bypass 4): discovery reads on past it, but the cursor
+ * holds before it — never skipped, since a real account may sit in it — and it is read again every tick. A discovery
  * that fails three ticks running pages the operator critically, again every third tick, on Base and on perps alike.
  */
 import { describe, it } from "node:test";
@@ -19,7 +20,7 @@ import { PerpsMonitor, perpLadderRungs } from "../src/perps/monitor.js";
 import { PerpsReader } from "../src/perps/reader.js";
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
 import { AbortedError } from "../src/services/deadline.js";
-import { AccountDiscovery, DiscoveryStuckError, type DiscoveredAccount } from "../src/services/discovery.js";
+import { AccountDiscovery, DiscoveryPassedOverError, DiscoveryRefusedError, type DiscoveredAccount } from "../src/services/discovery.js";
 import { KeeperStore, emptyState } from "../src/store/keeperStore.js";
 import type { Address } from "../src/types/evm.js";
 import { ProgressWatchdog } from "../src/watchdog.js";
@@ -33,7 +34,14 @@ const CHUNK = 2_000;
 
 /** A provider that refuses a getLogs whose result exceeds `cap` (or every getLogs while `down`). Counts the reads. */
 function provider(chain: MockChain, cap: number) {
-  const s = { reads: [] as string[], refused: [] as string[], cap, down: false, onRead: null as null | (() => void), hang: null as null | { block: bigint; ms: number } };
+  const s = {
+    reads: [] as string[],
+    refused: [] as string[],
+    cap,
+    down: false,
+    onRead: null as null | (() => void),
+    hang: null as null | { block: bigint; ms: number },
+  };
   const inner = chain.request.bind(chain);
   chain.request = async (args: { method: string; params?: unknown }) => {
     if (args.method === "eth_getLogs") {
@@ -94,7 +102,7 @@ describe("Next up 68: AccountDiscovery reads a refused window in halves, down to
     assert.deepEqual([...lasts].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), lasts);
   });
 
-  it("one block holding 50 logs stops discovery AT that block: earlier accounts registered, the block named, never skipped", async () => {
+  it("one block holding 50 logs is passed over: accounts before AND after it registered, the cursor held just before it, the block named", async () => {
     const chain = newMockChain();
     const early = addr("ea1e", 1);
     chain.emitAccountCreated(addr("beef", 2), early, 60n);
@@ -102,22 +110,26 @@ describe("Next up 68: AccountDiscovery reads a refused window in halves, down to
     const victim = addr("dead", 1);
     chain.emitAccountCreated(addr("beef", 1), victim, 2_500n);
     provider(chain, CAP);
-    const r = await scanAll(discoveryOn(chain), 50n, 3_000n);
-    assert.ok(r.error instanceof DiscoveryStuckError, `a DiscoveryStuckError, got ${String(r.error)}`);
-    assert.equal((r.error as DiscoveryStuckError).block, 100n);
-    assert.deepEqual(r.accounts, [early.toLowerCase()]);
+    const d = discoveryOn(chain);
+    const r = await scanAll(d, 50n, 3_000n);
+    assert.ok(r.error instanceof DiscoveryPassedOverError, `a DiscoveryPassedOverError, got ${String(r.error)}`);
+    assert.deepEqual((r.error as DiscoveryPassedOverError).blocks, [100n]);
+    assert.deepEqual(r.accounts, [early.toLowerCase(), victim.toLowerCase()], "the account after the refused block is registered");
     assert.equal(r.last, 99n, "the cursor moves right up to the block that cannot be read, and no further");
-    assert.ok(!r.accounts.includes(victim.toLowerCase()), "the residual: later accounts wait for the stuck block");
+    // Next tick: only the passed block is read again (the rest was read ahead), and it still throws.
+    const again = await scanAll(d, 100n, 3_000n);
+    assert.ok(again.error instanceof DiscoveryPassedOverError);
+    assert.equal(again.windows.length, 0);
   });
 
-  it("a node that is down costs ⌈log2 2000⌉ + 1 = 12 reads, never 2^11", async () => {
+  it("a node that is down costs ⌈log2 2000⌉ + 2 = 13 reads, never 2^11", async () => {
     const chain = newMockChain();
     const p = provider(chain, CAP);
     p.down = true;
-    const r = await scanAll(discoveryOn(chain), 100n, 3_000n);
-    assert.ok(r.error instanceof DiscoveryStuckError);
-    assert.equal((r.error as DiscoveryStuckError).block, 100n);
-    assert.equal(p.reads.length, 12, JSON.stringify(p.reads));
+    const d = discoveryOn(chain);
+    const r = await scanAll(d, 100n, 3_000n);
+    assert.ok(r.error instanceof DiscoveryRefusedError, `a DiscoveryRefusedError, got ${String(r.error)}`);
+    assert.equal(p.reads.length, 13, JSON.stringify(p.reads));
     assert.equal(r.windows.length, 0);
   });
 
@@ -180,7 +192,7 @@ class RecordingDispatcher implements Dispatcher {
 }
 
 const isDiscoveryPage = (e: KeeperEvent) =>
-  e.kind === "escalation" && e.severity === "critical" && (e.reasons ?? []).some((r) => /new accounts are not being found/.test(r));
+  e.kind === "escalation" && e.severity === "critical" && (e.reasons ?? []).some((r) => /new accounts (are not being found|may be missed)/.test(r));
 
 async function baseScene(opts: { flood: "one-block" | "spread" }) {
   const chain = newMockChain();
@@ -230,11 +242,12 @@ describe("Next up 68: the Base monitor pages a discovery that keeps failing", ()
     assert.equal(s.events.filter(isDiscoveryPage).length, 0);
   });
 
-  it("a one-block flood: cursor stops just before it; critical page on the 3rd failing tick, again on the 6th, naming the block", async () => {
+  it("a one-block flood: the block is passed over, the victim after it registered and acted on; the cursor holds just before it; critical page on the 3rd failing tick, again on the 6th, naming the block", async () => {
     const s = await baseScene({ flood: "one-block" });
     for (let t = 0; t < 7; t++) await s.tick();
-    assert.equal(s.registered(s.early), true, "the account before the stuck block is registered");
-    assert.equal(s.registered(s.victim), false);
+    assert.equal(s.registered(s.early), true, "the account before the refused block is registered");
+    assert.equal(s.registered(s.victim), true, "the account after the refused block is registered (RT-20261129-11, triage bypass 4)");
+    assert.ok(s.dispatcher.seen.includes(s.victim.toLowerCase()), "and acted on");
     assert.equal(s.store.cursor, 99n);
     assert.deepEqual(s.pagesAfter, [0, 0, 1, 1, 1, 2, 2]);
     const page = s.events.find(isDiscoveryPage)!;

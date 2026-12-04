@@ -1280,7 +1280,9 @@ export class KeeperStore<Id extends string = Address, Tx extends string = Hex> {
         this.addAccount(s, rec, now);
         added.push(id);
       }
-      s.cursor = { lastScannedBlock: lastScannedBlock.toString() };
+      // RT-20261129-11, triage bypass 4: discovery read past a block passed over at its very first block — the cursor
+      // stays unset (just before block 0) while the accounts after it are registered.
+      if (lastScannedBlock >= 0n) s.cursor = { lastScannedBlock: lastScannedBlock.toString() };
       return added;
     });
   }
