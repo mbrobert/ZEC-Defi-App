@@ -1136,16 +1136,28 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
     return { needed: needed2 };
   }
 
+  /**
+   * The Account, read by its own address first (RT-20261127-9 triage residual): a getProgramAccounts scan that succeeds
+   * but omits it is never proof it is gone — that used to answer a permanent "no longer exists" to every rung fired for
+   * it. Only the read by address may say it is absent (null). If that read fails, the scan stands in when it finds the
+   * Account; otherwise the read's own error is thrown (a failed attempt, never a permanent refusal).
+   */
   private async readUserAccount(account: PublicKey, signal?: AbortSignal) {
-    let found;
     try {
-      found = await this.d.reader.discover(signal);
+      return await this.d.reader.readAccount(account, signal);
     } catch (e) {
       if (e instanceof AbortedError) throw e;
-      // RT-20261127-9: a refused or slow getProgramAccounts must not stop a dispatch: the one account, by its address.
-      return this.d.reader.readAccount(account, signal);
+      let found;
+      try {
+        found = await this.d.reader.discover(signal);
+      } catch (e2) {
+        if (e2 instanceof AbortedError) throw e2;
+        throw e;
+      }
+      const hit = found.find((f) => f.account.equals(account))?.view;
+      if (hit) return hit;
+      throw e;
     }
-    return found.find((f) => f.account.equals(account))?.view ?? null;
   }
 
   private async notify(record: SolanaDispatchRecord, log: Logger, owner?: string): Promise<SolanaDispatchResult> {

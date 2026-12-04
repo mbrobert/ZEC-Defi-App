@@ -219,6 +219,18 @@ describe("the Solana dispatcher's bridge route", () => {
     assert.notEqual(out2.status, "FAILED", JSON.stringify(out2));
   });
 
+  it("VERIFIER PROBE RT-20261127-9: a scan that SUCCEEDS but omits the Account (the case the monitor now reads by address) still refuses the dispatch permanently", async () => {
+    const w = world();
+    const reader = Object.assign(Object.create(null), w.reader as object, {
+      discover: async () => [],
+      readAccount: async () => w.view,
+    }) as SolanaReader;
+    const r = rig({ ...w, reader }, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }));
+    const out = await r.d.dispatch({ record: record(w.account), inFlightAgeS: null, persistBeforeBurn: async () => {} });
+    console.log("PROBE OUT", JSON.stringify(out));
+    assert.equal(out.status, "SENT", JSON.stringify(out));
+  });
+
   it("Next up 54: with no CCTP_LOOKUP_TABLE set, a linked pair below the de-risk rung is answered on Solana — no burn that could never be delivered", async () => {
     const w = world();
     const r = rig(w, () => ({ status: "SENT", txHash: BURN_TX, bridge: { chain: "base", stage: "burn-sent", burnTxHash: BURN_TX, amountUsdc: "0", baseAccount: BASE } }), { noTable: true });
