@@ -2070,14 +2070,14 @@ export class KeeperDispatcher implements Dispatcher {
   }
 
   /**
-   * RT-20261129-11, triage bypass 6: the ids the direct venue minted for `account` from block `from` to the current head,
+   * RT-20261129-11, triage bypass 6: the ids the direct venue minted for `account` from block `from` to `head` (the block
+   * `positionsOf` was read at, triage bypass 7),
    * from its `LpMinted` log filtered to the account's own topic (only the venue emits it, for the account that called
    * `open`, so no stranger can add an id). Read newest first in windows of `NAMED_SCAN_CHUNK`, at most
    * `OWN_MINTS_SINCE_READS` of them; `complete` is false when the range was longer than that (the older blocks are the
    * record's to read).
    */
-  private async ownMintsSince(venue: Address, account: Address, from: bigint, signal?: AbortSignal): Promise<{ ids: Set<bigint>; complete: boolean }> {
-    const head = await this.call("eth_blockNumber(own mints)", signal, () => this.d.client.getBlockNumber());
+  private async ownMintsSince(venue: Address, account: Address, from: bigint, head: bigint, signal?: AbortSignal): Promise<{ ids: Set<bigint>; complete: boolean }> {
     const ids = new Set<bigint>();
     let end = head;
     for (let reads = 0; end >= from; reads++) {
@@ -2110,8 +2110,37 @@ export class KeeperDispatcher implements Dispatcher {
     for (const { venue, direct } of venues) {
       const label = direct ? "direct venue" : "engine venue";
       let ids: readonly bigint[];
+      // RT-20261129-11, triage bypass 7: the direct venue's positions and the account's own mints since the record's
+      // cursor are read at ONE block — the head read here, uncached (viem's cache could hand back a head older than the
+      // block `positionsOf` sees at `latest`, and an id minted in between was listed but missing from the own-mint read).
+      // `positionsOf` is read pinned to that head; if the node will not answer at that block (one that lags it), it is
+      // read at `latest` and the own-mint read can then never count as complete (`planPinned`).
+      const ownRead = direct && this.d.ownMints && this.d.ownMints.through() !== null;
+      let planHead: bigint | null = null;
+      let planPinned = false;
+      if (ownRead) {
+        try {
+          planHead = await this.call("eth_blockNumber(lp state)", signal, () => this.d.client.getBlockNumber({ cacheTime: 0 }));
+        } catch (e) {
+          this.d.log.warn("direct venue: the head could not be read — the account's own mints since the record are not read this dispatch", { account, error: errMsg(e) });
+        }
+      }
       try {
-        ids = direct
+        let pinnedIds: readonly bigint[] | null = null;
+        if (direct && planHead !== null) {
+          try {
+            pinnedIds = await this.call(`positionsOf[${label}]@${planHead}`, signal, () =>
+              this.d.client.readContract({ address: venue, abi: directLpVenueAbi, functionName: "positionsOf", args: [account], blockNumber: planHead! })
+            );
+            planPinned = true;
+          } catch (e) {
+            if (signal?.aborted) throw e;
+            this.d.log.warn("direct venue: positionsOf at the planning head failed — read at latest; the own-mint read cannot vouch this dispatch", { account, block: planHead.toString(), error: errMsg(e) });
+          }
+        }
+        ids = pinnedIds
+          ? pinnedIds
+          : direct
           ? await this.call(`positionsOf[${label}]`, signal, () =>
               this.d.client.readContract({ address: venue, abi: directLpVenueAbi, functionName: "positionsOf", args: [account] })
             )
@@ -2168,11 +2197,11 @@ export class KeeperDispatcher implements Dispatcher {
       // the record's cursor are read here, up to the head this dispatch plans against, so its own positions are known
       // whatever the record's lag (`ownMintsSince`).
       let sinceRead = false;
-      if (minted && recordThrough !== null) {
+      if (minted && recordThrough !== null && planHead !== null) {
         try {
-          const since = await this.ownMintsSince(venue, account, recordThrough + 1n, signal);
+          const since = await this.ownMintsSince(venue, account, recordThrough + 1n, planHead, signal);
           for (const id of since.ids) minted.add(id);
-          sinceRead = since.complete;
+          sinceRead = since.complete && planPinned;
         } catch (e) {
           this.d.log.warn("direct venue: this account's mints since the record's cursor could not be read — the record vouches only if it covers the head", { account, error: errMsg(e) });
         }
