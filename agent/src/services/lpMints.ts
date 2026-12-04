@@ -87,6 +87,14 @@ export class LpMintScanner {
   private setAside = new Set<string>();
 
   /**
+   * In memory only (RT-20261129-11, review W5-R1 of the triage bypass-2 fix): per block refused even alone and not yet
+   * read for every account, the accounts read there already (their logs are in the record), the accounts refused there
+   * alone, and whether any account's filtered read there answered. Each attempt reads only accounts not read before,
+   * so every tick makes progress on the block; a restart forgets it and reads the block again from the cursor.
+   */
+  private progress = new Map<bigint, { done: Set<string>; refused: Set<string>; answered: boolean }>();
+
+  /**
    * RT-20261129-11 review: the accounts the last scan left out of a block because their OWN mints there are more than
    * the provider returns even read alone, or because they were set aside and their own pass ran out of reads there
    * (see `readFiltered`). Reset at each scan; each is also handed to `onWindow` with its block.
@@ -154,6 +162,7 @@ export class LpMintScanner {
       this.passed = [];
       this.aheadThrough = from - 1n;
     }
+    for (const b of [...this.progress.keys()]) if (b < from) this.progress.delete(b);
     let found = 0;
     let through = from - 1n;
     let refusedMs = 0;
@@ -195,19 +204,25 @@ export class LpMintScanner {
      * block is passed over as before.
      *
      * RT-20261129-11, triage bypass 2 (registered attacker accounts, each flooding the block with its own mints, ran a
-     * shared budget out and the WHOLE block was passed over, nine times): the reads go in two passes with a budget each
-     * (`LP_MINT_SPLIT_READS` beyond one per group, and the read deadline).
-     *  1. Every account not set aside. An account refused alone here is set aside for good (in memory) once another
-     *     account's read in this block has answered — so a node refusing every filtered read sets nobody aside — and
-     *     its mints in this block are left out. When this pass runs out of reads the block is NOT read past: no account
-     *     of it is left out, the block is held (passed over, read again next tick), and the flooders it found are
-     *     already set aside, so each attempt costs the next one less. Every attacker account is found at most once.
+     * shared budget out and the WHOLE block was passed over, nine times), and its review W5-R1 (accounts each under the
+     * cap, refused only together, answer alone — nobody is set aside, and a pass that starts over every tick never
+     * ends): the reads go in two passes with a budget each (`LP_MINT_SPLIT_READS` beyond one per group, and the read
+     * deadline), and the block's progress is kept across ticks (`progress`).
+     *  1. Every account not set aside and not read in this block yet. The logs of every group that answers are handed
+     *     to the record at once (`partial`), and those accounts are never read in this block again, so each attempt
+     *     reads new accounts and the block is read through in finitely many ticks, however many accounts flood it. An
+     *     account refused alone is set aside for good (in memory) once another account's read in this block has
+     *     answered — so a node refusing every filtered read sets nobody aside — and its mints here are left out. When
+     *     this pass runs out of reads the block is NOT read past: it is held (passed over, read again next tick), and no
+     *     account of it is left out — the cursor stays before it until every account is read.
      *  2. The accounts set aside, read the same way with their own budget. One refused alone, or not reached when this
      *     pass runs out, is left out of this block — only an account proved to flood its own mints is ever left out.
      * Left-out accounts are returned with the logs (and handed to `onWindow`, which records them as incomplete: their
-     * own positions there are not known, never "none"). Null when the block is to be held.
+     * own positions there are not known, never "none"). `complete` false: the block is held, `partial` read so far this
+     * attempt. Null when the node does not answer.
      */
-    const readFiltered = async (block: bigint): Promise<{ logs: { args?: Record<string, unknown> }[]; leftOut: Address[] } | null> => {
+    type Logs = { args?: Record<string, unknown> }[];
+    const readFiltered = async (block: bigint): Promise<{ complete: true; logs: Logs; leftOut: Address[] } | { complete: false; partial: Logs } | null> => {
       const getter = this.opts.accounts;
       if (!getter) return null;
       const seen = new Set<string>();
@@ -218,24 +233,25 @@ export class LpMintScanner {
         seen.add(k);
         accounts.push(k as Address);
       }
-      if (accounts.length === 0) return { logs: [], leftOut: [] };
+      if (accounts.length === 0) {
+        this.progress.delete(block);
+        return { complete: true, logs: [], leftOut: [] };
+      }
       if (refusedMs >= this.opts.deadlineMs || (await read(block, block, [ZERO_ADDRESS])) === null) return null;
-      const main = accounts.filter((a) => !this.setAside.has(a));
-      const aside = accounts.filter((a) => this.setAside.has(a));
-      let answered = false;
+      let st = this.progress.get(block);
+      if (!st) this.progress.set(block, (st = { done: new Set(), refused: new Set(), answered: false }));
+      const state = st;
       /** One pass over `list`: its logs, the accounts refused alone (twice), and the accounts not reached. */
       const sweep = async (list: readonly Address[], stopAtUnread: boolean) => {
         let budget = Math.ceil(list.length / LP_MINT_ACCOUNT_GROUP) + LP_MINT_SPLIT_READS;
-        const logs: { args?: Record<string, unknown> }[] = [];
+        const logs: Logs = [];
         const refused: Address[] = [];
         const unread: Address[] = [];
         const spent = () => refusedMs >= this.opts.deadlineMs || budget <= 0;
         const attempt = async (group: readonly Address[]) => {
           if (spent()) return null;
           budget -= 1;
-          const got = await read(block, block, group);
-          if (got !== null) answered = true;
-          return got;
+          return await read(block, block, group);
         };
         const readGroup = async (group: readonly Address[]): Promise<void> => {
           if (stopAtUnread && unread.length > 0) return;
@@ -246,6 +262,8 @@ export class LpMintScanner {
           const got = (await attempt(group)) ?? (group.length === 1 ? await attempt(group) : null);
           if (got !== null) {
             logs.push(...got);
+            state.answered = true;
+            for (const a of group) state.done.add(a);
             return;
           }
           if (spent()) {
@@ -263,13 +281,26 @@ export class LpMintScanner {
         for (let i = 0; i < list.length; i += LP_MINT_ACCOUNT_GROUP) await readGroup(list.slice(i, i + LP_MINT_ACCOUNT_GROUP));
         return { logs, refused, unread };
       };
-      const first = await sweep(main, true);
+      const first = await sweep(
+        accounts.filter((a) => !this.setAside.has(a) && !state.done.has(a) && !state.refused.has(a)),
+        true
+      );
+      for (const a of first.refused) state.refused.add(a);
       // Proved only beside an account that answered: a node refusing every filtered read sets nobody aside.
-      if (answered) for (const a of first.refused) this.setAside.add(a);
-      if (first.unread.length > 0) return null;
-      if (first.refused.length > 0 && !answered) return null;
-      const second = await sweep(aside, false);
-      return { logs: [...first.logs, ...second.logs], leftOut: [...first.refused, ...second.refused, ...second.unread] };
+      if (state.answered) for (const a of state.refused) this.setAside.add(a);
+      if (first.unread.length > 0) return { complete: false, partial: first.logs };
+      if (state.refused.size > 0 && !state.answered) {
+        // Nobody answered: nothing is proved; the refused accounts are read again next time.
+        state.refused.clear();
+        return { complete: false, partial: first.logs };
+      }
+      const second = await sweep(
+        accounts.filter((a) => this.setAside.has(a) && !state.done.has(a) && !state.refused.has(a)),
+        false
+      );
+      const leftOut = [...accounts.filter((a) => state.refused.has(a)), ...second.refused, ...second.unread];
+      this.progress.delete(block);
+      return { complete: true, logs: [...first.logs, ...second.logs], leftOut };
     };
     /** Hand a read range's mints to `onWindow`; `readTo` is the last block now read in order (the cursor's, if none is passed over). */
     const deliver = async (logs: { args?: Record<string, unknown> }[], readTo: bigint, leftOut: readonly { block: bigint; account: Address }[] = []) => {
@@ -303,7 +334,7 @@ export class LpMintScanner {
       }
       if (end === start && newlyPassed === 0) {
         const filtered = await readFiltered(start);
-        if (filtered !== null) {
+        if (filtered?.complete) {
           await deliver(
             filtered.logs,
             end,
@@ -311,6 +342,8 @@ export class LpMintScanner {
           );
           return;
         }
+        // Held: what was read of it is recorded now; the cursor stays before it.
+        if (filtered && filtered.partial.length > 0) await deliver(filtered.partial, start - 1n);
       }
       if (end > start || newlyPassed > 0 || this.passed.length >= LP_MINT_MAX_PASSED) throw new LpMintRefusedError(start, end, lastCause);
       newlyPassed += 1;
@@ -329,8 +362,13 @@ export class LpMintScanner {
       if (newlyPassed > 0 && block === this.passed[this.passed.length - 1]) break; // passed over this very tick
       if (refusedMs >= this.opts.deadlineMs) break;
       const whole = await read(block, block);
-      const got = whole !== null ? { logs: whole, leftOut: [] as Address[] } : await readFiltered(block);
+      if (whole !== null) this.progress.delete(block);
+      const got = whole !== null ? { complete: true as const, logs: whole, leftOut: [] as Address[] } : await readFiltered(block);
       if (got === null) continue;
+      if (!got.complete) {
+        if (got.partial.length > 0) await deliver(got.partial, this.aheadThrough);
+        continue;
+      }
       this.passed = this.passed.filter((b) => b !== block);
       await deliver(
         got.logs,
