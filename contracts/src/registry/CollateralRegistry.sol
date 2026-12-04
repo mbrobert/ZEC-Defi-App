@@ -55,6 +55,19 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     /// @notice Bounds on the immutable timelock delay chosen at construction.
     uint256 public constant MIN_TIMELOCK_DELAY = 1 hours;
     uint256 public constant MAX_TIMELOCK_DELAY = 30 days;
+    /// @notice The most assets the registry lists, pending registrations included (founder, 2026-12-03, Next up 90).
+    ///         Every walk of `assets()` pays per entry — the keeper's burn guard and every open and owner unwind that
+    ///         re-records the entry HF (`StrategyRouter._walkAccount`) — and `register` needs no timelock for a disabled
+    ///         asset, so without a cap the owner could list enough junk at once to push an owner's unwind past Base's
+    ///         2^24 per-transaction gas limit (~10.7k gas per pending entry, ~48.7k per active one on a well-behaved
+    ///         venue, measured on mocks in `RegistryAssetListGas.t.sol`: ~1,500 pending entries, extrapolated). The cap
+    ///         bounds HOW MANY entries this untimelocked path can add — at 16, ~0.8M gas with well-behaved venues — not
+    ///         what one entry costs: a venue whose views burn gas, or `previousVenues` grown one timelocked change at a
+    ///         time, are the timelock's to catch (`_walkAccount`'s NatSpec). `cancelRegistration` frees a pending slot;
+    ///         nothing removes an active asset, so 16 active is a hard ceiling. Raising it is a new registry — and,
+    ///         since the router and venues pin the registry immutably, new venues and a new router, keeper grants
+    ///         re-signed; the old stack keeps serving exits, so nothing is stranded.
+    uint256 public constant MAX_ASSETS = 16;
 
     /// @notice Seconds between proposing a venue replacement and being able to accept it. Immutable.
     uint256 public immutable TIMELOCK_DELAY;
@@ -143,6 +156,7 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     error InvalidTimelock(uint256 delay);
     error VenueDoesNotKnowAsset(address asset);
     error AssetAlreadyRegistered(address asset);
+    error TooManyAssets(uint256 max);
     error NoPendingChange(address asset);
     error TimelockNotElapsed(uint40 eta);
 
@@ -168,6 +182,7 @@ contract CollateralRegistry is Ownable2Step, ICollateralRegistry {
     {
         if (asset == address(0) || venue == address(0)) revert ZeroAddress();
         if (_configs[asset].venue != address(0)) revert AssetAlreadyRegistered(asset);
+        if (_assets.length >= MAX_ASSETS) revert TooManyAssets(MAX_ASSETS);
         if (enabled) _requireListed(asset, venue);
         // Aderyn `reentrancy-state-change`, triaged 2026-09-12 (AUDIT-2026-09-12.md): owner-only, and the
         // only external calls are views on the token and venue the owner is registering.

@@ -57,20 +57,20 @@ contract RegistryAssetListGasTest is RedTeamBase {
         uint256 snap = vm.snapshotState();
         uint256 base = _run(0, false, address(aaveVenue));
         vm.revertToState(snap);
-        uint256 big = _run(300, false, address(aaveVenue));
-        _report("pending junk (venueOf reads 0):", base, big, 300);
+        uint256 big = _run(13, false, address(aaveVenue));
+        _report("pending junk (venueOf reads 0):", base, big, 13);
     }
 
     function test_measure_activeJunk_onARealVenue() public {
         uint256 snap = vm.snapshotState();
         uint256 base = _run(0, true, address(aaveVenue));
         vm.revertToState(snap);
-        uint256 big = _run(300, true, address(aaveVenue));
-        _report("active junk, venue = the Aave venue (two views each):", base, big, 300);
+        uint256 big = _run(13, true, address(aaveVenue));
+        _report("active junk, venue = the Aave venue (two views each):", base, big, 13);
     }
 
     function test_measure_registerAndCancelCost() public {
-        _junk(300, address(aaveVenue));
+        _junk(12, address(aaveVenue));
         MockERC20 t = new MockERC20("One", "ONE", 18);
         vm.prank(registryOwner);
         uint256 g = gasleft();
@@ -80,7 +80,7 @@ contract RegistryAssetListGasTest is RedTeamBase {
         g = gasleft();
         registry.cancelRegistration(address(t));
         uint256 cancel = g - gasleft();
-        console2.log("register one more at n = 303:", reg);
-        console2.log("cancel the last of n = 304 (O(n) scan):", cancel);
+        console2.log("register one more at n = 15:", reg);
+        console2.log("cancel the last of n = 16 (O(n) scan):", cancel);
     }
 }
