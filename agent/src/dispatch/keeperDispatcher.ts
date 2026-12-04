@@ -1308,16 +1308,22 @@ export class KeeperDispatcher implements Dispatcher {
     // the keeper's transaction at the record's persisted nonce is looked for and adopted as the crossing — never a second burn for the same need.
     // The Solana dispatcher has already searched (`searchLostBurn`, review of RT-20261126-35) before asking, on every route,
     // and holds what could duplicate the burn while it is unresolved, so a refusal above stays what it is (permanent ones too).
+    // Second triage bypass (ed5ad00): the same search as `searchLostBurn` — an absent log is never proof. A nonce the node
+    // never took (`replayGuard` let it through: the replay is pinned to it, so no second burn can mine) needs no proof.
     if (record.sentNonce !== undefined && !record.bridge) {
-      let landed: { hash: Hex } | null;
-      try {
-        landed = await this.landedBurnSince(account, record.createdAt, record.sentNonce, signal);
-      } catch (e) {
-        return { status: "FAILED", error: `a burn may already be out under nonce ${record.sentNonce} and the router's burns since the record was made cannot be read (fail closed): ${errMsg(e)}` };
+      const found = await this.searchLostBurn(record, signal);
+      if (found.kind === "landed") {
+        log.warn("an earlier burn of this record landed though its send answer was lost — adopted as the crossing, nothing new sent", { sentNonce: record.sentNonce, burnTxHash: found.txHash });
+        return { status: "SENT", txHash: found.txHash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: found.txHash, amountUsdc: "0", recipient } };
       }
-      if (landed) {
-        log.warn("an earlier burn of this record landed though its send answer was lost — adopted as the crossing, nothing new sent", { sentNonce: record.sentNonce, burnTxHash: landed.hash });
-        return { status: "SENT", txHash: landed.hash, bridge: { chain: "base", stage: "burn-sent", burnTxHash: landed.hash, amountUsdc: "0", recipient } };
+      if (found.kind === "unresolved") {
+        let latest: number;
+        try {
+          latest = await this.call("getTransactionCount(latest)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "latest" }));
+        } catch (e) {
+          return { status: "FAILED", error: `a burn may already be out under nonce ${record.sentNonce} (${found.why}) and the keeper's nonce cannot be read (fail closed): ${errMsg(e)}` };
+        }
+        if (latest > record.sentNonce) return { status: "FAILED", waiting: true, error: `a burn may already be out under nonce ${record.sentNonce} and is not resolved yet: ${found.why} — nothing new is sent until it is` };
       }
     }
 
@@ -1433,28 +1439,71 @@ export class KeeperDispatcher implements Dispatcher {
 
   /**
    * Review of RT-20261126-35 (H): the fate of a burn whose send answer was lost (`sentNonce` persisted, no `bridge`), read
-   * with no precondition — no factory, recipient or grant read, none of which a log search needs — so the caller can track
-   * it on every route before anything acts. The safe head's nonce is read FIRST: a nonce mined at it lies in a block the
-   * log search (to the head, read after) covers, so "no burn from it" is then final. Never throws.
+   * with no precondition — no factory, recipient or grant read, none of which a search needs — so the caller can track it
+   * on every route before anything acts. Never throws.
+   *
+   * Second triage bypass (ed5ad00): an ABSENT log is never proof. One empty eth_getLogs answer (a lagging log index, a
+   * load-balanced node, a withholding RPC) used to turn a landed burn into "never left". Now:
+   *   1. one safe block is read, and the keeper's nonce is read AT that block number;
+   *   2. the router's BurnedToSolana are searched up to the head, which must reach that block (else unresolved) — a
+   *      burn found is `landed`;
+   *   3. nonce not mined at that block: `unresolved`;
+   *   4. mined, no log: the receipts of every hash known under the nonce (the record's `sentTxHash` and `sentVersions`,
+   *      and every version this process signed under it, any record's) settle it. A mined receipt is proof either way:
+   *      a BurnedToSolana for the account in it is `landed`; a receipt without one (reverted, or another transaction of
+   *      the keeper's that took the nonce) is `not-sent`. No receipt found, or one unreadable, or in a block past the safe
+   *      one: `unresolved` (the caller holds inside its stall window), never `not-sent`.
    */
   async searchLostBurn(record: DispatchRecord, signal?: AbortSignal): Promise<LostBurnSearch> {
     const sent = record.sentNonce;
     if (sent === undefined || record.bridge) return { kind: "not-sent", why: "no burn of this record can be out: no nonce was persisted for it, or its crossing is already tracked" };
-    let safe: number;
+    let safeBlock: bigint;
+    let atSafe: number;
     try {
-      safe = await this.call("getTransactionCount(safe)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockTag: "safe" }));
+      safeBlock = (await this.call("getBlock(safe)", signal, () => this.d.client.getBlock({ blockTag: "safe" }))).number;
+      atSafe = await this.call("getTransactionCount(at safe block)", signal, () => this.d.client.getTransactionCount({ address: this.d.keeper, blockNumber: safeBlock }));
     } catch (e) {
-      return { kind: "unresolved", why: `the keeper's nonce at the safe head cannot be read: ${errMsg(e)}` };
+      return { kind: "unresolved", why: `the keeper's nonce at the safe block cannot be read: ${errMsg(e)}` };
     }
     let landed: { hash: Hex } | null;
     try {
-      landed = await this.landedBurnSince(record.account, record.createdAt, sent, signal);
+      landed = await this.landedBurnSince(record.account, record.createdAt, sent, signal, safeBlock);
     } catch (e) {
-      return { kind: "unresolved", why: `the router's burns since the record was made cannot be read: ${errMsg(e)}` };
+      return { kind: "unresolved", why: `the router's burns since the record was made cannot be read up to the safe block ${safeBlock}: ${errMsg(e)}` };
     }
     if (landed) return { kind: "landed", txHash: landed.hash };
-    if (safe > sent) return { kind: "not-sent", why: `the keeper's nonce ${sent} is mined at the safe head (safe nonce ${safe}) and no burn of this account came from it` };
-    return { kind: "unresolved", why: `the keeper's nonce ${sent} is not mined at the safe head yet (safe nonce ${safe}) and no burn from it has landed` };
+    if (!(atSafe > sent)) return { kind: "unresolved", why: `the keeper's nonce ${sent} is not mined at the safe block ${safeBlock} yet (nonce there ${atSafe}) and no burn from it has landed` };
+    const hashes: Hex[] = [];
+    const seen = new Set<string>();
+    const add = (h: string | undefined) => {
+      if (!h || !/^0x[0-9a-fA-F]{64}$/.test(h) || seen.has(h.toLowerCase())) return;
+      seen.add(h.toLowerCase());
+      hashes.push(h as Hex);
+    };
+    for (const v of record.sentVersions ?? []) add(v.hash);
+    add(record.sentTxHash);
+    for (const v of this.sentUnder.get(sent) ?? []) add(v.hash);
+    if (hashes.length === 0) return { kind: "unresolved", why: `the keeper's nonce ${sent} is mined at the safe block ${safeBlock} and no burn log came back, but no hash of a send under it is known — an absent log is not proof the burn never left` };
+    for (const h of hashes) {
+      let r: TransactionReceipt | null;
+      try {
+        r = await this.call("getTransactionReceipt(lost burn)", signal, () =>
+          this.d.client.getTransactionReceipt({ hash: h }).catch((e: unknown) => {
+            if (e instanceof BaseError && /not be found|not found/i.test(e.shortMessage)) return null;
+            throw e;
+          })
+        );
+      } catch (e) {
+        return { kind: "unresolved", why: `the receipt of ${h} under the keeper's nonce ${sent} cannot be read: ${errMsg(e)}` };
+      }
+      if (!r) continue;
+      if (r.blockNumber > safeBlock) return { kind: "unresolved", why: `a receipt of ${h} is in block ${r.blockNumber}, past the safe block ${safeBlock} the nonce was read at — read again` };
+      const b = summarizeBurns(r.logs, record.account, this.d.router);
+      if (r.status === "success" && b.events > 0 && b.burned > 0n) return { kind: "landed", txHash: r.transactionHash };
+      if (b.cctp !== null) return { kind: "unresolved", why: `the receipt of ${h} carries Circle's burn for this account but no BurnedToSolana from this keeper's router — not judged` };
+      return { kind: "not-sent", why: `the keeper's transaction ${r.transactionHash} under nonce ${sent} mined (block ${r.blockNumber}, at or below the safe block ${safeBlock}) ${r.status === "success" ? "without a burn of this account" : "and reverted"} — nothing of this record left Base` };
+    }
+    return { kind: "unresolved", why: `the keeper's nonce ${sent} is mined at the safe block ${safeBlock} and no burn log came back, but no receipt of the ${hashes.length} known send(s) under it is found — an absent log or receipt is not proof the burn never left` };
   }
 
   /**
@@ -1466,10 +1515,12 @@ export class KeeperDispatcher implements Dispatcher {
    * already delivered, the window reaching before the record) is never adopted as this record's burn. Throws when the
    * head, the logs or a candidate's transaction cannot be read.
    */
-  private async landedBurnSince(account: Address, createdAt: string, nonce: number, signal?: AbortSignal): Promise<{ hash: Hex } | null> {
+  private async landedBurnSince(account: Address, createdAt: string, nonce: number, signal?: AbortSignal, atLeast?: bigint): Promise<{ hash: Hex } | null> {
     const createdMs = Date.parse(createdAt);
     if (!Number.isFinite(createdMs)) throw new Error(`the record's creation time ${createdAt} is unreadable`);
     const head = await this.d.reader.head(signal);
+    // Second triage bypass of RT-20261126-35: the search must cover the block the caller's nonce read was pinned to.
+    if (atLeast !== undefined && head.number < atLeast) throw new Error(`the head read (${head.number}) is behind the safe block ${atLeast} the nonce was read at`);
     const createdS = BigInt(Math.floor(createdMs / 1000));
     const back = head.timestamp > createdS ? head.timestamp - createdS : 0n;
     const from = head.number > back ? head.number - back : 0n;
