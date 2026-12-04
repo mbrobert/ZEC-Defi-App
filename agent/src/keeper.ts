@@ -4,6 +4,7 @@ import { base, baseSepolia } from "viem/chains";
 import { BORROW_ASSET, HF_LADDER, collateralAssetsFor, type CollateralSymbol } from "@zyo/shared";
 import { accountCreatedEvent, strategyRouterAbi } from "./abi/oilskin.js";
 import { ConfigError, describeConfig, loadConfig, type KeeperConfig } from "./config.js";
+import { heldSendsFromStore } from "./dispatch/heldSends.js";
 import { KeeperDispatcher } from "./dispatch/keeperDispatcher.js";
 import { ObserveOnlyDispatcher } from "./dispatch/observeOnly.js";
 import type { Dispatcher } from "./dispatch/types.js";
@@ -360,16 +361,7 @@ export async function runKeeper(env: NodeJS.ProcessEnv, opts: RunOptions = {}): 
       notifier,
       // RT-20261126-34 (second triage bypass): a send held under a lower keeper nonce is re-priced whatever its record's
       // status — a SUPERSEDED, ended or ABANDONED record is never resumed — and the re-priced version is written onto it.
-      heldSends: () =>
-        store
-          .listDispatches()
-          .filter((d) => d.sentNonce !== undefined && d.status !== "CONFIRMED")
-          .map((d) => ({
-            record: d,
-            persist: async (info) => {
-              await store.updateDispatch(d.key, { sentNonce: info.nonce, sentTxHash: info.txHash, sentVersions: info.versions }, new Date());
-            },
-          })),
+      heldSends: heldSendsFromStore(store),
     });
     log.info("keeper mode", { keeper: account.address, router: config.routerAddress, lpVenue, lpVenueDirect, usdc });
   } else {

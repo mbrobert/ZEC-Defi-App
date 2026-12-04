@@ -11,6 +11,7 @@ import { HealthMonitor, type MonitorConfig } from "../src/monitors/healthMonitor
 import { AaveReader, aaveAddressesFromShared, reserveSpecsFromShared } from "../src/services/chain.js";
 import { AccountDiscovery } from "../src/services/discovery.js";
 import { KeeperStore, emptyState } from "../src/store/keeperStore.js";
+import { heldSendsFromStore } from "../src/dispatch/heldSends.js";
 import type { Address } from "../src/types/evm.js";
 import { ProgressWatchdog } from "../src/watchdog.js";
 import { ACCOUNT_A, FACTORY, OWNER_A, USDC, cbBtcPosition, debtForHf, newMockChain } from "./fixtures.js";
@@ -124,8 +125,11 @@ function rig() {
   const client = chain.publicClient();
   const wallet = createWalletClient({ account: privateKeyToAccount(KEY), chain: base, transport: chain.transport() });
   const reader = new AaveReader(client, aaveAddressesFromShared(), reserveSpecsFromShared(), { deadlineMs: 1_000 });
-  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: ladderFor(1.25), log: new Logger(memorySink().sink, "debug"), config: DCFG, now: () => new Date(Number(chain.nowS) * 1000) });
   const store = memoryStore();
+  // Setup (founder's standing permission, 2026-12-02 triage; no assertion changed): the dispatcher is wired with the
+  // store's held sends, as keeper.ts wires it — since review W9-R1 another record's send is re-priced only as a version
+  // written on its own record first.
+  const dispatcher = new KeeperDispatcher({ client, wallet, keeper: KEEPER, router: ROUTER, lpVenue: LP_VENUE, usdc: USDC, reader, ladder: ladderFor(1.25), log: new Logger(memorySink().sink, "debug"), config: DCFG, now: () => new Date(Number(chain.nowS) * 1000), heldSends: heldSendsFromStore(store, () => new Date(Number(chain.nowS) * 1000)) });
   const monitor = new HealthMonitor({
     reader,
     discovery: new AccountDiscovery(client, { factory: FACTORY, event: accountCreatedEvent, argNames: { owner: "owner", account: "account" }, chunkBlocks: 1000, deadlineMs: 300 }),
