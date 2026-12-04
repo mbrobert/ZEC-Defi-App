@@ -38,7 +38,7 @@ import {
 import BridgeCustodyNote from "@/components/BridgeCustodyNote";
 import Chip from "@/components/Chip";
 import { readZecScopeCheckedPrice } from "@/lib/solana/reads";
-import { exitPriceRefusal, exitSendMayHaveGone, exitShortfallAboveLine, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered, type ZecPriceRead } from "@/lib/exit";
+import { exitPriceRefusal, exitSendCancelled, exitSendMayHaveGone, exitShortfallAboveLine, exitSendRefusal, fetchExitReadiness, fetchExitStatus, parseCoinAmount, requestExitQuote, zecExitOffered, type ZecPriceRead } from "@/lib/exit";
 
 const POLL_FIRST_MS = 5_000;
 const POLL_MS = 30_000;
@@ -308,6 +308,13 @@ function ZecExitStepOpen({ origins, wallet, forbidden, send }: ZecExitStepProps)
       setSent(await send(issued, (id) => setSubmitted(id), recheckNow));
     } catch (e) {
       setSendError(e instanceof Error ? e.message : "The transfer was not sent.");
+      if (exitSendCancelled(e)) {
+        // Review of Next up 152: the wallet cancelled the transfer after it was submitted — it never ran, so it is not
+        // shown as "Sent"; Send stays shut for this address (a fresh quote sends again).
+        fateUnknown = true;
+        setSubmitted(null);
+        setMaybeSent("Your wallet cancelled the transfer, so nothing went to the bridge. Take a fresh quote to send again.");
+      }
       // The wallet signed but could not say whether the transfer reached the network: it may still land, so Send stays
       // shut for this address, as after a broadcast (RT-20261128-2, the exit's half).
       if (exitSendMayHaveGone(e)) {

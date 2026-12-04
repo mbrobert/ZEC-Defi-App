@@ -109,7 +109,8 @@ export type StepEvent =
   | { type: "done"; step: number; hash?: Hex }
   /** A planned step the chain showed was not needed at sign time (reduction 1: the Permit2 allowance already covers it). */
   | { type: "skipped"; step: number }
-  | { type: "failed"; step: number; error: string }
+  /** `notRun` (review of Next up 152): the wallet cancelled or replaced it at its nonce — it never ran. */
+  | { type: "failed"; step: number; error: string; notRun?: true }
   /**
    * Next up 46 (RT-20261126-7): the open was SENT (its hash is known) but its result could not be read. The flow ends
    * here: nothing is signed again, the owner is told to check Positions.
@@ -228,7 +229,7 @@ export async function guardedWrite(ctx: RunContext, step: number, spec: WriteSpe
   const r = await ctx.wallet.waitForReceipt(hash);
   if (r.replaced === "cancelled" || r.replaced === "replaced") {
     // Next up 152: the receipt viem handed back is the replacement's — this transaction never ran.
-    emit({ type: "failed", step, error: `Your wallet ${r.replaced} this transaction before it ran, so it did nothing. Another transaction from your wallet took its place (it paid its own network fee).` });
+    emit({ type: "failed", step, notRun: true, error: `Your wallet ${r.replaced} this transaction before it ran, so it did nothing. Another transaction from your wallet took its place (it paid its own network fee).` });
     return null;
   }
   if (r.status !== "success") {
@@ -361,11 +362,13 @@ export async function runOpen(
       type: "blocked",
       step: calls.find((c) => c.kind === "open")?.step ?? sentOpen.step,
       reason: sentOpen.landed
-        ? `Your last open from this browser landed (transaction ${sentOpen.hash}) but the steps after it did not finish. Nothing was signed. Check Positions, and grant the keeper permission from the dashboard if it is missing; then dismiss that open on this page to start another.`
-        : `Your last open from this browser was sent (transaction ${sentOpen.hash}) and its result was never read. Nothing was signed, so it is not opened twice. Reload this page to check it again, or check Positions.`,
+        ? `Your last open from this browser landed (transaction ${sentOpen.hash}) but the steps after it did not finish. Nothing was signed. Check Positions, and grant the keeper permission from the dashboard if it is missing; then say so on this page to start another.`
+        : `Your last open from this browser was sent (transaction ${sentOpen.hash}) and its result was never read. Nothing was signed, so it is not opened twice. Check it again on this page, or check Positions.`,
     });
     return null;
   }
+  /** Next up 152: this flow's open hash once broadcast — the only guard record this flow may clear. */
+  const openSent: { hash: Hex | null } = { hash: null };
   if (!input.predictedAccount) {
     // Next up 45: a live deployment whose account read failed — say that, not "no deployment".
     emit({ type: "blocked", step: 1, reason: "Your Oilskin account could not be read just now, so nothing can be signed until it is. Nothing was signed. Try again in a minute." });
@@ -552,7 +555,7 @@ export async function runOpen(
       const spec = encodeOpenWrite(input, permit, band);
       // Next up 46 (RT-20261126-7): once the open is sent, a receipt read that fails (a 429, a timeout) must never send
       // the owner back to the start — "Try again" signed a second permit and a second open of the same size.
-      const sent: { hash: Hex | null } = { hash: null };
+      const sent = openSent;
       const tap: Emit = (e) => {
         if (e.type === "submitted" && e.step === c.step) {
           sent.hash = e.hash;
@@ -578,10 +581,10 @@ export async function runOpen(
         return { account: input.predictedAccount, unconfirmed: { step: c.step, hash: sent.hash } };
       }
       if (!hash) {
-        clearOpenSent(); // mined and reverted, or cancelled / replaced: nothing opened, so starting again is right
+        if (sent.hash) clearOpenSent(ctx.owner, sent.hash); // mined and reverted, or cancelled / replaced: nothing opened
         return null;
       }
-      markOpenLanded(ctx.owner); // Next up 152: until the flow ends, a reload or a re-run is refused (no second open)
+      markOpenLanded(ctx.owner, hash); // Next up 152: until the flow ends, a reload or a re-run is refused (no second open)
     } else if (c.kind === "keeper-asset") {
       // Review of Next up 44: the list holds a previous contract, so the open did not consent for the keeper; the
       // owner's explicit allow, the list shown. The position is OPEN here: nothing may return null or throw (a "Try
@@ -616,7 +619,7 @@ export async function runOpen(
         // Next up 153: no sizing at all (a caller that passed no limits) is refused by name, never signed with no
         // lines — `account.grant` replaces every line, so an empty grant deletes every budget the keeper holds.
         emit({ type: "blocked", step: c.step, reason: `The keeper permission was not built: ${grantLimits instanceof Error ? grantLimits.message : "it has no budgets to set"}. Your position is open; you can grant it later from the dashboard.` });
-        return openFlowEnded(opened);
+        return openFlowEnded(ctx.owner, openSent.hash, opened);
       }
       // Next up 130 (review): the wallet prompts and the open took time — another tab may have opened a position or
       // borrowed meanwhile. Only this open's own position and borrow may have appeared since the check above.
@@ -626,7 +629,7 @@ export async function runOpen(
         const changed = now_ ? sizingChanged({ ...checkedBasis, deployed: true }, now_, { newIds: input.strategy === "lp" ? 1 : 0, extraDebtUsdc: input.borrowUsdc }) : "your account could not be re-read";
         if (changed) {
           emit({ type: "blocked", step: c.step, reason: `The keeper permission was not sent: ${changed}, so it would have been sized without that. Your position is open; grant the keeper permission from the dashboard, which sizes it from everything the account holds.` });
-          return openFlowEnded(opened);
+          return openFlowEnded(ctx.owner, openSent.hash, opened);
         }
       }
       let spec: WriteSpec;
@@ -634,22 +637,22 @@ export async function runOpen(
         spec = encodeGrantWrite({ account: input.predictedAccount, deployment: d, tokenLimits: grantDecision.lines, nowSeconds: ctx.nowSeconds() });
       } catch (e) {
         emit({ type: "blocked", step: c.step, reason: `The keeper permission could not be built: ${(e as Error).message} Your position is open; you can grant it later from the dashboard.` });
-        return openFlowEnded(opened);
+        return openFlowEnded(ctx.owner, openSent.hash, opened);
       }
       try {
         await guardedWrite(ctx, c.step, spec, emit);
       } catch (e) {
         emit({ type: "failed", step: c.step, error: `${shortenRevert((e as Error).message ?? String(e))} Your position is open; you can grant the keeper permission later from the dashboard.` });
       }
-      return openFlowEnded(opened);
+      return openFlowEnded(ctx.owner, openSent.hash, opened);
     }
   }
-  return openFlowEnded({ account: input.predictedAccount });
+  return openFlowEnded(ctx.owner, openSent.hash, { account: input.predictedAccount });
 }
 
 /** Next up 152: the open flow ended with the position open and every later step done or refused by name — no guard left. */
-function openFlowEnded<T>(r: T): T {
-  clearOpenSent();
+function openFlowEnded<T>(owner: Address, hash: Hex | null, r: T): T {
+  if (hash) clearOpenSent(owner, hash);
   return r;
 }
 

@@ -79,7 +79,9 @@ export function nextPendingStep(flow: InflightFlow): InflightStep | undefined {
  * finish. Read only to refuse: a tampered record can stop an open, never change what is signed; an unreadable or
  * malformed one is no guard (the exposure before this item, never worse).
  */
-const OPEN_KEY = "oilskin.openSent";
+/** One record per wallet (review of Next up 152: one shared key let another wallet's open overwrite or clear it). */
+const OPEN_KEY_PREFIX = "oilskin.openSent:";
+const openKey = (wallet: string) => OPEN_KEY_PREFIX + wallet.toLowerCase();
 
 export interface OpenSent {
   step: number;
@@ -87,22 +89,22 @@ export interface OpenSent {
   landed: boolean;
 }
 
-function readOpenSent(): (OpenSent & { wallet: string }) | null {
+function readOpenSent(wallet: string): OpenSent | null {
   try {
-    const raw = window.localStorage.getItem(OPEN_KEY);
+    const raw = window.localStorage.getItem(openKey(wallet));
     if (!raw) return null;
     const r = JSON.parse(raw) as Record<string, unknown>;
-    if (!r || typeof r.wallet !== "string" || typeof r.step !== "number" || typeof r.landed !== "boolean") return null;
+    if (!r || typeof r.step !== "number" || typeof r.landed !== "boolean") return null;
     if (typeof r.hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(r.hash)) return null;
-    return { wallet: r.wallet, step: r.step, hash: r.hash as `0x${string}`, landed: r.landed };
+    return { step: r.step, hash: r.hash as `0x${string}`, landed: r.landed };
   } catch {
     return null;
   }
 }
 
-function writeOpenSent(r: OpenSent & { wallet: string }): void {
+function writeOpenSent(wallet: string, r: OpenSent): void {
   try {
-    window.localStorage.setItem(OPEN_KEY, JSON.stringify(r));
+    window.localStorage.setItem(openKey(wallet), JSON.stringify(r));
   } catch {
     /* ignore */
   }
@@ -110,26 +112,32 @@ function writeOpenSent(r: OpenSent & { wallet: string }): void {
 
 /** The open was broadcast (its hash is known); its result is not read yet. */
 export function markOpenSent(wallet: string, step: number, hash: `0x${string}`): void {
-  writeOpenSent({ wallet, step, hash, landed: false });
+  writeOpenSent(wallet, { step, hash, landed: false });
 }
 
-/** The open's receipt read success; the steps after it (the keeper's allow, the grant) have not finished. */
-export function markOpenLanded(wallet: string): void {
-  const r = readOpenSent();
-  if (r && r.wallet.toLowerCase() === wallet.toLowerCase()) writeOpenSent({ ...r, landed: true });
+/** The open `hash` read success; the steps after it (the keeper's allow, the grant) have not finished. */
+export function markOpenLanded(wallet: string, hash: `0x${string}`): void {
+  const r = readOpenSent(wallet);
+  if (r && r.hash.toLowerCase() === hash.toLowerCase()) writeOpenSent(wallet, { ...r, landed: true });
 }
 
-export function clearOpenSent(): void {
+/**
+ * Forget this wallet's guard. With `hash`, only a record of that open: a flow ending in one tab never clears the guard
+ * another tab wrote for its own open (review of Next up 152).
+ */
+export function clearOpenSent(wallet: string, hash?: `0x${string}`): void {
   try {
-    window.localStorage.removeItem(OPEN_KEY);
+    if (hash) {
+      const r = readOpenSent(wallet);
+      if (r && r.hash.toLowerCase() !== hash.toLowerCase()) return;
+    }
+    window.localStorage.removeItem(openKey(wallet));
   } catch {
     /* ignore */
   }
 }
 
-/** The guard for this wallet (compared case-insensitively), or null. */
+/** The guard for this wallet (case-insensitive), or null. */
 export function sentOpenOf(wallet: string): OpenSent | null {
-  const r = readOpenSent();
-  if (!r || r.wallet.toLowerCase() !== wallet.toLowerCase()) return null;
-  return { step: r.step, hash: r.hash, landed: r.landed };
+  return readOpenSent(wallet);
 }

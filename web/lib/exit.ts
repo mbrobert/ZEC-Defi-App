@@ -379,9 +379,11 @@ export async function runBaseExit(
   if (late) throw new Error(late);
   if (q.refundTo.toLowerCase() !== ctx.owner.toLowerCase()) throw new Error("This quote refunds to another wallet, so it is not sent from this one. Nothing has been sent.");
   let stopped: string | null = null;
+  let transferNotRun = false;
   const emit: Emit = (e) => {
     if (e.type === "blocked") stopped = e.reason;
     if (e.type === "failed") stopped = e.error;
+    if (e.type === "failed" && e.step === 2 && e.notRun) transferNotRun = true;
     // The transfer is out the moment it is submitted, whatever its confirmation does (fresh-eyes review H1).
     if (e.type === "submitted" && e.step === 2) onSubmitted(e.hash);
   };
@@ -408,6 +410,11 @@ export async function runBaseExit(
     if (isEvmWalletRefusal(e)) throw new Error("You declined the transfer in your wallet. Nothing was sent to the bridge; your USDC is in your own wallet.");
     throw Object.assign(new Error("Your wallet did not say whether the transfer went out, so it may already be on its way. Do not send again; the status below follows the bridge."), { exitMaybeSent: true as const, cause: e });
   }
+  if (!hash && transferNotRun) {
+    // Review of Next up 152: the wallet cancelled or replaced the transfer at its nonce, so it never ran — said as that,
+    // not as "Sent" (Send stays shut for this address all the same: take a fresh quote).
+    throw Object.assign(new Error(`${stopped} Nothing went to the bridge; your USDC is in your own wallet. Take a fresh quote to send again.`), { exitCancelled: true as const });
+  }
   if (!hash) throw new Error(stopped ?? "The transfer did not complete.");
   return hash;
 }
@@ -430,6 +437,11 @@ export function isEvmWalletRefusal(e: unknown): boolean {
  * Whether a failed exit send may still have gone out, so Send must stay shut for this address: the Solana send's
  * `maybeSentUntilHeight` (RT-20261128-2) or the Base transfer's `exitMaybeSent` (RT-20261128-61).
  */
+/** Review of Next up 152: the exit transfer was cancelled or replaced in the wallet — it never ran. */
+export function exitSendCancelled(e: unknown): boolean {
+  return e !== null && typeof e === "object" && (e as { exitCancelled?: unknown }).exitCancelled === true;
+}
+
 export function exitSendMayHaveGone(e: unknown): boolean {
   return e !== null && typeof e === "object" && ("maybeSentUntilHeight" in e || (e as { exitMaybeSent?: unknown }).exitMaybeSent === true);
 }

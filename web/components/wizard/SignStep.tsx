@@ -81,6 +81,12 @@ export default function SignStep({
   const [grantNotAsked, setGrantNotAsked] = useState(false);
   const [resumed, setResumed] = useState<InflightFlow | null>(null);
   const flowId = useRef<string>(`${flowKind}-${Date.now().toString(36)}`);
+  /**
+   * Review of Next up 152: once this page has started a flow, its own events own the panels — the after-reload read
+   * never runs again on this mount (a wallet reconnect or flicker re-running the effect mid-flow must not swap the
+   * in-session panel for the after-reload one, whose release is reload-only).
+   */
+  const startedHere = useRef(false);
   const signable = mode === "demo" || planIsSignable(calls);
   const finished = account !== null;
   const nextStep = calls.find((c) => c.required && states[c.step] !== "done" && states[c.step] !== "skipped");
@@ -106,7 +112,13 @@ export default function SignStep({
 
   // Resume: a previous flow was interrupted (tab closed while signing / waiting).
   useEffect(() => {
-    if (mode !== "live") return;
+    if (mode !== "live" || startedHere.current) return;
+    // Review of Next up 152: a wallet switch drops the previous wallet's after-reload panels (its guard stays in its own
+    // record, and comes back with that wallet); an in-session panel (account known) is never one of them.
+    setLandedOpen(null);
+    setOpenLanded(false);
+    setRecheck({ busy: false, note: null });
+    setUnconfirmed((u) => (u && u.account === null ? null : u));
     // Next up 152: an open this browser sent and never saw finish is shown first, in place of Start (runOpen refuses
     // anyway; the owner should see why before pressing anything).
     const sent = flowKind === "open" ? sentOpenOf(owner) : null;
@@ -114,7 +126,7 @@ export default function SignStep({
       const step = calls.find((c) => c.kind === "open")?.step ?? sent.step;
       setStates((st) => ({ ...st, [step]: "submitted" }));
       setTxs((t) => ({ ...t, [step]: sent.hash }));
-      setUnconfirmed({ step, hash: sent.hash, grantLeft: false, account: null, reason: `You left this page after your open was sent (transaction ${sent.hash}); its result was never read here. Do not sign again. Check again, or check Positions; the transaction goes on on-chain either way.` });
+      setUnconfirmed({ step, hash: sent.hash, grantLeft: false, account: null, reason: `You left this page after your open was sent (transaction ${sent.hash}); its result was never read here. Do not sign again. Check again, or check Positions; once sent, a transaction is mined or dropped whether or not this page is open.` });
       return;
     }
     if (sent?.landed) setLandedOpen(sent);
@@ -200,7 +212,7 @@ export default function SignStep({
         // Next up 152: after a reload — the open landed; the steps after it were never asked on this page.
         setStates((s) => ({ ...s, [unconfirmed.step]: "done" }));
         setOpenLanded(true);
-        clearOpenSent();
+        clearOpenSent(owner, unconfirmed.hash);
         clearInflight();
         setRecheck({ busy: false, note: "Your open landed. Go to Positions to see it. The steps after it were not asked on this page: grant the keeper permission from the dashboard if Positions says it is missing." });
       } else if (r.status === "success" && unconfirmed.account) {
@@ -210,14 +222,14 @@ export default function SignStep({
         setGrantNotAsked(unconfirmed.grantLeft);
         persist(n, txs, unconfirmed.account);
         clearInflight();
-        clearOpenSent(); // Next up 152: resolved — the open landed and the page says the keeper permission was not asked
+        clearOpenSent(owner, unconfirmed.hash); // Next up 152: resolved — the open landed and the page says the keeper permission was not asked
         onDone?.(unconfirmed.account);
         setRecheck({ busy: false, note: null });
       } else {
         setStates((s) => ({ ...s, [unconfirmed.step]: "failed" }));
         setOpenReverted(true);
         clearInflight(); // nothing is in flight any more: a reload must not warn about this open
-        clearOpenSent();
+        clearOpenSent(owner, unconfirmed.hash);
         setRecheck({ busy: false, note: "The transaction was mined but reverted, so nothing was opened (the network fee was spent). Starting again from the beginning is safe." });
       }
     } catch (e) {
@@ -229,6 +241,7 @@ export default function SignStep({
     setRunning(true);
     setBlocked(null);
     setResumed(null);
+    startedHere.current = true;
     try {
       if (mode === "demo") {
         for (const c of calls) {
@@ -246,6 +259,11 @@ export default function SignStep({
         // Sent, result unread: the flow is NOT complete — the inflight record keeps the open's hash, so a reload shows
         // "check Positions before signing again" — and nothing here offers to sign again.
         setUnconfirmed((u) => (u ? { ...u, account: res.account } : { step: res.unconfirmed!.step, hash: res.unconfirmed!.hash, reason: "", grantLeft: false, account: res.account }));
+      } else if (!res && flowKind === "open") {
+        // Review of Next up 152: runOpen refused because an earlier open of this wallet landed and its later steps never
+        // finished — show the landed panel its words point to (its release is the owner saying they checked).
+        const g = sentOpenOf(owner);
+        if (g?.landed) setLandedOpen(g);
       } else if (res) {
         setAccount(res.account);
         persist({ ...states }, txs, res.account);
@@ -419,12 +437,20 @@ export default function SignStep({
               Positions and the transaction link, forget it; that leads to a fresh page. A still-pending open reads the
               same, so the words say to check the link says dropped or replaced, not pending. */}
           {unconfirmed.account === null && recheck.notFound && !recheck.busy && !openReverted && !openLanded && (
-            <p className="mt-3 text-[12.5px] text-oil-ink3" data-testid="sign-forget-note">
-              If Positions does not show this position and the transaction link says the transaction was dropped or replaced — not pending — it never ran.{" "}
-              <a className="btn-quiet text-[12.5px]" href="/new" data-testid="sign-forget-open" onClick={() => clearOpenSent()}>
-                Positions does not show it — forget this open and start on a fresh page
-              </a>
-            </p>
+            <div className="mt-3 text-[12.5px] text-oil-ink3" data-testid="sign-forget-note">
+              <p>
+                A sped-up open lands under a new transaction, so this link can find nothing while Positions shows the position: if Positions shows it, it landed.{" "}
+                <a className="btn-quiet text-[12.5px]" href="/dashboard" data-testid="sign-open-seen" onClick={() => clearOpenSent(owner, unconfirmed.hash)}>
+                  Positions shows it — go there
+                </a>
+              </p>
+              <p className="mt-1">
+                If Positions does not show it and the transaction link says it was dropped, or replaced by a cancel — not pending — it never ran.{" "}
+                <a className="btn-quiet text-[12.5px]" href="/new" data-testid="sign-forget-open" onClick={() => clearOpenSent(owner, unconfirmed.hash)}>
+                  Positions does not show it — forget this open and start on a fresh page
+                </a>
+              </p>
+            </div>
           )}
         </div>
       ) : landedOpen && !finished ? (
@@ -440,7 +466,7 @@ export default function SignStep({
             <Link href="/dashboard" className="btn-brass">
               Go to Positions
             </Link>
-            <button className="btn-ghost" data-testid="sign-open-landed-dismiss" onClick={() => { clearOpenSent(); setLandedOpen(null); }}>
+            <button className="btn-ghost" data-testid="sign-open-landed-dismiss" onClick={() => { clearOpenSent(owner, landedOpen.hash); setLandedOpen(null); }}>
               I have checked — open another
             </button>
           </div>

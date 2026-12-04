@@ -106,10 +106,13 @@ test("attack: tamper with localStorage (XSS or an extension) to change what is s
   // Next up 152 (founder-approved 2026-12-03): runOpen reads the browser's open guard — through exactly these four
   // helpers, and only to refuse (a tampered record can stop an open, never change what is signed). Any other storage
   // import onto the signing path fails here, so the regex above cannot be passed by moving a read behind ./inflight.
-  for (const p of ["lib/plan.ts", "lib/quote.ts", "lib/cow.ts", "lib/reads.ts", "lib/solana/execute.ts", "lib/solana/instructions.ts", "lib/solana/plan.ts", "lib/solana/loop.ts"]) {
-    assert.doesNotMatch(read(join(WEB, p)), /from "\.\/inflight"|from "\.\.\/inflight"|@\/lib\/inflight/, p);
-  }
-  const imp = read(join(WEB, "lib/execute.ts")).match(/import \{([^}]*)\} from "\.\/inflight";/);
+  // Review of 152: the importer set is measured over every lib file, not a hand-written list, so a new signing-path
+  // module that reached the record would fail here.
+  const libImporters = SRC.filter((f) => rel(f).startsWith("lib/") && rel(f) !== "lib/inflight.ts" && /["'](?:\.{1,2}\/(?:lib\/)?inflight|@\/lib\/inflight)["']/.test(read(f))).map(rel).sort();
+  assert.deepEqual(libImporters, ["lib/execute.ts"]);
+  const exec = read(join(WEB, "lib/execute.ts"));
+  assert.equal([...exec.matchAll(/(?:from|import\()\s*["'](?:\.\/inflight|@\/lib\/inflight)["']/g)].length, 1);
+  const imp = exec.match(/import \{([^}]*)\} from "\.\/inflight";/);
   assert.deepEqual(imp ? imp[1]!.split(",").map((x) => x.trim()).filter(Boolean).sort() : [], ["clearOpenSent", "markOpenLanded", "markOpenSent", "sentOpenOf"]);
 });
 

@@ -26,7 +26,8 @@ const ACCOUNT = "0x2222222222222222222222222222222222222222" as Address;
 const SIG = ("0x" + "cd".repeat(65)) as Hex;
 const HASH = ("0x" + "11".repeat(32)) as Hex;
 const REPLACEMENT = ("0x" + "22".repeat(32)) as Hex;
-const KEY = "oilskin.openSent";
+/** The guard is one record per wallet (review of Next up 152). */
+const KEY = `oilskin.openSent:${OWNER.toLowerCase()}`;
 
 const input = (over: Partial<OpenPlanInput> = {}): OpenPlanInput => ({
   owner: OWNER,
@@ -105,7 +106,7 @@ const isOpen = (w: WriteSpec) => w.functionName === "createAccountAndExec" || w.
 const openStep = (i = input()) => buildOpenPlan(i).find((p) => p.kind === "open")!.step;
 const openRecord = (store: Map<string, string>) => {
   const raw = store.get(KEY);
-  return raw ? (JSON.parse(raw) as { wallet: string; hash: Hex; landed: boolean }) : null;
+  return raw ? (JSON.parse(raw) as { hash: Hex; landed: boolean }) : null;
 };
 
 test("152: after a reload, an open this wallet sent and never read stops runOpen before any read or prompt", () =>
@@ -126,7 +127,7 @@ test("152: after a reload, an open this wallet sent and never read stops runOpen
 test("152: an open that LANDED whose later steps never finished (tab closed, or a throw after it) stops runOpen too", () =>
   withStore(async () => {
     markOpenSent(OWNER, 2, HASH);
-    markOpenLanded(OWNER);
+    markOpenLanded(OWNER, HASH);
     const { c, writes, typed } = ctx();
     const ev: StepEvent[] = [];
     assert.equal(await runOpen(c, input(), buildOpenPlan(input()), (e) => ev.push(e)), null);
@@ -168,11 +169,17 @@ test("152: sentOpenOf matches the wallet case-insensitively and reads sent / lan
     markOpenSent(OWNER, 3, HASH);
     assert.deepEqual(sentOpenOf(OWNER.toUpperCase().replace("0X", "0x")), { step: 3, hash: HASH, landed: false });
     assert.equal(sentOpenOf(OTHER), null);
-    markOpenLanded(OTHER);
+    markOpenLanded(OTHER, HASH);
     assert.equal(sentOpenOf(OWNER)?.landed, false, "another wallet cannot mark this one landed");
-    markOpenLanded(OWNER);
+    markOpenLanded(OWNER, REPLACEMENT);
+    assert.equal(sentOpenOf(OWNER)?.landed, false, "only the open that was read can be marked landed");
+    markOpenLanded(OWNER, HASH);
     assert.equal(sentOpenOf(OWNER)?.landed, true);
-    clearOpenSent();
+    clearOpenSent(OWNER, REPLACEMENT);
+    assert.ok(sentOpenOf(OWNER), "a clear naming another open leaves this one");
+    clearOpenSent(OTHER);
+    assert.ok(sentOpenOf(OWNER), "another wallet's clear leaves this one");
+    clearOpenSent(OWNER);
     assert.equal(sentOpenOf(OWNER), null);
   }));
 
@@ -187,7 +194,7 @@ test("152: runOpen writes the guard itself — sent when the open is broadcast, 
     });
     assert.deepEqual(await runOpen(c, input(), buildOpenPlan(input()), () => {}), { account: ACCOUNT });
     const atOpen = seen.find((r) => r?.hash === HASH);
-    assert.ok(atOpen && atOpen.landed === false && atOpen.wallet.toLowerCase() === OWNER.toLowerCase(), JSON.stringify(seen));
+    assert.ok(atOpen && atOpen.landed === false, JSON.stringify(seen)); // under this wallet's own key
     assert.equal(store.get(KEY), undefined, "a finished flow leaves no guard");
   }));
 
@@ -252,6 +259,29 @@ test("152: isReceiptNotFound is true only for the node saying it has no receipt 
   assert.equal(isReceiptNotFound(undefined), false);
 });
 
+test("review of 152: another wallet's open in this browser neither overwrites nor clears this wallet's guard", () =>
+  withStore(async () => {
+    markOpenSent(OWNER, 2, HASH);
+    const other = ctx();
+    other.c.owner = OTHER;
+    assert.deepEqual(await runOpen(other.c, input({ owner: OTHER }), buildOpenPlan(input({ owner: OTHER })), () => {}), { account: ACCOUNT }, "the other wallet opens");
+    assert.deepEqual(sentOpenOf(OWNER), { step: 2, hash: HASH, landed: false }, "this wallet's guard is untouched");
+    const mine = ctx();
+    assert.equal(await runOpen(mine.c, input(), buildOpenPlan(input()), () => {}), null, "and still refuses");
+  }));
+
+test("review of 152: a flow ending in one tab never clears the guard another tab wrote for its own open", () =>
+  withStore(async (store) => {
+    // Tab A's open (HASH) is broadcast; before its flow ends, tab B (same wallet, passed its check earlier) writes its
+    // own open. A's flow ending must leave B's record.
+    const { c } = ctx(() => {
+      store.set(KEY, JSON.stringify({ step: 2, hash: REPLACEMENT, landed: false }));
+      return { status: "success" };
+    });
+    assert.deepEqual(await runOpen(c, input(), buildOpenPlan(input()), () => {}), { account: ACCOUNT });
+    assert.deepEqual(sentOpenOf(OWNER), { step: 2, hash: REPLACEMENT, landed: false });
+  }));
+
 const NEW = readFileSync(join(__dirname, "..", "app", "new", "page.tsx"), "utf8");
 const DASH = readFileSync(join(__dirname, "..", "app", "dashboard", "page.tsx"), "utf8");
 const SIGN = readFileSync(join(__dirname, "..", "components", "wizard", "SignStep.tsx"), "utf8");
@@ -269,6 +299,12 @@ test("152: SignStep — a reload shows the unread-open panel (account unknown) o
   assert.match(mount, /sentOpenOf\(owner\)/);
   assert.match(mount, /setUnconfirmed\(\{[^}]*account: null/);
   assert.match(mount, /setLandedOpen\(/);
+  // Review of 152: never on a mount that started a flow (a reconnect or flicker mid-flow), and a wallet switch drops
+  // the previous wallet's after-reload panels.
+  assert.match(mount, /if \(mode !== "live" \|\| startedHere\.current\) return;/);
+  assert.match(mount, /setUnconfirmed\(\(u\) => \(u && u\.account === null \? null : u\)\)/);
+  assert.match(SIGN.slice(SIGN.indexOf("async function start")), /startedHere\.current = true;/);
+  assert.doesNotMatch(SIGN, /goes on on-chain either way/, "a sent open may still be dropped: the words never say it goes on");
   // Start is offered only when neither panel is up.
   assert.match(SIGN, /\{unconfirmed && !finished \? \(/);
   assert.match(SIGN, /\) : landedOpen && !finished \? \(/);
@@ -282,7 +318,11 @@ test("152: forgetting an unread open is offered only after a reload AND a node t
   assert.match(gate![1]!, /!openLanded/);
   const forget = SIGN.slice(SIGN.indexOf('data-testid="sign-forget-open"') - 200, SIGN.indexOf('data-testid="sign-forget-open"') + 200);
   assert.match(forget, /href="\/new"/, "a fresh page, as Next up 46's review asked — never Start on this one");
-  assert.match(forget, /clearOpenSent\(\)/);
+  assert.match(forget, /clearOpenSent\(owner, unconfirmed\.hash\)/);
+  // A sped-up open landed under another hash: the owner who sees it on Positions has an honest release too.
+  assert.match(SIGN, /data-testid="sign-open-seen" onClick=\{\(\) => clearOpenSent\(owner, unconfirmed\.hash\)\}/);
+  assert.match(SIGN, /replaced by a cancel/);
+  assert.doesNotMatch(SIGN, /clearOpenSent\(\)/, "every release names its wallet");
   assert.match(SIGN, /notFound: isReceiptNotFound\(e\)/, "the flag comes from the error itself, not its words");
   // The in-session panel has no way back to Start on this page (Next up 46).
   assert.doesNotMatch(SIGN, /setUnconfirmed\(null\)/);
@@ -290,14 +330,19 @@ test("152: forgetting an unread open is offered only after a reload AND a node t
 
 test("152: the landed panel's release is an explicit Dismiss, and start() does not hide it", () => {
   const landed = SIGN.slice(SIGN.indexOf('data-testid="sign-open-landed"'), SIGN.indexOf('data-testid="sign-open-landed"') + 1600);
-  assert.match(landed, /clearOpenSent\(\);\s*setLandedOpen\(null\)/);
+  assert.match(landed, /clearOpenSent\(owner, landedOpen\.hash\);\s*setLandedOpen\(null\)/);
   const start = SIGN.slice(SIGN.indexOf("async function start"), SIGN.indexOf("return (\n"));
-  assert.doesNotMatch(start, /setLandedOpen/);
+  assert.doesNotMatch(start, /setLandedOpen\(null\)/, "start() never hides the landed panel");
+  // Review of 152: a refusal for a landed open shows the panel its words point to.
+  assert.match(start, /const g = sentOpenOf\(owner\);\s*if \(g\?\.landed\) setLandedOpen\(g\);/);
 });
 
 test("152: runOpen reads the browser only through the four open-guard helpers, and only to refuse", () => {
+  // Every way execute.ts could reach the browser record: one named import, exactly these four names.
+  const all = [...EXEC.matchAll(/(?:from|import\()\s*["'](?:\.\/inflight|@\/lib\/inflight|\.\.\/lib\/inflight)["']/g)];
+  assert.equal(all.length, 1, "one import of the browser record");
   const imp = EXEC.match(/import \{([^}]*)\} from "\.\/inflight";/);
-  assert.ok(imp, "execute.ts imports from ./inflight");
+  assert.ok(imp, "execute.ts imports from ./inflight by name");
   assert.deepEqual(imp![1]!.split(",").map((s) => s.trim()).filter(Boolean).sort(), ["clearOpenSent", "markOpenLanded", "markOpenSent", "sentOpenOf"]);
   assert.equal((EXEC.match(/sentOpenOf\(/g) ?? []).length, 1, "read once, at the top of runOpen");
 });
