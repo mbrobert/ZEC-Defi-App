@@ -18,7 +18,7 @@ import { useMode } from "@/lib/mode";
 import { BASE_STALE_MARKET_WORDS, canSignWithMarketSource } from "@/lib/solana/sign-gate";
 import { fromAtomic } from "@/lib/math";
 import { buildOpenPlan, deadlineFromNow, lpEntriesClosedLine, UNWIND_SELECTOR, type OpenPlanInput } from "@/lib/plan";
-import { cbZecCapNeeded, cbZecGrantPriceUsd, grantCapPrices, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, type Emit } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, grantCapPrices, GrantTokenUnknown, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, poolImpliedUsdPrices, readPermit2Allowance, runOpen, waitForOwnReceipt, type Emit } from "@/lib/execute";
 import { WIZARD_STEPS, clampEntryHf, defaultWizardState, deriveReview, hfBoundsFor, needsHfAcknowledgment, needsLowHfAcknowledgment, otherBooksFor, type WizardState } from "@/lib/wizard";
 import { DEMO_ACCOUNT } from "@/lib/demo";
 import { cbZecProbeSubjects, probeB20Policy } from "@/lib/b20";
@@ -448,10 +448,7 @@ function Wizard() {
           chainId: s.chainId,
           writeContract: (spec) => writeContractAsync({ address: spec.address, abi: spec.abi as never, functionName: spec.functionName, args: spec.args as never, chainId: CHAIN_ID }),
           signTypedData: (td) => signTypedDataAsync(td as never),
-          waitForReceipt: async (hash) => {
-            const rc = await publicClient.waitForTransactionReceipt({ hash });
-            return { status: rc.status };
-          },
+          waitForReceipt: (hash) => waitForOwnReceipt(publicClient, hash),
         },
         read: publicClient as never,
         gas: publicClient as never,

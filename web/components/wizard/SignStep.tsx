@@ -5,10 +5,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Address, Hex } from "viem";
 import { shortAddress } from "@zyo/shared";
 import { BASE_CHAIN } from "@/lib/chain";
-import type { Emit, OpenResult, StepEvent } from "@/lib/execute";
+import { isReceiptNotFound, type Emit, type OpenResult, type StepEvent } from "@/lib/execute";
 import type { QuotedSwap } from "@/lib/plan";
 import type { GasAssessment } from "@/lib/gas";
-import { clearInflight, isInterrupted, loadInflight, saveInflight, type InflightFlow, type InflightStep } from "@/lib/inflight";
+import { clearInflight, clearOpenSent, isInterrupted, loadInflight, saveInflight, sentOpenOf, type InflightFlow, type InflightStep, type OpenSent } from "@/lib/inflight";
 import { planIsSignable, type PlannedCall } from "@/lib/plan";
 import { useMode } from "@/lib/mode";
 import type { SigningOff } from "@/lib/signingOff";
@@ -67,10 +67,16 @@ export default function SignStep({
   const [running, setRunning] = useState(false);
   const [account, setAccount] = useState<Address | null>(null);
   /** Next up 46: the open was sent but its result could not be read — the flow ends; nothing is signed again. */
-  const [unconfirmed, setUnconfirmed] = useState<{ step: number; hash: Hex; reason: string; account: Address; grantLeft: boolean } | null>(null);
+  /** `account` null (Next up 152): shown after a reload — this page never learnt the account; Positions knows it. */
+  const [unconfirmed, setUnconfirmed] = useState<{ step: number; hash: Hex; reason: string; account: Address | null; grantLeft: boolean } | null>(null);
   /** The re-read found the open reverted: nothing was opened, and starting again (a fresh page) is safe. */
   const [openReverted, setOpenReverted] = useState(false);
-  const [recheck, setRecheck] = useState<{ busy: boolean; note: string | null }>({ busy: false, note: null });
+  /** Next up 152: the re-read after a reload found the open landed; the steps after it were never asked here. */
+  const [openLanded, setOpenLanded] = useState(false);
+  /** Next up 152: an open from this browser landed but its later steps never finished — shown in place of Start. */
+  const [landedOpen, setLandedOpen] = useState<OpenSent | null>(null);
+  /** `notFound`: the last re-read failed because the node has no receipt (not a 429 or a timeout) — Next up 152. */
+  const [recheck, setRecheck] = useState<{ busy: boolean; note: string | null; notFound?: boolean }>({ busy: false, note: null });
   /** The open landed after an unconfirmed read: the done card says the keeper permission was not asked. */
   const [grantNotAsked, setGrantNotAsked] = useState(false);
   const [resumed, setResumed] = useState<InflightFlow | null>(null);
@@ -101,8 +107,20 @@ export default function SignStep({
   // Resume: a previous flow was interrupted (tab closed while signing / waiting).
   useEffect(() => {
     if (mode !== "live") return;
+    // Next up 152: an open this browser sent and never saw finish is shown first, in place of Start (runOpen refuses
+    // anyway; the owner should see why before pressing anything).
+    const sent = flowKind === "open" ? sentOpenOf(owner) : null;
+    if (sent && !sent.landed) {
+      const step = calls.find((c) => c.kind === "open")?.step ?? sent.step;
+      setStates((st) => ({ ...st, [step]: "submitted" }));
+      setTxs((t) => ({ ...t, [step]: sent.hash }));
+      setUnconfirmed({ step, hash: sent.hash, grantLeft: false, account: null, reason: `You left this page after your open was sent (transaction ${sent.hash}); its result was never read here. Do not sign again. Check again, or check Positions; the transaction goes on on-chain either way.` });
+      return;
+    }
+    if (sent?.landed) setLandedOpen(sent);
     const prev = loadInflight();
     if (prev && !prev.completedAt && prev.kind === flowKind && prev.wallet.toLowerCase() === owner.toLowerCase() && isInterrupted(prev)) setResumed(prev);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once per wallet: a later plan change must not re-raise a panel the owner dismissed
   }, [mode, flowKind, owner]);
 
   // Persist every change while a live flow is in progress.
@@ -178,24 +196,32 @@ export default function SignStep({
     setRecheck({ busy: true, note: null });
     try {
       const r = await checkReceipt(unconfirmed.hash);
-      if (r.status === "success") {
+      if (r.status === "success" && !unconfirmed.account) {
+        // Next up 152: after a reload — the open landed; the steps after it were never asked on this page.
+        setStates((s) => ({ ...s, [unconfirmed.step]: "done" }));
+        setOpenLanded(true);
+        clearOpenSent();
+        clearInflight();
+        setRecheck({ busy: false, note: "Your open landed. Go to Positions to see it. The steps after it were not asked on this page: grant the keeper permission from the dashboard if Positions says it is missing." });
+      } else if (r.status === "success" && unconfirmed.account) {
         const n = { ...states, [unconfirmed.step]: "done" as StepState };
         setStates(n);
         setAccount(unconfirmed.account);
         setGrantNotAsked(unconfirmed.grantLeft);
-        setUnconfirmed(null);
         persist(n, txs, unconfirmed.account);
         clearInflight();
+        clearOpenSent(); // Next up 152: resolved — the open landed and the page says the keeper permission was not asked
         onDone?.(unconfirmed.account);
         setRecheck({ busy: false, note: null });
       } else {
         setStates((s) => ({ ...s, [unconfirmed.step]: "failed" }));
         setOpenReverted(true);
         clearInflight(); // nothing is in flight any more: a reload must not warn about this open
+        clearOpenSent();
         setRecheck({ busy: false, note: "The transaction was mined but reverted, so nothing was opened (the network fee was spent). Starting again from the beginning is safe." });
       }
     } catch (e) {
-      setRecheck({ busy: false, note: `Still could not read the result (${(e as Error).message?.split("\n")[0] ?? String(e)}). Do not sign again; check Positions, or try this again in a minute.` });
+      setRecheck({ busy: false, notFound: isReceiptNotFound(e), note: `Still could not read the result (${(e as Error).message?.split("\n")[0] ?? String(e)}). Do not sign again; check Positions, or try this again in a minute.` });
     }
   }
 
@@ -365,9 +391,9 @@ export default function SignStep({
       {unconfirmed && !finished ? (
         <div className="card note-warn p-5" role="alert" data-testid="sign-unconfirmed">
           <div className="font-semibold">
-            {openReverted ? "The open did not happen — nothing was opened." : "Your open was sent — its result could not be read. Do not sign again."}
+            {openReverted ? "The open did not happen — nothing was opened." : openLanded ? "Your open landed." : "Your open was sent — its result could not be read. Do not sign again."}
           </div>
-          {!openReverted && <p className="mt-1 text-[13.5px] text-oil-ink2">{unconfirmed.reason}</p>}
+          {!openReverted && !openLanded && <p className="mt-1 text-[13.5px] text-oil-ink2">{unconfirmed.reason}</p>}
           <a className="mt-1 inline-block text-[12.5px] text-status-info" href={`${BASE_CHAIN.explorerUrl}/tx/${unconfirmed.hash}`} target="_blank" rel="noreferrer">
             See the transaction
           </a>
@@ -378,7 +404,7 @@ export default function SignStep({
                 Start again
               </a>
             )}
-            {checkReceipt && !openReverted && (
+            {checkReceipt && !openReverted && !openLanded && (
               <button className="btn-brass" onClick={checkAgain} disabled={recheck.busy} data-testid="sign-check-again">
                 {recheck.busy ? "Reading…" : "Check again"}
               </button>
@@ -386,6 +412,37 @@ export default function SignStep({
             <Link href="/dashboard" className="btn-ghost">
               Go to Positions
             </Link>
+          </div>
+          {/* Next up 152: a hash the wallet dropped or replaced before a reload never gets a receipt, and this page cannot
+              learn of the replacement. Only after a reload (the in-session panel never offers this, Next up 46) and only
+              when the node itself answered "no receipt" — never after a 429 or a timeout — may the owner, having checked
+              Positions and the transaction link, forget it; that leads to a fresh page. A still-pending open reads the
+              same, so the words say to check the link says dropped or replaced, not pending. */}
+          {unconfirmed.account === null && recheck.notFound && !recheck.busy && !openReverted && !openLanded && (
+            <p className="mt-3 text-[12.5px] text-oil-ink3" data-testid="sign-forget-note">
+              If Positions does not show this position and the transaction link says the transaction was dropped or replaced — not pending — it never ran.{" "}
+              <a className="btn-quiet text-[12.5px]" href="/new" data-testid="sign-forget-open" onClick={() => clearOpenSent()}>
+                Positions does not show it — forget this open and start on a fresh page
+              </a>
+            </p>
+          )}
+        </div>
+      ) : landedOpen && !finished ? (
+        <div className="card note-warn p-5" role="alert" data-testid="sign-open-landed">
+          <div className="font-semibold">Your last open from this browser landed, but the steps after it did not finish.</div>
+          <p className="mt-1 text-[13.5px] text-oil-ink2">
+            Check Positions before opening another, so you do not open it twice. If Positions says the keeper permission is missing, grant it from the dashboard.
+          </p>
+          <a className="mt-1 inline-block text-[12.5px] text-status-info" href={`${BASE_CHAIN.explorerUrl}/tx/${landedOpen.hash}`} target="_blank" rel="noreferrer">
+            See the transaction
+          </a>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Link href="/dashboard" className="btn-brass">
+              Go to Positions
+            </Link>
+            <button className="btn-ghost" data-testid="sign-open-landed-dismiss" onClick={() => { clearOpenSent(); setLandedOpen(null); }}>
+              I have checked — open another
+            </button>
           </div>
         </div>
       ) : !finished ? (

@@ -14,7 +14,7 @@ import { chainRowsToShow, fromDemo, lpUnreadableNote, mergePositions, type Posit
 import { buildClaimPlan, buildGrantPlan, buildHoldClosePlan, buildKeeperAssetPlan, buildRevokeAllPlan, holdClosableAssets, lpCloseCollateral, buildUnwindPlan, deadlineFromNow, DEFAULT_BAND_TOLERANCE_BPS, type HoldCloseInput, type PlannedCall, type UnwindPlanInput, type QuotedSwap } from "@/lib/plan";
 import { quoteErrorView, quoteUnwindSwap } from "@/lib/quote";
 import type { PositionView as UnwindPosition } from "@/lib/positions";
-import { cbZecCapNeeded, cbZecGrantPriceUsd, grantCapPrices, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runKeeperAsset, runRevokeAll, runUnwind, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
+import { cbZecCapNeeded, cbZecGrantPriceUsd, grantCapPrices, decideUnwindWithdraw, grantLineCaps, grantPoolTokenPricing, grantTokenLimits, lpVenueFor, poolImpliedUsdPrices, quoteBand, runClaim, runGrant, runHoldClose, runKeeperAsset, runRevokeAll, runUnwind, waitForOwnReceipt, type Emit, type RunContext, type UnwindWithdrawDecision } from "@/lib/execute";
 import { cbzecPins } from "@/lib/env";
 import { fmtAgo, fmtAmount, fmtHf, fmtPct, fmtUsd, fmtUsd0 } from "@/lib/format";
 import StatTile from "@/components/StatTile";
@@ -353,7 +353,7 @@ export default function DashboardPage() {
             chainId: s.chainId,
             writeContract: (spec) => writeContractAsync({ address: spec.address, abi: spec.abi as never, functionName: spec.functionName, args: spec.args as never, chainId: CHAIN_ID }),
             signTypedData: (td) => signTypedDataAsync(td as never),
-            waitForReceipt: async (hash) => ({ status: (await publicClient.waitForTransactionReceipt({ hash })).status }),
+            waitForReceipt: (hash) => waitForOwnReceipt(publicClient, hash),
           },
           read: publicClient as never,
           gas: publicClient as never,
