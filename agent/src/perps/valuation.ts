@@ -14,7 +14,9 @@
  *   UNKNOWN     — any rule failed, every failed rule named. The ladder never runs on UNKNOWN.
  * Rules, each sufficient alone to force UNKNOWN:
  *   P0 every read the health rests on answered and decoded (a precompile that does not answer stops every rung);
- *   P1 the venue's asset parameters are the deployed ones (`VenueParamsChanged` is what `protect` would say);
+ *   P1 `szDecimals` is the deployed one (`VenueParamsChanged` is what `protect` would say: the order encoding moved).
+ *      A moved `maxLeverage` is NOT fatal (RT-20261203-6): the venue measures on tier 0 of the LIVE market, so this
+ *      valuation does too, and the move is a caution; a `maxLeverage` with no whole-bps rate is fatal;
  *   P2 the mark agrees with the oracle within the venue's own bound (`MarkOracleDeviation`);
  *   P3 an independent mark, when required, exists, is fresh, and agrees with the precompile's;
  *   P4 the position is a short — a long is not this product (design §11) — and cross-margined;
@@ -32,7 +34,7 @@
  * A non-positive account value with a short open is NOT unknown: it is a distance of zero (HF 1.00), the
  * venue's engine is already entitled to act, and every rung fires.
  */
-import { MAX_SHORT_DISTANCE_BPS, equivalentHfBps, notionalE6, shortDistanceBps, type PerpPosition } from "@zyo/shared";
+import { MAX_SHORT_DISTANCE_BPS, equivalentHfBps, maintenanceMarginRateBps, notionalE6, shortDistanceBps, type PerpPosition } from "@zyo/shared";
 import type { PerpsEntry, PerpsSnapshot } from "./reader.js";
 
 export interface PerpsValuationParams {
@@ -129,14 +131,27 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   }
 
   // P1 venue parameters
-  if (s.assetInfo.szDecimals !== params.szDecimals || s.assetInfo.maxLeverage !== params.maxLeverage) {
-    reasons.push(`P1 venue parameters moved: szDecimals ${s.assetInfo.szDecimals} / maxLeverage ${s.assetInfo.maxLeverage} versus the deployed ${params.szDecimals} / ${params.maxLeverage} (protect would revert VenueParamsChanged)`);
+  // szDecimals scales every order size and price; if it moved, `protect` reverts VenueParamsChanged and no rung can go out.
+  if (s.assetInfo.szDecimals !== params.szDecimals) {
+    reasons.push(`P1 venue parameters moved: szDecimals ${s.assetInfo.szDecimals} versus the deployed ${params.szDecimals} (protect would revert VenueParamsChanged)`);
+  }
+  // RT-20261203-6: a moved maxLeverage is NOT a refusal. The venue measures the distance on tier 0 of the LIVE
+  // market (its `_live` reads `maxLeverage`), and refusing the risk-reducing paths would leave the short with no
+  // exit and no rung (RISKS §23). So the keeper measures on the same live rate; the move is named as a caution.
+  const cautions: string[] = [];
+  let mmrBps = params.mmrBps;
+  if (s.assetInfo.maxLeverage !== params.maxLeverage) {
+    try {
+      mmrBps = maintenanceMarginRateBps(s.assetInfo.maxLeverage);
+      cautions.push(`P1 live maxLeverage ${s.assetInfo.maxLeverage} (deployed ${params.maxLeverage}): the maintenance rate is ${mmrBps} bps, tier 0 of the live market, not the deployed ${params.mmrBps} bps — the distance and the ladder's rungs use the live rate`);
+    } catch {
+      reasons.push(`P1 live maxLeverage ${s.assetInfo.maxLeverage} has no whole-basis-point maintenance rate (the deployed ${params.maxLeverage} does): the venue would revert, not act`);
+    }
   }
   // P1 caution: a re-tiered market (the venue's protect neither reads the table nor refuses on it)
-  const cautions: string[] = [];
   const rateTable = p.rateMarginTableId ?? params.marginTableId;
   if (s.assetInfo.marginTableId !== rateTable) {
-    cautions.push(`P1 caution: the market is on margin table ${s.assetInfo.marginTableId}, not ${rateTable}: the maintenance rate ${params.mmrBps} bps is tier 0 of table ${rateTable} and may no longer apply, so the distance may be overstated. The ladder still acts on the venue's own numbers (protect recomputes them and does not read the table)`);
+    cautions.push(`P1 caution: the market is on margin table ${s.assetInfo.marginTableId}, not ${rateTable}: the maintenance rate ${mmrBps} bps is tier 0 of table ${rateTable} and may no longer apply, so the distance may be overstated. The ladder still acts on the venue's own numbers (protect recomputes them and does not read the table)`);
   }
   if (s.assetInfo.onlyIsolated) reasons.push("P1 the venue marks this market isolated-only; the cross-margin rule does not apply");
 
@@ -181,7 +196,7 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   }
   if (reasons.length) return { kind: "UNKNOWN", reasons: [...reasons, ...cautions] };
 
-  const distanceBps = shortDistanceBps({ accountValueE6: s.summary.accountValue, szi: s.position.szi, markRaw: s.markRaw, szDecimals: params.szDecimals, mmrBps: params.mmrBps });
+  const distanceBps = shortDistanceBps({ accountValueE6: s.summary.accountValue, szi: s.position.szi, markRaw: s.markRaw, szDecimals: params.szDecimals, mmrBps });
   const hfBps = equivalentHfBps(Math.min(distanceBps, MAX_SHORT_DISTANCE_BPS));
   return {
     kind: "OK",
@@ -198,7 +213,7 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
     withdrawableE6: s.withdrawableE6,
     entry: s.entry,
     szDecimals: params.szDecimals,
-    mmrBps: params.mmrBps,
+    mmrBps,
     independent: s.independent !== null,
     position: s.position,
     cautions,
