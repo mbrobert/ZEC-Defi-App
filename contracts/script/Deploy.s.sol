@@ -316,6 +316,10 @@ contract Deploy is Script {
     /// @notice On Base mainnet a CCTP destination domain is neither the recorded one nor 0 (that rail off): a swap
     ///         of Solana's 5 and HyperEVM's 19 would send every Base-to-Solana burn to HyperEVM (RT-20261126-24).
     error CctpDomainNotPinned(string what, uint32 expected, uint32 actual);
+    /// @notice On Base mainnet a NUMBER the env can name is not the recorded one (RT-20261203-7). `NotPinned` covers
+    ///         addresses; the registry's immutable venue-change delay and the entry floor are what the copy promises
+    ///         ("two days", HF 1.13), so an env must not be able to cut them in an unreviewed deploy.
+    error NumberNotPinned(string what, uint256 expected, uint256 actual);
 
     /// @dev Observation slots added per call when raising the pool's history: ~23,000 gas each
     ///      (simulated 2026-11-23), so ~18.4 million gas a call, under Base's 40 million per block.
@@ -594,6 +598,15 @@ contract Deploy is Script {
         if (c.cctpDomainHyperEvm != 0 && c.cctpDomainHyperEvm != BaseAddresses.CCTP_DOMAIN_HYPEREVM) {
             revert CctpDomainNotPinned("CCTP_DOMAIN_HYPEREVM", BaseAddresses.CCTP_DOMAIN_HYPEREVM, c.cctpDomainHyperEvm);
         }
+        // RT-20261203-7: the NUMBERS the copy promises, pinned like the addresses. The registry keeps the delay
+        // immutably (it accepts anything in [1 hours, 30 days]) and the web hard-codes "two days" without reading
+        // it, so a careless env must not be able to deploy a one-hour exit window. The entry floor is the risk floor
+        // the product states (HF 1.13 since 2026-11-28). `PERFORMANCE_BPS` and `TREASURY` are business inputs the
+        // founder sets per deployment, not promises, and are checked for presence by `guard` instead.
+        if (c.registryTimelockDelay != 2 days) {
+            revert NumberNotPinned("REGISTRY_TIMELOCK_DELAY", 2 days, c.registryTimelockDelay);
+        }
+        if (c.entryHfFloorWad != 1.13e18) revert NumberNotPinned("ENTRY_HF_FLOOR_WAD", 1.13e18, c.entryHfFloorWad);
         // The HyperEVM factory and its implementation become router immutables that `setPerpRecipient` derives the
         // expected perps clone from. No HyperEVM deployment is recorded in BaseAddresses yet, so on Base both stay
         // zero (unchecked: the owner's word) until one is pinned here; an env naming any pair is refused.

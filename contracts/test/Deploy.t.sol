@@ -176,6 +176,8 @@ contract DeployTest is Fixture {
         vm.chainId(8453);
         c.confirmBaseMainnet = true;
         c.registryOwner = address(aave); // a contract owner: past the S-LOW-1 check
+        // RT-20261203-7: the Base pins include the numbers the product states — the floor is 1.13 since 2026-11-28.
+        c.entryHfFloorWad = 1.13e18;
         c.usdc = BaseAddresses.USDC;
         c.weth = BaseAddresses.WETH;
         c.cbbtc = BaseAddresses.CBBTC;
