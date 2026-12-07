@@ -1,5 +1,5 @@
 import { ladderFor, MIN_LADDER_ENTRY_HF } from "@zyo/shared";
-import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE, refusedByObserveOnly } from "../dispatch/observeOnly.js";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE, observeOnlyRefusal, observeOnlyRefusalPage, refusedByObserveOnly } from "../dispatch/observeOnly.js";
 import { KEEPER_TWAP_WINDOW_S, type Dispatcher, type DispatchResult, type PersistSentVersions } from "../dispatch/types.js";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import { type Valuation } from "../engine/valuation.js";
@@ -703,9 +703,15 @@ export class HealthMonitor {
           }
         }
         if (rec.error?.includes("permanent:")) {
-          // A refusal only the user can clear: retrying is noise.
+          // A refusal only the user can clear: retrying is noise. Exception (Next up 148): an observe-only refusal is
+          // the keeper PROCESS's own configuration — the operator restarts with the key, the owner has nothing to
+          // re-grant — so it is paged as such, never as a grant problem.
           await this.setStatus(rec, "ABANDONED", rec.error, l);
-          await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
+          if (observeOnlyRefusal(rec.error)) {
+            await this.escalate(rec.account, [observeOnlyRefusalPage(rec.key, rec.error, "KEEPER_PRIVATE_KEY")], rec.attempts);
+          } else {
+            await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
+          }
           continue;
         }
         if (rec.attempts >= this.d.config.maxDispatchAttempts) {
@@ -1494,7 +1500,12 @@ export class HealthMonitor {
       });
     }
     if (result.status === "REFUSED" && result.permanent) {
-      await this.escalate(record.account, [`dispatch ${record.key} refused permanently: ${result.reason}`], record.attempts + 1, "grant-misconfigured");
+      // Next up 148: an observe-only refusal is the keeper's own configuration (no key), not the owner's grant.
+      if (observeOnlyRefusal(result.reason)) {
+        await this.escalate(record.account, [observeOnlyRefusalPage(record.key, result.reason, "KEEPER_PRIVATE_KEY")], record.attempts + 1);
+      } else {
+        await this.escalate(record.account, [`dispatch ${record.key} refused permanently: ${result.reason}`], record.attempts + 1, "grant-misconfigured");
+      }
     }
     if (sentWaitingSince !== undefined) {
       // RT-20261124-11 (Next up 40, the perps rule): an unmined send is not capped, so it must not be silent — a person is

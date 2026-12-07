@@ -148,7 +148,7 @@ async function rig() {
     world.advance();
     return observe.tick(watchdog.beginTick());
   };
-  return { world, store, fake, escalations, tick, observeTick, close: () => store.close() };
+  return { world, store, fake, notifier, escalations, tick, observeTick, close: () => store.close() };
 }
 
 /** Emergency fires; the transaction is broadcast and its signature persisted: the record is SENT. */
@@ -167,6 +167,23 @@ async function sentEmergency(r: Awaited<ReturnType<typeof rig>>) {
 }
 
 const DROPPED = (): SolanaDispatchResult => ({ status: "FAILED", error: "signature not found (blockhash likely expired); re-evaluate and re-send" });
+
+describe("Next up 148: a rung first crossed in a keyless window", () => {
+  it("pages the keeper's own configuration, never the owner's grant", async () => {
+    const r = await rig();
+    const id = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC, 0n);
+    r.world.zecUsd = priceAt(R.derisk.hf - 0.02);
+    for (let i = 0; i < 3; i++) await r.observeTick();
+    assert.equal(r.store.listDispatches({ account: id }).length, 1, "setup: the derisk rung fired once and was refused in observe-only");
+    const kinds = r.notifier.events.map((e) => e.kind);
+    assert.ok(!kinds.includes("grant-misconfigured"), `an observe-only refusal was paged as the owner's grant problem: ${kinds.join(",")}`);
+    const told = r.escalations.filter((e) => e.account === id).flatMap((e) => e.reasons).join("\n");
+    assert.match(told, /observe-only/);
+    assert.match(told, /KEEPER_SOLANA_KEYPAIR/);
+    assert.doesNotMatch(told, /needs the owner/);
+    await r.close();
+  });
+});
 
 describe("RT-20261126-3: an observe-only restart must not abandon in-flight Solana work", () => {
   it("control: without the restart, the keeper keeps driving a SENT emergency record whose send was dropped", async () => {

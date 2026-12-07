@@ -159,6 +159,18 @@ describe("Next up 49 — the observe-only window on Base", () => {
     assert.equal(store.getAccount(ACCOUNT_A)?.rungRefires?.emergency ?? 0, 0);
   });
 
+  it("Next up 148: a rung first crossed in a keyless window pages the keeper's own configuration, never the owner's grant", async () => {
+    const { chain, store } = scene();
+    const p = proc(chain, store, observeOnly());
+    for (let i = 0; i < 3; i++) await p.tick();
+    assert.equal(emergencyRecords(store).length, 1, "setup: the emergency rung fired once and was refused in observe-only");
+    assert.ok(!p.eventKinds.includes("grant-misconfigured"), `an observe-only refusal was paged as the owner's grant problem: ${p.eventKinds.join(",")}`);
+    const told = p.escalations.join("\n");
+    assert.match(told, /observe-only/);
+    assert.match(told, /KEEPER_PRIVATE_KEY/);
+    assert.doesNotMatch(told, /needs the owner/);
+  });
+
   it("a record left for a keeper (its send may be out) is not superseded when a more severe rung fires in the observe-only window", async () => {
     const chain = newMockChain();
     chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);

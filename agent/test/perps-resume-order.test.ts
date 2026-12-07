@@ -239,4 +239,54 @@ describe("Next up 41 · the perps resume pass under a fleet of stuck last resort
       await r.close();
     }
   });
+
+  it("Next up 148: a rung first crossed in a keyless window pages the keeper's own configuration, never the owner's grant", async () => {
+    const r = await monitorRig();
+    try {
+      r.fake.mode = "observe-only";
+      r.fake.delegate = new PerpsObserveOnlyDispatcher(new Logger(memorySink().sink, "debug", { svc: "test" }));
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B, { spotE6: 0n }, { emit: true });
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      for (let i = 0; i < 3; i++) await r.tick();
+      assert.equal(r.records("emergency").length, 1, "setup: the emergency rung fired once and was refused in observe-only");
+      const kinds = r.notifier.events.map((e) => e.kind);
+      assert.ok(!kinds.includes("grant-misconfigured"), `an observe-only refusal was paged as the owner's grant problem: ${kinds.join(",")}`);
+      const told = r.notifier.events.filter((e) => e.kind === "escalation").flatMap((e) => e.reasons ?? []).join("\n");
+      assert.match(told, /observe-only/);
+      assert.match(told, /KEEPER_PERPS_PRIVATE_KEY/);
+      assert.doesNotMatch(told, /needs the owner/);
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("Next up 148: a keeper's record an observe-only process leaves is told at once — held for a keeper, restart with the key", async () => {
+    const r = await monitorRig();
+    try {
+      r.fake.mode = "keeper";
+      r.fake.default = () => ({ status: "FAILED", error: "the owner acted on this account a block ago", waiting: true });
+      r.evm.addAccount(PERP_ACCOUNT_A, PERP_OWNER_A, PERP_OWNER_B, { spotE6: 0n }, { emit: true });
+      r.evm.scene(PERP_ACCOUNT_A, 40);
+      await r.tick();
+      const waited = r.records("emergency")[0];
+      assert.ok(waited && waited.status === "FAILED" && waited.attempts === 0, `setup: the keeper's emergency waited, uncounted: ${waited?.status}/${waited?.attempts}`);
+
+      r.fake.mode = "observe-only";
+      r.fake.delegate = new PerpsObserveOnlyDispatcher(new Logger(memorySink().sink, "debug", { svc: "test" }));
+      await r.tick();
+      const held = r.notifier.events.filter((e) => e.kind === "escalation" && (e.reasons ?? []).some((x) => /held for a keeper/i.test(x)));
+      assert.equal(held.length, 1, `the held record was not told at once: ${r.notifier.events.map((e) => `${e.kind}:${(e.reasons ?? []).join(";")}`).join(" | ")}`);
+      assert.match(held[0]!.reasons!.join(";"), /KEEPER_PERPS_PRIVATE_KEY/);
+      assert.doesNotMatch(held[0]!.reasons!.join(";"), /has waited \d+ s/, "the generic 600 s wait page is not this page");
+
+      await r.tick();
+      assert.equal(
+        r.notifier.events.filter((e) => e.kind === "escalation" && (e.reasons ?? []).some((x) => /held for a keeper/i.test(x))).length,
+        1,
+        "the hold is told once, not every tick"
+      );
+    } finally {
+      await r.close();
+    }
+  });
 });

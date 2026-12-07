@@ -29,6 +29,7 @@ import type { TickHandle } from "../watchdog.js";
 import { changes, DEFAULT_COLD_PER_TICK, HotColdState, scheduleAccounts } from "../monitors/hotCold.js";
 import { resumeSlice } from "../monitors/resumeOrder.js";
 import { OBSERVE_ONLY_SENT_NOTE, type PerpsDispatchIntent, type PerpsDispatchResult, type PerpsDispatcher } from "./dispatcher.js";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, observeOnlyRefusal, observeOnlyRefusalPage } from "../dispatch/observeOnly.js";
 import type { PerpsEntry, PerpsReader } from "./reader.js";
 import { evaluatePerps, type PerpsValuation, type PerpsValuationParams } from "./valuation.js";
 
@@ -384,8 +385,14 @@ export class PerpsMonitor {
       }
       if (rec.status !== "SENT") {
         if (rec.error?.includes("permanent:")) {
+          // Next up 148: an observe-only refusal is the keeper process's own configuration (no key) — the operator
+          // restarts with the key and the owner has nothing to re-grant, so it is paged as such, never as a grant.
           await this.setStatus(rec, "ABANDONED", rec.error, l);
-          await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
+          if (observeOnlyRefusal(rec.error)) {
+            await this.escalate(rec.account, [observeOnlyRefusalPage(rec.key, rec.error, "KEEPER_PERPS_PRIVATE_KEY")], rec.attempts);
+          } else {
+            await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
+          }
           continue;
         }
         if (rec.attempts >= this.d.config.maxDispatchAttempts && rec.rung !== this.lastResortRung.id) {
@@ -864,6 +871,8 @@ export class PerpsMonitor {
   private readonly resumedAtTick = new Map<string, number>();
   /** Next up 145: records whose LAST result was a wait — ranked below every failing record by the resume pass. */
   private readonly waitedLast = new Set<string>();
+  /** Records an observe-only process left for a keeper, already told (Next up 148: once, not every tick). */
+  private readonly leftForKeeperTold = new Set<string>();
   private resumeTick = 0;
   /** Accounts and expiries told this process, set before the first await so two readers cannot both tell. */
   private readonly expiryTold = new Set<string>();
@@ -973,6 +982,25 @@ export class PerpsMonitor {
     // Whether THIS attempt reached persistBeforeSend, i.e. may have broadcast — consumed here, once per attempt.
     const sentThisAttempt = this.persistedThisAttempt.delete(rec.key);
     this.liveAttempt.delete(rec.key); // this attempt is over: nothing it left running may send for it now
+    // Next up 148: an observe-only process's answer about a keeper's work changes nothing on the record — its status,
+    // error and attempts stay as the keeper left them. A person hears AT ONCE that it is held for a keeper (once per
+    // record, as the Solana monitor does), not the generic 600 s wait page later.
+    if (
+      (result.status === "SENT" && result.note === OBSERVE_ONLY_SENT_NOTE) ||
+      (result.status === "FAILED" && result.waiting === true && !result.permanent && result.error === OBSERVE_ONLY_LEFT_FOR_KEEPER)
+    ) {
+      await this.d.store.updateDispatch(rec.key, {}, this.now());
+      l.info("left for a keeper-mode process", { key: rec.key, status: rec.status });
+      if (!this.leftForKeeperTold.has(rec.key)) {
+        this.leftForKeeperTold.add(rec.key);
+        await this.escalate(
+          rec.account,
+          [`this process holds no KEEPER_PERPS_PRIVATE_KEY, so dispatch ${rec.key} (${rec.rung}) — started or already tried by a keeper-mode process — is held for a keeper; restart the keeper with the key to finish it`],
+          rec.attempts
+        );
+      }
+      return;
+    }
     const nowIso = this.now().toISOString();
     // A wait that only time clears is retried but is not an attempt (the Base keeper's rule, PK-1): counted, a
     // record whose own send was still settling was ABANDONED with that send in flight and nobody confirming it.
@@ -1022,7 +1050,8 @@ export class PerpsMonitor {
         if (result.status === "REFUSED" && result.permanent) {
           patch.status = "REFUSED";
           patch.error = `permanent: ${msg}`;
-          escalation = `keeper refused permanently: ${msg}`;
+          // Next up 148: an observe-only refusal is the keeper's own configuration (no key), not the owner's grant.
+          escalation = observeOnlyRefusal(msg) ? observeOnlyRefusalPage(rec.key, msg, "KEEPER_PERPS_PRIVATE_KEY") : `keeper refused permanently: ${msg}`;
         } else if (result.status === "FAILED" && result.permanent) {
           patch.status = "ABANDONED";
           patch.error = `permanent: ${msg}`;
@@ -1077,7 +1106,8 @@ export class PerpsMonitor {
     const level = result.status === "CONFIRMED" || result.status === "NOTIFIED" ? "info" : "warn";
     l[level](`dispatch ${result.status}`, { key: rec.key, rung: rec.rung, action: rec.action, attempts, txHash: hash, detail: patch.error });
     await this.emit({ kind: "dispatch", severity: escalation ? "critical" : result.status === "CONFIRMED" ? "info" : "warn", account: rec.account, rung: rec.rung, action: rec.action, hf: rec.hf, status: patch.status, key: rec.key, txHash: hash, reasons: patch.error ? [patch.error] : undefined });
-    if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" ? "grant-misconfigured" : "escalation");
+    // An observe-only refusal is the keeper's own configuration, never the owner's grant (Next up 148).
+    if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" && !observeOnlyRefusal(patch.error) ? "grant-misconfigured" : "escalation");
   }
 
   /**

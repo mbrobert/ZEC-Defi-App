@@ -15,7 +15,7 @@
  * (the program admits one collateral).
  */
 import { PublicKey } from "@solana/web3.js";
-import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE, refusedByObserveOnly } from "../dispatch/observeOnly.js";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE, observeOnlyRefusal, observeOnlyRefusalPage, refusedByObserveOnly } from "../dispatch/observeOnly.js";
 import { KAMINO_ZCASH_MARKET, MIN_LADDER_ENTRY_HF, ladderBpsFor } from "@zyo/shared";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import type { Logger } from "../log.js";
@@ -463,8 +463,14 @@ export class SolanaMonitor {
         // searched again, and a burn landing after would be burned USDC no record names. The owner was told already.
         if (rec.error?.includes("permanent:") && !crossing && !lostHeld) {
           // A refusal only the owner can clear (grant not live, rung excluded): retrying is noise — Base's rule.
+          // Exception (Next up 148): an observe-only refusal is the keeper process's own configuration (no key) —
+          // the operator restarts with the key, the owner has nothing to re-grant — so it is paged as such.
           await this.setStatus(rec, "ABANDONED", rec.error, l);
-          await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
+          if (observeOnlyRefusal(rec.error)) {
+            await this.escalate(rec.account, [observeOnlyRefusalPage(rec.key, rec.error, "KEEPER_SOLANA_KEYPAIR")], rec.attempts);
+          } else {
+            await this.escalate(rec.account, [`dispatch ${rec.key} needs the owner: ${rec.error}`], rec.attempts, "grant-misconfigured");
+          }
           continue;
         }
         // A crossing is never abandoned for its attempt count: what is left is reading a receipt, asking Circle and
@@ -1180,7 +1186,10 @@ export class SolanaMonitor {
           patch.error = `permanent: ${msg}`;
           // A held lost-answer record stays resumable (the resume path skips its abandon) and the person hears the nonce.
           const held = this.lostHeldNow(rec.key);
-          escalation = `keeper refused permanently: ${msg}${held ? ` — kept, not abandoned, while a Base burn of ${rec.key} may be out under the keeper's Base nonce (its search is unresolved)` : ""}`;
+          // Next up 148: an observe-only refusal is the keeper's own configuration (no key), not the owner's grant.
+          escalation = observeOnlyRefusal(msg)
+            ? observeOnlyRefusalPage(rec.key, msg, "KEEPER_SOLANA_KEYPAIR")
+            : `keeper refused permanently: ${msg}${held ? ` — kept, not abandoned, while a Base burn of ${rec.key} may be out under the keeper's Base nonce (its search is unresolved)` : ""}`;
         } else if (result.status === "FAILED" && result.permanent && crossing && rec.bridge!.stage === "burn-sent" && msg.startsWith("Base burn:")) {
           // Next up 50 (founder, 2026-11-30): the Base receipt says the burn burned nothing (reverted, or no router
           // BurnedToSolana) — nothing left the account, so there is nothing to deliver. The record ends AND its bridge
@@ -1235,8 +1244,9 @@ export class SolanaMonitor {
     l[level](`dispatch ${result.status}`, { key: rec.key, rung: rec.rung, action: rec.action, attempts, signature: sig, detail: patch.error });
     // The owner rides on the event (RT-20261126-30: a crossing's note naming a leg kept unsold is for them to read).
     await this.emit({ kind: "dispatch", severity: escalation ? "critical" : result.status === "CONFIRMED" ? "info" : "warn", account: rec.account, owner: this.d.store.getAccount(rec.account)?.owner, rung: rec.rung, action: rec.action, hf: rec.hf, status: patch.status, key: rec.key, txHash: sig, reasons: patch.error ? [patch.error] : undefined });
-    // An open crossing is never an owner's grant problem, whatever the status says (review of the crossing fix, L-4).
-    if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" && !crossing ? "grant-misconfigured" : "escalation");
+    // An open crossing is never an owner's grant problem, whatever the status says (review of the crossing fix, L-4),
+    // and neither is an observe-only refusal — that is the keeper's own configuration (Next up 148).
+    if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" && !crossing && !observeOnlyRefusal(patch.error) ? "grant-misconfigured" : "escalation");
     // RT-20261203-10: a crossing still at `burn-sent` after the stall window is a Base burn with no finality. The record
     // stays SENT and no re-arm (or second burn) happens, so the account's last resort is held — tell a person, on the
     // Base monitor's cadence, instead of leaving the hold silent.

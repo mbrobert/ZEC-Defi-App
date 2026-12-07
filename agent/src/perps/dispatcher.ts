@@ -31,6 +31,9 @@ import { MemoryPerpSendJournal, type PerpSendJournal, type PerpSendVersion } fro
 import { planPerpProtect, type PerpGrantBounds, type PerpProtectPlan, type PerpRungTarget } from "./policy.js";
 import type { PerpsGrantReads, PerpsReader } from "./reader.js";
 import { evaluatePerps, spotToE6, type PerpsValuation, type PerpsValuationParams } from "./valuation.js";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE } from "../dispatch/observeOnly.js";
+
+export { OBSERVE_ONLY_SENT_NOTE };
 
 export type PerpsDispatchRecord = DispatchRecord<Address, Hex>;
 export type PerpIntent = NonNullable<PerpsDispatchRecord["perp"]>;
@@ -1131,8 +1134,7 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
   }
 }
 
-export const OBSERVE_ONLY_SENT_NOTE = "observe-only process: left SENT for a keeper-mode process to confirm";
-const LEFT_FOR_KEEPER: PerpsDispatchResult = { status: "FAILED", waiting: true, error: "observe-only process: a keeper-mode process already tried or sent this record — left for a keeper-mode process to confirm, replay or retry" };
+const LEFT_FOR_KEEPER: PerpsDispatchResult = { status: "FAILED", waiting: true, error: OBSERVE_ONLY_LEFT_FOR_KEEPER };
 
 /** Observe-only: the ladder runs and every firing is recorded; `notify` is delivered; every action is REFUSED by name. */
 export class PerpsObserveOnlyDispatcher implements PerpsDispatcher {

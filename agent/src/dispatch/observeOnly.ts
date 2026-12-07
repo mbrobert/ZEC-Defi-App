@@ -24,6 +24,24 @@ export function refusedByObserveOnly(last: Pick<DispatchRecord, "status" | "erro
 }
 
 /**
+ * A refusal that is the keeper PROCESS's own configuration — it holds no key — never the owner's grant. The fix is the
+ * operator's (restart with the key); the owner has nothing to re-grant. Matches the observe-only dispatchers' fixed
+ * reasons on every chain, stored (`permanent: observe-only mode…`) or raw.
+ */
+export function observeOnlyRefusal(reason: string | undefined): boolean {
+  return (reason ?? "").replace(/^permanent:\s*/, "").startsWith(OBSERVE_ONLY_REFUSAL);
+}
+
+/**
+ * The plain-words page for an observe-only refusal: names the reason (observe-only mode, no key) and the operator's
+ * fix, and says outright that it is not the owner's grant — the two send a person to different places.
+ */
+export function observeOnlyRefusalPage(key: string, reason: string, keyEnv: string): string {
+  const why = (reason ?? "").replace(/^permanent:\s*/, "").replace(`${OBSERVE_ONLY_REFUSAL}: `, "");
+  return `dispatch ${key}: this keeper process is running observe-only (${why}) — that is the keeper's own configuration, not the owner's grant. Restart the keeper with ${keyEnv} so it can protect this account; a keeper re-arms the refused rung.`;
+}
+
+/**
  * Dispatcher used when no KEEPER_PRIVATE_KEY is configured: the ladder still
  * runs and every firing is recorded with its idempotency key, but nothing is
  * sent. A record a keeper-mode process already sent (or may have) is left for a keeper-mode process — SENT stays SENT
