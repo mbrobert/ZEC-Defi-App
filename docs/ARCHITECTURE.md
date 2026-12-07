@@ -132,7 +132,15 @@ The doors:
   Aave pool carries it) and its `multicall(uint256,bytes[])` /
   `multicall(bytes32,bytes[])` variants, and Aave's `approvePositionManager`,
   which hands another key standing power over the account's collateral flags
-  and efficiency mode. The owner path may still use all of them.
+  and efficiency mode. So are the non-fungible token (NFT) movers and approvals
+  that would hand the account's Slipstream positions to another key (red team
+  pass 13 on RT-20261129-60): `setApprovalForAll` (ERC-721 and ERC-1155), ERC-721
+  `safeTransferFrom` (both forms), ERC-1155 `safeTransferFrom` /
+  `safeBatchTransferFrom`; ERC-721 `approve` / `transferFrom` are read as token
+  operations on the NFT contract, which no grant budgets. The position manager's
+  `collect` and Aero's gauge `claimEmissions` (both forms) /
+  `claimReferralEmissions` / `depositFor` pass only when they pay, or credit, the
+  account; the gauge's `approveForClaim` is refused. The owner path may still use all of them.
 - `execFromPeripheral(calls)` / `execNestedPeripheral(peripheral, value, data)`
   — only the active peripheral, only while a callback-enabled call is in
   flight (`NotActivePeripheral`); a call handed to `execFromPeripheral` that

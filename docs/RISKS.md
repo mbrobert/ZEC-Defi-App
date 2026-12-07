@@ -1520,12 +1520,49 @@ the outer-selector check), `multicall(uint256,bytes[])` and
 (`0xb8caa7c5`, same implementation), which would leave another key able to change
 the account's collateral flags and efficiency mode after the grant ends. Morpho
 Blue on Base has no batching entry point (its selectors read 2026-12-03). No
-Oilskin flow grants a keeper any of these. Residual: another
+Oilskin flow grants a keeper any of these. Since 2026-12-03 (red team pass 13 on
+the same row) the account's NFTs — the Slipstream positions the liquidity
+provision (LP) leg mints into it — are covered too. On the keeper path, whatever
+the target, the account refuses the non-fungible token (NFT) movers and
+approvals: `setApprovalForAll(address,bool)` (`0xa22cb465`, one selector for
+ERC-721 and ERC-1155), ERC-721 `safeTransferFrom` in both forms (`0x42842e0e`,
+`0xb88d4fde`), ERC-1155 `safeTransferFrom` (`0xf242432a`) and
+`safeBatchTransferFrom` (`0x2eb2c2d6`). ERC-721 `approve` and `transferFrom`
+share ERC-20's selectors, so they were already charged as token operations on
+the NFT contract, and no Oilskin grant budgets one. The position manager's
+`collect((uint256,address,uint128,uint128))` (`0xfc6f7865`) passes only when
+its recipient is the account. Before, a grant on `decreaseLiquidity`
+(`0x0c49ccbe`, which needs no approval, only the owner as caller) and `collect`
+paid a position's principal to any address. A zero recipient parks the tokens
+in the position manager for anyone's sweep, so it is refused as well. On Aero's
+gauge, `claimEmissions(address,address,uint256[])` (`0x09902477`),
+`claimEmissions(address,address)` (`0x8ed86282`, which pays all of the account's
+staked and deferred emissions) and `claimReferralEmissions(address,address)`
+(`0xc6da7f73`) pass only when the account is the recipient, and
+`depositFor(uint256,address)` (`0x36efd16f`) only when the account is the
+depositor. `approveForClaim(address,bool)` (`0x78273aca`) is refused: it makes
+another key a claim operator over the account's emissions, and that outlives
+`revokeAll`. The gauge's remaining calls pay the caller (the account) or are not
+the account's to make. `deposit`, `withdraw` and `emergencyWithdraw` pay the
+caller. `withdrawFrom(uint256,address)` brings another depositor's NFT to the
+caller. The gauge's per-id `approve` shares ERC-20's selector and is charged as
+a token operation on the gauge, which no grant budgets. `collectFees` belongs to
+Aero's rewards manager. The gauge's full selector list was read from the
+implementation's bytecode and its Sourcify source. All of these selectors
+were read from the live position manager
+`0x4857DB576eE0e45F10525eC59527BfD10beeC60b` and the CLGauge implementation
+`0x89E91A960154b1ed6c093039a8F0725ab67D14E0` at Base block 65,768,736. The
+venue's own close runs `decreaseLiquidity`, then `collect` to the account, then
+`burn`, through the keeper's `StrategyRouter.unwind` grant, and it is unchanged.
+Proof: `contracts/test/audit-regressions/KeeperNftGrant.t.sol`. Residual: another
 lending protocol's selectors are not on the list, nor are the L2Pool's other
 compact calls (none adds debt; its compact `withdraw` pays the caller, the
 account, and its compact `setUserUseReserveAsCollateral`, like the plain one,
-can lower the account's HF but not move anything out); the grant's target is still
-trusted code (rule 3 of `IOilskinAccount`).
+can lower the account's HF but not move anything out). A keeper grant straight
+on the position manager's `decreaseLiquidity` can still pull a position's
+liquidity into its owed balance; that stops the position earning, but the owed
+tokens can leave only through `collect` to the account. The grant's target is
+still trusted code (rule 3 of `IOilskinAccount`).
 
 **Does not.** The budget still does not bound a **call tree**: value moved by a
 protocol the tree talks to (an Aave `withdraw`, an engine withdrawal) is not

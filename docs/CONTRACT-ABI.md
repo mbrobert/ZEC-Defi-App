@@ -109,7 +109,12 @@ Rules the account enforces (tested, invariant-checked):
    (RT-20261129-60) Aave v3 `borrow` / `flashLoan` / debt-token `approveDelegation`, the L2Pool's
    compact `borrow(bytes32)` (Base's Aave pool is an L2Pool), Morpho Blue
    `borrow` / `setAuthorization`, and an Aave `withdraw` or Morpho `withdrawCollateral` / `withdraw`
-   whose receiver is not the account. The OWNER path may still use all of them (the router's own
+   whose receiver is not the account; the `multicall` batches and Aave `approvePositionManager`;
+   the non-fungible token (NFT) movers and approvals `setApprovalForAll` (ERC-721 and ERC-1155),
+   ERC-721 `safeTransferFrom` (both forms), ERC-1155 `safeTransferFrom` / `safeBatchTransferFrom`;
+   Aero gauge `approveForClaim`; and a Slipstream position manager `collect`, an Aero gauge
+   `claimEmissions` (both forms), `claimReferralEmissions` or `depositFor` that does not pay or
+   credit the account. The OWNER path may still use all of them (the router's own
    Permit2 pull is one of them).
 4. **What is NOT bounded**: value moved by a protocol the call tree talks to (an Aave `withdraw` into
    the account, an engine withdrawal). The grant's target, and any peripheral it nests into, are trusted code — which

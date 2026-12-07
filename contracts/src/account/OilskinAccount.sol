@@ -20,10 +20,10 @@ import {Call, IOilskinAccount, Permission, TokenLimit} from "../interfaces/IOils
 ///     the account never reads a balance across an external call. The parser reads six selectors;
 ///     token movers it cannot read (Permit2 batch movers, ERC-777 / ERC-677, and the NFT movers
 ///     `setApprovalForAll` / `safeTransferFrom` / `safeBatchTransferFrom`), the lending calls that
-///     would put debt on the account or borrowing authority in another key's hands
-///     (RT-20261129-60), and the batching entry points that would carry them inside one call, are
+///     would put debt on the account or borrowing authority in another key's hands (RT-20261129-60),
+///     the batching entry points that would carry them inside one call, and the NFT approvals, are
 ///     REFUSED on the keeper path (`UnbudgetableSelector`) rather than passing free; a lending
-///     withdrawal must pay the account.
+///     withdrawal, an LP collect and a gauge payout must pay the account.
 ///   • Peripheral rights are OPT-IN per call (`Call.callback`, and `Permission.allowCallback` on the
 ///     keeper path). A plain call — a token transfer, a pool call — grants the callee nothing.
 contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
@@ -111,27 +111,6 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     bytes4 private constant SEL_ERC777_SEND = bytes4(keccak256("send(address,uint256,bytes)"));
     bytes4 private constant SEL_ERC677_TRANSFER_AND_CALL =
         bytes4(keccak256("transferAndCall(address,uint256,bytes)"));
-    // NFT movers the budget cannot read (RT-20261129-60, "another route"): the parser budgets ERC-20 quantities, not
-    // token ids, so these passed free. `setApprovalForAll` would make the keeper operator of every unstaked LP NFT,
-    // an approval that outlives `revokeAll` — the shape `4190794` closed for Aave's `approvePositionManager` — and
-    // the `safeTransferFrom` shapes would move the NFT itself. No Oilskin flow asks a keeper to set an NFT operator
-    // or move an NFT: the keeper's LP close reaches the position manager through the venue's `execFromPeripheral`,
-    // where the VENUE is the caller. Refused on the keeper path whatever the target; the owner path is untouched.
-    bytes4 private constant SEL_SET_APPROVAL_FOR_ALL = bytes4(keccak256("setApprovalForAll(address,bool)"));
-    bytes4 private constant SEL_ERC721_SAFE_TRANSFER_FROM =
-        bytes4(keccak256("safeTransferFrom(address,address,uint256)"));
-    bytes4 private constant SEL_ERC721_SAFE_TRANSFER_FROM_DATA =
-        bytes4(keccak256("safeTransferFrom(address,address,uint256,bytes)"));
-    bytes4 private constant SEL_ERC1155_SAFE_TRANSFER_FROM =
-        bytes4(keccak256("safeTransferFrom(address,address,uint256,uint256,bytes)"));
-    bytes4 private constant SEL_ERC1155_SAFE_BATCH_TRANSFER_FROM =
-        bytes4(keccak256("safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)"));
-    // Follow-up, deliberately NOT in the refusal list below: the named unproven sibling of RT-20261129-60 is NPM
-    // `decreaseLiquidity` + `collect` with the keeper as recipient. `collect` cannot join the list: the venue's
-    // legitimate keeper close calls it through `execFromPeripheral` with the VENUE as recipient, so a blanket refusal
-    // would break every keeper LP close. Covering it needs a recipient-word check (the account or the active
-    // peripheral) and its own proof — the lending-withdrawal rule's shape, not the same one-line discipline.
-
     // Lending calls the budget cannot read (RT-20261129-60): a grant aimed straight at a lending protocol must not let
     // a keeper take on debt for the account (the debt is the account's, the USDC can go to any receiver), hand the
     // account's borrowing power to another key, or take its collateral out to anyone but the account. Refused on the
@@ -165,6 +144,33 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
         bytes4(keccak256("withdrawCollateral((address,address,address,address,uint256),uint256,address,address)"));
     bytes4 private constant SEL_MORPHO_WITHDRAW =
         bytes4(keccak256("withdraw((address,address,address,address,uint256),uint256,uint256,address,address)"));
+    // NFT movers and approvals (RT-20261129-60, red team pass 13): the account holds the LP leg's Slipstream positions
+    // (ERC-721), and a keeper grant on any of these would hand them, or standing power over them, to another key.
+    // `setApprovalForAll` is one selector for ERC-721 and ERC-1155; `approve` / `transferFrom` share ERC-20's and are
+    // charged as token operations on the NFT contract, which no grant budgets. No Oilskin flow asks a keeper for any:
+    // the keeper's LP close reaches the position manager through the venue's `execFromPeripheral`, where the VENUE is
+    // the caller, and takes the token id, not an amount. Refused on the keeper path whatever the target; the owner
+    // path is untouched.
+    bytes4 private constant SEL_SET_APPROVAL_FOR_ALL = bytes4(keccak256("setApprovalForAll(address,bool)"));
+    bytes4 private constant SEL_SAFE_TRANSFER_FROM = bytes4(keccak256("safeTransferFrom(address,address,uint256)"));
+    bytes4 private constant SEL_SAFE_TRANSFER_FROM_DATA = bytes4(keccak256("safeTransferFrom(address,address,uint256,bytes)"));
+    bytes4 private constant SEL_1155_SAFE_TRANSFER_FROM =
+        bytes4(keccak256("safeTransferFrom(address,address,uint256,uint256,bytes)"));
+    bytes4 private constant SEL_1155_SAFE_BATCH_TRANSFER_FROM =
+        bytes4(keccak256("safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)"));
+    // Aero's gauge `approveForClaim(operator, ok)`: a standing claim operator over the account's emissions that outlives
+    // any grant (review W11-R2).
+    bytes4 private constant SEL_GAUGE_APPROVE_FOR_CLAIM = bytes4(keccak256("approveForClaim(address,bool)"));
+    // Payouts allowed on the keeper path only TO the account, word 1 each: the position manager's
+    // `collect((tokenId, recipient, amount0Max, amount1Max))` (the venue's close runs it with the account as recipient; a
+    // grant on it after `decreaseLiquidity` paid a position's principal anywhere), and Aero's gauge
+    // `claimEmissions(account, recipient, ids)`, `claimEmissions(account, recipient)` (review W11-R1),
+    // `claimReferralEmissions(referral, recipient)` and `depositFor(tokenId, owner)`.
+    bytes4 private constant SEL_NPM_COLLECT = bytes4(keccak256("collect((uint256,address,uint128,uint128))"));
+    bytes4 private constant SEL_GAUGE_CLAIM_EMISSIONS = bytes4(keccak256("claimEmissions(address,address,uint256[])"));
+    bytes4 private constant SEL_GAUGE_CLAIM_EMISSIONS_ALL = bytes4(keccak256("claimEmissions(address,address)"));
+    bytes4 private constant SEL_GAUGE_CLAIM_REFERRAL = bytes4(keccak256("claimReferralEmissions(address,address)"));
+    bytes4 private constant SEL_GAUGE_DEPOSIT_FOR = bytes4(keccak256("depositFor(uint256,address)"));
 
     // ------------------------------------------------------------------ events
 
@@ -643,18 +649,20 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
                 || sel == SEL_PERMIT2_TRANSFER_FROM_BATCH
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM_BATCH
-                || sel == SEL_SET_APPROVAL_FOR_ALL
-                || sel == SEL_ERC721_SAFE_TRANSFER_FROM || sel == SEL_ERC721_SAFE_TRANSFER_FROM_DATA
-                || sel == SEL_ERC1155_SAFE_TRANSFER_FROM || sel == SEL_ERC1155_SAFE_BATCH_TRANSFER_FROM
                 || sel == SEL_AAVE_BORROW || sel == SEL_AAVE_L2_BORROW || sel == SEL_AAVE_FLASH_LOAN
                 || sel == SEL_APPROVE_DELEGATION
                 || sel == SEL_MORPHO_BORROW || sel == SEL_MORPHO_SET_AUTHORIZATION
                 || sel == SEL_AAVE_APPROVE_POSITION_MANAGER
                 || sel == SEL_MULTICALL || sel == SEL_MULTICALL_DEADLINE || sel == SEL_MULTICALL_BLOCKHASH
+                || sel == SEL_SET_APPROVAL_FOR_ALL || sel == SEL_SAFE_TRANSFER_FROM || sel == SEL_SAFE_TRANSFER_FROM_DATA
+                || sel == SEL_1155_SAFE_TRANSFER_FROM || sel == SEL_1155_SAFE_BATCH_TRANSFER_FROM
+                || sel == SEL_GAUGE_APPROVE_FOR_CLAIM
         ) revert UnbudgetableSelector(target, sel);
-        // A lending withdrawal pays out to the account or not at all (RT-20261129-60). A short or dirty receiver word
-        // reverts in abi.decode: fail closed.
-        uint256 receiverWord = sel == SEL_AAVE_WITHDRAW ? 2 : sel == SEL_MORPHO_WITHDRAW_COLLATERAL ? 7 : sel == SEL_MORPHO_WITHDRAW ? 8 : 0;
+        // A lending withdrawal, an LP collect or a gauge payout pays out to the account or not at all (RT-20261129-60). A
+        // short or dirty receiver word reverts in abi.decode: fail closed.
+        uint256 receiverWord = sel == SEL_AAVE_WITHDRAW ? 2 : sel == SEL_MORPHO_WITHDRAW_COLLATERAL ? 7 : sel == SEL_MORPHO_WITHDRAW ? 8
+            : sel == SEL_NPM_COLLECT || sel == SEL_GAUGE_CLAIM_EMISSIONS || sel == SEL_GAUGE_CLAIM_EMISSIONS_ALL
+                || sel == SEL_GAUGE_CLAIM_REFERRAL || sel == SEL_GAUGE_DEPOSIT_FOR ? 1 : 0;
         if (receiverWord != 0 && abi.decode(data[4 + 32 * receiverWord:], (address)) != address(this)) {
             revert UnbudgetableSelector(target, sel);
         }
