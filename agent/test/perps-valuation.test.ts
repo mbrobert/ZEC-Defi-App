@@ -91,10 +91,21 @@ describe("evaluatePerps — refusals by name", () => {
     }
   });
 
-  it("P1: a venue parameter that moved, or an isolated-only market", () => {
+  it("P1: szDecimals moved is fatal, maxLeverage moved is a live-rate caution, an isolated-only market is fatal", () => {
+    const scaled = evaluatePerps(sceneSnapshot({ assetInfo: { szDecimals: 3 } }), P);
+    assert.equal(scaled.kind, "UNKNOWN");
+    if (scaled.kind === "UNKNOWN") assert.match(scaled.reasons.join(";"), /P1 venue parameters moved.*szDecimals 3.*VenueParamsChanged/);
+
+    // RT-20261203-6: the venue now measures on tier 0 of the live market, so the keeper does too — not UNKNOWN.
     const moved = evaluatePerps(sceneSnapshot({ assetInfo: { maxLeverage: 5 } }), P);
-    assert.equal(moved.kind, "UNKNOWN");
-    if (moved.kind === "UNKNOWN") assert.match(moved.reasons.join(";"), /P1 venue parameters moved.*maxLeverage 5.*VenueParamsChanged/);
+    assert.equal(moved.kind, "OK");
+    if (moved.kind === "OK") {
+      assert.match(moved.cautions.join(";"), /P1 live maxLeverage 5 .*maintenance rate is 1000 bps/);
+      assert.equal(moved.mmrBps, 1_000, "tier 0 at 5x is 10 %");
+      const control = evaluatePerps(sceneSnapshot(), P);
+      if (control.kind === "OK") assert.ok(moved.distanceBps <= control.distanceBps, "a lower maxLeverage cannot overstate the distance");
+    }
+
     const iso = evaluatePerps(sceneSnapshot({ assetInfo: { onlyIsolated: true } }), P);
     assert.equal(iso.kind, "UNKNOWN");
     if (iso.kind === "UNKNOWN") assert.match(iso.reasons.join(";"), /P1 .*isolated-only/);

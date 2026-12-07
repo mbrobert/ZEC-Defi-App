@@ -31,7 +31,7 @@ import { evaluatePerps, type PerpsValuationParams } from "../src/perps/valuation
 import { AccountDiscovery } from "../src/services/discovery.js";
 import { KeeperStore } from "../src/store/keeperStore.js";
 import type { Address } from "../src/types/evm.js";
-import { FakeHyperEvm, PARAMS, PERPS_FACTORY, PERP_ACCOUNT_A, PERP_OWNER_A, VENUE, sceneSnapshot } from "./perpsFixtures.js";
+import { FakeHyperEvm, MARK, PARAMS, PERPS_FACTORY, PERP_ACCOUNT_A, PERP_OWNER_A, VENUE, sceneSnapshot } from "./perpsFixtures.js";
 
 const P: PerpsValuationParams = { independentMaxAgeS: 120, oracleDeviationBps: 200, requireIndependent: false };
 const FACTS_PARAMS = { ...PARAMS, usdcWeiDecimals: HYPERLIQUID.usdc.weiDecimals, usdcEvmDecimals: HYPERLIQUID.usdc.evmDecimals, usdcTokenIndex: HYPERLIQUID.usdc.tokenIndex };
@@ -54,12 +54,14 @@ describe("RT-20261127-16: a re-tiered margin table is a caution, and the ladder 
     assert.match(v.cautions.join(";"), /P1 caution: .*margin table 53, not 52/);
   });
 
-  it("with another rule failing, the caution joins the UNKNOWN's reasons", () => {
-    const v = evaluatePerps(sceneSnapshot({ assetInfo: { marginTableId: 53, maxLeverage: 5 } }), P);
+  it("with another rule failing, both cautions join the UNKNOWN's reasons", () => {
+    // maxLeverage 5 is no longer a rule failure (RT-20261203-6): it is a live-rate caution like the table. P2 fails.
+    const v = evaluatePerps(sceneSnapshot({ assetInfo: { marginTableId: 53, maxLeverage: 5 }, oracle: (MARK * 9n) / 10n }), P);
     assert.equal(v.kind, "UNKNOWN");
     if (v.kind === "UNKNOWN") {
-      assert.match(v.reasons.join(";"), /P1 venue parameters moved/);
+      assert.match(v.reasons.join(";"), /P2 /);
       assert.match(v.reasons.join(";"), /margin table 53, not 52/);
+      assert.match(v.reasons.join(";"), /P1 live maxLeverage 5/);
     }
   });
 

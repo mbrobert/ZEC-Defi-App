@@ -348,6 +348,9 @@ contract HyperliquidPerpVenue is Peripheral {
         address account = msg.sender;
         Live memory l = _live(account);
         if (l.onlyIsolated) revert IsolatedMarginOnly();
+        // RT-20261203-6: opening spends the distance the maintenance rate measures. On a moved `maxLeverage` the
+        // live rate says less distance than the deployed one; refuse the open by name and keep it a risk-reducing path.
+        if (l.maxLeverage != MAX_LEVERAGE) revert VenueParamsChanged(SZ_DECIMALS, l.maxLeverage);
         if (l.marginTableId != MARGIN_TABLE_ID) revert MarginTableChanged(l.marginTableId, MARGIN_TABLE_ID);
         if (l.pos.szi != 0) revert PositionOpen(l.pos.szi);
         if (l.ms.ntlPos != 0) revert OtherPositionsOpen(l.ms.ntlPos, 0);
@@ -442,8 +445,15 @@ contract HyperliquidPerpVenue is Peripheral {
         uint256 spot = _spotE6(account);
         if (l.pos.szi != 0) {
             // the floor below is measured with tier 0 of the deployed table; on another table it may overstate the
-            // distance, so nothing leaves while a short is open (reduce, then withdraw, still works)
-            if (l.marginTableId != MARGIN_TABLE_ID) revert MarginTableChanged(l.marginTableId, MARGIN_TABLE_ID);
+            // distance, so no margin leaves the short while one is open (reduce, then withdraw, still works).
+            // RT-20261203-5: a spot-only withdrawal (perpToSpotE6 == 0) removes idle spot margin, never the short's
+            // own balance. It stays the owner's route home even on a moved table and even when the short is dust
+            // under the venue's $10 minimum order — a dust short `reduce` cannot close, so refusing this would strand
+            // the whole balance inside the venue. The reserve check below still keeps the ladder's top-up money.
+            if (l.marginTableId != MARGIN_TABLE_ID && perpToSpotE6 != 0) revert MarginTableChanged(l.marginTableId, MARGIN_TABLE_ID);
+            // RT-20261203-6: a moved `maxLeverage` is read live into `mmrBps`, so a perp -> spot move is judged on
+            // the honest rate — but it still spends distance, so it is refused like an open.
+            if (perpToSpotE6 != 0 && l.maxLeverage != MAX_LEVERAGE) revert VenueParamsChanged(SZ_DECIMALS, l.maxLeverage);
             (uint256 ntl,,) = _short(l);
             int256 remainingA = int256(l.ms.accountValue) - int256(uint256(perpToSpotE6));
             uint256 d = PerpHealthLib.distanceBps(remainingA, ntl, l.mmrBps);
@@ -623,15 +633,22 @@ contract HyperliquidPerpVenue is Peripheral {
         bool onlyIsolated;
         /// `perpAssetInfo.marginTableId`: read for `open` and `withdrawToEvm` alone (RT-20261127-16).
         uint32 marginTableId;
+        /// `perpAssetInfo.maxLeverage`, whose tier-0 rate is `mmrBps` (RT-20261203-6). A moved value keeps every
+        /// risk-reducing path live on the live rate and is refused by `open` and a perp -> spot withdrawal.
+        uint8 maxLeverage;
     }
 
     /// @dev Every read the health rests on, each refused by name when it cannot be trusted: the venue's asset
     ///      parameters must be the deployed ones; the mark must agree with the oracle.
     function _live(address account) internal view returns (Live memory l) {
         HyperCorePerpAssetInfo memory info = HyperCoreLib.perpAssetInfo(PERP_ASSET);
-        if (info.szDecimals != SZ_DECIMALS || info.maxLeverage != MAX_LEVERAGE) revert VenueParamsChanged(info.szDecimals, info.maxLeverage);
+        // szDecimals scales every order size and price: a change makes the encoding wrong, so every path refuses it.
+        // maxLeverage is NOT refused here (RT-20261203-6): it is read live into `mmrBps`, and the paths that spend
+        // the distance it measures (`open`, a perp -> spot withdrawal) refuse it by name at the point of use.
+        if (info.szDecimals != SZ_DECIMALS) revert VenueParamsChanged(info.szDecimals, info.maxLeverage);
         l.onlyIsolated = info.onlyIsolated;
         l.marginTableId = info.marginTableId;
+        l.maxLeverage = info.maxLeverage;
         l.mark = HyperCoreLib.markPx(PERP_ASSET);
         l.oracle = HyperCoreLib.oraclePx(PERP_ASSET);
         uint256 hi = l.mark > l.oracle ? l.mark : l.oracle;
@@ -643,7 +660,12 @@ contract HyperliquidPerpVenue is Peripheral {
         // aderyn-ignore-next-line(unsafe-casting)
         l.pos = HyperCoreLib.position(account, uint16(PERP_ASSET));
         l.ms = HyperCoreLib.accountMarginSummary(HyperCoreLib.PERP_DEX, account);
-        l.mmrBps = PerpHealthLib.maintenanceMarginRateBps(MAX_LEVERAGE);
+        // RT-20261203-6: tier 0 of the LIVE market. If Hyperliquid lowers `maxLeverage`, the true maintenance rate
+        // rises and the distance falls; measuring on the deployed rate would overstate both. The risk-reducing paths
+        // (`reduce`, `addMargin`, `protect`, `health`, a spot-only `withdrawToEvm`) run on this live rate; `open` and
+        // a perp -> spot withdrawal still refuse a moved `maxLeverage`, because they spend the distance the rate
+        // measures. Deployed `MAX_LEVERAGE` stays the deployment's record, not the live judge.
+        l.mmrBps = PerpHealthLib.maintenanceMarginRateBps(info.maxLeverage);
     }
 
     /// @dev The short's notional, distance and equivalent HF; refuses a long, an empty position, and an
