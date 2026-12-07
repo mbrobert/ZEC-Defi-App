@@ -20,6 +20,16 @@ export const MONEY_PATHS = [
   /^web\/lib\/(execute|exit|entry|entryGuard|quote|cbzec|crosschain|cow|keeper|plan|math|wizard|b20|signingOff|inflight)\.ts$/,
   /^web\/lib\/abi\//,
   /^web\/lib\/solana\/(execute|exit|instructions|plan|loop|sign-gate|signState|addresses|oracles|farms)\.ts$/,
+  // RT-20261203-8: files on a signing path the list above missed — the deployment pins the web signs over, the
+  // pages that call `useWriteContract` / `sendTransaction`, the reads beside them, the ZEC-address checksum a
+  // bridge-out pays to, and the field where that address is entered. (The Solana env/reads are the same shape as
+  // their EVM twins.)
+  /^web\/lib\/env\.ts$/,
+  /^web\/lib\/reads\.ts$/,
+  /^web\/app\/(dashboard|solana)\/page\.tsx$/,
+  /^web\/components\/ZecExitStep\.tsx$/,
+  /^packages\/shared\/src\/zcashAddress\.ts$/,
+  /^web\/lib\/solana\/(env|reads)\.ts$/,
   /^web\/app\/(new|solana\/new|spot)\//,
   /^web\/components\/(wizard|solana\/wizard)\//,
 ];
