@@ -39,12 +39,12 @@ and passes 4 of 4 on `e7077da`, each attack refused by the gate it targets. (Its
 because its fake second source had no `readGrant`; it is not evidence.) The row closes on the triage session's fresh
 verifier.
 
-**RT-20261129-60 (Open) — another route.** The keeper-path refusal list in `_decodeTokenOp` (`OilskinAccount.sol`
+**RT-20261129-60 (closed 2026-12-06, f87a7a1) — another route.** The keeper-path refusal list in `_decodeTokenOp` (`OilskinAccount.sol`
 ~617-629) lets the NFT movers through uncharged: `setApprovalForAll`, both ERC-721 `safeTransferFrom` shapes, ERC-1155
 `safeTransferFrom` / `safeBatchTransferFrom`. Under a grant the product never issues, the keeper makes itself operator
 of every unstaked LP NFT, and the approval outlives `revokeAll` — the shape `4190794` closed for
 `approvePositionManager`. Unproven sibling: NPM `decreaseLiquidity` + `collect` with the keeper as recipient. Proof: local `redteam/RT-20261129-60-pass13` @ 9f445cb820b52a7da94ce4272117dd8e93caeb98, `forge test --match-path test/redteam/RedTeamWfCtrRouterNftGrant.t.sol` — both attacks fail (`setApprovalForAll` "not refused, not budgeted"; `safeTransferFrom(address,address,uint256)` "passed the keeper path free"), the control passes (ERC-721 `transferFrom` is parsed and refused `TokenNotBudgeted`; the owner's own `setApprovalForAll` works).
-The triage session folds both into W11.
+The triage session folds both into W11, and W11 landed on main as `f87a7a1`: both are closed there (the NFT movers and `approveForClaim` refused, `collect` and the gauge payouts recipient-checked, with `KeeperNftGrant.t.sol` as the regression). The row in `AUDIT-2026-11-29-redteam.md` carries the fix and the test paths.
 
 **RT-20261124-5 (Open, Suspected) — the checker has two more gaps.** `scripts/check-imported-test.mjs` (bd6a784,
 0462ae4; `Fixes: RT-20261124-5`) passes a test that spawns a process through `node:test`'s `run({ execArgv })` (`test`
