@@ -303,8 +303,9 @@ export class PerpsReader {
       this.readEntry(account, bn, failures, signal),
     ]);
 
-    // The independent mark prices a position: an account holding none does not need it (its valuation is NO_POSITION
-    // before any pricing rule), and it is fetched once per time window, not once per account or per block (review of
+    // The independent mark prices a position: an account holding no ZEC position does not need it (its valuation is
+    // NO_POSITION or NO_ZEC_POSITION before any pricing rule), and it is fetched once per time window, not once per
+    // account or per block (review of
     // Next up 110: a flood of minted accounts turned one info-API call per account into a rate limit that blinded the
     // real shorts; RT-20261127-7: per block, the dispatcher's re-checks at fresh heads did the same).
     let independent: PerpsIndependentMark | null = null;

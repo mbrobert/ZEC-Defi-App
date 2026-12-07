@@ -5,6 +5,10 @@
  * Inputs are one `PerpsSnapshot` (every precompile read at one block, the venue's entry record, the
  * independent mark). Verdicts:
  *   NO_POSITION — no perp position and no other notional on the account: nothing to protect;
+ *   NO_ZEC_POSITION — no ZEC position, but the account carries other notional: still nothing for Oilskin to protect
+ *                 (RT-20261203-3). A COLD class: an account anyone can mint with a $10 non-ZEC perp must not be HOT,
+ *                 escalated and written every tick. A ZEC short sharing the account with another position is P5
+ *                 UNKNOWN, as before — that rule is not weakened;
  *   OK          — every rule passed; the distance and the equivalent HF are the venue's own rule in integers
  *                 (`shortDistanceBps`), the numbers `protect` will recompute;
  *   UNKNOWN     — any rule failed, every failed rule named. The ladder never runs on UNKNOWN.
@@ -16,7 +20,8 @@
  *   P4 the position is a short — a long is not this product (design §11) — and cross-margined;
  *   P5 the account carries ONE position: `accountMarginSummary.ntlPos` is this short's notional, to the
  *      venue's own tolerance (`OtherPositionsOpen`): another perp would share the account value and make
- *      the distance a fiction, so every rung stops rather than act on it.
+ *      the distance a fiction, so every rung stops rather than act on it. P5 applies to a ZEC position; a
+ *      zero-sized ZEC position with other notional is NO_ZEC_POSITION (above), not an UNKNOWN.
  * One P1 check is a CAUTION, not a rule (review of RT-20261127-16): the market's margin table differing from the table
  * the tier-0 maintenance rate belongs to. The venue's `protect` recomputes the distance on that same tier-0 rate and
  * does not read the table, so a rung the keeper fires on it is one the venue accepts, and every rung only reduces the
@@ -52,6 +57,11 @@ export interface PerpsValuationParams {
 
 export type PerpsValuation =
   | { kind: "NO_POSITION"; spotE6: bigint }
+  /**
+   * RT-20261203-3: no ZEC position (so nothing for Oilskin to protect), but the account carries other notional.
+   * A cold class, like NO_POSITION; `otherNtlE6` is the venue's `ntlPos` that made the account worth naming.
+   */
+  | { kind: "NO_ZEC_POSITION"; spotE6: bigint; otherNtlE6: bigint }
   | {
       kind: "OK";
       /** The up-move that liquidates, bps, and its equivalent health factor (bps and as the ladder's number). */
@@ -109,9 +119,13 @@ export function evaluatePerps(s: PerpsSnapshot, p: PerpsValuationParams, hostNow
   // "no position" read depends on as much as any (a stale head may not show a short just opened). Before Next up 110's
   // review, a market-wide P2 / P3 failure made every account with no short UNKNOWN, and UNKNOWN keeps an account hot.
   if (s.position.szi === 0n) {
-    if (s.summary.ntlPos !== 0n) reasons.push(`P5 no ${params.perpAsset} position but the account carries ${s.summary.ntlPos} of other notional — another perp was opened outside the product`);
+    // A stale head or a failed read still wins: the "zero ZEC position" itself cannot be trusted then (P3a / P0).
     if (reasons.length) return { kind: "UNKNOWN", reasons };
-    return { kind: "NO_POSITION", spotE6: spotToE6(s.spot.total, params.usdcWeiDecimals, params.usdcEvmDecimals) };
+    const spotE6 = spotToE6(s.spot.total, params.usdcWeiDecimals, params.usdcEvmDecimals);
+    // RT-20261203-3: no ZEC position at all — another perp's notional gives Oilskin nothing to protect, and it must
+    // not make the account UNKNOWN (HOT, escalated and written every tick) for a position outside the product.
+    if (s.summary.ntlPos !== 0n) return { kind: "NO_ZEC_POSITION", spotE6, otherNtlE6: s.summary.ntlPos };
+    return { kind: "NO_POSITION", spotE6 };
   }
 
   // P1 venue parameters

@@ -329,7 +329,9 @@ export class KeeperPerpsDispatcher implements PerpsDispatcher {
     }
     const snap = await this.d.reader.snapshot(account, head, signal);
     const valuation: PerpsValuation = evaluatePerps(snap, this.d.valuationParams, this.hostNowS());
-    if (valuation.kind === "NO_POSITION") return ownPin ? ownStuckWait("no short left to protect") : { status: "SUPERSEDED", reason: "no short left to protect" };
+    // RT-20261203-3: NO_ZEC_POSITION is the same answer — no ZEC position left to protect (the account may carry
+    // another perp, which is not this product).
+    if (valuation.kind === "NO_POSITION" || valuation.kind === "NO_ZEC_POSITION") return ownPin ? ownStuckWait("no short left to protect") : { status: "SUPERSEDED", reason: "no short left to protect" };
     if (valuation.kind === "UNKNOWN") return { status: "FAILED", error: `valuation UNKNOWN before send: ${valuation.reasons.join("; ")}` };
     // The disarm level is the ACCOUNT's (the monitor derived its ladder from the recorded entry and wrote the
     // level on the record); the floor's ladder only for a record from before that.

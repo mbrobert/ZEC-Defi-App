@@ -609,7 +609,8 @@ export class PerpsMonitor {
     if (valuation.kind === "OK") await this.checkGrant(rec, head, handle, l);
     if (valuation.kind === "OK") await this.tellCautions(rec.account, valuation.cautions, l);
 
-    // A short with no position is "no debt": everything re-arms. The store's kind for that is NO_DEBT.
+    // A short with no position is "no debt": everything re-arms. The store's kind for that is NO_DEBT, which the hot/cold
+    // schedule also uses for the cold class (NO_ZEC_POSITION: no ZEC position, other notional — RT-20261203-3).
     const storeKind = valuation.kind === "OK" ? "OK" : "NO_DEBT";
     const hf = valuation.kind === "OK" ? valuation.hf : Number.POSITIVE_INFINITY;
     const distanceBps = valuation.kind === "OK" ? valuation.distanceBps : null;

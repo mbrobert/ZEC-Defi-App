@@ -140,12 +140,20 @@ describe("evaluatePerps — refusals by name", () => {
     assert.equal(tol.kind, "OK", "inside the venue's own tolerance of a basis point plus one");
   });
 
-  it("NO_POSITION when the size is zero and nothing else is open; UNKNOWN when something else is", () => {
+  it("NO_POSITION when the size is zero and nothing else is open; a non-ZEC position is the COLD class, not UNKNOWN (RT-20261203-3)", () => {
     const none = evaluatePerps(sceneSnapshot({ szi: 0n, ntl: 0n, spotE6: 1_000_000n }), P);
     assert.deepEqual(none, { kind: "NO_POSITION", spotE6: 1_000_000n });
     const other = evaluatePerps(sceneSnapshot({ szi: 0n, ntl: 1_000_000_000n }), P);
-    assert.equal(other.kind, "UNKNOWN");
-    if (other.kind === "UNKNOWN") assert.match(other.reasons.join(";"), /P5 no 214 position but the account carries 1000000000 of other notional/);
+    assert.equal(other.kind, "NO_ZEC_POSITION", "no ZEC position for Oilskin to protect: cold, not an UNKNOWN to escalate every tick");
+    if (other.kind === "NO_ZEC_POSITION") {
+      assert.equal(other.otherNtlE6, 1_000_000_000n);
+      assert.equal(other.spotE6, RESERVE0);
+    }
+    // The classification must not swallow a NEW unreadability: a failed position read is still P0 UNKNOWN, so the
+    // account is valued, escalated and told about.
+    const unreadable = evaluatePerps(sceneSnapshot({ szi: 0n, ntl: 1_000_000_000n, missing: ["position"] }), P);
+    assert.equal(unreadable.kind, "UNKNOWN");
+    if (unreadable.kind === "UNKNOWN") assert.match(unreadable.reasons.join(";"), /P0 a read is missing from the snapshot/);
   });
 
   it("the params the valuation rests on are the venue's immutables, not typed here", () => {
