@@ -131,7 +131,9 @@ export function planProtect(i: PlanInput): ProtectPlan {
     const bareNeed = Math.max(0, D - (C * P * (LT / 10_000)) / (Tbare * BF));
     const marginNeed = Math.max(0, D - (C * P * (LT / 10_000)) / (T * BF));
     const idleNow = Number(v.idleUsdc) / USDC_UNIT;
-    if (Number(i.grant.repayLeft) <= 0) return { kind: "refused", reason: "repay budget for this period is exhausted", permanent: false };
+    // RT-20261203-15: the grant's budget resets when its period rolls (`grantRemaining`), so this is a wait — the same
+    // RT-20261203-2 treatment. Counted, a de-risk rung was ABANDONED at 5 x 30 s and lost for the rest of the period.
+    if (Number(i.grant.repayLeft) <= 0) return { kind: "refused", reason: "repay budget for this period is exhausted", permanent: false, waiting: true };
     if (idleNow < bareNeed) return { kind: "refused", reason: `marginless: idle ${idleNow.toFixed(2)} USDC does not reach the bare disarm level (${bareNeed.toFixed(2)} needed)`, permanent: false };
     const repayUsdc = minBig(v.idleUsdc, BigInt(Math.ceil(marginNeed * USDC_UNIT)), i.grant.repayLeft);
     const repaid = Number(repayUsdc) / USDC_UNIT;
@@ -141,7 +143,8 @@ export function planProtect(i: PlanInput): ProtectPlan {
   const needUsd = Math.max(0, D - (C * P * (LT / 10_000)) / (T * BF));
   const idle = Number(v.idleUsdc) / USDC_UNIT;
   const repayLeft = Number(i.grant.repayLeft) / USDC_UNIT;
-  if (repayLeft <= 0) return { kind: "refused", reason: "repay budget for this period is exhausted", permanent: false };
+  // RT-20261203-15: as above (the marginless path) — a period-reset budget is a wait, not a failed attempt.
+  if (repayLeft <= 0) return { kind: "refused", reason: "repay budget for this period is exhausted", permanent: false, waiting: true };
 
   // ---- repay-only from the Account's idle USDC
   if (idle >= needUsd) {

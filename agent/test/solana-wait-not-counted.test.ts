@@ -25,7 +25,7 @@ import { HF_LADDER, KAMINO_ZCASH_MARKET, rungById } from "@zyo/shared";
 import { Logger, memorySink } from "../src/log.js";
 import { KeeperSolanaDispatcher } from "../src/solana/dispatcher.js";
 import { SOLANA_LADDER, rungIndexOf } from "../src/solana/keeper.js";
-import { NULL_ORACLE, OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
+import { NULL_ORACLE, OILSKIN_ERRORS, PK, RESERVE_LEN, SF_ONE, ata, type GrantView, type ObligationView, type ReserveView, type ScopeEntry, type UserAccountView } from "../src/solana/layouts.js";
 import { SolanaMonitor, type SolanaMonitorConfig } from "../src/solana/monitor.js";
 import type { DiscoveredSolanaAccount, SolanaReader } from "../src/solana/reader.js";
 import type { SolanaSnapshot, SolanaValuationParams } from "../src/solana/valuation.js";
@@ -63,6 +63,12 @@ class World {
   zecPriceStatus = 63;
   /** klend reserve status: 0 Active, 1 Obsolete. Obsolete USDC beside Active ZEC refuses every sale (a real failure). */
   usdcStatus = 0;
+  /** RT-20261203-15: USDC spent from the grant's repay budget this period. */
+  repaySpent = 0n;
+  /** RT-20261203-15: the grant period's start; `grantRemaining` resets the budgets once `nowS >= start + periodSecs`. */
+  periodStartTs = this.nowS;
+  /** RT-20261203-15: when set, the protect transaction's simulation refuses with this IDL error name. */
+  simulateRefusal: string | null = null;
   readonly account = Keypair.generate().publicKey;
   readonly keeper = Keypair.generate();
   readonly view: UserAccountView = { owner: Keypair.generate().publicKey, bump: 255, version: 1, grantEpoch: 0n, obligation: Keypair.generate().publicKey, createdSlot: this.slot, entryHfBps: 0n, baseAccount: new Uint8Array(32) };
@@ -94,14 +100,15 @@ class World {
     return { slot: this.slot, nowS: this.nowS, obligation, zecReserve: this.reserve(true), usdcReserve: this.reserve(false), scopeZec: scope(430, P_DERISK), scopeUsdc: scope(13, 1), independent: null, accountUsdc: 0n, accountZec: 0n };
   }
   reader(): SolanaReader {
-    const grant: GrantView = { account: this.account, keeper: this.keeper.publicKey, version: 1, epoch: 0n, expiryTs: this.nowS + 30n * 86_400n, periodSecs: 86_400n, periodStartTs: this.nowS, repayUsdcPerPeriod: 10_000n * ONE_USDC, repayUsdcSpent: 0n, sellZecPerPeriod: 10n * ONE_ZEC, sellZecSpent: 0n, maxSellSlippageBps: 200, allowedRungs: 0b1111 };
+    // Built per call, so a test can spend the budget (RT-20261203-15) or roll the period between ticks.
+    const grant = (): GrantView => ({ account: this.account, keeper: this.keeper.publicKey, version: 1, epoch: 0n, expiryTs: this.nowS + 30n * 86_400n, periodSecs: 86_400n, periodStartTs: this.periodStartTs, repayUsdcPerPeriod: 10_000n * ONE_USDC, repayUsdcSpent: this.repaySpent, sellZecPerPeriod: 10n * ONE_ZEC, sellZecSpent: 0n, maxSellSlippageBps: 200, allowedRungs: 0b1111 });
     return {
       slot: async () => this.slot,
       blockTime: async () => this.nowS,
       discover: async (): Promise<DiscoveredSolanaAccount[]> => [{ account: this.account, view: this.view }],
       readAccount: async () => this.view,
       snapshot: async () => this.snapshot(),
-      readGrant: async () => grant,
+      readGrant: async () => grant(),
       tokenBalance: async () => 5_000n * ONE_USDC,
     } as unknown as SolanaReader;
   }
@@ -119,8 +126,25 @@ async function rig() {
   const connection = {
     // readReserveOracles: both reserves owned by klend, every oracle field empty (Scope only)
     getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map(() => ({ owner: PK.klend, data: new Uint8Array(RESERVE_LEN) })),
-    getAccountInfo: async () => null,
+    // The keeper's own token accounts exist: a protect names them, and a missing one makes the dispatcher create it in
+    // its own transaction (before the protect simulation these tests need to reach).
+    getAccountInfo: async (address: PublicKey) => {
+      for (const mint of [PK.usdcMint, PK.zecMint]) {
+        if (!address.equals(ata(world.keeper.publicKey, mint))) continue;
+        const data = new Uint8Array(165);
+        data.set(new PublicKey(mint).toBuffer().subarray(0, 32), 0);
+        data.set(world.keeper.publicKey.toBuffer().subarray(0, 32), 32);
+        return { owner: PK.tokenProgram, data, lamports: 1, executable: false };
+      }
+      return null;
+    },
     getLatestBlockhash: async () => ({ blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 100 }),
+    // RT-20261203-15: the second half of the budget wait — a plan that sized correctly still loses a race on chain and
+    // klend's budget counter refuses it. `simulateRefusal` names the IDL error the program returns.
+    simulateTransaction: async () =>
+      world.simulateRefusal
+        ? { value: { err: { InstructionError: [0, { Custom: 6018 }] }, logs: [`Program log: Error Code: ${world.simulateRefusal}. Error Number: 6018.`] } }
+        : { value: { err: null, logs: [] } },
   } as never;
   const dispatcher = new KeeperSolanaDispatcher({
     connection, reader: world.reader(), programId: Keypair.generate().publicKey, keeper: world.keeper,
@@ -212,6 +236,49 @@ describe("RT-20261203-2: a rung that only waits for state is not charged an atte
       assert.equal(rec.status, "ABANDONED", `a genuine repeated failure is still abandoned (${rec.status} attempts=${rec.attempts})`);
       assert.equal(rec.attempts, CONFIG.maxDispatchAttempts, "abandoned at the real attempt budget");
       assert.ok(!r.salePlanned(), "no sale was possible");
+    } finally {
+      await r.close();
+    }
+  });
+});
+
+describe("RT-20261203-15: an exhausted grant budget is a period-reset wait, not an attempt", () => {
+  it("planProtect's exhausted repay budget holds the rung through the old abandon threshold, and it acts when the period rolls", async () => {
+    const r = await rig();
+    try {
+      r.world.repaySpent = 10_000n * ONE_USDC; // the grant's whole repay budget is spent this period
+      // The default attempt budget (maxDispatchAttempts = 5) of 30 s polls: before the fix, tick 5 ABANDONS the record.
+      for (let i = 0; i < 5; i++) await r.tick();
+      let rec = r.only();
+      assert.notEqual(rec.status, "ABANDONED", `a period-reset wait must not abandon the de-risk rung (${rec.status} attempts=${rec.attempts})`);
+      assert.equal(rec.status, "REFUSED", "the rung is held as a refusal while the budget is spent");
+      assert.equal(rec.attempts, 0, "the budget wait is not a failed attempt");
+      // Two ticks past the old threshold: still waiting, still uncounted.
+      for (let i = 0; i < 2; i++) await r.tick();
+      rec = r.only();
+      assert.equal(rec.status, "REFUSED", "still waiting after the old abandon threshold");
+      assert.equal(rec.attempts, 0, "still uncounted");
+      // The grant's period rolls: its spend resets, and the same record plans the protection it was waiting to make.
+      r.world.repaySpent = 0n;
+      await r.tick();
+      assert.ok(r.salePlanned(), "the de-risk sale goes once the repay budget is back");
+      assert.notEqual(r.only().status, "REFUSED", "the record moved on to act instead of sitting as a wait");
+    } finally {
+      await r.close();
+    }
+  });
+
+  it("klend's RepayBudgetExceeded at simulation is the same wait — held, not charged, not abandoned", async () => {
+    const r = await rig();
+    try {
+      // The plan sizes within the budget the keeper read; the program's own counter refuses it at run time (a race with
+      // another spender, or a floor/rounding difference). The budget clears when the grant's period rolls.
+      r.world.simulateRefusal = "RepayBudgetExceeded";
+      for (let i = 0; i < 6; i++) await r.tick();
+      const rec = r.only();
+      assert.notEqual(rec.status, "ABANDONED", `a program budget wait must not abandon the de-risk rung (${rec.status} attempts=${rec.attempts})`);
+      assert.equal(rec.status, "REFUSED", "the rung is held as a refusal while the program's budget is spent");
+      assert.equal(rec.attempts, 0, "the program budget wait is not a failed attempt");
     } finally {
       await r.close();
     }
