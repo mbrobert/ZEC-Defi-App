@@ -841,7 +841,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    latched once the key returns. And a keeper's PENDING record with no attempts and no signature (the process died
    before its first send) is refused permanently and abandoned by an observe-only process. Port the re-arm; leave
    such a record for a keeper. Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
-148. [~ 2026-12-06 builder] **An observe-only refusal pages the owner "grant-misconfigured / needs the owner"** (review of `f617a81`, Low,
+148. [x] 8e9b633 (the page names observe-only mode and the operator's missing key variable and is a plain escalation, never `grant-misconfigured`/“needs the owner”; perps tells a record an observe-only process leaves once, at once, and leaves it exactly as the keeper wrote it) **An observe-only refusal pages the owner "grant-misconfigured / needs the owner"** (review of `f617a81`, Low,
    older than it): on Base and Solana, a rung first crossed in a keyless window is refused with "observe-only mode" and
    escalated as the owner's grant problem, though the fix is the operator's key. Escalate it as the keeper's own
    configuration, in plain words. Perps too (review of Next up 146): a keeper record an observe-only process leaves
