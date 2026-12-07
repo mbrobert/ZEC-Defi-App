@@ -18,10 +18,12 @@ import {Call, IOilskinAccount, Permission, TokenLimit} from "../interfaces/IOils
 ///   • Keeper budgets are enforced from CALLDATA (the amounts the account is asked to transfer /
 ///     approve), never from balance snapshots — a rebasing token (cbZEC B20) cannot fool them, and
 ///     the account never reads a balance across an external call. The parser reads six selectors;
-///     token movers it cannot read, and the lending calls that would put debt on the account or
-///     borrowing authority in another key's hands (RT-20261129-60), and the batching entry points that would carry
-///     them inside one call, are REFUSED on the keeper path (`UnbudgetableSelector`) rather than passing free; a
-///     lending withdrawal must pay the account.
+///     token movers it cannot read (Permit2 batch movers, ERC-777 / ERC-677, and the NFT movers
+///     `setApprovalForAll` / `safeTransferFrom` / `safeBatchTransferFrom`), the lending calls that
+///     would put debt on the account or borrowing authority in another key's hands
+///     (RT-20261129-60), and the batching entry points that would carry them inside one call, are
+///     REFUSED on the keeper path (`UnbudgetableSelector`) rather than passing free; a lending
+///     withdrawal must pay the account.
 ///   • Peripheral rights are OPT-IN per call (`Call.callback`, and `Permission.allowCallback` on the
 ///     keeper path). A plain call — a token transfer, a pool call — grants the callee nothing.
 contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
@@ -109,6 +111,26 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     bytes4 private constant SEL_ERC777_SEND = bytes4(keccak256("send(address,uint256,bytes)"));
     bytes4 private constant SEL_ERC677_TRANSFER_AND_CALL =
         bytes4(keccak256("transferAndCall(address,uint256,bytes)"));
+    // NFT movers the budget cannot read (RT-20261129-60, "another route"): the parser budgets ERC-20 quantities, not
+    // token ids, so these passed free. `setApprovalForAll` would make the keeper operator of every unstaked LP NFT,
+    // an approval that outlives `revokeAll` — the shape `4190794` closed for Aave's `approvePositionManager` — and
+    // the `safeTransferFrom` shapes would move the NFT itself. No Oilskin flow asks a keeper to set an NFT operator
+    // or move an NFT: the keeper's LP close reaches the position manager through the venue's `execFromPeripheral`,
+    // where the VENUE is the caller. Refused on the keeper path whatever the target; the owner path is untouched.
+    bytes4 private constant SEL_SET_APPROVAL_FOR_ALL = bytes4(keccak256("setApprovalForAll(address,bool)"));
+    bytes4 private constant SEL_ERC721_SAFE_TRANSFER_FROM =
+        bytes4(keccak256("safeTransferFrom(address,address,uint256)"));
+    bytes4 private constant SEL_ERC721_SAFE_TRANSFER_FROM_DATA =
+        bytes4(keccak256("safeTransferFrom(address,address,uint256,bytes)"));
+    bytes4 private constant SEL_ERC1155_SAFE_TRANSFER_FROM =
+        bytes4(keccak256("safeTransferFrom(address,address,uint256,uint256,bytes)"));
+    bytes4 private constant SEL_ERC1155_SAFE_BATCH_TRANSFER_FROM =
+        bytes4(keccak256("safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)"));
+    // Follow-up, deliberately NOT in the refusal list below: the named unproven sibling of RT-20261129-60 is NPM
+    // `decreaseLiquidity` + `collect` with the keeper as recipient. `collect` cannot join the list: the venue's
+    // legitimate keeper close calls it through `execFromPeripheral` with the VENUE as recipient, so a blanket refusal
+    // would break every keeper LP close. Covering it needs a recipient-word check (the account or the active
+    // peripheral) and its own proof — the lending-withdrawal rule's shape, not the same one-line discipline.
 
     // Lending calls the budget cannot read (RT-20261129-60): a grant aimed straight at a lending protocol must not let
     // a keeper take on debt for the account (the debt is the account's, the USDC can go to any receiver), hand the
@@ -614,13 +636,16 @@ contract OilskinAccount is IOilskinAccount, IERC721Receiver, IERC1155Receiver {
     {
         if (data.length < 4) return (address(0), 0);
         bytes4 sel = bytes4(data[:4]);
-        // Token movers the parser cannot read, and debt or borrowing authority it cannot bound (RT-20261129-60), fail
-        // CLOSED on the keeper path.
+        // Token movers the parser cannot read (Permit2 batch movers, ERC-777 / ERC-677, and the NFT movers), and debt
+        // or borrowing authority it cannot bound (RT-20261129-60), fail CLOSED on the keeper path.
         if (
             sel == SEL_ERC777_SEND || sel == SEL_ERC677_TRANSFER_AND_CALL
                 || sel == SEL_PERMIT2_TRANSFER_FROM_BATCH
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM
                 || sel == SEL_PERMIT2_PERMIT_TRANSFER_FROM_BATCH
+                || sel == SEL_SET_APPROVAL_FOR_ALL
+                || sel == SEL_ERC721_SAFE_TRANSFER_FROM || sel == SEL_ERC721_SAFE_TRANSFER_FROM_DATA
+                || sel == SEL_ERC1155_SAFE_TRANSFER_FROM || sel == SEL_ERC1155_SAFE_BATCH_TRANSFER_FROM
                 || sel == SEL_AAVE_BORROW || sel == SEL_AAVE_L2_BORROW || sel == SEL_AAVE_FLASH_LOAN
                 || sel == SEL_APPROVE_DELEGATION
                 || sel == SEL_MORPHO_BORROW || sel == SEL_MORPHO_SET_AUTHORIZATION

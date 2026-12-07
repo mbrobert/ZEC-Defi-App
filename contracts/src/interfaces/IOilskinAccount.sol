@@ -62,8 +62,10 @@ struct Permission {
 ///      token itself, and Permit2 `approve` / single `transferFrom` — are charged against the
 ///      grant's per-period budgets; a token with no budget cannot be moved that way. Token movers
 ///      the budget cannot parse (Permit2 batch `transferFrom` and `permitTransferFrom`, ERC-777
-///      `send`, ERC-677 `transferAndCall`) are REFUSED outright on the keeper path rather than
-///      passing free, as are the lending calls that would put debt on the account or its borrowing
+///      `send`, ERC-677 `transferAndCall`, and the NFT movers `setApprovalForAll` / both ERC-721
+///      `safeTransferFrom` shapes / ERC-1155 `safeTransferFrom` and `safeBatchTransferFrom`) are
+///      REFUSED outright on the keeper path rather than passing free, as are the lending calls that
+///      would put debt on the account or its borrowing
 ///      authority in another key's hands (Aave `borrow` / `flashLoan` / `approveDelegation` and the
 ///      L2Pool's compact `borrow(bytes32)`, Morpho
 ///      `borrow` / `setAuthorization`, Aave `approvePositionManager`), an Aave / Morpho withdrawal paid to anyone but
