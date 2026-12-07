@@ -8,7 +8,7 @@ const market = (zecUsd: number | null) => ({ reserves: { cbBTC: { priceUsd: 80_0
 
 test("RT-20261127-17: cbZEC's cap price — the grant price when read, else the pool price floored, else ZEC/USD less 3 %, else none", () => {
   assert.equal(grantCapPrices({ implied: {}, market: market(50), cbZecPrice: 49 }).cbZEC, 49, "the grant price read for this sizing");
-  assert.equal(grantCapPrices({ implied: { cbZEC: 52 }, market: market(50) }).cbZEC, 52, "a held curated pool's price, above the floor");
+  assert.equal(grantCapPrices({ implied: { cbZEC: 52 }, market: market(50) }).cbZEC, 50, "RT-20261203-9: a pool price above ZEC/USD is capped at ZEC/USD, never above it");
   assert.equal(grantCapPrices({ implied: { cbZEC: 1 }, market: market(50) }).cbZEC, 48.5, "a pushed pool price is floored");
   assert.equal(grantCapPrices({ implied: {}, market: market(50) }).cbZEC, 48.5, "no curated pool and no grant price: ZEC/USD less 3 %");
   assert.equal("cbZEC" in grantCapPrices({ implied: {}, market: market(null) }), false, "nothing read: no cap (the carried line is refused, as before)");
