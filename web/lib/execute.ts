@@ -409,20 +409,23 @@ export async function runOpen(
       emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: refusal });
       return null;
     }
-    // RT-20261124-28: the pending-change warning RISKS §16 names was shown only on the dashboard, so an open could put
-    // new collateral (and a keeper grant) behind a lending contract about to be replaced, unwarned. Re-read at sign
-    // time, as cbZEC's lane already shuts on a pending venue; a registry that does not answer refuses (fail closed).
-    let listChange: string | null;
-    try {
-      listChange = await readPendingListChange(ctx.read, d.registry, asset.address);
-    } catch {
-      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `Whether a change of ${input.collateral}'s lending contract is announced could not be read just now. Nothing was signed. Try again in a minute.` });
-      return null;
-    }
-    if (listChange) {
-      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `New ${input.collateral} positions wait while ${listChange}: opening now would put new collateral behind a lending contract list that is about to change, and the keeper stops acting on ${input.collateral} once it does until you allow it again. Nothing was signed. Your dashboard shows the change; open after it takes effect.` });
-      return null;
-    }
+  }
+  // RT-20261124-28: the pending-change warning RISKS §16 names was shown only on the dashboard, so an open could put
+  // new collateral (and a keeper grant) behind a lending contract about to be replaced, unwarned. Re-read at sign
+  // time; a registry that does not answer refuses (fail closed).
+  // RT-20261203-12: the same sign-time block runs for cbZEC. Its lane read shuts on a pending `pendingVenue` but never
+  // read `pendingPreviousVenueRemoval`, so an announced removal of a previous cbZEC venue was skipped — and once
+  // applied the keeper is refused `KeeperAssetNotAllowed` until the owner re-allows.
+  let listChange: string | null;
+  try {
+    listChange = await readPendingListChange(ctx.read, d.registry, asset.address);
+  } catch {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `Whether a change of ${input.collateral}'s lending contract is announced could not be read just now. Nothing was signed. Try again in a minute.` });
+    return null;
+  }
+  if (listChange) {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `New ${input.collateral} positions wait while ${listChange}: opening now would put new collateral behind a lending contract list that is about to change, and the keeper stops acting on ${input.collateral} once it does until you allow it again. Nothing was signed. Your dashboard shows the change; open after it takes effect.` });
+    return null;
   }
   const hfRefusal = await signTimeHfRefusal(ctx, input);
   if (hfRefusal) {
