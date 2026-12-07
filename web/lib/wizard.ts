@@ -313,6 +313,9 @@ export interface OtherBooks {
  */
 export function otherBooksFor(venues: VenueHealth | null | undefined, collateral: string): OtherBooks | null {
   if (!venues) return null;
+  // RT-20261203-13: a venue read that failed returns an EMPTY list with a reason (`readVenueHealth`). Treating that as
+  // "no other book" dropped the /new review's lower-loan sentence over a live loan; it is unreadable, not absent.
+  if (venues.venues.length === 0 && venues.unreadableReason) return { worstHf: Number.NaN, assets: [], unreadable: true };
   let worst: { hf: number; assets: string[] } | null = null;
   let unreadable = false;
   for (const v of venues.venues) {

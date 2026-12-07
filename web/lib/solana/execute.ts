@@ -417,13 +417,27 @@ export function closeSteps(p: SolanaPosition): { id: CloseStepId; title: string;
   steps.push({ id: "transfer_usdc", title: "Move any USDC left to your wallet", sentence: `Moves whatever USDC remains in your Oilskin account (about ${(Number(usdcLeft) / 1e6).toFixed(2)}) to your wallet.`, amount: usdcLeft });
   return steps;
 }
-/** The account's balance of one token as the chain holds it now; 0 for a token account that does not exist. */
-async function accountBalance(conn: Connection, account: PublicKey, mint: PublicKey): Promise<bigint> {
+/** The RPC's "there is no such token account" answer, which is a proven zero — never a transport failure. */
+function tokenAccountMissing(e: unknown): boolean {
+  const x = e as { name?: unknown; code?: unknown; message?: unknown } | null;
+  if (!x || typeof x !== "object") return false;
+  if (x.name === "TokenAccountNotFoundError") return true;
+  const msg = typeof x.message === "string" ? x.message : "";
+  return (x.code === -32602 || x.code === -32600) && /could not find account|not a Token account|invalid param/i.test(msg);
+}
+
+/**
+ * The account's balance of one token as the chain holds it now; `null` when the read failed. An unreadable balance is
+ * NOT zero (RT-20261203-11): one 429, or a node a slot behind the close, used to read as "nothing to move" and the
+ * Close said "confirmed." with every ZEC still in the program account. A token account the chain proves does not
+ * exist stays a real zero.
+ */
+async function accountBalance(conn: Connection, account: PublicKey, mint: PublicKey): Promise<bigint | null> {
   try {
     const b = await conn.getTokenAccountBalance(ataOf(account, mint), "confirmed");
     return BigInt(b.value.amount);
-  } catch {
-    return 0n;
+  } catch (e) {
+    return tokenAccountMissing(e) ? 0n : null;
   }
 }
 
@@ -462,10 +476,23 @@ export async function runSolanaClose(r: CloseRun): Promise<string[]> {
       case "transfer_usdc": {
         const mint = s.id === "transfer_zec" ? PK.zecMint : PK.usdcMint;
         const held = await accountBalance(r.conn, r.position.account, mint);
-        if (held === 0n) {
+        // RT-20261203-11: a proven zero is a no-op, but an unreadable balance is not zero — and neither is a zero the
+        // plan says cannot be right (a node behind the close's confirmed transaction). Both prompt the move with the
+        // plan's amount rather than report `done` with no transaction, which read as "confirmed." with the ZEC still in
+        // the program account. If the plan has no amount to move, say why and stop; never claim it moved.
+        if (held === 0n && s.amount === 0n) {
           r.emit({ type: "done", step: i, signature: "" });
           sigs.push("");
           continue;
+        }
+        if (held === null || held === 0n) {
+          if (s.amount > 0n) {
+            ixs = [ixCreateAtaIdempotent(owner, owner, mint), ixTransferOut(k, mint, s.amount)];
+            break;
+          }
+          const reason = `This page could not read what your Oilskin account holds, so it cannot move it. Nothing was signed. Press Close again in a minute to retry.`;
+          r.emit({ type: "failed", step: i, error: reason, errorName: null });
+          throw new SolanaStepError(i, null, reason);
         }
         ixs = [ixCreateAtaIdempotent(owner, owner, mint), ixTransferOut(k, mint, held)];
         break;

@@ -409,20 +409,23 @@ export async function runOpen(
       emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: refusal });
       return null;
     }
-    // RT-20261124-28: the pending-change warning RISKS §16 names was shown only on the dashboard, so an open could put
-    // new collateral (and a keeper grant) behind a lending contract about to be replaced, unwarned. Re-read at sign
-    // time, as cbZEC's lane already shuts on a pending venue; a registry that does not answer refuses (fail closed).
-    let listChange: string | null;
-    try {
-      listChange = await readPendingListChange(ctx.read, d.registry, asset.address);
-    } catch {
-      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `Whether a change of ${input.collateral}'s lending contract is announced could not be read just now. Nothing was signed. Try again in a minute.` });
-      return null;
-    }
-    if (listChange) {
-      emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `New ${input.collateral} positions wait while ${listChange}: opening now would put new collateral behind a lending contract list that is about to change, and the keeper stops acting on ${input.collateral} once it does until you allow it again. Nothing was signed. Your dashboard shows the change; open after it takes effect.` });
-      return null;
-    }
+  }
+  // RT-20261124-28: the pending-change warning RISKS §16 names was shown only on the dashboard, so an open could put
+  // new collateral (and a keeper grant) behind a lending contract about to be replaced, unwarned. Re-read at sign
+  // time; a registry that does not answer refuses (fail closed).
+  // RT-20261203-12: the same sign-time block runs for cbZEC. Its lane read shuts on a pending `pendingVenue` but never
+  // read `pendingPreviousVenueRemoval`, so an announced removal of a previous cbZEC venue was skipped — and once
+  // applied the keeper is refused `KeeperAssetNotAllowed` until the owner re-allows.
+  let listChange: string | null;
+  try {
+    listChange = await readPendingListChange(ctx.read, d.registry, asset.address);
+  } catch {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `Whether a change of ${input.collateral}'s lending contract is announced could not be read just now. Nothing was signed. Try again in a minute.` });
+    return null;
+  }
+  if (listChange) {
+    emit({ type: "blocked", step: calls.find((c) => c.required)?.step ?? 1, reason: `New ${input.collateral} positions wait while ${listChange}: opening now would put new collateral behind a lending contract list that is about to change, and the keeper stops acting on ${input.collateral} once it does until you allow it again. Nothing was signed. Your dashboard shows the change; open after it takes effect.` });
+    return null;
   }
   const hfRefusal = await signTimeHfRefusal(ctx, input);
   if (hfRefusal) {
@@ -1043,14 +1046,22 @@ export function agreedZecUsd(i: { chainlinkUsd: number | null | undefined; servi
 }
 
 /**
- * A cbZEC price raised to `cbZecPriceFloorUsd` (RT-20261128-18). Undefined when there is no floor (ZEC/USD unread) or
- * no usable price: an unbounded cbZEC price never sizes or caps a keeper line (review of d2ed604 — the pool-token line
- * and the carried-line cap used to take the raw pool price when ZEC/USD was unread).
+ * A cbZEC price raised to `cbZecPriceFloorUsd` and capped at the agreed ZEC/USD (RT-20261203-9). Undefined when there
+ * is no floor (ZEC/USD unread) or no usable price: an unbounded cbZEC price never sizes or caps a keeper line (review
+ * of d2ed604 — the pool-token line and the carried-line cap used to take the raw pool price when ZEC/USD was unread).
+ *
+ * RT-20261203-9: the floor alone left the pool-token line with no ceiling. A pool spot pushed above ZEC/USD shrank the
+ * cbZEC line (2 × debt ÷ price), and a later keeper close charged at the real price could exceed it — `TokenBudgetExceeded`
+ * for the grant's life. The collateral path already takes the lower of the Morpho oracle and the spot (founder answer
+ * e), so this keeps the pool-token line and the cap in the same small documented band: [ZEC/USD − 3 %, ZEC/USD]. A push
+ * above ZEC/USD can no longer shrink the line; a genuine spot below the floor still sizes at the floor.
  */
 export function boundCbZecPrice(priceUsd: number | undefined, zecUsd: number | null | undefined): number | undefined {
   const floor = cbZecPriceFloorUsd(zecUsd);
   if (floor === null || typeof priceUsd !== "number" || !Number.isFinite(priceUsd) || priceUsd <= 0) return undefined;
-  return Math.max(priceUsd, floor);
+  // `floor !== null` means `zecUsd` was a finite number > 0 (else `cbZecPriceFloorUsd` returned null).
+  const ceiling = zecUsd as number;
+  return Math.min(Math.max(priceUsd, floor), ceiling);
 }
 
 /**
@@ -1119,7 +1130,8 @@ export function grantPoolTokenPricing(symbols: readonly string[], market: Market
     // the wizard's "grant it later" was a promise nothing could keep. A budget line is a CAP in the
     // token's own units, so the pool's own USDC price is an honest size for it when Aave has none.
     // RT-20261128-18: cbZEC's pool price is floored at ZEC/USD less 3 %, so a pushed pool cannot size an unbounded line;
-    // with ZEC/USD unread it is no price at all, and `grantTokenLimits` refuses the grant by name.
+    // RT-20261203-9: and capped at ZEC/USD, so a pool pushed UP cannot shrink the line either. With ZEC/USD unread it is
+    // no price at all, and `grantTokenLimits` refuses the grant by name.
     // RT-20261128-18 (reopened by the triage verifier, 2f21f6f): cbZEC never takes a `market.reserves` price. Aave
     // lists no cbZEC, so a cbZEC "reserve" there is either the read RPC's invention (readMarket reads one for every
     // collateral symbol) or `marketForCollateral`'s row built from the lane's own oracle; neither is floored, and
@@ -1164,6 +1176,8 @@ export async function poolImpliedUsdPrices(read: ReadClient, pools: readonly { p
  * one-block push on the pool can widen that line until the next re-grant. Either price missing refuses by name.
  * RT-20261128-18: the answer is floored at `cbZecPriceFloorUsd(zecUsd)` and refused when there is no floor. Callers
  * pass the market read's `zecUsdAgreed` (`agreedZecUsd`): Chainlink ZEC/USD only when the yield service agrees with it.
+ * RT-20261203-9: `boundCbZecPrice` also caps the answer at ZEC/USD, so both the collateral-path price and the
+ * pool-token line stay in the same [ZEC/USD − 3 %, ZEC/USD] band.
  */
 export async function cbZecGrantPriceUsd(read: ReadClient, opts: { registry: Address; pins: CbzecPins; zecUsd: number | null }): Promise<number | Error> {
   // RT-20261128-9: priced for an EXISTING loan — the pinned venue and market, not the open-only gates (a venue change
