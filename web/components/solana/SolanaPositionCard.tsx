@@ -26,6 +26,9 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
   const collateralZec = fromUnits(p.collateralZecUnits, 8);
   const debtUsdc = fromUnits(p.debtUsdcUnits, 6);
   const idleUsdc = fromUnits(p.accountUsdc.amount, 6);
+  // RT-20261203-11: the ZEC the program account already holds, which the Close moves home. The card used to hide it,
+  // so a Close that had not moved it yet (or a leftover from an earlier move) was invisible.
+  const idleZec = fromUnits(p.accountZec.amount, 8);
   const live = canSignWithView(view, "live", Date.now());
   const price = live ? view.zecPriceUsd : null;
   const lt = live ? view.liquidationThresholdBps : null;
@@ -49,6 +52,9 @@ export default function SolanaPositionCard({ position, view, nowS, onClose, onRe
           <dt className="text-oil-ink3">Collateral</dt>
           <dd className="num text-[15px]">{collateralZec.toLocaleString(undefined, { maximumFractionDigits: 4 })} ZEC</dd>
           <dd className="num text-[12px] text-oil-ink3">{price !== null ? `≈ ${fmtUsd(collateralZec * price)}` : ""}</dd>
+          <dd className="num text-[12px] text-oil-ink3" data-testid="sol-idle-zec">
+            {idleZec > 0 ? `${idleZec.toLocaleString(undefined, { maximumFractionDigits: 8 })} ZEC in the account` : ""}
+          </dd>
         </div>
         <div>
           <dt className="text-oil-ink3">Debt</dt>
