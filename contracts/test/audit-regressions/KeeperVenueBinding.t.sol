@@ -7,10 +7,14 @@ import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
 import {AaveV3Venue} from "../../src/venues/AaveV3Venue.sol";
 import {IPoolAddressesProvider} from "../../src/interfaces/IAaveV3.sol";
 import {ICollateralRegistry} from "../../src/interfaces/ICollateralRegistry.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
+import {MockERC20} from "../mocks/MockERC20.sol";
 
 /// RT-20261124-7 (Next up 44): the keeper's allowance on an asset is bound to the asset's exit venues as they stood
 /// when the owner allowed it. Any accepted change refuses the keeper until the owner allows the asset again.
 contract KeeperVenueBindingTest is RedTeamBase {
+    /// keccak256(abi.encode([0x…a4e01, 0x…b0b02])), the same vector web/test/keeper-asset.test.ts pins.
+    bytes32 constant KEEPER_LIST_VECTOR = 0xc1e4db94bd566b15fea63e66945afb4dee3c9343bf636f0001f39c8f4c09d6d1;
     uint256 constant WETH_IN = 10e18;
 
     function setUp() public override {
@@ -82,8 +86,9 @@ contract KeeperVenueBindingTest is RedTeamBase {
         assertFalse(ok, "the keeper does not run venues the owner has not seen");
         assertEq(sel, StrategyRouter.KeeperAssetNotAllowed.selector);
 
+        bytes32 listHash = exitVenuesHash(registry, address(cbbtc)); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), listHash)));
         (ok,) = _keeperUnwind(address(cbbtc), 100e6);
         assertTrue(ok, "re-allowed under the new venue list");
     }
@@ -132,7 +137,7 @@ contract KeeperVenueBindingTest is RedTeamBase {
         _openBorrowOnly(1);
         _routerGrant(StrategyRouter.unwind.selector, 1_000e6);
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), false)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), bytes32(0))));
         (bool ok,) = _keeperUnwind(address(cbbtc), 100e6);
         assertFalse(ok);
     }
@@ -159,12 +164,90 @@ contract KeeperVenueBindingTest is RedTeamBase {
         _swapVenue(address(cbbtc), address(aaveVenue));
         _openWeth();
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), false)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), bytes32(0))));
         _openBorrowOnly(3);
         _routerGrant(StrategyRouter.unwind.selector, 1_000e6);
         (bool ok, bytes4 sel) = _keeperUnwind(address(cbbtc), 1);
         assertFalse(ok);
         assertEq(sel, StrategyRouter.KeeperAssetNotAllowed.selector);
         assertEq(weth.balanceOf(thief), 0);
+    }
+
+    /// Next up 149: a venue change accepted inside the signing window. The owner read the list after the first change
+    /// and signs its hash; a second change lands before the re-allow mines. The router refuses the re-allow by name
+    /// rather than binding the keeper to a list the owner never read, and the keeper stays paused.
+    function test_aReAllowNamingAListThatChangedBeforeItMined_reverts() public {
+        RedTeamEvilVenue evil = new RedTeamEvilVenue(address(aave), address(weth), 1e18, thief);
+        _openBorrowOnly(1);
+        _openWeth();
+        _routerGrant(StrategyRouter.unwind.selector, 1_000e6);
+        AaveV3Venue replacement =
+            new AaveV3Venue(IPoolAddressesProvider(address(aave)), ICollateralRegistry(address(registry)));
+        _swapVenue(address(cbbtc), address(replacement));
+        bytes32 read = exitVenuesHash(registry, address(cbbtc)); // the list the owner was shown
+        _swapVenue(address(cbbtc), address(evil)); // accepted while the owner's signature is in flight
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(StrategyRouter.KeeperVenuesChanged.selector));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), read)));
+
+        (bool ok, bytes4 sel) = _keeperUnwind(address(cbbtc), 1);
+        assertFalse(ok, "the keeper stays paused: the owner never allowed the list it would run");
+        assertEq(sel, StrategyRouter.KeeperAssetNotAllowed.selector);
+        assertEq(weth.balanceOf(thief), 0);
+    }
+
+    /// Next up 149: a hash that is not this asset's current list (here, the list before any change) is refused, even
+    /// when the keeper was never paused; the record is left as it was.
+    function test_aStaleHash_isRefusedAndLeavesTheRecord() public {
+        _openBorrowOnly(1);
+        _routerGrant(StrategyRouter.unwind.selector, 1_000e6);
+        bytes32 before = exitVenuesHash(registry, address(cbbtc));
+        AaveV3Venue replacement =
+            new AaveV3Venue(IPoolAddressesProvider(address(aave)), ICollateralRegistry(address(registry)));
+        _swapVenue(address(cbbtc), address(replacement));
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(StrategyRouter.KeeperVenuesChanged.selector));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), before)));
+        assertTrue(router.keeperAssetAllowed(address(acct), address(cbbtc)), "the refused call changed nothing");
+    }
+
+    /// Next up 149: the hash is keccak256(abi.encode(address[])) — the encoding the web computes with viem's
+    /// encodeAbiParameters([{ type: "address[]" }], [list]). Pinned to a fixed vector shared with web/test/keeper-asset.test.ts.
+    function test_theListHashEncoding_isPinned() public pure {
+        address[] memory list = new address[](2);
+        list[0] = address(0xA4E01);
+        list[1] = address(0xB0B02);
+        assertEq(keccak256(abi.encode(list)), KEEPER_LIST_VECTOR);
+    }
+    /// Next up 149 keeps the setter's own zero-address check (the router had room once measured): naming the zero asset
+    /// is refused by name, an allow or a revoke.
+    function test_namingTheZeroAsset_isRefused() public {
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(StrategyRouter.ZeroAddress.selector));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(0), bytes32(uint256(1)))));
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(StrategyRouter.ZeroAddress.selector));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(0), bytes32(0))));
+    }
+
+    /// Next up 149 (review of the design): a revoke never reads the registry, so no registry state — an asset still
+    /// waiting out its registration delay, or one never registered — can block the owner taking the keeper back.
+    function test_aRevoke_neverReadsTheRegistry() public {
+        if (!registry.bootstrapClosed()) {
+            vm.prank(registryOwner);
+            registry.closeBootstrap();
+        }
+        MockERC20 fresh = new MockERC20("Fresh", "FRSH", 18);
+        vm.prank(registryOwner);
+        registry.register(address(fresh), address(aaveVenue), makeAddr("feed-fresh"), false, "");
+        vm.expectRevert(); // the precondition: acting on it reverts AssetNotActive while it waits
+        registry.activeConfig(address(fresh));
+
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(fresh), bytes32(0))));
+        vm.prank(alice);
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (makeAddr("never-registered"), bytes32(0))));
+        assertFalse(router.keeperAssetAllowed(address(acct), address(fresh)));
     }
 }

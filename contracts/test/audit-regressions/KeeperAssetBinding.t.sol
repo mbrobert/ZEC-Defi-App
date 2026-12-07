@@ -6,6 +6,7 @@ import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
 import {Call} from "../../src/interfaces/IOilskinAccount.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 import {RogueAaveVenue} from "./PeripheralCallback.t.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
 
 /// @notice AUDIT-2026-11-22 RC-1, the residual the registration delay does not cover. `unwind` runs the
 ///         named collateral asset's venue as the account's peripheral, and a keeper used to be able to name
@@ -56,8 +57,9 @@ contract KeeperAssetBindingTest is RedTeamBase {
         assertFalse(ok);
         assertEq(sel, StrategyRouter.KeeperAssetNotAllowed.selector);
 
+        bytes32 listHash = exitVenuesHash(registry, address(cbbtc)); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), listHash)));
         (ok,) = _keeperUnwind(address(cbbtc), 0);
         assertTrue(ok, "allowed by the owner, so the keeper may act");
     }
@@ -65,7 +67,7 @@ contract KeeperAssetBindingTest is RedTeamBase {
     function test_theOwnerCanWithdrawTheAllowance() public {
         _openBorrowOnly(1);
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), false)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), bytes32(0))));
         (bool ok, bytes4 sel) = _keeperUnwind(address(cbbtc), 1);
         assertFalse(ok);
         assertEq(sel, StrategyRouter.KeeperAssetNotAllowed.selector);
@@ -75,7 +77,7 @@ contract KeeperAssetBindingTest is RedTeamBase {
     function test_aKeeperGrantedTheSetter_stillCannotAllowAnAsset() public {
         _routerGrant(StrategyRouter.setKeeperAsset.selector, 1);
         (bool ok, bytes4 sel) = _keeperTry(
-            keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.setKeeperAsset, (address(weth), true))))
+            keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.setKeeperAsset, (address(weth), bytes32(uint256(1))))))
         );
         assertFalse(ok);
         assertEq(sel, StrategyRouter.KeeperCannotSetAsset.selector);

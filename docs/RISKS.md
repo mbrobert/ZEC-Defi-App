@@ -1305,7 +1305,15 @@ accepted change to that list it is refused on that collateral until the owner
 allows it again on the dashboard, having read every contract it would run. An
 open does not re-allow it. So an accepted venue change can no longer drain an
 account through the keeper's routine repay; the OWNER's own unwind still runs
-the new list, which is why the banner says to close before the date.
+the new list, which is why the banner says to close before the date. Since
+2026-12-03 (Next up 149) the re-allow names the list the owner read: it signs
+the hash of exactly the contracts shown, and the router refuses it
+(`KeeperVenuesChanged`) if the list changed before it lands — a change accepted
+inside the signing window, an allow left pending past the registry's timelock,
+or a lying read cannot bind the keeper to a list nobody showed the owner. The
+keeper may also protect through another collateral the owner allowed whose
+contracts are unchanged and reach every book the account owes (Next up 150);
+never in place of a collateral the owner revoked.
 
 **Does not — and this is the honest statement.** The registry owner can still:
 

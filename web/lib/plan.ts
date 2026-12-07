@@ -25,7 +25,7 @@
  * for a user who has never used DeFi, and every hex value in `args` is
  * labelled. Nothing is signable until the addresses come from a deployment.
  */
-import { encodeAbiParameters, encodeFunctionData, maxUint256, type Address, type Hex } from "viem";
+import { encodeAbiParameters, encodeFunctionData, keccak256, maxUint256, type Address, type Hex } from "viem";
 import { ENTRY_HF_FLOOR, RANGE_WIDTH_BOUNDS, lpParamsToChain, type CollateralSymbol, type LpParams } from "@zyo/shared";
 import { BASE_TOKENS, COLLATERAL_ASSETS, PERMIT2, CHAIN_ID } from "./chain";
 import { ERC20_ABI } from "./abi/aave";
@@ -1144,17 +1144,30 @@ export function buildKeeperAssetPlan(i: { account: Address | null; deployment: D
       args: [
         { name: "collateral", value: `${i.symbol} (${short(i.asset)})` },
         ...i.venues.map((v, n) => ({ name: n === 0 ? "current lending contract" : `previous lending contract ${n}`, value: fresh?.has(v.toLowerCase()) ? `${v} (new since the keeper was last allowed)` : v })),
+        ...(i.venues.length > 0 ? [{ name: "list fingerprint (inside the data your wallet shows)", value: keeperVenuesHash(i.venues) }] : []),
       ],
-      note: "router.setKeeperAsset(asset, true) records the hash of this exact list; a keeper's unwind on this collateral is refused whenever the registry's list differs from it.",
+      note: "router.setKeeperAsset(asset, fingerprint): the long number is a fingerprint of exactly the lending contracts listed, in this order. The router refuses it (KeeperVenuesChanged) if the list changed before your transaction lands, so the keeper is only ever allowed under the list you read; a keeper's unwind on this collateral is refused whenever the registry's list differs from it.",
       required: true,
       encodable: !!i.account && !!d && !d.demo && i.venues.length > 0,
     },
   ];
 }
 
-/** account.exec(router, 0, setKeeperAsset(asset, true)) — Next up 44. */
-export function encodeKeeperAssetWrite(account: Address, router: Address, asset: Address): WriteSpec {
-  const inner = encodeFunctionData({ abi: ROUTER_ABI, functionName: "setKeeperAsset", args: [asset, true] });
+/**
+ * Next up 149: keccak256(abi.encode(address[])) of an exit-venue list — the router's `keeperVenuesHash`, what
+ * `setKeeperAsset` must be handed for the list the owner read (current venue first, then each previous one).
+ */
+export function keeperVenuesHash(venues: readonly Address[]): Hex {
+  return keccak256(encodeAbiParameters([{ type: "address[]" }], [venues.map((v) => v.toLowerCase() as Address)]));
+}
+
+/**
+ * account.exec(router, 0, setKeeperAsset(asset, keeperVenuesHash(shown))) — Next up 44, bound on chain to the list
+ * shown by Next up 149: the router refuses it if the list changed before it lands.
+ */
+export function encodeKeeperAssetWrite(account: Address, router: Address, asset: Address, shown: readonly Address[]): WriteSpec {
+  if (shown.length === 0) throw new Error("no lending contract was shown, so there is no list to allow the keeper under");
+  const inner = encodeFunctionData({ abi: ROUTER_ABI, functionName: "setKeeperAsset", args: [asset, keeperVenuesHash(shown)] });
   const args = [router, 0n, inner] as const;
   return { address: account, abi: ACCOUNT_ABI, functionName: "exec", args, data: encodeFunctionData({ abi: ACCOUNT_ABI, functionName: "exec", args }) };
 }

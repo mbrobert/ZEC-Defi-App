@@ -10227,8 +10227,8 @@
           "stateMutability": "view",
           "outputs": "address"
         },
-        "setKeeperAsset(address,bool)": {
-          "selector": "0x57b8b06e",
+        "setKeeperAsset(address,bytes32)": {
+          "selector": "0xa7d726b6",
           "stateMutability": "nonpayable",
           "outputs": ""
         },
@@ -10452,6 +10452,9 @@
         },
         "KeeperSlippageAboveCap(uint16,uint16)": {
           "selector": "0xe454562b"
+        },
+        "KeeperVenuesChanged()": {
+          "selector": "0x8e669cab"
         },
         "LpEntriesClosed()": {
           "selector": "0x392df2a5"
@@ -11253,9 +11256,9 @@
               "internalType": "address"
             },
             {
-              "name": "allowed",
-              "type": "bool",
-              "internalType": "bool"
+              "name": "venuesHash",
+              "type": "bytes32",
+              "internalType": "bytes32"
             }
           ],
           "outputs": [],
@@ -12163,6 +12166,11 @@
               "internalType": "uint16"
             }
           ]
+        },
+        {
+          "type": "error",
+          "name": "KeeperVenuesChanged",
+          "inputs": []
         },
         {
           "type": "error",

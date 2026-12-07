@@ -10,7 +10,7 @@ import { ContractFunctionRevertedError, decodeFunctionData, encodeErrorResult, t
 import { BASE_TOKENS, CHAIN_ID } from "@zyo/shared";
 import { ACCOUNT_ABI, ROUTER_ABI } from "../lib/abi/oilskin";
 import { runKeeperAsset, type RunContext, type StepEvent } from "../lib/execute";
-import { buildKeeperAssetPlan, encodeKeeperAssetWrite, DEMO_DEPLOYMENT, type Deployment, type WriteSpec } from "../lib/plan";
+import { buildKeeperAssetPlan, encodeKeeperAssetWrite, keeperVenuesHash, DEMO_DEPLOYMENT, type Deployment, type WriteSpec } from "../lib/plan";
 import { readExitVenues, readKeeperPaused, readPendingListChange, type ReadClient } from "../lib/reads";
 import { bannedWordsIn } from "../lib/copy";
 
@@ -68,8 +68,8 @@ test("the plan lists every contract the keeper would run, before the button", ()
   assert.deepEqual(bannedWordsIn(call!.plain + call!.title), []);
 });
 
-test("the write is account.exec(router, 0, setKeeperAsset(asset, true))", () => {
-  const w = encodeKeeperAssetWrite(ACCOUNT, ROUTER, CBBTC);
+test("Next up 149: the write is account.exec(router, 0, setKeeperAsset(asset, hash of the list shown)); an empty list is refused", () => {
+  const w = encodeKeeperAssetWrite(ACCOUNT, ROUTER, CBBTC, [A, B]);
   const outer = decodeFunctionData({ abi: ACCOUNT_ABI, data: w.data });
   assert.equal(outer.functionName, "exec");
   const [target, value, data] = outer.args as [Address, bigint, Hex];
@@ -77,7 +77,29 @@ test("the write is account.exec(router, 0, setKeeperAsset(asset, true))", () => 
   assert.equal(value, 0n);
   const inner = decodeFunctionData({ abi: ROUTER_ABI, data });
   assert.equal(inner.functionName, "setKeeperAsset");
-  assert.deepEqual(inner.args, [CBBTC, true]);
+  assert.deepEqual(inner.args, [CBBTC, keeperVenuesHash([A, B])]);
+  assert.throws(() => encodeKeeperAssetWrite(ACCOUNT, ROUTER, CBBTC, []), /no lending contract/);
+});
+
+test("Next up 149: the list hash is the router's keccak256(abi.encode(address[])) — the vector KeeperVenueBinding.t.sol pins; order matters", () => {
+  const X = "0x00000000000000000000000000000000000a4e01" as Address;
+  const Y = "0x00000000000000000000000000000000000b0b02" as Address;
+  assert.equal(keeperVenuesHash([X, Y]), "0xc1e4db94bd566b15fea63e66945afb4dee3c9343bf636f0001f39c8f4c09d6d1");
+  assert.notEqual(keeperVenuesHash([Y, X]), keeperVenuesHash([X, Y]));
+  assert.equal(keeperVenuesHash([X.toUpperCase().replace("0X", "0x") as Address, Y]), keeperVenuesHash([X, Y]), "case does not change it");
+  const sol = readFileSync(join(__dirname, "..", "..", "contracts", "test", "audit-regressions", "KeeperVenueBinding.t.sol"), "utf8");
+  assert.match(sol, /KEEPER_LIST_VECTOR = 0xc1e4db94bd566b15fea63e66945afb4dee3c9343bf636f0001f39c8f4c09d6d1;/);
+});
+
+test("Next up 149: runKeeperAsset signs the hash of the list the owner was SHOWN, and the plan explains the long number", async () => {
+  const same = ctx(registry(() => A, () => [B]));
+  assert.ok(await runKeeperAsset(same.c, { account: ACCOUNT, router: ROUTER, registry: REGISTRY, asset: CBBTC, shown: [A, B] }, () => {}));
+  const [, , data] = decodeFunctionData({ abi: ACCOUNT_ABI, data: same.writes[0]!.data }).args as [Address, bigint, Hex];
+  assert.deepEqual(decodeFunctionData({ abi: ROUTER_ABI, data }).args, [CBBTC, keeperVenuesHash([A, B])]);
+  const [call] = buildKeeperAssetPlan({ account: ACCOUNT, deployment: LIVE, symbol: "cbBTC", asset: CBBTC, venues: [A, B] });
+  assert.ok(call!.args.some((r) => r.value === keeperVenuesHash([A, B])), "the hash the wallet shows is in the rows");
+  assert.match(call!.note ?? "", /fingerprint of exactly the lending contracts listed/);
+  assert.match(call!.note ?? "", /refuses it .*if the list changed/);
 });
 
 test("runKeeperAsset signs only when the registry's list is still the one the owner read", async () => {

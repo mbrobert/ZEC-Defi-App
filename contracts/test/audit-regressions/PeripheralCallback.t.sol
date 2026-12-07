@@ -13,6 +13,7 @@ import {IMorphoBlue} from "../../src/interfaces/IMorphoBlue.sol";
 import {MorphoBlueVenue} from "../../src/venues/MorphoBlueVenue.sol";
 import {CrossAccountProbe, DepthProbe, HostileToken, LateCaller, RogueVenue} from "./AuditMocks.sol";
 import {RelayPeripheral} from "../mocks/TestPeripherals.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
 
 /// @notice Harvested from wave-1 lens A (`test/poc/PeripheralCallback.t.sol`), expectations flipped
 ///         to the FIXED behaviour with the attack setups kept intact.
@@ -205,8 +206,9 @@ contract PeripheralCallbackRegressionTest is Fixture {
         vm.prank(alice);
         acct.grant(keeper, _perm(address(router), StrategyRouter.unwind.selector, lims, 0));
         // Supplied directly on the venue above, so the owner allows the keeper's unwind to name cbBTC.
+        bytes32 listHash = exitVenuesHash(registry, address(cbbtc)); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), listHash)));
 
         StrategyRouter.UnwindParams memory u;
         u.collateralAsset = address(cbbtc);

@@ -12,6 +12,7 @@ import {SlipstreamPoolSwapAdapter} from "../../src/swap/SlipstreamPoolSwapAdapte
 import {AerodromeSwapAdapter} from "../../src/swap/AerodromeSwapAdapter.sol";
 import {TickMath} from "../../src/libraries/TickMath.sol";
 import {Permission} from "../../src/interfaces/IOilskinAccount.sol";
+import {exitVenuesHash} from "../ExitVenuesHash.sol";
 
 /// @notice Red team 2026-11-21, theme 5: the router and the LP venues (direct Slipstream venue).
 contract RedTeamRouterLpTest is RedTeamBase {
@@ -46,8 +47,9 @@ contract RedTeamRouterLpTest is RedTeamBase {
         Permission memory p = _perm(address(router), StrategyRouter.unwind.selector, _limits2(address(usdc), 1e12, address(cbzec), 1e12), 0);
         vm.prank(alice);
         acct.grant(keeper, p);
+        bytes32 listHash = exitVenuesHash(registry, address(cbbtc)); // read before the prank: a staticcall uses it up
         vm.prank(alice);
-        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), true)));
+        acct.exec(address(router), 0, abi.encodeCall(StrategyRouter.setKeeperAsset, (address(cbbtc), listHash)));
     }
 
     // ------------------------------------------------------------ ownership
