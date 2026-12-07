@@ -15,7 +15,7 @@
  * (the program admits one collateral).
  */
 import { PublicKey } from "@solana/web3.js";
-import { OBSERVE_ONLY_SENT_NOTE } from "../dispatch/observeOnly.js";
+import { OBSERVE_ONLY_LEFT_FOR_KEEPER, OBSERVE_ONLY_SENT_NOTE, refusedByObserveOnly } from "../dispatch/observeOnly.js";
 import { KAMINO_ZCASH_MARKET, MIN_LADDER_ENTRY_HF, ladderBpsFor } from "@zyo/shared";
 import { stepLadder, validateLadder, type LadderRung, type LadderState } from "../engine/ladder.js";
 import type { Logger } from "../log.js";
@@ -467,9 +467,16 @@ export class SolanaMonitor {
       }
       let result: SolanaDispatchResult;
       try {
-        result = await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
-          rec.status === "SENT" || crossing ? this.d.dispatcher.confirm(rec, handle.signal, { persistBaseVersions: this.preVersionBurn(rec) }) : this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal)
-        );
+        // Next up 147: a PENDING action record reaching an observe-only process's resume pass was never answered by
+        // this process (its own fires are answered, REFUSED by name, on the fire path): a keeper's, interrupted before
+        // its first send (a signature is persisted before any broadcast, so it may already be out). It is left for a
+        // keeper, as the keeper wrote it — refused here, it was ABANDONED next pass and its history lost.
+        result =
+          this.d.dispatcher.mode === "observe-only" && rec.status === "PENDING" && rec.action !== "notify" && !crossing
+            ? { status: "FAILED", waiting: true, error: OBSERVE_ONLY_LEFT_FOR_KEEPER }
+            : await withDeadline(`resume ${rec.key}`, this.d.config.dispatchDeadlineMs, handle.signal, () =>
+                rec.status === "SENT" || crossing ? this.d.dispatcher.confirm(rec, handle.signal, { persistBaseVersions: this.preVersionBurn(rec) }) : this.d.dispatcher.dispatch(this.dispatchIntent(rec, l), handle.signal)
+              );
       } catch (e) {
         if (e instanceof AbortedError || handle.signal.aborted) throw e;
         if (e instanceof DeadlineError) {
@@ -773,6 +780,15 @@ export class SolanaMonitor {
         fired.splice(fired.indexOf(rung.id), 1);
         rearmedIds.push(rung.id);
         l.warn("rung re-armed: its last dispatch found it not crossed at chain time, and it is crossed now", { rung: rung.id, hf, lastNote: last.error });
+        continue;
+      }
+      // Next up 147 (K-8, Base's Next up 49 ported): a rung an observe-only process refused sent nothing — a process that
+      // holds a key re-arms it, uncounted, while the account is still under it. Never in an observe-only process itself
+      // (`refusedByObserveOnly` is false there): it would refuse and re-arm every tick.
+      if (last && refusedByObserveOnly(last, this.d.dispatcher.mode)) {
+        fired.splice(fired.indexOf(rung.id), 1);
+        rearmedIds.push(rung.id);
+        l.warn("rung re-armed: an observe-only process refused it, and this process holds a key", { rung: rung.id, hf });
         continue;
       }
       if (!last || last.status !== "CONFIRMED") continue;

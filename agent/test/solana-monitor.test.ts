@@ -1674,3 +1674,78 @@ describe("VERIFIER RT-20261126-39 (triage): probes", () => {
     await r.close();
   });
 });
+
+describe("Next up 147 — Solana: a rung an observe-only process refused re-arms for a keeper; a keeper's interrupted record is left for one", () => {
+  const refuseByName = (i: SolanaDispatchIntent): SolanaDispatchResult => (i.record.action === "notify" ? { status: "NOTIFIED" } : { status: "REFUSED", permanent: true, reason: "observe-only mode: no KEEPER_SOLANA_KEYPAIR configured" });
+  const repays = (r: Awaited<ReturnType<typeof rig>>, a: string) => r.store.listDispatches({ account: a }).filter((d) => d.rung === "repay");
+
+  it("a repay refused in a keyless window re-arms, uncounted, once a keeper runs and the account is still under it — and never loops in the keyless process", async () => {
+    const r = await rig();
+    const a = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC);
+    await r.tick();
+    const keeperDefault = r.fake.default;
+    r.fake.mode = "observe-only";
+    r.fake.default = refuseByName;
+    r.world.zecUsd = priceAt(between(R.repay, R.derisk));
+    for (let k = 0; k < 4; k++) await r.tick();
+    assert.equal(repays(r, a).length, 1, "keyless: one refusal, no re-arm loop");
+    assert.match(repays(r, a)[0]!.error ?? "", /^permanent: observe-only/);
+    r.fake.mode = "keeper";
+    r.fake.default = keeperDefault;
+    await r.tick();
+    const after = repays(r, a);
+    assert.equal(after.length, 2, "the keeper re-armed the rung and fired it again");
+    assert.equal(after.sort((x, y) => y.seq - x.seq)[0]!.status, "CONFIRMED");
+    assert.equal(r.store.getAccount(a)?.rungRefires?.repay ?? 0, 0, "uncounted: nothing was sent the first time");
+    await r.close();
+  });
+
+  it("not re-armed for a keeper once the account is back above the rung", async () => {
+    const r = await rig();
+    const a = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC);
+    await r.tick();
+    const keeperDefault = r.fake.default;
+    r.fake.mode = "observe-only";
+    r.fake.default = refuseByName;
+    r.world.zecUsd = priceAt(between(R.repay, R.derisk));
+    await r.tick();
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.warn, R.repay)); // above repay, inside its hysteresis
+    r.fake.mode = "keeper";
+    r.fake.default = keeperDefault;
+    await r.tick();
+    assert.equal(repays(r, a).length, 1);
+    // A re-arm here would only take repay off the fired list (nothing fires above a rung), so pin the ladder itself.
+    assert.ok(r.store.getAccount(a)!.ladder.fired.includes("repay"), "still fired: the re-arm waits for the account to be under the rung");
+    await r.close();
+  });
+
+  it("a keeper's PENDING record that never sent (the process died first) is left for a keeper by a keyless restart — not refused, not abandoned — and a keeper then resumes it", async () => {
+    const r = await rig(undefined, { dispatchDeadlineMs: 50 });
+    const a = r.world.add(10n * ONE_ZEC, 3_990n * ONE_USDC);
+    await r.tick();
+    r.world.zecUsd = priceAt(between(R.repay, R.derisk));
+    r.fake.script.push((i) => (i.record.action === "notify" ? { status: "NOTIFIED" } : new Promise<SolanaDispatchResult>(() => {})));
+    await r.tick(); // the keeper fires; its dispatch never returns (stands in for a process that died before sending)
+    const rec = repays(r, a)[0]!;
+    assert.equal(rec.status, "PENDING");
+    assert.equal(rec.attempts, 0);
+    assert.equal(rec.txHash, undefined);
+    const keeperDefault = r.fake.default;
+    r.fake.mode = "observe-only";
+    r.fake.default = refuseByName;
+    const from = r.fake.calls.length;
+    for (let k = 0; k < 3; k++) await r.tick();
+    assert.equal(r.fake.calls.slice(from).filter((c) => c.intent.record.key === rec.key).length, 0, "the keyless process does not ask its dispatcher to refuse it");
+    const held = r.store.getDispatch(rec.key)!;
+    assert.equal(held.status, "PENDING", "left as the keeper wrote it");
+    assert.equal(held.attempts, 0);
+    assert.equal(r.escalations.filter((e) => e.reasons.some((x) => x.includes(rec.key) && /held for one/.test(x))).length, 1, "a person is told once");
+    r.fake.mode = "keeper";
+    r.fake.default = keeperDefault;
+    await r.tick();
+    assert.ok(r.fake.calls.some((c) => c.intent.record.key === rec.key), "a keeper resumes it");
+    assert.equal(r.store.getDispatch(rec.key)!.status, "CONFIRMED");
+    await r.close();
+  });
+});
