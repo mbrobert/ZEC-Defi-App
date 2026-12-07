@@ -442,8 +442,12 @@ contract HyperliquidPerpVenue is Peripheral {
         uint256 spot = _spotE6(account);
         if (l.pos.szi != 0) {
             // the floor below is measured with tier 0 of the deployed table; on another table it may overstate the
-            // distance, so nothing leaves while a short is open (reduce, then withdraw, still works)
-            if (l.marginTableId != MARGIN_TABLE_ID) revert MarginTableChanged(l.marginTableId, MARGIN_TABLE_ID);
+            // distance, so no margin leaves the short while one is open (reduce, then withdraw, still works).
+            // RT-20261203-5: a spot-only withdrawal (perpToSpotE6 == 0) removes idle spot margin, never the short's
+            // own balance. It stays the owner's route home even on a moved table and even when the short is dust
+            // under the venue's $10 minimum order — a dust short `reduce` cannot close, so refusing this would strand
+            // the whole balance inside the venue. The reserve check below still keeps the ladder's top-up money.
+            if (l.marginTableId != MARGIN_TABLE_ID && perpToSpotE6 != 0) revert MarginTableChanged(l.marginTableId, MARGIN_TABLE_ID);
             (uint256 ntl,,) = _short(l);
             int256 remainingA = int256(l.ms.accountValue) - int256(uint256(perpToSpotE6));
             uint256 d = PerpHealthLib.distanceBps(remainingA, ntl, l.mmrBps);

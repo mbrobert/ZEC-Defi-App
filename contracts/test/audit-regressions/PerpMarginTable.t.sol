@@ -4,10 +4,12 @@ pragma solidity ^0.8.24;
 /// RT-20261127-16 (Suspected, narrowed by the triage verifier to the venue). The venue's tier-0 maintenance rate is
 /// that of the margin table it was deployed against (ZEC: 52). `perpAssetInfo` names the market's table but not its
 /// rates, so on another table the venue's distance may be overstated. The venue now pins the table and refuses, by name,
-/// the two actions that SPEND distance on that number: `open`, and `withdrawToEvm` while a short is open. It refuses
-/// nowhere else: the owner's `reduce` and `addMargin`, the keeper's `protect`, a withdrawal from a flat account and the
-/// `health` view still go out, because each only takes risk off (or reads), and refusing them would strand the short.
-/// The residual (protect's rung gate still judges on tier 0) is in docs/RISKS.md.
+/// the two actions that SPEND distance on that number: `open`, and a perp -> spot `withdrawToEvm` while a short is open.
+/// A spot-only withdrawal goes out (RT-20261203-5): it takes idle spot margin, never the short's, and is the owner's
+/// route home for a dust short the venue's $10 minimum order cannot reduce. It refuses nowhere else: the owner's
+/// `reduce` and `addMargin`, the keeper's `protect`, a withdrawal from a flat account and the `health` view still go
+/// out, because each only takes risk off (or reads), and refusing them would strand the short. The residual
+/// (protect's rung gate still judges on tier 0) is in docs/RISKS.md.
 
 import {HyperCorePerpAssetInfo, HyperCorePrecompiles} from "../../src/interfaces/IHyperCore.sol";
 import {HyperliquidPerpVenue} from "../../src/venues/HyperliquidPerpVenue.sol";
@@ -51,7 +53,7 @@ contract PerpMarginTableTest is PerpVenueRig {
         assertEq(coreWriter.count(), n + 1, "control: the open was sent");
     }
 
-    function test_aWithdrawalWhileAShortIsOpen_onAMovedTable_isRefusedByName() public {
+    function test_aPerpToSpotWithdrawalWhileAShortIsOpen_onAMovedTable_isRefusedByName() public {
         _scene(MARK, 0, A0);
         _open(SZ);
         _scene(MARK, -int64(SZ), A0);
@@ -61,15 +63,13 @@ contract PerpMarginTableTest is PerpVenueRig {
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.MarginTableChanged.selector, MOVED, uint32(52)));
         acct.execWithCallback(address(venue), 0, abi.encodeCall(HyperliquidPerpVenue.withdrawToEvm, (1e6, 0)));
-        vm.roll(block.number + 1);
-        vm.prank(alice);
-        vm.expectRevert(abi.encodeWithSelector(HyperliquidPerpVenue.MarginTableChanged.selector, MOVED, uint32(52)));
-        acct.execWithCallback(address(venue), 0, abi.encodeCall(HyperliquidPerpVenue.withdrawToEvm, (0, 1e6)));
-        assertEq(coreWriter.count(), n, "nothing left while the short is open");
-        // control: the same withdrawal on the deployed table goes out
+        // RT-20261203-5: a spot-only withdrawal removes idle spot margin, never the short's, and goes out even here.
+        _owner(abi.encodeCall(HyperliquidPerpVenue.withdrawToEvm, (0, 1e6)));
+        assertEq(coreWriter.count(), n + 1, "the spot-only withdrawal was sent on the moved table");
+        // control: the perp -> spot withdrawal on the deployed table goes out
         _table(52);
         _owner(abi.encodeCall(HyperliquidPerpVenue.withdrawToEvm, (1e6, 0)));
-        assertEq(coreWriter.count(), n + 1, "control: the withdrawal was sent");
+        assertEq(coreWriter.count(), n + 2, "control: the withdrawal was sent");
     }
 
     /// Nothing that takes risk off is gated: the owner can reduce, add margin, and once flat withdraw everything; the
