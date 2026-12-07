@@ -2254,3 +2254,122 @@ Not measured: a Morpho account owing in all three markets — a cbZEC position c
 B20 precompile, Addendum 18) — so the cbZEC market's share of that read is known here only as its oracle's `price()`
 above. The figures are the views alone, called directly; the router reaches them through its own `try` / `_viewWord`
 calls and the account's exit path, which this does not meter.
+
+## Addendum 38 — 2026-12-06: cbZEC on Base re-read at block 67,093,643 — the Morpho market, its two 77 % siblings, the price, and no new market
+
+Read-only `cast call` against `https://mainnet.base.org`, cross-checked at the same block on
+`https://base-rpc.publicnode.com` (both returned identical words for every read below); all at block **67,093,643**
+(timestamp **1,796,609,104 = 2026-12-07 02:05:04 UTC**; local read 2026-12-06 evening). Morpho's public API was
+queried at ~**02:06–02:10 UTC** (`blue-api.morpho.org`; GraphQL `markets`, and the REST v0 endpoints
+`/v0/blue/markets/8453:<id>` and `/state`; last indexed blocks **67,094,996–67,095,056**). No transaction was
+constructed, signed or broadcast. Every address and parameter below is either the previously recorded one
+(Addenda 18, 20, 30) re-read unchanged, or newly read here.
+
+### 1 · The main USDC/cbZEC market, `0xe458a501…1327`
+
+Market id `0xe458a501c1103ca3b256f2bcb45d223263fb34b6349d82675494ce3a94ce1327`, read at block 67,093,643:
+
+| `market(id)` field | Raw | Read as |
+|---|---|---|
+| totalSupplyAssets | 3,843,036,915,962 | **3,843,036.915962 USDC** |
+| totalSupplyShares | 3,792,575,471,072,934,203 | — |
+| totalBorrowAssets | 3,281,564,382,701 | **3,281,564.382701 USDC** |
+| totalBorrowShares | 3,233,465,058,336,333,835 | — |
+| lastUpdate | 1,796,608,737 | 2026-12-07 01:58:57 UTC |
+| fee | 0 | — |
+| **Free to borrow** (supply − borrow) | 561,472,533,261 | **561,472.533261 USDC**; utilisation **85.39 %** |
+
+`idToMarketParams(id)` at the same block, unchanged from Addenda 18, 20 and 30:
+
+| Field | Value |
+|---|---|
+| loanToken | USDC `0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913` |
+| collateralToken | cbZEC `0xB2000000000000000000008501b13360000cb2EC` |
+| oracle | `0xa3CB2d7204F47a468B82C6fAb1CA9675e9F7A272` |
+| irm | `0x46415998764C29aB2a25CbeA6254146D50D22687` |
+| lltv | 625,000,000,000,000,000 = **62.5 %** |
+
+**Borrow APY.** A direct `borrowRate(...)` `eth_call` to the IRM `0x4641…2687` **failed** — it reverted
+`execution reverted: not Morpho` (the IRM gates the call to its Morpho singleton), so the rate is not readable by
+`eth_call` from an arbitrary caller. The state needed to compute it is the table above; Morpho's GraphQL API reports
+`borrowApy` **0.0605243 (≈ 6.052 %)** for this market at query time, and its REST `/state` reports
+`rate_at_target_per_second_wad` **1,937,777,210** (the rate at target utilisation, not the current rate). The API
+value is cited, not computed here.
+
+### 2 · The price the market liquidates against
+
+Oracle `0xa3CB2d7204F47a468B82C6fAb1CA9675e9F7A272` `price()` = **8,115,854,419,071,080,000,000,000,000,000,000,000**
+(8.11585441907108e36; at 8-decimal collateral / 6-decimal USDC, divide by 1e34) = **811.585441907108 USDC per cbZEC**;
+`BASE_FEED_1` `0xC4a1…4890` and `SCALE_FACTOR` 1e16 unchanged (Addendum 20). It still prices **ZEC, not cbZEC**, with no
+peg check and no staleness guard (Addendum 20). At this price the market lends at most 811.58544 × 0.625 =
+**507.24 USDC per cbZEC** at health factor 1.0.
+
+### 3 · The Chainlink ZEC/USD feed
+
+| Read | `0xC4a1…4890` (the oracle's) | `0x69e5…6ec0` (the code's) |
+|---|---|---|
+| `latestRoundData()` roundId | 36,893,488,147,419,113,633 (phase 2, round 10,401) | 18,446,744,073,709,562,017 (phase 1, round 10,401) |
+| answer | 811,585,441,907,108,000,000 = **811.585441907108 USD** | same |
+| startedAt / updatedAt | 1,796,609,025 / **1,796,609,038 (2026-12-07 02:03:58 UTC)** | same / same |
+| Age at the block | **66 s** | same |
+| `decimals()` / `description()` | 18 / "ZEC / USD" | 18 / "ZEC / USD" |
+| `aggregator()` | `0xb00e…2e0e` | `0xb00e…2e0e` |
+
+Both proxies onto the same aggregator, as Addendum 20 recorded. The `answer` equals the oracle's `price()` after the
+1e34 rescale.
+
+### 4 · cbZEC itself, and the Aero pool's spot
+
+`cbZEC` `0xB200…b2EC`: `decimals()` 8; `totalSupply()` 1,783,245,168,799 = **17,832.45168799 cbZEC**.
+
+Aero USDC/cbZEC pool `0xE7030bE388b8E247aBe0C9fa876673e83fBcBD3C` (token0 USDC, token1 cbZEC, spacing 200):
+`slot0()` at the block = sqrtPriceX96 **27,873,371,813,124,708,684,689,175,290**, tick **−20,895**, observation index
+869, cardinality 900 / next 900 → **807.941937 USDC per cbZEC** by spot. Against the oracle's **811.585442**, that is
+**−44.9 bps**. This is **wider than the 38 bps maximum spot-vs-feed gap recorded over Addendum 24's month** (a later
+reading, not a contradiction of that history — but it is outside that month's range and worth the founder's eye).
+
+### 5 · The two small 77 % LLTV cbZEC markets still exist
+
+Both are unchanged in loan/collateral/oracle/lltv from Addendum 18; their size has moved.
+
+**USDC loan, 77 %** — id `0x3b82e29f0890186d7a66059699e522930c4cbe78ffbccb468c577daa5bc4bc10`, oracle
+`0x3a7A65bC745ef2b3F6f134Fe864473cFE558ecf7`, irm `0x4641…2687`, lltv 770,000,000,000,000,000 = 77 %:
+
+| Block | totalSupplyAssets | totalBorrowAssets | Free | Utilisation |
+|---|---|---|---|---|
+| 67,093,643 (02:05:04 UTC) | 25,801,921,800 = **25,801.92 USDC** | 8,169,183,850 = **8,169.18 USDC** | 17,632.74 USDC | 31.66 % |
+| 67,094,996 (API indexed) | 8,169,421,554 = **8,169.42 USDC** | 8,169,421,554 = **8,169.42 USDC** | 0 | **100 %** |
+
+Between blocks **67,094,250 and 67,094,300** (timestamp at 67,094,330 = **1,796,609,241 = 2026-12-07 02:07:21 UTC**)
+the supply fell by **17,632,500,246 base units = 17,632.50 USDC** — a withdrawal that took essentially all free
+liquidity and left the market fully utilised. (The borrow only accrued 0.2377 USDC over the same span.)
+
+**WETH loan, 77 %** — id `0xce88294a6dccb690cf329de7b13c42c4c2098491bf50056e762ff8798ee21c4f`, oracle
+`0x99E74ce5C2Ca3b51eA2A790783fC61bd1061f40e`, irm `0x4641…2687`, lltv 77 %: at block 67,093,643
+totalSupplyAssets 38,865,269,223,286,088 = **0.03886527 WETH**, totalBorrowAssets 35,103,648,253,369,602 =
+**0.03510365 WETH** (free 0.00376162 WETH, utilisation 90.32 %). At ~1,455 USD/WETH that is ≈ **56.6 USD supplied /
+51.1 USD borrowed** (Morpho API `supplyAssetsUsd` 56.57 / `borrowAssetsUsd` 51.10 at query time). It has shrunk from
+the ≈ $1k of Addendum 18.
+
+### 6 · No new cbZEC lending market has appeared since 2026-11-22
+
+| Venue | What was read | Verdict |
+|---|---|---|
+| Morpho Blue, Base (chain 8453) | GraphQL `markets(where:{chainId_in:[8453], collateralAssetAddress_in:[cbZEC]})` returns **exactly three** markets — the three above. Their `creationTimestamp`s are 1,788,904,483 (2026-09-08 21:54:43 UTC), 1,788,877,483 (2026-09-08 14:24:43 UTC) and 1,788,442,665 (2026-09-03 13:37:45 UTC) — all before 2026-11-22. A `loanAssetAddress_in:[cbZEC]` query returns **zero** markets | **No new cbZEC market**; the three are the ones Addendum 18 recorded |
+| Aave v3, Base | Pool resolved from PoolAddressesProvider `0xe20fCBdBfFC4Dd138cE8b2E6FBb6CB49777ad64D` → `0xA238Dd80C259a72e81d7e4664a9801593F98d1c5` at block **67,095,196**; `getReservesList()` = **15 reserves**; cbZEC `0xB200…b2EC` is **not among them** | **No cbZEC reserve on Aave** |
+
+### 7 · Differences from the record, stated plainly
+
+- Main market: supply **+236,212.28 USDC** and borrow **+194,500.51 USDC** since Addendum 30's block 63,099,130
+  (2026-11-27); free liquidity **+41,711.76 USDC**. No contradiction, just growth.
+- Price: **811.58544** vs Addendum 30's **745.73894** at 2026-11-27 — **+8.83 %**.
+- The two 77 % markets: the USDC one moved from ≈ $13.7k supplied (Addendum 18) to $25.8k at this block and then to
+  $8.17k within ~2 minutes; the WETH one fell from ≈ $1k to ≈ $57. Neither is a contradiction of Addendum 18 (which
+  said "≈"), but both sizes are now small and the USDC one is at 100 % utilisation.
+- Aero pool spot vs feed: **−44.9 bps**, wider than Addendum 24's recorded month maximum of 38 bps (flagged in §4).
+- The IRM `borrowRate` read **failed** by `eth_call` (`not Morpho`); the borrow APY is the API's, not an on-chain
+  computation.
+
+**Not established:** who withdrew the 17,632.50 USDC from the 77 % USDC market; whether the supplying vaults of the
+main market (Addendum 20) still cap it; the IRM's current on-chain borrow rate without the Morpho caller; and any
+cbZEC market on a venue other than Morpho Blue and Aave v3 (none was searched beyond those two).

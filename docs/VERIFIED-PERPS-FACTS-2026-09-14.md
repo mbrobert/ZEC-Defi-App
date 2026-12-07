@@ -400,3 +400,70 @@ the public endpoint serves that. How far back it serves was not probed beyond 10
 venue named in `ShortOpened` hot for `PERPS_OPEN_SETTLE_BLOCKS` (default 120, about two minutes at this rate) before a
 "no position" read may send it to the cold rotation: CoreWriter order actions land "a few seconds" later (§ the
 CoreWriter row above), so 120 blocks is the keeper's margin over that, not a chain fact.
+
+## 2026-12-06 · Hyperliquid builder fee — facts pass for D30, from the venue's own documentation
+
+Read 2026-12-06 (local; 2026-12-07 ~02:00–02:15 UTC) with `curl`/page fetches against
+`hyperliquid.gitbook.io/hyperliquid-docs`. **Facts only; the counsel read is the founder's (CLAUDE.md rule 4).**
+No account was created, no key requested, no transaction constructed or signed. The pages read carry **no
+"last updated" date** in the served text, so the date below is the read date, not the venue's revision date.
+
+Sources: `/trading/builder-codes`, `/for-developers/api/exchange-endpoint`, `/for-developers/hyperevm/interacting-with-hypercore`,
+`/trading/account-abstraction-modes`, `/for-developers/api/nonces-and-api-wallets`, `/referrals` (all on
+`hyperliquid.gitbook.io/hyperliquid-docs`).
+
+### 1 · What a builder fee is, and the parameter space
+
+| Fact | Value / text | Source |
+|---|---|---|
+| Purpose | Builders can "receive a fee on fills that they send on behalf of a user" | builder-codes |
+| When set / when charged | Builder codes are "set per-order for maximal flexibility", but the fee is charged **on fills** | builder-codes |
+| Order parameter | optional `builder: { "b": address, "f": number, "s"?: [{ "b": address, "s": number }] }` | exchange-endpoint |
+| `f` units | "the size of the fee in **tenths of a basis point**"; "if f is 10, 1bp of the order notional will be charged to the user and sent to the builder" | exchange-endpoint |
+| Sub-builders | up to **5**; each `s` is "the share of the builder fee in units of 0.001%"; "if s is 50000, half of the builder fee is sent to that address"; shares "must be positive and sum to at most 100%" and "the builder receives the remainder" | exchange-endpoint |
+| Maximum rate | "at most **0.1% on perps** and **1% on spot**" | builder-codes |
+| Scope | "only apply to fees that are collected in the quote or collateral asset"; "do not apply to the buying side of spot trades but apply to both sides of perp trades" | builder-codes |
+
+So for perps the ceiling is **0.1 % = 10 bps = `f` 100 decibps**; the order-level `f` can be set at or below the
+user-approved maximum. The fee is **per fill, on the order notional**, and is described as an "additional fee"
+(the exchange-endpoint wording) — the docs do not state explicitly whether it is additive to the venue's own taker
+fee, only that it is additional.
+
+### 2 · Who approves, who may be a builder, and how it is collected
+
+| Fact | Value / text | Source |
+|---|---|---|
+| Approval | "The user must approve a maximum builder fee for each builder"; may "revoke permissions at any time" | builder-codes |
+| Approval action | `ApproveBuilderFee`, with `maxFeeRate` "as a percent string; e.g. \"0.001%\"" (exchange path) | exchange-endpoint |
+| Who signs approval | `ApproveBuilderFee` "must be signed by the user's **main wallet, not an agent/API wallet**" | builder-codes |
+| Builder eligibility | builder needs "at least **100 USDC in perps account value**" and "must use **standard** as the account abstraction mode" | builder-codes |
+| Standard mode meaning | "Manual / Standard"; "recommended for market makers, high volume automated users, and deployers/builders"; keeps separate perp/spot/DEX balances; "Standard mode has no such restrictions" (on action limits) | account-abstraction-modes |
+| Approval cap | "maximum of **10 active builder code approvals** at a time" per user | builder-codes |
+| Collection | fees are "processed onchain"; builders claim them through the "usual referral reward claim process"; referral rewards "accrue for all quote assets and can be claimed once >$1"; "Claimed referral rewards are reflected in your spot balance" | builder-codes; referrals |
+| Query | `{"type":"maxBuilderFee","user":"0x…","builder":"0x…"}`; total collected builder fees in the `referral` info response | builder-codes |
+| Published fills | `https://stats-data.hyperliquid.xyz/Mainnet/builder_fills/{builder_address}/{YYYYMMDD}.csv.lz4`, address entirely lowercase, URL case-sensitive | builder-codes |
+
+Because a perp's quote/collateral asset is **USDC**, the builder fee is collected in **USDC** and reflected in the
+builder's spot balance on claim. The docs name the builder's own address as the fee recipient (`b`); they do not name
+a separate custody wallet.
+
+### 3 · Contract-deployed accounts and delegated signing — what is and is not stated
+
+| Question | What the documentation says | What it does **not** say |
+|---|---|---|
+| Can a contract-owned HyperCore account approve a builder fee? | CoreWriter action **12 "Approve builder fee"** exists, parameters `(maxFeeRate uint64, builder address)`, and "maxFeeRate is in decibps" (0.01 % → 10). The CoreWriter page's example contract can "send an action on behalf of its own contract address on HyperCore", and action 12 has **no user/account parameter**, so the approval is attributable to the **calling contract's own** HyperCore account | That a contract-deployed account satisfies the builder-codes requirement that "the user must approve" and that `ApproveBuilderFee` be "signed by the user's main wallet, not an agent/API wallet". The two paths are described on separate pages and **not reconciled**. Whether the venue accepts action 12 from a contract as the approval is **not publicly established** |
+| Can an API wallet / delegated signer use a builder? | API wallets ("agent wallets") are "only used to sign"; a master can approve them to sign for the master or sub-accounts. `ApproveBuilderFee` may **not** be signed by an agent/API wallet | Whether an order signed by an API wallet may carry the `builder` parameter (the order action is a different action from the approval; no restriction is stated) |
+| Which order actions can carry the builder? | The optional `builder` field is on the **order action** (action 1 limit order); CoreWriter action 1 is the contract route | Whether a CoreWriter-sent order may include `builder` — the CoreWriter action-1 tuple recorded in §6 above is `(asset, isBuy, limitPx, sz, reduceOnly, encodedTif, cloid)` and has **no builder field** in the published table |
+
+**The D30 question, as facts.** The public docs establish: (a) a per-fill, per-order fee of at most 10 bps on perps,
+paid in USDC to the builder's address and claimable via the referral path; (b) a builder must be in standard mode with
+≥100 USDC perps value; (c) a user approves a maximum, and the signature for that approval on the **exchange-endpoint
+path** must be the main wallet, not an agent/API wallet; (d) a **contract** can send CoreWriter action 12 from its own
+HyperCore account, but the docs do not say that this is accepted as the required user approval, and the published
+CoreWriter **order** tuple has no builder field. The gap — whether a contract-owned account can both approve and attach
+a builder fee end-to-end — is **not settled by the public documentation** and is the item the facts pass leaves for the
+founder and counsel.
+
+**Not established / not read:** the venue's response to action 12 from a contract on testnet; whether the order action's
+`builder` field survives the CoreWriter encoding (the published tuple omits it); whether the fee is additive to the
+venue taker fee (only "additional" is stated); any page revision date. No account was created to test any of these.
