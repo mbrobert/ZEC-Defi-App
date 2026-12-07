@@ -666,7 +666,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    decision): Morpho writes bad debt off only at zero collateral (VERIFIED-BASE-FACTS Addendum 31 §4), so a market left
    with 1 wei and above-dust debt reads V3 "values to 0" and the whole venue is UNKNOWN while the account's other market
    falls. Options: keep UNKNOWN (today); exclude it from the ladder but escalate it; or a keeper `liquidate` of the last
-   wei (a new signed action). blocked: founder decision. touches: `agent/src/engine`, `agent/test`.
+   wei (a new signed action). blocked: founder decision. **Founder question (2026-12-06, builder):** which of the three
+   should the keeper take — keep UNKNOWN (today), leave the dead market out of the ladder but escalate it, or authorise a
+   new keeper signed `liquidate` of the last wei? touches: `agent/src/engine`, `agent/test`.
 124. [ ] blocked: moved to `docs/BACKLOG.md` §9 Z-9 (fails the §2 ZEC test once 126 is fixed; founder, 2026-11-29). **A dust-owing Morpho market, and one definition of dust** (planning of 118, A7/A10, Low): `_healthFactor`
    counts a market owing ≤ 100 units (`MorphoBlueVenue.sol:397-403`), so a dust residue with tiny collateral or an
    unreadable oracle drags the venue HF (false pessimism, or "HF 0 with collateral held" → UNKNOWN); and dust is per
@@ -713,7 +715,9 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    close the keeper already sent reverts `KeeperAccountHealthy`. It is D9's rule (an owner action records where the
    position is) applied account-wide. Options: keep it (today); books the call did not touch keep the existing record as
    their bound (the record then only falls while another book owes); or per-venue records with a per-venue keeper
-   ladder. blocked: founder decision. touches: `contracts/src/router`, `contracts/test`.
+   ladder. blocked: founder decision. **Founder question (2026-12-06, builder):** does D9 stay account-wide — keep
+   today's worst-book record, let a book the call did not touch keep the existing record as its bound, or move to
+   per-venue records with a per-venue keeper ladder? touches: `contracts/src/router`, `contracts/test`.
 132. [x] 8c93892 (`otherBooksFor` over a per-asset `currentFor`; the recorded ladder by the keeper's own `ladderForRecorded`, the floor's under 1.13 and never a throw; said before the button and shown in Details) **The review screen's ladder for an account with a lower book elsewhere** (planning of 36, Low): `planLoan`
    (`web/lib/math.ts`) derives the ladder from the HF the user picks, but since `3c02784` the chain records the
    account's worst book, so a second open above an existing lower book is protected by the lower book's ladder. Say so
