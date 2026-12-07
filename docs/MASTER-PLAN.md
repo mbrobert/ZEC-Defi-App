@@ -841,7 +841,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    latched once the key returns. And a keeper's PENDING record with no attempts and no signature (the process died
    before its first send) is refused permanently and abandoned by an observe-only process. Port the re-arm; leave
    such a record for a keeper. Money path, plan mode. touches: `agent/src/solana`, `agent/test`.
-148. [ ] **An observe-only refusal pages the owner "grant-misconfigured / needs the owner"** (review of `f617a81`, Low,
+148. [~ 2026-12-06 builder] **An observe-only refusal pages the owner "grant-misconfigured / needs the owner"** (review of `f617a81`, Low,
    older than it): on Base and Solana, a rung first crossed in a keyless window is refused with "observe-only mode" and
    escalated as the owner's grant problem, though the fix is the operator's key. Escalate it as the keeper's own
    configuration, in plain words. Perps too (review of Next up 146): a keeper record an observe-only process leaves
@@ -882,8 +882,13 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    older than it; founder decision): `agent/src/perps/valuation.ts` P1 values UNKNOWN whenever `onlyIsolated` is set,
    so an existing cross short is escalated but no longer protected, while the venue (since `fe1ba32`) still accepts
    `protect` for it. Options: P1 applies to opening only and an existing cross short keeps its ladder; or the venue
-   refuses `protect` too when the market is isolated-only. blocked: founder decision. touches: `agent/src/perps`,
-   `agent/test` (or `contracts/src/venues`).
+   refuses `protect` too when the market is isolated-only. blocked: founder decision. **Founder question (2026-12-06,
+   builder):** with a CROSS short already open when ZEC's market flips to isolated-only, should the keeper keep
+   protecting it — P1's UNKNOWN applies to opening only, the existing cross short keeps its ladder, and the venue
+   (since `fe1ba32`) continues to accept `protect` for it — or should the venue refuse `protect` for an existing cross
+   short too, with the keeper failing loudly to a person to exit? The first keeps protection up but asks the venue to
+   protect a position whose market margin model changed; the second is fail-loud but hands protection to the owner.
+   touches: `agent/src/perps`, `agent/test` (or `contracts/src/venues`).
 156. [ ] **An open whose wallet call errors after broadcast writes no guard** (final review of Next up 152, Low, older than
    it — the open's twin of RT-20261128-61): `runOpen` treats every throw before a hash as "nothing was broadcast", so a
    WalletConnect request that times out while the phone wallet sends leaves no `oilskin.openSent` record and "Try again"
