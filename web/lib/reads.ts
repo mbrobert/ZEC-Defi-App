@@ -1524,9 +1524,9 @@ export async function readExitVenues(client: ReadClient, registry: Address, asse
 /**
  * Next up 151: the router's storage slot of `keeperVenuesHash` (account => asset => keccak256 of the exit-venue list the
  * owner last allowed the keeper under). The router has no getter for it (EIP-170), so the word is read directly. Pinned
- * by contracts/test/audit-regressions/KeeperVenuesHashSlot.t.sol; a layout change there must change this too.
+ * by contracts/test/audit-regressions/KeeperVenuesHashSlot.t.sol; a layout change there must change this too. (3: `perpRecipient` left with the perps rail on 2026-12-07 and `lpOnlyId` took its slot.)
  */
-export const KEEPER_VENUES_HASH_SLOT = 4n;
+export const KEEPER_VENUES_HASH_SLOT = 3n;
 /** More contracts than this and the allowed list is not searched for: "unknown" (1,956 orderings at 6). */
 const MAX_LIST_TO_MATCH = 6;
 

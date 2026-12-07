@@ -45,6 +45,7 @@ flowchart LR
         F[OilskinAccountFactory<br/>CREATE2 · accountOf · createAccountAndExec idempotent]
         A[OilskinAccount<br/>owner = wallet · exec plain / execWithCallback<br/>grant / revoke · execAsKeeper]
         R[StrategyRouter<br/>openLeveragedLp · openBorrowOnly · unwind · sweep<br/>openLpOnly · closeLpAndBurn (CCTP V2, D6)]
+        PR[PerpsRouter<br/>setPerpRecipient · burnToPerp (CCTP V2 → HyperEVM)<br/>split out 2026-12-07 for EIP-170 room]
         REG[CollateralRegistry<br/>Ownable2Step · venue timelock<br/>maxOfferedLtvBps derived]
         AV[AaveV3Venue<br/>entry floor · registry gate]
         LV[SnuggleLpVenue<br/>fee chokepoint · width bounds · price band]
@@ -341,7 +342,17 @@ At the 2026-09-05 read (LT 78.00 % cbBTC, 83.00 % WETH; LTV 73.00 % / 80.00 %)
 both derive to the 5000 cap; cbZEC is registered with `enabled = false` and the
 note "no collateral market on Base yet", which the UI shows verbatim.
 
-## Router (`contracts/src/router/StrategyRouter.sol`, 443 lines)
+## Router (`contracts/src/router/StrategyRouter.sol`)
+
+**The perps rail moved to `PerpsRouter.sol` on 2026-12-07** (Next up 70): the
+router sat 38 bytes under EIP-170 (24,538 of 24,576) and could not take the
+two-book record beside `setPerpRecipient`/`burnToPerp`. Those two, their
+`perpRecipient` mapping, `PerpRecipientSet`/`BurnedToPerp` events and their
+three errors now live on `PerpsRouter`, deployed only when the HyperEVM rail is
+on; `StrategyRouter` keeps the HyperEVM domain so each rail is switched by its
+own domain as before. The router's storage slots SHIFTED (no `perpRecipient`):
+`entryHfWad` 0, `solanaRecipient` 1, `keeperAssetAllowed` 2, `keeperVenuesHash`
+3, `lpOnlyId` 4.
 
 Stateless: immutable `REGISTRY`, `LP_VENUE`, `SWAP`, `PERMIT2`, `USDC`, and
 since 2026-09-11 `LP_VENUE_DIRECT` / `SWAP_DIRECT` (the direct Slipstream venue

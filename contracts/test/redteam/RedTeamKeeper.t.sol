@@ -6,6 +6,7 @@ import {RedTeamBase} from "./RedTeamBase.sol";
 import {OilskinAccount} from "../../src/account/OilskinAccount.sol";
 import {Call, Permission, TokenLimit} from "../../src/interfaces/IOilskinAccount.sol";
 import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
+import {PerpsRouter} from "../../src/router/PerpsRouter.sol";
 
 /// @notice Red team 2026-11-21, theme 2: a hostile keeper (stolen key) inside and around its grant.
 ///         Grants are on-chain owner transactions (no signed grant exists), so signature replay /
@@ -44,19 +45,21 @@ contract RedTeamKeeperTest is RedTeamBase {
 
     function test_keeper_unwindGrant_cannotReachSweepOrTheRecipientSetters() public {
         _routerGrant(StrategyRouter.unwind.selector, 1e12);
-        bytes4[3] memory sels = [StrategyRouter.sweep.selector, StrategyRouter.setSolanaRecipient.selector, StrategyRouter.setPerpRecipient.selector];
+        // 2026-12-07: the perps recipient setter moved to `PerpsRouter`, which no keeper just granted `unwind` may call.
+        bytes4[3] memory sels = [StrategyRouter.sweep.selector, StrategyRouter.setSolanaRecipient.selector, PerpsRouter.setPerpRecipient.selector];
+        address[3] memory targets = [address(router), address(router), address(perpsRouter)];
         bytes[3] memory data = [
             abi.encodeCall(StrategyRouter.sweep, (new address[](0))),
             abi.encodeCall(StrategyRouter.setSolanaRecipient, (bytes32(uint256(0xbad)))),
-            abi.encodeCall(StrategyRouter.setPerpRecipient, (mallory))
+            abi.encodeCall(PerpsRouter.setPerpRecipient, (mallory))
         ];
         for (uint256 i = 0; i < 3; i++) {
             vm.prank(keeper);
-            vm.expectRevert(_notGranted(address(router), sels[i]));
-            acct.execAsKeeper(_one(_callP(address(router), data[i])));
+            vm.expectRevert(_notGranted(targets[i], sels[i]));
+            acct.execAsKeeper(_one(_callP(targets[i], data[i])));
         }
         assertEq(router.solanaRecipient(address(acct)), bytes32(0));
-        assertEq(router.perpRecipient(address(acct)), address(0));
+        assertEq(perpsRouter.perpRecipient(address(acct)), address(0));
     }
 
     function test_keeper_grantOnAliceDoesNotWorkOnBob() public {

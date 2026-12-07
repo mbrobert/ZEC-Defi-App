@@ -614,7 +614,16 @@ HF view reverts, reads 0 (a Morpho market whose oracle reverts) or owes only dus
 while the account owes more than dust on any registry venue, or its debt there cannot be
 read (`KeeperBurnWithBaseDebt`, RT-20261127-4), so it is no way round the gate; on an
 account that holds both a Base loan and the cross-chain loop, the Solana side's burn rung
-waits until the Base loan is repaid, and the Base keeper protects that loan. Only venues the
+waits until the Base loan is repaid, and the Base keeper protects that loan. **A keeper never
+SPENDS one book on the other** (Next up 70): the router records which LP ids `openLpOnly` minted
+(`lpOnlyId`, re-recorded when the burn closes on the loop's path). The burn's own line is unchanged —
+item 10's whole-account debt gate — because a record can be dropped by an engine re-key (item 10's
+H1) and a burn that refused unrecorded ids would lock the last resort mid-re-key. The keeper's PLANS
+are split by the record: a Base rung names only ids known to be a Base position's, so it never
+closes the loop's LP (the mirror case); an `unwind` naming only the loop's ids is not held to the
+Base books' health gate, so the loop can come home beside a healthy Base loan. What remains open on
+chain, stated: a burn on a debt-free account naming an id with no record (a repaid Base loan's LP)
+is indistinguishable from the loop's own; the owner's own calls are unchanged on every path. Only venues the
 registry has made active are read (`venueOf`, plus every previous venue): a registration still
 inside its delay is skipped (RT-20261127-23), so the registry owner can switch the burn off with
 a venue of its own only after that delay, in public (§16).

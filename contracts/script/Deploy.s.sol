@@ -12,6 +12,7 @@ import {SnuggleLpVenue} from "../src/venues/SnuggleLpVenue.sol";
 import {CollateralRegistry} from "../src/registry/CollateralRegistry.sol";
 import {AerodromeSwapAdapter} from "../src/swap/AerodromeSwapAdapter.sol";
 import {StrategyRouter} from "../src/router/StrategyRouter.sol";
+import {PerpsRouter} from "../src/router/PerpsRouter.sol";
 import {IMessageTransmitterV2, ITokenMessengerV2} from "../src/interfaces/ICctpV2.sol";
 import {PythOracleAdapter} from "../src/oracle/PythOracleAdapter.sol";
 import {IPoolAddressesProvider} from "../src/interfaces/IAaveV3.sol";
@@ -275,6 +276,7 @@ contract Deploy is Script {
         SlipstreamPoolSwapAdapter poolSwapAdapter;
         SlipstreamLpVenue directLpVenue;
         StrategyRouter router;
+        PerpsRouter perpsRouter;
         PythOracleAdapter pythAdapter;
         /// @dev The cbZEC entry guard; zero when no Morpho market here takes cbZEC.
         ChainlinkOracleAdapter cbzecGuard;
@@ -607,8 +609,8 @@ contract Deploy is Script {
             revert NumberNotPinned("REGISTRY_TIMELOCK_DELAY", 2 days, c.registryTimelockDelay);
         }
         if (c.entryHfFloorWad != 1.13e18) revert NumberNotPinned("ENTRY_HF_FLOOR_WAD", 1.13e18, c.entryHfFloorWad);
-        // The HyperEVM factory and its implementation become router immutables that `setPerpRecipient` derives the
-        // expected perps clone from. No HyperEVM deployment is recorded in BaseAddresses yet, so on Base both stay
+        // The HyperEVM factory and its implementation become `PerpsRouter` immutables that `setPerpRecipient` derives
+        // the expected perps clone from (2026-12-07: the perps rail moved off StrategyRouter). No HyperEVM deployment is recorded in BaseAddresses yet, so on Base both stay
         // zero (unchecked: the owner's word) until one is pinned here; an env naming any pair is refused.
         _pin("PERP_FACTORY", address(0), c.perpFactory);
         _pin("PERP_ACCOUNT_IMPLEMENTATION", address(0), c.perpAccountImplementation);
@@ -724,10 +726,15 @@ contract Deploy is Script {
             directSwap,
             ITokenMessengerV2(c.cctpTokenMessenger),
             c.cctpDomainSolana,
-            c.cctpDomainHyperEvm,
-            c.perpFactory,
-            c.perpAccountImplementation
+            c.cctpDomainHyperEvm
         );
+        // 2026-12-07 (Next up 70): the perps rail's Base half, its own contract — the StrategyRouter sat 38 bytes under
+        // EIP-170 and the two-book record did not fit beside it. Same messenger, same HyperEVM domain, same factory pair.
+        // Deployed only when the rail is ON — a messenger AND the HyperEVM domain, the same switch the old router read.
+        // Off, `perpsRouter` stays zero: the deployment has no perps contract rather than one that refuses every burn.
+        if (c.cctpTokenMessenger != address(0) && c.cctpDomainHyperEvm != 0) {
+            d.perpsRouter = new PerpsRouter(c.usdc, ITokenMessengerV2(c.cctpTokenMessenger), c.cctpDomainHyperEvm, c.perpFactory, c.perpAccountImplementation);
+        }
         if (c.deployPythAdapter) {
             d.pythAdapter = new PythOracleAdapter(
                 IPyth(c.pyth),
@@ -814,6 +821,7 @@ contract Deploy is Script {
         console2.log("SlipstreamPoolSwapAdapter", address(d.poolSwapAdapter));
         console2.log("SlipstreamLpVenue     ", address(d.directLpVenue));
         console2.log("StrategyRouter        ", address(d.router));
+        if (address(d.perpsRouter) != address(0)) console2.log("PerpsRouter           ", address(d.perpsRouter));
         console2.log("PythOracleAdapter     ", address(d.pythAdapter));
         console2.log("cbZEC guard (Chainlink)", address(d.cbzecGuard));
         if (address(d.cbzecGuard) != address(0)) {

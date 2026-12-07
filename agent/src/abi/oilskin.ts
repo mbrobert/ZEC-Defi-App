@@ -169,6 +169,17 @@ export const swapQuoteStruct = {
 } as const;
 
 export const strategyRouterAbi = [
+  // Next up 70: which book an LP id belongs to (`openLpOnly`'s cross-chain loop, or a Base leveraged position).
+  {
+    type: "function",
+    name: "lpOnlyId",
+    stateMutability: "view",
+    inputs: [
+      { name: "account", type: "address" },
+      { name: "id", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
   {
     type: "function",
     name: "unwind",

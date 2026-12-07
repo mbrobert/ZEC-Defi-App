@@ -281,6 +281,18 @@ function twapGuardRefusal(rv: { name: string; args: readonly unknown[] } | null)
   return null;
 }
 
+/**
+ * Next up 70: which book this dispatch is. ONE `OilskinAccount` per EVM owner holds at most one book at a time — the
+ * loop's `openLpOnly` LP (its debt is on Solana) or Base leveraged positions (their debt is on Base) — so the account's
+ * ids settle it: any loop id means the loop. A mixed account (an owner mid-migration) is a Base book, where every action
+ * still needs a reason and a grant; the router refuses a keeper either way. No ids at all is `"none"`: a repay-only
+ * plan, which the split leaves alone.
+ */
+export function bookOf(positions: readonly { lpOnly?: boolean }[]): "base" | "loop" | "none" {
+  if (positions.length === 0) return "none";
+  return positions.some((p) => p.lpOnly === true) ? "loop" : "base";
+}
+
 function revertName(e: unknown): { name: string; args: readonly unknown[] } | null {
   if (!(e instanceof BaseError)) return null;
   const r = e.walk((x) => x instanceof ContractFunctionRevertedError) as ContractFunctionRevertedError | null;
@@ -1536,6 +1548,7 @@ export class KeeperDispatcher implements Dispatcher {
       account,
       action: record.action,
       router: this.d.router,
+      book: bookOf(positions),
       positions,
       pools,
       idleUsdc,
@@ -2303,6 +2316,22 @@ export class KeeperDispatcher implements Dispatcher {
         }
       }
     }
+    // Next up 70: which book each id is (the router's `lpOnlyId` record). Every id is asked, so a re-key loses nothing
+    // this read can see. An unreadable answer is `undefined` — held with neither book (`PlannedPosition.lpOnly`).
+    for (const p of positions) {
+      try {
+        p.lpOnly = await this.call(`lpOnlyId(${p.id})`, signal, () =>
+          this.d.client.readContract({
+            address: this.d.router,
+            abi: strategyRouterAbi,
+            functionName: "lpOnlyId",
+            args: [account, p.id],
+          })
+        );
+      } catch (e) {
+        this.d.log.warn("lpOnlyId unreadable — the id is held with neither book this dispatch", { account, id: p.id.toString(), error: errMsg(e) });
+      }
+    }
     const pools = new Map<Hex, PoolInfo>();
     for (const poolId of new Set(positions.map((p) => p.poolId))) {
       const venue = venueOfPool.get(poolId) ?? this.d.lpVenue;
@@ -2419,6 +2448,7 @@ export class KeeperDispatcher implements Dispatcher {
       action: s.record.action,
       collateralAsset,
       router: this.d.router,
+      book: bookOf(positions),
       positions,
       pools,
       idleUsdc: s.idleUsdc,

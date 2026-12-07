@@ -19,6 +19,7 @@ import {SnuggleLpVenue} from "../src/venues/SnuggleLpVenue.sol";
 import {CollateralRegistry} from "../src/registry/CollateralRegistry.sol";
 import {AerodromeSwapAdapter} from "../src/swap/AerodromeSwapAdapter.sol";
 import {StrategyRouter} from "../src/router/StrategyRouter.sol";
+import {PerpsRouter} from "../src/router/PerpsRouter.sol";
 import {TickMath} from "../src/libraries/TickMath.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {MockB20} from "./mocks/MockB20.sol";
@@ -91,6 +92,8 @@ abstract contract Fixture is Test {
     SlipstreamPoolSwapAdapter poolSwapAdapter;
     SlipstreamLpVenue directVenue;
     StrategyRouter router;
+    /// The perps rail's Base half, on its own contract (2026-12-07).
+    PerpsRouter perpsRouter;
 
     bytes32 constant POOL_WETH_USDC = keccak256("aero-cl100-WETH-USDC");
     bytes32 constant POOL_CBZEC_USDC = keccak256("aero-cl200-USDC-cbZEC");
@@ -253,10 +256,9 @@ abstract contract Fixture is Test {
             ISwapAdapter(address(poolSwapAdapter)),
             ITokenMessengerV2(address(cctpMessenger)),
             CCTP_DOMAIN_SOLANA,
-            CCTP_DOMAIN_HYPEREVM,
-            address(0),
-            address(0)
+            CCTP_DOMAIN_HYPEREVM
         );
+        perpsRouter = new PerpsRouter(address(usdc), ITokenMessengerV2(address(cctpMessenger)), CCTP_DOMAIN_HYPEREVM, address(0), address(0));
     }
 
     // ------------------------------------------------------------ helpers

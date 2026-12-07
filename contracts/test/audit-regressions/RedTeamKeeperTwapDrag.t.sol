@@ -81,9 +81,7 @@ contract RedTeamKeeperTwapDragTest is RedTeamBase {
             ISwapAdapter(address(poolSwapAdapter)),
             ITokenMessengerV2(address(cctpMessenger)),
             CCTP_DOMAIN_SOLANA,
-            CCTP_DOMAIN_HYPEREVM,
-            address(0),
-            address(0)
+            CCTP_DOMAIN_HYPEREVM
         );
     }
 

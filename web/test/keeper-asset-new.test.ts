@@ -26,7 +26,7 @@ const ZERO_WORD = `0x${"0".repeat(64)}` as Hex;
 
 const hashOf = (list: Address[]) => keccak256(encodeAbiParameters([{ type: "address[]" }], [list]));
 const slotOf = (account: Address, asset: Address) =>
-  keccak256(encodeAbiParameters([{ type: "address" }, { type: "bytes32" }], [asset, keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [account, 4n]))]));
+  keccak256(encodeAbiParameters([{ type: "address" }, { type: "bytes32" }], [asset, keccak256(encodeAbiParameters([{ type: "address" }, { type: "uint256" }], [account, KEEPER_VENUES_HASH_SLOT]))]));
 
 function router(word: () => Hex | undefined, allowed: () => unknown, seen: { slot?: Hex; address?: Address } = {}): ReadClient {
   return {

@@ -1346,7 +1346,12 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    note, from the row: the Solana reader makes the same per-account call (`agent/src/solana/reader.ts:166-173`,
    `zecUsd()`; not proven). Take it in the same change or record why not. Money path, plan mode. touches:
    `agent/src/perps`, `agent/src/solana` (reader only), `agent/test`.
-70. [ ] **The cross-chain burn closes the LP that backs a Base loan on the same account** (RT-20261127-4, Medium, red
+70. [x] (2026-12-07, builder; docs/AUDIT-2026-12-07.md) **Partly built, one half left open.** The record `lpOnlyId`
+   (written by `openLpOnly`, re-recorded by the burn's close) and the keeper's book split (`bookOf`) are in: a Base
+   rung never closes the loop's LP, the loop's `unwind` is not held to the Base gate, and the burn's line is unchanged
+   at item 10's debt gate — a burn-side id refusal was built and withdrawn because it locked the last resort after an
+   engine re-key. **Left open on chain:** a burn on a debt-free account naming an unrecorded (repaid Base loan's) id.
+   **The cross-chain burn closes the LP that backs a Base loan on the same account** (RT-20261127-4, Medium, red
    team 2026-11-27; proof: local `redteam/RT-20261127-4` @ 88289ffe). **The burn half is fixed in `33a8711`** (item 10:
    the router refuses a keeper's `closeLpAndBurn`, ids or idle USDC, while the account owes on Base, and the agent
    names the refusal; the proof passes unchanged); awaiting the red team's verification. **Left: the mirror case

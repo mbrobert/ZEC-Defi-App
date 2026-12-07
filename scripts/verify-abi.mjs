@@ -40,6 +40,7 @@ const CONTRACTS = [
   "SlipstreamLpVenue",
   "SlipstreamPoolSwapAdapter",
   "StrategyRouter",
+  "PerpsRouter",
   "PythOracleAdapter",
   "HyperliquidPerpVenue",
   "IOilskinAccount",

@@ -13,7 +13,7 @@ import {exitVenuesHash} from "../ExitVenuesHash.sol";
 /// web reads (`web/lib/reads.ts` KEEPER_VENUES_HASH_SLOT) and that the word there is keccak256(abi.encode(list)).
 contract KeeperVenuesHashSlotTest is RedTeamBase {
     /// Must equal KEEPER_VENUES_HASH_SLOT in web/lib/reads.ts (web/test/keeper-asset-new.test.ts reads this line).
-    uint256 constant KEEPER_VENUES_HASH_SLOT = 4;
+    uint256 constant KEEPER_VENUES_HASH_SLOT = 3;
 
     function _recorded() internal view returns (bytes32) {
         bytes32 inner = keccak256(abi.encode(address(acct), KEEPER_VENUES_HASH_SLOT));

@@ -76,6 +76,14 @@ export interface PlannedPosition {
    * need. Absent (and not `own`): the records cannot place it, and it may be the account's own.
    */
   stranger?: boolean;
+  /**
+   * Next up 70: the books on ONE account. `true` = this id was minted by `openLpOnly` (the cross-chain loop's USDC);
+   * `false` = a Base leveraged position's, or an id this router has no loop record for. `undefined` = the router could
+   * not be asked (`lpOnlyId` unread, an older deployment): such an id is trusted with neither book and only a burn —
+   * whose router side refuses any id without a loop record anyway — may name it, so a wrong guess is a refusal, never
+   * a spend of the other book.
+   */
+  lpOnly?: boolean;
 }
 
 export interface PoolInfo {
@@ -119,6 +127,12 @@ export interface PlanInput {
    * not carry a repay leg it does not intend to measure. Defaults to true.
    */
   repay?: boolean;
+  /**
+   * Next up 70: the book this plan is for, read from whose LP the account holds (`readLpState`). `"loop"` = the
+   * cross-chain loop (ids `openLpOnly` minted); `"base"` = Base leveraged positions; absent or `"none"` = unknown or
+   * empty, the pre-feature shape, in which every id counts. A plan for one book never names the other's ids.
+   */
+  book?: "base" | "loop" | "none";
 }
 
 export interface KeeperCall {
@@ -456,6 +470,8 @@ export interface BurnPlanInput {
    * learns what an id returns and is never sent. A real burn never sets it (RT-20261126-20, third bypass).
    */
   probe?: boolean;
+  /** Next up 70: the book (see `PlanInput.book`). A burn names only the loop's ids; `"loop"` trusts every id still. */
+  book?: PlanInput["book"];
 }
 
 /** `needed` grossed up for a fee of `maxFeeBps` taken at delivery: the burn that still delivers `needed`. */
@@ -495,8 +511,14 @@ export function planBurn(input: BurnPlanInput): Plan {
   // its pool the crossing, nor does a 100-unit NFT (a fee cap of 1) for a 3,000 USDC rung. The probe (`probe`) plans its
   // one id whoever it belongs to: a simulation, never sent.
   const feeable = (p: PlannedPosition) => p.valueUsdc !== null && p.valueUsdc > 0n && !unfeeable(p.valueUsdc);
+  // Next up 70: a crossing closes the LOOP's LP. On the loop's account every id is a candidate — the record can be lost
+  // to an engine re-key (item 10's H1), and an id recorded a Base position's here is either a stray the record cannot
+  // explain or a Base position the item-10 debt gate below already refuses while any Base debt lives. On any other
+  // account only an id RECORDED as the loop's is named; no record (`undefined`) is not proof, so on a bookless plan it
+  // stays a candidate and the chain's gate decides.
+  const loopBook = input.positions.filter((p) => (input.book === "loop" || (input.book === undefined && p.lpOnly !== false) ? true : p.lpOnly === true));
   const heldIn = new Map<Hex, PlannedPosition[]>();
-  for (const p of input.positions) heldIn.set(p.poolId, [...(heldIn.get(p.poolId) ?? []), p]);
+  for (const p of loopBook) heldIn.set(p.poolId, [...(heldIn.get(p.poolId) ?? []), p]);
   const known = (ps: readonly PlannedPosition[]) => ps.reduce((a, p) => a + (p.valueUsdc !== null && p.valueUsdc > 0n ? p.valueUsdc : 0n), 0n);
   const mayBeCrossing = (ps: readonly PlannedPosition[]) =>
     input.probe === true ||
@@ -507,7 +529,13 @@ export function planBurn(input: BurnPlanInput): Plan {
   let selection: Selection;
   try {
     // selectIds keys the fraction by action name: map the burn's onto the single-chain names it mirrors.
-    selection = selectIds(input.positions.filter((p) => open.has(p.poolId)), input.action === "burn-emergency" ? "emergency-unwind" : "derisk", grossNeeded, input.idleUsdc, true);
+    // Next up 70: the chosen ids come from the OPEN pools' ids of the loop's book only (as `loopBook` above).
+    const loopAdmits = (p: PlannedPosition) => {
+      if (input.book === "loop") return true;
+      if (input.book === undefined) return p.lpOnly !== false;
+      return p.lpOnly === true;
+    };
+    selection = selectIds(input.positions.filter((p) => open.has(p.poolId) && loopAdmits(p)), input.action === "burn-emergency" ? "emergency-unwind" : "derisk", grossNeeded, input.idleUsdc, true);
   } catch (e) {
     return { kind: "REFUSE", reason: (e as Error).message };
   }
@@ -518,6 +546,14 @@ export function planBurn(input: BurnPlanInput): Plan {
       : `no LP position that can be the crossing (${shut.map(([pool, ps]) => `pool ${pool}: ids ${ps.map((p) => p.id).join(", ")}, known value ${known(ps)} base units`).join("; ")} — none is the account's own and unprobed or able to carry a fee, and none covers ${TOPUP_SKIP_COVER_BPS / 100} % of the need on its own), and`;
   if (selection.ids.length === 0 && input.idleUsdc === 0n) {
     return { kind: "NOTHING", reason: `${lp} no idle USDC to burn — only the owner can add USDC on Base` };
+  }
+  // Next up 70: the loop's ids are the crossing's only candidates on an account that is not the loop's, so a burn that
+  // can name ONLY Base ids has nothing to do and says so (the Base keeper protects those positions).
+  if (selection.ids.length === 0 && loopBook.length === 0 && input.positions.length > 0) {
+    return {
+      kind: "NOTHING",
+      reason: `the account's ${input.positions.length} LP id(s) are Base leveraged position(s), not the cross-chain loop's: a crossing is the loop's LP only — the Base keeper protects those`,
+    };
   }
   const byPool = new Map<Hex, bigint[]>();
   const poolValue = new Map<Hex, bigint>();
@@ -605,20 +641,48 @@ export function planBurn(input: BurnPlanInput): Plan {
   return { kind: "CALLS", calls, closeIds, grantsNeeded: [{ target: input.router, selector }], expectedProceedsUsdc, sizing: selection.sizing, leftOver: selection.leftOver + otherIds };
 }
 
+/**
+ * Next up 70: may a plan for `book` name `p`?
+ *   · `"base"`: only ids KNOWN to be Base positions (an unplaced id is trusted with neither book).
+ *   · `"loop"`: only ids that are the loop's, or that the router could not place (the chain refuses a wrong one).
+ *   · `"none"`/absent: no split — the pre-feature shape every direct planner fixture was written against.
+ */
+function bookAdmits(book: PlanInput["book"], p: PlannedPosition): boolean {
+  if (book === "base") return p.lpOnly === false;
+  if (book === "loop") return p.lpOnly !== false;
+  return true;
+}
+
 export function planAction(input: PlanInput): Plan {
   if (!(input.action in CLOSE_FRACTION)) return { kind: "REFUSE", reason: `unknown keeper action ${input.action}` };
 
+  // Next up 70 (the mirror case): a Base rung's business is the Base books only. The cross-chain loop's LP is USDC the
+  // account borrowed on Solana, deployed on Base and owing its own ladder on the Solana side — spending it on a Base
+  // repay (or closing it for a Base book) leaves the Solana rung nothing to sell or burn. Loop ids are skipped here;
+  // the loop's own plan (`planBurn`) is the only one that names them.
+  const baseBook = input.positions.filter((p) => bookAdmits(input.book, p));
   let selection: Selection;
   try {
-    selection = selectIds(input.positions, input.action, input.usdcNeeded, input.idleUsdc);
+    selection = selectIds(baseBook, input.action, input.usdcNeeded, input.idleUsdc);
   } catch (e) {
     return { kind: "REFUSE", reason: (e as Error).message };
   }
 
   if (selection.ids.length === 0 && input.idleUsdc === 0n) {
+    const loopHeld = input.positions.length - baseBook.length;
+    // Next up 70, review: an id the router could not place is NOT the loop's by proof. Leaving it silently out would hide a
+    // stuck loop (its record dropped by a re-key, the BurnedToSolana going to the Solana ATA) behind "no LP value", so the
+    // plan says which ids it could not place and why; the Solana side's own route is the one to read.
+    const unplaced = input.positions.filter((p) => p.lpOnly === undefined);
+    if (unplaced.length > 0) {
+      return {
+        kind: "NOTHING",
+        reason: `no Base position to close (${unplaced.length} LP id(s) with no book record — an engine re-key drops it — held back: if they are the cross-chain loop's, the loop needs a Base debt-free crossing; the Solana side's route must be read)${loopHeld > unplaced.length ? `, and ${loopHeld - unplaced.length} cross-chain loop id(s) held back` : ""}`,
+      };
+    }
     return {
       kind: "NOTHING",
-      reason: "no LP value to close and no idle USDC to repay — only the owner can add collateral or repay",
+      reason: `no LP value to close and no idle USDC to repay${loopHeld > 0 ? ` (${loopHeld} cross-chain loop id(s) held back: not a Base book)` : ""} — only the owner can add collateral or repay`,
     };
   }
   // RT-20261203-4: a repay-only plan on dust spends a keeper transaction to repay an amount that cannot move any debt

@@ -3,6 +3,20 @@
 Abbreviations: ABI = application binary interface; HF = health factor; LP =
 liquidity provision; EIP = Ethereum Improvement Proposal.
 
+## 2026-12-07 — Next up 70: two books on one account, and the perps rail on its own contract
+
+- **Next up 70 (the RT-20261127-4 remainder).** One `OilskinAccount` can hold the cross-chain loop's LP
+  (`openLpOnly`) and a Base leveraged position's LP. `StrategyRouter.lpOnlyId` records which book each id is;
+  a base rung (`planAction`) never names a loop id and a burn never crosses a Base position. The loop's
+  `unwind` is exempt from the Base books' health gate so the Solana ladder can come home beside a healthy
+  Base loan. The burn's own line stays item 10's whole-account debt gate (a per-id refusal locked the last
+  resort after an engine re-key and was withdrawn). `docs/AUDIT-2026-12-07.md` states what remains open.
+- **The perps rail split out (`PerpsRouter`).** The router was 38 bytes under EIP-170 (24,538 of 24,576) and
+  could not take the two-book record. `setPerpRecipient`, `burnToPerp`, `perpRecipient`, two events and three
+  errors moved to `contracts/src/router/PerpsRouter.sol`, deployed only when the HyperEVM rail is on. The
+  router's storage slots shifted (`keeperVenuesHash` 4→3, `lpOnlyId` 4); `web/lib/reads.ts` follows.
+  `StrategyRouter` 24,440 bytes (margin 136); `PerpsRouter` 3,778.
+
 ## 2026-11-23 — The in-app ZEC bridge-in, built and switched off; NEAR Intents read live (stage 1 items 1 and 3)
 
 `MASTER-PLAN.md` D16. SPL = Solana Program Library (Solana's token standard); ISO = the ISO 8601 date format.

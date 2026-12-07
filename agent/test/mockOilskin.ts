@@ -11,7 +11,7 @@ import {
   type Hex,
 } from "viem";
 import { AAVE_V3, COLLATERAL_ASSETS, COLLATERAL_SYMBOLS, MORPHO_BLUE } from "@zyo/shared";
-import { cctpMessengerAbi, cctpTransmitterAbi, aaveVenueAbi, clPoolAbi, collateralRegistryAbi, collateralVenueAbi, directLpVenueAbi, erc20BalanceAbi, lpVenueAbi, morphoBlueAbi, morphoVenueViewsAbi, oilskinAccountAbi, strategyRouterAbi, swapAdapterAbi } from "../src/abi/oilskin.js";
+import { GRANT_SELECTORS, cctpMessengerAbi, cctpTransmitterAbi, aaveVenueAbi, clPoolAbi, collateralRegistryAbi, collateralVenueAbi, directLpVenueAbi, erc20BalanceAbi, lpVenueAbi, morphoBlueAbi, morphoVenueViewsAbi, oilskinAccountAbi, strategyRouterAbi, swapAdapterAbi } from "../src/abi/oilskin.js";
 import { CCTP_DOMAINS, CCTP_V2_BASE, encodeCctpBurnMessageV2, evmAddressToBytes32 } from "@zyo/shared";
 import { oilskinAccountFactoryAbi } from "../src/abi/oilskin.js";
 import { FACTORY } from "./fixtures.js";
@@ -118,6 +118,11 @@ export class MockOilskin {
   keeperFlagUnreadable = false;
   /** Next up 10: when set, the router refuses a keeper burn because the account owes on Base (KeeperBurnWithBaseDebt). */
   burnBaseDebt: { venue: Address; owed: bigint } | null = null;
+  /** Next up 70: ids `openLpOnly` minted, as `account:id` keys, and a switch that makes the record unreadable. */
+  lpOnlyIds = new Set<string>();
+  /** `account:id` → an id's book, stated exactly (`setBook`); absent, the per-account rule in `lpOnlyId` decides. */
+  books = new Map<string, boolean>();
+  lpOnlyUnreadable = false;
   poolPrices = new Map<Hex, bigint>();
   /** poolId → (token0, token1, pool). Defaults to (USDC, OTHER_TOKEN, POOL_ADDR). */
   poolTokens = new Map<Hex, { token0: Address; token1: Address; pool: Address }>();
@@ -268,6 +273,13 @@ export class MockOilskin {
     const key = account.toLowerCase();
     const direct = (this.positions.get(key) ?? []).filter((p) => this.directIds.has(p.id));
     this.positions.set(key, [...list, ...direct]);
+    // Next up 70: a fixture-seeded id is a Base position — the book every builder fixture before the two-book split was
+    // written against. A cross-chain loop id is said so by `setBook`.
+    for (const p of list) this.lpOnlyIds.delete(`${key}:${p.id}`);
+  }
+  /** Next up 70: the book of an id, exactly (`true` = the cross-chain loop's, `false` = a Base position's). */
+  setBook(account: Address, id: bigint, lpOnly: boolean): void {
+    this.books.set(`${account.toLowerCase()}:${id}`, lpOnly);
   }
   /** Make the venue REFUSE to enumerate this account: `positionsOf` reverts `EnumerationAmbiguous(code, index, 0x)` (slice A). */
   setPositionsFault(account: Address, fault: { code: number; index: bigint } | null): void {
@@ -452,6 +464,18 @@ export class MockOilskin {
         const { args } = decodeFunctionData({ abi: strategyRouterAbi, data });
         const [, asset] = args as unknown as [Address, Address];
         return encodeFunctionResult({ abi: strategyRouterAbi, functionName, result: !this.keeperRevoked.has(asset.toLowerCase()) });
+      }
+      if (functionName === "lpOnlyId") {
+        // Next up 70: which book an id is. Per account (one `OilskinAccount` per owner, so a fixture is one book):
+        //   · a fixture that GRANTED `closeLpAndBurn` for the account is exercising the cross-chain loop -> the loop's book;
+        //   · every other fixture is a Base book (every builder fixture before the two-book split).
+        // `setBook` states an id's book explicitly, either way.
+        if (this.lpOnlyUnreadable) throw revert("mock router: lpOnlyId unreadable");
+        const { args } = decodeFunctionData({ abi: strategyRouterAbi, data });
+        const [acct, id] = args as unknown as [Address, bigint];
+        const k = `${acct.toLowerCase()}:${id}`;
+        const burnRung = [...this.grants.keys()].some((g) => g.includes(GRANT_SELECTORS["StrategyRouter.closeLpAndBurn"].toLowerCase()));
+        return encodeFunctionResult({ abi: strategyRouterAbi, functionName, result: this.books.get(k) ?? (this.lpOnlyIds.has(k) || burnRung) });
       }
       throw revert("mock router: not callable directly");
     });

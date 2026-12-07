@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {RedTeamBase} from "./RedTeamBase.sol";
 import {OilskinAccountFactory} from "../../src/account/OilskinAccountFactory.sol";
 import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
+import {PerpsRouter} from "../../src/router/PerpsRouter.sol";
 import {ILpVenue, PriceBand} from "../../src/interfaces/ILpVenue.sol";
 import {ISwapAdapter} from "../../src/interfaces/ISwapAdapter.sol";
 import {IPermit2} from "../../src/interfaces/IPermit2.sol";
@@ -92,40 +93,29 @@ contract RedTeamCctpTest is RedTeamBase {
 
     function test_perpRecipient_foreignHyperEvmAccount_refusedByDerivation() public {
         OilskinAccountFactory perpFactory = new OilskinAccountFactory(address(permit2));
-        StrategyRouter checked = new StrategyRouter(
-            registry,
-            lpVenue,
-            swapAdapter,
-            IPermit2(address(permit2)),
-            address(usdc),
-            ILpVenue(address(directVenue)),
-            ISwapAdapter(address(poolSwapAdapter)),
-            ITokenMessengerV2(address(cctpMessenger)),
-            CCTP_DOMAIN_SOLANA,
-            CCTP_DOMAIN_HYPEREVM,
-            address(perpFactory),
-            perpFactory.IMPLEMENTATION()
-        );
+        // 2026-12-07: the perps rail is its own contract (`PerpsRouter`), here knowing the HyperEVM factory.
+        PerpsRouter checked =
+            new PerpsRouter(address(usdc), ITokenMessengerV2(address(cctpMessenger)), CCTP_DOMAIN_HYPEREVM, address(perpFactory), perpFactory.IMPLEMENTATION());
         address attackers = perpFactory.accountOf(mallory);
         vm.prank(alice);
-        try acct.exec(address(checked), 0, abi.encodeCall(StrategyRouter.setPerpRecipient, (attackers))) {
+        try acct.exec(address(checked), 0, abi.encodeCall(PerpsRouter.setPerpRecipient, (attackers))) {
             fail();
         } catch (bytes memory r) {
-            assertEq(_sel(r), StrategyRouter.PerpRecipientMismatch.selector);
+            assertEq(_sel(r), PerpsRouter.PerpRecipientMismatch.selector);
         }
         // alice's own derivation is accepted
-        _ownerExecPlain(address(checked), abi.encodeCall(StrategyRouter.setPerpRecipient, (perpFactory.accountOf(alice))));
+        _ownerExecPlain(address(checked), abi.encodeCall(PerpsRouter.setPerpRecipient, (perpFactory.accountOf(alice))));
         assertEq(checked.perpRecipient(address(acct)), perpFactory.accountOf(alice));
     }
 
     function test_burnToPerp_withoutRecipient_refused() public {
-        StrategyRouter.BurnToPerpParams memory p =
-            StrategyRouter.BurnToPerpParams({amount: 1_000e6, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 1 hours});
+        PerpsRouter.BurnToPerpParams memory p =
+            PerpsRouter.BurnToPerpParams({amount: 1_000e6, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 1 hours});
         vm.prank(alice);
-        try acct.execWithCallback(address(router), 0, abi.encodeCall(StrategyRouter.burnToPerp, (p))) {
+        try acct.execWithCallback(address(perpsRouter), 0, abi.encodeCall(PerpsRouter.burnToPerp, (p))) {
             fail();
         } catch (bytes memory r) {
-            assertEq(_sel(r), StrategyRouter.NoPerpRecipient.selector);
+            assertEq(_sel(r), PerpsRouter.NoPerpRecipient.selector);
         }
     }
 

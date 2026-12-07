@@ -81,19 +81,11 @@ contract StrategyRouter is Peripheral {
     ///         `CrossChainDisabled` by name.
     ITokenMessengerV2 public immutable CCTP_MESSENGER;
     uint32 public immutable SOLANA_DOMAIN;
-    /// @notice HyperEVM's CCTP domain — 19: `MessageTransmitterV2.localDomain()` on chain 999 and Base's own
-    ///         `remoteTokenMessengers(19)` (`VERIFIED-PERPS-FACTS-2026-09-14.md` §7.4, read 2026-09-25) — the rail
-    ///         `burnToPerp` sends a short's margin out on (BUILD-PLAN Stream D step D5;
-    ///         `PERPS-DESIGN-2026-09-25.md` §6). 0 = the perps rail is off on this deployment: `burnToPerp`
-    ///         refuses `CrossChainDisabled` by name. Each rail is switched by its own domain.
+    /// @notice HyperEVM's CCTP domain — 19 (`MessageTransmitterV2.localDomain()` on chain 999 and Base's own
+    ///         `remoteTokenMessengers(19)`; `VERIFIED-PERPS-FACTS-2026-09-14.md` §7.4, read 2026-09-25). The burn that
+    ///         uses it (`burnToPerp`) lives on `PerpsRouter` since 2026-12-07; the domain stays here only because the
+    ///         constructor still validates it beside the Solana rail. Each rail is switched by its own domain.
     uint32 public immutable HYPEREVM_DOMAIN;
-    /// @notice The `OilskinAccountFactory` on HyperEVM and its account implementation, as deployed there. Base
-    ///         cannot read HyperEVM state, but an EIP-1167 clone's CREATE2 address is a pure function of
-    ///         (factory, implementation, owner), so with both known `setPerpRecipient` accepts only the address
-    ///         the SAME owner's account has on HyperEVM — a mistyped or foreign address is refused by name.
-    ///         Both zero = unchecked: the owner's word, as the Solana recipient is (BACKLOG O-4).
-    address public immutable PERP_FACTORY;
-    address public immutable PERP_ACCOUNT_IMPLEMENTATION;
 
     struct Permit2Pull {
         uint256 nonce;
@@ -210,8 +202,6 @@ contract StrategyRouter is Peripheral {
     event SolanaRecipientSet(address indexed account, bytes32 recipient);
     /// @notice The account's owner allowed (or stopped allowing) a keeper's `unwind` to name `asset`.
     event KeeperAssetSet(address indexed account, address indexed asset, bool allowed);
-    event PerpRecipientSet(address indexed account, address indexed perpAccount);
-    event BurnedToPerp(address indexed account, uint256 amount, address indexed perpAccount, uint256 maxFee, uint32 minFinalityThreshold);
     event BurnedToSolana(
         address indexed account,
         uint256 amount,
@@ -302,10 +292,6 @@ contract StrategyRouter is Peripheral {
     error NoSolanaRecipient(address account);
     error NoPerpRecipient(address account);
     error PerpRecipientMismatch(address given, address expected);
-    /// @notice RT-20261124-26: the account's owner has code on Base (a Safe, a smart wallet). Its HyperEVM account could
-    ///         be operated only by the same contract address on chain 999, where it has no code, so a margin burned there
-    ///         would be stranded. A perps recipient is recorded only for an owner whose key signs on every chain.
-    error PerpOwnerIsContract(address owner);
     error MaxFeeNotBelowAmount(uint256 maxFee, uint256 amount);
     error MaxFeeTooLarge(uint256 maxFee, uint256 cap);
     error PoolWithoutUsdc(bytes32 poolId);
@@ -368,9 +354,7 @@ contract StrategyRouter is Peripheral {
         ISwapAdapter swapAdapterDirect,
         ITokenMessengerV2 cctpMessenger,
         uint32 solanaDomain,
-        uint32 hyperEvmDomain,
-        address perpFactory,
-        address perpAccountImplementation
+        uint32 hyperEvmDomain
     ) {
         if (
             address(registry) == address(0) || address(lpVenue) == address(0)
@@ -389,13 +373,9 @@ contract StrategyRouter is Peripheral {
         // A messenger without a destination domain could burn to Ethereum (domain 0) by default; each
         // rail then checks its OWN domain before burning.
         if (address(cctpMessenger) != address(0) && solanaDomain == 0 && hyperEvmDomain == 0) revert ZeroAddress();
-        // The HyperEVM factory and its implementation derive an address together or not at all.
-        if ((perpFactory == address(0)) != (perpAccountImplementation == address(0))) revert ZeroAddress();
         CCTP_MESSENGER = cctpMessenger;
         SOLANA_DOMAIN = solanaDomain;
         HYPEREVM_DOMAIN = hyperEvmDomain;
-        PERP_FACTORY = perpFactory;
-        PERP_ACCOUNT_IMPLEMENTATION = perpAccountImplementation;
     }
 
     // ------------------------------------------------------------------ open
@@ -510,11 +490,10 @@ contract StrategyRouter is Peripheral {
         ICollateralVenue venue = _exitVenueFor(venues, p.collateralAsset, account);
         // Next up 10: a keeper closes LP only below the repay rung's disarm. A repay-only keeper call (no ids) pays
         // the account's own debt from its own USDC and is not gated; the owner is never gated.
-        if (keeper && p.positionIds.length != 0) {
-            uint256 hfNow = _gateHealthFactor(venues, account);
-            uint256 threshold = keeperGateThresholdWad(account);
-            if (hfNow >= threshold) revert KeeperAccountHealthy(account, hfNow, threshold);
-        }
+        // Next up 70: an id the router records as the cross-chain loop's is the Solana ladder's to protect, not the Base
+        // books': such an unwind is not held to the Base gate, so the loop comes home beside a healthy Base loan. Every
+        // other id is held to the gate exactly as Next up 10 left it (the owner's and repay-only calls included).
+        if (keeper && p.positionIds.length != 0) _gateKeeperLp(venues, account, p.positionIds);
 
         uint256 beforeCollateral = _balance(p.collateralAsset);
         uint256 beforeUsdc = _balance(USDC);
@@ -522,7 +501,7 @@ contract StrategyRouter is Peripheral {
         uint256 closed;
         uint256 failedCount;
         if (p.positionIds.length != 0) {
-            (usdcFromLp, closed, failedCount) = _closeAndSettle(p.positionIds, p.band, p.swap, p.deadline);
+            (usdcFromLp, closed, failedCount) = _closeAndSettle(p.positionIds, p.band, p.swap, p.deadline, false);
         }
 
         if (p.repayAmount != 0) repaid = _repayAcross(venues, account, p.repayAmount);
@@ -625,12 +604,6 @@ contract StrategyRouter is Peripheral {
     ///         (`SOLANA-ARCHITECTURE.md` §14.5; the Solana program records the Base account the same way).
     mapping(address account => bytes32 recipient) public solanaRecipient;
 
-    /// @notice The account's own `OilskinAccount` on HyperEVM as CCTP's `mintRecipient` for `burnToPerp` (a
-    ///         20-byte address, left-padded on the wire — `PERPS-DESIGN-2026-09-25.md` §6), written by the owner
-    ///         through the account (`setPerpRecipient`); `burnToPerp` burns only to it. Zero = none: a burn
-    ///         reverts `NoPerpRecipient`.
-    mapping(address account => address perpAccount) public perpRecipient;
-
     /// @notice account => collateral asset => a KEEPER's `unwind` may name it (AUDIT-2026-11-22 RC-1, the part the
     ///         registration delay does not cover). `unwind` runs the named asset's venue as the account's peripheral,
     ///         so which asset a keeper may name is the owner's choice, not whatever the registry lists. Set by the
@@ -645,6 +618,14 @@ contract StrategyRouter is Peripheral {
     ///      an owner open records it only when none is recorded (founder,
     ///      2026-12-01: an open never accepts a changed list for the keeper). Internal: a getter does not fit EIP-170.
     mapping(address account => mapping(address asset => bytes32)) internal keeperVenuesHash;
+
+    /// @notice account => LP id => minted by `openLpOnly` (the cross-chain loop's book), cleared on close (Next up 70).
+    /// @dev A RECORD, never the only gate: the engine re-mints an id on a keeper rebalance (item 10's fresh-eyes review
+    ///      H1), so a record can go missing while the position lives. Every reader is written to REFUSE on a missing
+    ///      record rather than permit, so a lost record costs a keeper an action and can never widen what a keeper may
+    ///      close or burn. Appended LAST so every earlier slot (and the web's `keeperVenuesHash` slot 4, Next up 151)
+    ///      keeps its place; `openLeveragedLp` writes nothing here.
+    mapping(address account => mapping(uint256 id => bool)) public lpOnlyId;
 
     // ------------------------------------------------------ cross-chain (BUILD-PLAN D6 / A5)
 
@@ -703,6 +684,8 @@ contract StrategyRouter is Peripheral {
             deadline: p.deadline
         });
         positionId = abi.decode(_nested(address(lp), abi.encodeCall(ILpVenue.open, (lpParams))), (uint256));
+        // Next up 70: the loop's book is recorded so a keeper can tell it from a Base leveraged position's.
+        lpOnlyId[account][positionId] = true;
 
         _assertUnchanged(USDC, beforeUsdc);
         _assertUnchanged(t0, beforeT0);
@@ -735,9 +718,11 @@ contract StrategyRouter is Peripheral {
         uint256 failedCount;
         // Next up 10: a keeper burns nothing — no LP, no idle USDC — while the account owes on Base. A leveraged Base
         // position is closed through `unwind` and its health gate; the owner's own burn is unchanged.
-        if (_onKeeperPath(account)) _requireNoBaseDebt(account);
+        if (_onKeeperPath(account)) {
+            _requireNoBaseDebt(account);
+        }
         if (p.positionIds.length != 0) {
-            (usdcFromLp, closed, failedCount) = _closeAndSettle(p.positionIds, p.band, p.swap, p.deadline);
+            (usdcFromLp, closed, failedCount) = _closeAndSettle(p.positionIds, p.band, p.swap, p.deadline, true);
         }
 
         // A `max` burn after a close that returned nothing — every id in this call failed to close — burns
@@ -769,82 +754,6 @@ contract StrategyRouter is Peripheral {
 
         _assertUnchanged(USDC, beforeUsdc);
         emit BurnedToSolana(account, burned, recipient, p.maxFee, p.minFinalityThreshold, closed, failedCount, usdcFromLp);
-    }
-
-    // ------------------------------------------------- perps (BUILD-PLAN Stream D / D5)
-
-    /// @notice Record (or clear, with zero) the calling account's own `OilskinAccount` on HyperEVM — the only
-    ///         destination `burnToPerp` may name. When the HyperEVM factory and implementation are known
-    ///         (`PERP_FACTORY`, `PERP_ACCOUNT_IMPLEMENTATION`) the address must be the one the SAME owner's
-    ///         account has there — an EIP-1167 clone's CREATE2 address is a pure function of the three, and the
-    ///         factory's salt is `keccak256(abi.encode(owner))` — so a mistyped or foreign address is refused by
-    ///         name; otherwise it is the owner's word, as the Solana recipient is.
-    ///         An owner with code on Base (a Safe, a smart wallet) is refused `PerpOwnerIsContract` whatever
-    ///         `PERP_FACTORY` says (RT-20261124-26): only that contract address could operate the HyperEVM account, and
-    ///         it has no code there, so `burnToPerp` would strand the margin. The owner is fixed at the account's
-    ///         creation, so checking it here covers every later burn. (An EIP-7702-delegated wallet has code too and is
-    ///         refused the same way; it can clear its delegation first.)
-    /// @dev Called BY the account with a plain `exec`. No product flow grants this selector to a keeper: a
-    ///      keeper grant for `burnToPerp` alone cannot move the destination.
-    function setPerpRecipient(address perpAccount) external {
-        if (perpAccount != address(0)) {
-            // Aderyn `reentrancy-state-change` (reported at this statement's first line): `owner()` is a `view` on the
-            // caller's own account, so it runs as a STATICCALL — nothing can change state, let alone re-enter, during it
-            // (CI, 2026-11-30).
-            // aderyn-ignore-next-line(reentrancy-state-change)
-            address owner_ = IOilskinAccount(msg.sender).owner();
-            if (owner_.code.length != 0) revert PerpOwnerIsContract(owner_);
-            if (PERP_FACTORY != address(0)) {
-                address expected = Clones.predictDeterministicAddress(
-                    PERP_ACCOUNT_IMPLEMENTATION, keccak256(abi.encode(owner_)), PERP_FACTORY
-                );
-                if (perpAccount != expected) revert PerpRecipientMismatch(perpAccount, expected);
-            }
-        }
-        perpRecipient[msg.sender] = perpAccount;
-        emit PerpRecipientSet(msg.sender, perpAccount);
-    }
-
-    /// @notice USDC the account holds → approve TokenMessengerV2 for exactly the amount → `depositForBurn` to
-    ///         the account's recorded HyperEVM account on domain 19 → approve zero, all as the account: a
-    ///         short's margin on its way to HyperCore (design §6 "In"). On HyperEVM the arrival is a plain
-    ///         `receiveMessage` anyone may send; the account then moves the USDC onto HyperCore with
-    ///         `HyperliquidPerpVenue.fundCore`. Fast (1000) is offered into HyperEVM when Circle's allowance
-    ///         allows; the caller reads Circle's schedule at send time — the router carries no fee number.
-    /// @dev Invariant: the deployment has a messenger AND the HyperEVM domain, and the account a recorded
-    ///      recipient; `amount = max` burns the whole balance up to Circle's per-message ceiling (C-L3) and a fixed
-    ///      amount reverts `UsdcShort` when the account holds less or `BurnAboveMessageLimit` above it; `maxFee` is below the amount AND within `MAX_CCTP_FEE_BPS` of it; the approval
-    ///      is exact and reset, so a grant's USDC budget bounds what leaves; the router's USDC is unchanged.
-    function burnToPerp(BurnToPerpParams calldata p) external returns (uint256 burned) {
-        if (p.deadline < block.timestamp) revert Expired(p.deadline);
-        if (address(CCTP_MESSENGER) == address(0) || HYPEREVM_DOMAIN == 0) revert CrossChainDisabled();
-        address account = msg.sender;
-        address recipient = perpRecipient[account];
-        if (recipient == address(0)) revert NoPerpRecipient(account);
-
-        uint256 beforeUsdc = _balance(USDC);
-        burned = _burnable(account, p.amount);
-        if (p.maxFee >= burned) revert MaxFeeNotBelowAmount(p.maxFee, burned);
-        uint256 feeCap = (burned * MAX_CCTP_FEE_BPS) / 10_000;
-        if (p.maxFee > feeCap) revert MaxFeeTooLarge(p.maxFee, feeCap);
-
-        _approveCallReset(
-            USDC,
-            address(CCTP_MESSENGER),
-            burned,
-            Call({
-                target: address(CCTP_MESSENGER),
-                value: 0,
-                data: abi.encodeCall(
-                    ITokenMessengerV2.depositForBurn,
-                    (burned, HYPEREVM_DOMAIN, bytes32(uint256(uint160(recipient))), USDC, bytes32(0), p.maxFee, p.minFinalityThreshold)
-                ),
-                callback: false
-            })
-        );
-
-        _assertUnchanged(USDC, beforeUsdc);
-        emit BurnedToPerp(account, burned, recipient, p.maxFee, p.minFinalityThreshold);
     }
 
     // -------------------------------------------------------------- internal
@@ -925,10 +834,13 @@ contract StrategyRouter is Peripheral {
 
     /// @dev Close the ids, swap any non-USDC proceeds, and report what closed. Separated so the
     ///      pool tokens' balance snapshots live in one frame.
-    function _closeAndSettle(uint256[] calldata ids, PriceBand calldata band, SwapQuote calldata swap, uint256 deadline)
-        internal
-        returns (uint256 usdcFromLp, uint256 closed, uint256 failedCount)
-    {
+    function _closeAndSettle(
+        uint256[] calldata ids,
+        PriceBand calldata band,
+        SwapQuote calldata swap,
+        uint256 deadline,
+        bool loopClose
+    ) internal returns (uint256 usdcFromLp, uint256 closed, uint256 failedCount) {
         // A stale id at index 0 no longer decides the batch's pool: the venue reports it in `failed`
         // like any other. Use the first id this account actually owns — the same rule the venue
         // uses, so the tokens the router swaps are always the tokens the venue paid out.
@@ -952,6 +864,17 @@ contract StrategyRouter is Peripheral {
         );
         failedCount = failed.length;
         closed = ids.length - failedCount;
+        // Next up 70: an id the venue closed is no longer a position. On the BURN's path (the loop's own close, inside its
+        // signed grant) the closed ids are recorded as the loop's, so a record an engine re-key dropped heals at the next
+        // crossing; anywhere else the record dies with the id. A FAILED id is where it was and keeps its own either way.
+        if (closed != 0) {
+            for (uint256 i; i < ids.length; ++i) {
+                if (_notIn(failed, ids[i])) {
+                    if (loopClose) lpOnlyId[msg.sender][ids[i]] = true;
+                    else delete lpOnlyId[msg.sender][ids[i]];
+                }
+            }
+        }
         usdcFromLp = _toUsdc(adapter, t0, out0, swap, band, deadline, true, pool, keeper)
             + _toUsdc(adapter, t1, out1, swap, band, deadline, false, pool, keeper);
 
@@ -1454,6 +1377,40 @@ contract StrategyRouter is Peripheral {
         (, address v, uint256 owed,) = _walkAccount(account);
         if (v != address(0)) revert KeeperBurnWithBaseDebt(account, v, owed);
     }
+
+    /// @dev Next up 70: a keeper's burn refuses no id — deliberately. A record exists only for ids `openLpOnly` or the
+    ///      burn itself closed (both are the loop's), so there is no record that says "a Base position"; a MISSING one
+    ///      is not proof either (an engine re-key drops it: item 10's H1, the reason per-id marks were declined). The
+    ///      burn's line stays item 10's whole-account debt gate, above; this hook is where a positive Base record would
+    ///      be refused if the router ever wrote one (it does not — that would need a per-id Base claim the open cannot
+    ///      make within the EIP-170 budget). Kept apart from the gate so the two rules are not confused.
+
+    /// @dev Next up 10's gate, skipped for the cross-chain loop's ids (Next up 70). One frame so `unwind` pays for a call
+    ///      only where it paid for the gate before.
+    function _gateKeeperLp(address[] memory venues, address account, uint256[] calldata ids) internal view {
+        if (_allLpOnly(ids)) return;
+        uint256 hfNow = _gateHealthFactor(venues, account);
+        uint256 threshold = keeperGateThresholdWad(account);
+        if (hfNow >= threshold) revert KeeperAccountHealthy(account, hfNow, threshold);
+    }
+
+    /// @dev `id` is not in the venue's short `failed` list (RT-20261124-23 caps one transaction's ids).
+    function _notIn(uint256[] memory failed, uint256 id) internal pure returns (bool ok) {
+        for (uint256 i; i < failed.length; ++i) {
+            if (failed[i] == id) return false;
+        }
+        ok = true;
+    }
+
+    /// @dev Next up 70: every id is recorded as the cross-chain loop's (`unwind`'s gate skips the Base books' health gate
+    ///      then). An empty list is false; `unwind`'s gate runs only with ids, so it never asks.
+    function _allLpOnly(uint256[] calldata ids) internal view returns (bool any) {
+        for (uint256 i; i < ids.length; ++i) {
+            if (!lpOnlyId[msg.sender][ids[i]]) return false;
+            any = true;
+        }
+    }
+
 
     /// @dev One walk over every venue any registered asset names now or ever did (`venueOf` + `previousVenues`; zero
     ///      while a registration waits). It returns

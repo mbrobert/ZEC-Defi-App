@@ -5,6 +5,7 @@ import {RedTeamBase} from "../redteam/RedTeamBase.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {CollateralRegistry} from "../../src/registry/CollateralRegistry.sol";
 import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
+import {PerpsRouter} from "../../src/router/PerpsRouter.sol";
 import {PriceBand} from "../../src/interfaces/ILpVenue.sol";
 
 /// @notice MASTER-PLAN Next up 24 / D26 (founder, 2026-11-26; answers 2026-11-29): the registry owner's switch that
@@ -111,12 +112,12 @@ contract LpEntrySwitchTest is RedTeamBase {
     /// Next up 105: the two exits item 24's review left unpinned. `_requireLpEntryOpen` has two call sites (the two LP
     /// opens), so these are ungated by construction; the pins keep it that way.
     function test_closed_theOwnersBurnToPerpStillRuns() public {
-        _ownerExecPlain(address(router), abi.encodeCall(StrategyRouter.setPerpRecipient, (makeAddr("perp-account"))));
+        _ownerExecPlain(address(perpsRouter), abi.encodeCall(PerpsRouter.setPerpRecipient, (makeAddr("perp-account"))));
         usdc.mint(address(acct), 1_000e6);
         _close(1);
-        StrategyRouter.BurnToPerpParams memory p =
-            StrategyRouter.BurnToPerpParams({amount: 1_000e6, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 10 minutes});
-        uint256 burned = abi.decode(_ownerExec(address(router), abi.encodeCall(StrategyRouter.burnToPerp, (p))), (uint256));
+        PerpsRouter.BurnToPerpParams memory p =
+            PerpsRouter.BurnToPerpParams({amount: 1_000e6, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 10 minutes});
+        uint256 burned = abi.decode(_ownerExec(address(perpsRouter), abi.encodeCall(PerpsRouter.burnToPerp, (p))), (uint256));
         assertEq(burned, 1_000e6, "the perp margin crossing is an exit path, never gated by the LP-entry switch");
     }
 

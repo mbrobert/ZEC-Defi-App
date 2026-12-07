@@ -6,6 +6,7 @@ import {OilskinAccount} from "../../src/account/OilskinAccount.sol";
 import {OilskinAccountFactory} from "../../src/account/OilskinAccountFactory.sol";
 import {Call} from "../../src/interfaces/IOilskinAccount.sol";
 import {StrategyRouter} from "../../src/router/StrategyRouter.sol";
+import {PerpsRouter} from "../../src/router/PerpsRouter.sol";
 import {ILpVenue} from "../../src/interfaces/ILpVenue.sol";
 import {ISwapAdapter} from "../../src/interfaces/ISwapAdapter.sol";
 import {IPermit2} from "../../src/interfaces/IPermit2.sol";
@@ -38,34 +39,21 @@ contract RedTeamPerpContractOwnerTest is RedTeamBase {
     uint256 constant MARGIN = 10_000e6;
 
     OilskinAccountFactory perpFactory; // stands in for the factory on HyperEVM (same CREATE2 inputs)
-    StrategyRouter checked; // a deployment WITH the derivation check (PERP_FACTORY set)
+    PerpsRouter checked; // a deployment WITH the derivation check (PERP_FACTORY set)
 
     function setUp() public override {
         super.setUp();
         perpFactory = new OilskinAccountFactory(address(permit2));
-        checked = new StrategyRouter(
-            registry,
-            lpVenue,
-            swapAdapter,
-            IPermit2(address(permit2)),
-            address(usdc),
-            ILpVenue(address(directVenue)),
-            ISwapAdapter(address(poolSwapAdapter)),
-            ITokenMessengerV2(address(cctpMessenger)),
-            CCTP_DOMAIN_SOLANA,
-            CCTP_DOMAIN_HYPEREVM,
-            address(perpFactory),
-            perpFactory.IMPLEMENTATION()
-        );
+        checked = new PerpsRouter(address(usdc), ITokenMessengerV2(address(cctpMessenger)), CCTP_DOMAIN_HYPEREVM, address(perpFactory), perpFactory.IMPLEMENTATION());
     }
 
-    function _burnP() internal view returns (StrategyRouter.BurnToPerpParams memory) {
-        return StrategyRouter.BurnToPerpParams({amount: MARGIN, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 1 hours});
+    function _burnP() internal view returns (PerpsRouter.BurnToPerpParams memory) {
+        return PerpsRouter.BurnToPerpParams({amount: MARGIN, maxFee: 0, minFinalityThreshold: 2000, deadline: block.timestamp + 1 hours});
     }
 
     /// The perps onboarding a contract-wallet owner runs on Base: record the HyperEVM account, then burn.
     /// Returns whether each step went through, and the HyperEVM account the margin was minted to.
-    function _onboard(StrategyRouter r) internal returns (bool okSet, bool okBurn, address wallet, address hyper) {
+    function _onboard(PerpsRouter r) internal returns (bool okSet, bool okBurn, address wallet, address hyper) {
         PerpContractWallet w = new PerpContractWallet();
         wallet = address(w);
         OilskinAccount sAcct = OilskinAccount(payable(factory.createAccount(wallet)));
@@ -75,14 +63,14 @@ contract RedTeamPerpContractOwnerTest is RedTeamBase {
         (okSet,) = address(w).call(
             abi.encodeCall(
                 PerpContractWallet.run,
-                (address(sAcct), abi.encodeCall(OilskinAccount.exec, (address(r), 0, abi.encodeCall(StrategyRouter.setPerpRecipient, (hyper)))))
+                (address(sAcct), abi.encodeCall(OilskinAccount.exec, (address(r), 0, abi.encodeCall(PerpsRouter.setPerpRecipient, (hyper)))))
             )
         );
         if (!okSet) return (okSet, false, wallet, hyper);
         (okBurn,) = address(w).call(
             abi.encodeCall(
                 PerpContractWallet.run,
-                (address(sAcct), abi.encodeCall(OilskinAccount.execWithCallback, (address(r), 0, abi.encodeCall(StrategyRouter.burnToPerp, (_burnP())))))
+                (address(sAcct), abi.encodeCall(OilskinAccount.execWithCallback, (address(r), 0, abi.encodeCall(PerpsRouter.burnToPerp, (_burnP())))))
             )
         );
         if (okBurn) {
@@ -119,7 +107,7 @@ contract RedTeamPerpContractOwnerTest is RedTeamBase {
 
     /// The fix must not depend on PERP_FACTORY: the Deploy.s.sol default (0) checks nothing.
     function test_EXPLOIT_contractOwnerMarginStrandedOnHyperEvm_uncheckedRouter() public {
-        (bool okSet, bool okBurn, address wallet, address hyper) = _onboard(router);
+        (bool okSet, bool okBurn, address wallet, address hyper) = _onboard(perpsRouter);
         if (okSet && okBurn) _modelHyperEvmLock(wallet, hyper);
         assertFalse(
             okSet && okBurn,
@@ -130,8 +118,8 @@ contract RedTeamPerpContractOwnerTest is RedTeamBase {
     /// Control: an EOA owner (whose key signs on every chain) still records its account and burns.
     function test_control_eoaOwnerStillOnboards() public {
         usdc.mint(address(acct), MARGIN);
-        _ownerExecPlain(address(checked), abi.encodeCall(StrategyRouter.setPerpRecipient, (perpFactory.accountOf(alice))));
-        _ownerExec(address(checked), abi.encodeCall(StrategyRouter.burnToPerp, (_burnP())));
+        _ownerExecPlain(address(checked), abi.encodeCall(PerpsRouter.setPerpRecipient, (perpFactory.accountOf(alice))));
+        _ownerExec(address(checked), abi.encodeCall(PerpsRouter.burnToPerp, (_burnP())));
         assertEq(usdc.balanceOf(address(acct)), 0, "the EOA owner's margin crossed");
     }
 }

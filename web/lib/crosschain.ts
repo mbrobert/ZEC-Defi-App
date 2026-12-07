@@ -163,7 +163,8 @@ export function encodePerpHomeArrival(i: PerpHomeArrivalInput): WriteSpec {
 }
 
 /**
- * The perps leg's arrival on HyperEVM (FLOWS.md §9 row 5, 2026-11-23): Base's `burnToPerp` names
+ * The perps leg's arrival on HyperEVM (FLOWS.md §9 row 5, 2026-11-23): Base's `burnToPerp` (on `PerpsRouter` since
+ * 2026-12-07, not the `StrategyRouter`) names
  * `destinationCaller = 0`, so the user's own HyperEVM account delivers Circle's message as a plain call and, in the
  * same transaction, moves the USDC onto HyperCore with `fundCore` (reserve to spot, margin to the perp dex). A
  * first-time account is deployed in the same transaction by `createAccountAndExec`. `open` cannot join: it reads

@@ -302,11 +302,14 @@ contract KeeperUnwindHealthGateTest is RedTeamBase {
     function test_keeperBurn_ofCrossChainLp_passes_evenAfterTheEngineReKeysIt() public {
         uint256 only = _lpOnly();
         _burnGrant();
-        // the engine's keeper rebalances: the id is REPLACED (ISnuggleVault FACT 2)
+        // A re-key REPLACES the id (ISnuggleVault FACT 2) and the record with it (Next up 70). Mid-fight — an id that is
+        // not the loop's, every last resort's by construction and not tied to an id since item 10 — the burn still runs:
+        // with the account owing nothing on Base, a burn is refused only an id the router KNOWS is a Base position's.
         uint256 rekeyed = engine.rekey(only);
         assertTrue(rekeyed != only);
         (bool ok,) = _keeperTry(keeper, acct, _one(_callP(address(router), abi.encodeCall(StrategyRouter.closeLpAndBurn, (_burnP(rekeyed))))));
         assertTrue(ok, "the cross-chain mirror still closes the LP it opened, whatever its id is now");
+        assertTrue(router.lpOnlyId(address(acct), rekeyed), "the burned id is re-recorded as the loop's");
     }
 
     function test_keeperBurn_aDebtViewThatReverts_whereTheAccountHolds_isRefusedAsMax() public {

@@ -499,7 +499,7 @@ contract DeployTest is Fixture {
         assertEq(address(d.router.CCTP_MESSENGER()), address(cctpMessenger), "the CCTP messenger, for closeLpAndBurn");
         assertEq(d.router.SOLANA_DOMAIN(), 5);
         assertEq(d.router.HYPEREVM_DOMAIN(), 19, "the perps rail's domain (D5)");
-        assertEq(d.router.PERP_FACTORY(), address(0), "the HyperEVM factory is not known at this deploy: the recipient is the owner's word");
+        assertEq(d.perpsRouter.PERP_FACTORY(), address(0), "the HyperEVM factory is not known at this deploy: the recipient is the owner's word");
         assertEq(address(d.pythAdapter), address(0), "v1.1 adapter not deployed by default");
         assertEq(address(d.cbzecGuard), address(0), "no cbZEC market here: no guard, and cbZEC stays at Aave");
         assertEq(z.note, "no collateral market on Base yet");

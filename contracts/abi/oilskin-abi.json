@@ -10147,16 +10147,6 @@
           "stateMutability": "view",
           "outputs": "address"
         },
-        "PERP_ACCOUNT_IMPLEMENTATION()": {
-          "selector": "0xa951eaeb",
-          "stateMutability": "view",
-          "outputs": "address"
-        },
-        "PERP_FACTORY()": {
-          "selector": "0x651de557",
-          "stateMutability": "view",
-          "outputs": "address"
-        },
         "REGISTRY()": {
           "selector": "0x06433b1b",
           "stateMutability": "view",
@@ -10182,11 +10172,6 @@
           "stateMutability": "view",
           "outputs": "address"
         },
-        "burnToPerp((uint256,uint256,uint32,uint256))": {
-          "selector": "0x3be80aab",
-          "stateMutability": "nonpayable",
-          "outputs": "uint256"
-        },
         "closeLpAndBurn((uint256[],(uint160,uint160),(uint256,uint256,uint16,bytes),uint256,uint256,uint32,uint256))": {
           "selector": "0xc01c93d7",
           "stateMutability": "nonpayable",
@@ -10207,6 +10192,11 @@
           "stateMutability": "view",
           "outputs": "uint256"
         },
+        "lpOnlyId(address,uint256)": {
+          "selector": "0x48204983",
+          "stateMutability": "view",
+          "outputs": "bool"
+        },
         "openBorrowOnly((address,uint256,(uint256,uint256,bytes),uint256,uint256,uint256))": {
           "selector": "0x65e45981",
           "stateMutability": "nonpayable",
@@ -10222,18 +10212,8 @@
           "stateMutability": "nonpayable",
           "outputs": "uint256"
         },
-        "perpRecipient(address)": {
-          "selector": "0x9093b227",
-          "stateMutability": "view",
-          "outputs": "address"
-        },
         "setKeeperAsset(address,bytes32)": {
           "selector": "0xa7d726b6",
-          "stateMutability": "nonpayable",
-          "outputs": ""
-        },
-        "setPerpRecipient(address)": {
-          "selector": "0xa63fc7ce",
           "stateMutability": "nonpayable",
           "outputs": ""
         },
@@ -10265,16 +10245,6 @@
             true,
             true,
             false,
-            false,
-            false
-          ]
-        },
-        "BurnedToPerp(address,uint256,address,uint256,uint32)": {
-          "topic0": "0x9db3771e91a88fa0047f68f80216d65342901dc1de7c0f636cf751d80f14c37d",
-          "indexed": [
-            true,
-            false,
-            true,
             false,
             false
           ]
@@ -10356,13 +10326,6 @@
             false,
             true,
             false
-          ]
-        },
-        "PerpRecipientSet(address,address)": {
-          "topic0": "0xd7f7b725cbacd217b0261856f69d55e29d42720cbd8155256fa3d229f38c6ba8",
-          "indexed": [
-            true,
-            true
           ]
         },
         "SolanaRecipientSet(address,bytes32)": {
@@ -10471,9 +10434,6 @@
         "NoSolanaRecipient(address)": {
           "selector": "0x6c99c2d5"
         },
-        "PerpOwnerIsContract(address)": {
-          "selector": "0xa64d9c7c"
-        },
         "PerpRecipientMismatch(address,address)": {
           "selector": "0xa92b2ae6"
         },
@@ -10561,16 +10521,6 @@
               "name": "hyperEvmDomain",
               "type": "uint32",
               "internalType": "uint32"
-            },
-            {
-              "name": "perpFactory",
-              "type": "address",
-              "internalType": "address"
-            },
-            {
-              "name": "perpAccountImplementation",
-              "type": "address",
-              "internalType": "address"
             }
           ],
           "stateMutability": "nonpayable"
@@ -10694,32 +10644,6 @@
         },
         {
           "type": "function",
-          "name": "PERP_ACCOUNT_IMPLEMENTATION",
-          "inputs": [],
-          "outputs": [
-            {
-              "name": "",
-              "type": "address",
-              "internalType": "address"
-            }
-          ],
-          "stateMutability": "view"
-        },
-        {
-          "type": "function",
-          "name": "PERP_FACTORY",
-          "inputs": [],
-          "outputs": [
-            {
-              "name": "",
-              "type": "address",
-              "internalType": "address"
-            }
-          ],
-          "stateMutability": "view"
-        },
-        {
-          "type": "function",
           "name": "REGISTRY",
           "inputs": [],
           "outputs": [
@@ -10782,47 +10706,6 @@
             }
           ],
           "stateMutability": "view"
-        },
-        {
-          "type": "function",
-          "name": "burnToPerp",
-          "inputs": [
-            {
-              "name": "p",
-              "type": "tuple",
-              "internalType": "struct StrategyRouter.BurnToPerpParams",
-              "components": [
-                {
-                  "name": "amount",
-                  "type": "uint256",
-                  "internalType": "uint256"
-                },
-                {
-                  "name": "maxFee",
-                  "type": "uint256",
-                  "internalType": "uint256"
-                },
-                {
-                  "name": "minFinalityThreshold",
-                  "type": "uint32",
-                  "internalType": "uint32"
-                },
-                {
-                  "name": "deadline",
-                  "type": "uint256",
-                  "internalType": "uint256"
-                }
-              ]
-            }
-          ],
-          "outputs": [
-            {
-              "name": "burned",
-              "type": "uint256",
-              "internalType": "uint256"
-            }
-          ],
-          "stateMutability": "nonpayable"
         },
         {
           "type": "function",
@@ -10977,6 +10860,30 @@
               "name": "",
               "type": "uint256",
               "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "lpOnlyId",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "id",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "",
+              "type": "bool",
+              "internalType": "bool"
             }
           ],
           "stateMutability": "view"
@@ -11229,25 +11136,6 @@
         },
         {
           "type": "function",
-          "name": "perpRecipient",
-          "inputs": [
-            {
-              "name": "account",
-              "type": "address",
-              "internalType": "address"
-            }
-          ],
-          "outputs": [
-            {
-              "name": "perpAccount",
-              "type": "address",
-              "internalType": "address"
-            }
-          ],
-          "stateMutability": "view"
-        },
-        {
-          "type": "function",
           "name": "setKeeperAsset",
           "inputs": [
             {
@@ -11259,19 +11147,6 @@
               "name": "venuesHash",
               "type": "bytes32",
               "internalType": "bytes32"
-            }
-          ],
-          "outputs": [],
-          "stateMutability": "nonpayable"
-        },
-        {
-          "type": "function",
-          "name": "setPerpRecipient",
-          "inputs": [
-            {
-              "name": "perpAccount",
-              "type": "address",
-              "internalType": "address"
             }
           ],
           "outputs": [],
@@ -11460,43 +11335,6 @@
               "type": "uint256",
               "indexed": false,
               "internalType": "uint256"
-            }
-          ],
-          "anonymous": false
-        },
-        {
-          "type": "event",
-          "name": "BurnedToPerp",
-          "inputs": [
-            {
-              "name": "account",
-              "type": "address",
-              "indexed": true,
-              "internalType": "address"
-            },
-            {
-              "name": "amount",
-              "type": "uint256",
-              "indexed": false,
-              "internalType": "uint256"
-            },
-            {
-              "name": "perpAccount",
-              "type": "address",
-              "indexed": true,
-              "internalType": "address"
-            },
-            {
-              "name": "maxFee",
-              "type": "uint256",
-              "indexed": false,
-              "internalType": "uint256"
-            },
-            {
-              "name": "minFinalityThreshold",
-              "type": "uint32",
-              "indexed": false,
-              "internalType": "uint32"
             }
           ],
           "anonymous": false
@@ -11787,25 +11625,6 @@
               "type": "uint256",
               "indexed": false,
               "internalType": "uint256"
-            }
-          ],
-          "anonymous": false
-        },
-        {
-          "type": "event",
-          "name": "PerpRecipientSet",
-          "inputs": [
-            {
-              "name": "account",
-              "type": "address",
-              "indexed": true,
-              "internalType": "address"
-            },
-            {
-              "name": "perpAccount",
-              "type": "address",
-              "indexed": true,
-              "internalType": "address"
             }
           ],
           "anonymous": false
@@ -12233,17 +12052,6 @@
         },
         {
           "type": "error",
-          "name": "PerpOwnerIsContract",
-          "inputs": [
-            {
-              "name": "owner",
-              "type": "address",
-              "internalType": "address"
-            }
-          ]
-        },
-        {
-          "type": "error",
           "name": "PerpRecipientMismatch",
           "inputs": [
             {
@@ -12383,6 +12191,502 @@
         {
           "type": "error",
           "name": "ZeroBorrow",
+          "inputs": []
+        }
+      ]
+    },
+    "PerpsRouter": {
+      "name": "PerpsRouter",
+      "functions": {
+        "CCTP_MESSENGER()": {
+          "selector": "0x3ee4e060",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "HYPEREVM_DOMAIN()": {
+          "selector": "0x603aa73d",
+          "stateMutability": "view",
+          "outputs": "uint32"
+        },
+        "MAX_CCTP_FEE_BPS()": {
+          "selector": "0x49e4bece",
+          "stateMutability": "view",
+          "outputs": "uint256"
+        },
+        "PERP_ACCOUNT_IMPLEMENTATION()": {
+          "selector": "0xa951eaeb",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "PERP_FACTORY()": {
+          "selector": "0x651de557",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "USDC()": {
+          "selector": "0x89a30271",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "burnToPerp((uint256,uint256,uint32,uint256))": {
+          "selector": "0x3be80aab",
+          "stateMutability": "nonpayable",
+          "outputs": "uint256"
+        },
+        "perpRecipient(address)": {
+          "selector": "0x9093b227",
+          "stateMutability": "view",
+          "outputs": "address"
+        },
+        "setPerpRecipient(address)": {
+          "selector": "0xa63fc7ce",
+          "stateMutability": "nonpayable",
+          "outputs": ""
+        }
+      },
+      "events": {
+        "BurnedToPerp(address,uint256,address,uint256,uint32)": {
+          "topic0": "0x9db3771e91a88fa0047f68f80216d65342901dc1de7c0f636cf751d80f14c37d",
+          "indexed": [
+            true,
+            false,
+            true,
+            false,
+            false
+          ]
+        },
+        "PerpRecipientSet(address,address)": {
+          "topic0": "0xd7f7b725cbacd217b0261856f69d55e29d42720cbd8155256fa3d229f38c6ba8",
+          "indexed": [
+            true,
+            true
+          ]
+        }
+      },
+      "errors": {
+        "BurnAboveMessageLimit(uint256,uint256)": {
+          "selector": "0x222d8e70"
+        },
+        "CrossChainDisabled()": {
+          "selector": "0x8ecd0542"
+        },
+        "Expired(uint256)": {
+          "selector": "0xf80dbaea"
+        },
+        "MaxFeeNotBelowAmount(uint256,uint256)": {
+          "selector": "0x78b7d035"
+        },
+        "MaxFeeTooLarge(uint256,uint256)": {
+          "selector": "0x7e66d4ce"
+        },
+        "NoPerpRecipient(address)": {
+          "selector": "0xc67c85f2"
+        },
+        "PerpOwnerIsContract(address)": {
+          "selector": "0xa64d9c7c"
+        },
+        "PerpRecipientMismatch(address,address)": {
+          "selector": "0xa92b2ae6"
+        },
+        "RouterBalanceChanged(address,uint256,uint256)": {
+          "selector": "0xc690fd22"
+        },
+        "UsdcShort(uint256,uint256)": {
+          "selector": "0xfa82ac0c"
+        },
+        "ZeroAddress()": {
+          "selector": "0xd92e233d"
+        },
+        "ZeroAmount()": {
+          "selector": "0x1f2a2005"
+        }
+      },
+      "abi": [
+        {
+          "type": "constructor",
+          "inputs": [
+            {
+              "name": "usdc",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "cctpMessenger",
+              "type": "address",
+              "internalType": "contract ITokenMessengerV2"
+            },
+            {
+              "name": "hyperEvmDomain",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "perpFactory",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "perpAccountImplementation",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "CCTP_MESSENGER",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "contract ITokenMessengerV2"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "HYPEREVM_DOMAIN",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint32",
+              "internalType": "uint32"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "MAX_CCTP_FEE_BPS",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "PERP_ACCOUNT_IMPLEMENTATION",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "PERP_FACTORY",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "USDC",
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "burnToPerp",
+          "inputs": [
+            {
+              "name": "p",
+              "type": "tuple",
+              "internalType": "struct PerpsRouter.BurnToPerpParams",
+              "components": [
+                {
+                  "name": "amount",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                },
+                {
+                  "name": "maxFee",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                },
+                {
+                  "name": "minFinalityThreshold",
+                  "type": "uint32",
+                  "internalType": "uint32"
+                },
+                {
+                  "name": "deadline",
+                  "type": "uint256",
+                  "internalType": "uint256"
+                }
+              ]
+            }
+          ],
+          "outputs": [
+            {
+              "name": "burned",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "function",
+          "name": "perpRecipient",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "perpAccount",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "stateMutability": "view"
+        },
+        {
+          "type": "function",
+          "name": "setPerpRecipient",
+          "inputs": [
+            {
+              "name": "perpAccount",
+              "type": "address",
+              "internalType": "address"
+            }
+          ],
+          "outputs": [],
+          "stateMutability": "nonpayable"
+        },
+        {
+          "type": "event",
+          "name": "BurnedToPerp",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            },
+            {
+              "name": "perpAccount",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "maxFee",
+              "type": "uint256",
+              "indexed": false,
+              "internalType": "uint256"
+            },
+            {
+              "name": "minFinalityThreshold",
+              "type": "uint32",
+              "indexed": false,
+              "internalType": "uint32"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "event",
+          "name": "PerpRecipientSet",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            },
+            {
+              "name": "perpAccount",
+              "type": "address",
+              "indexed": true,
+              "internalType": "address"
+            }
+          ],
+          "anonymous": false
+        },
+        {
+          "type": "error",
+          "name": "BurnAboveMessageLimit",
+          "inputs": [
+            {
+              "name": "asked",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "limit",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "CrossChainDisabled",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "Expired",
+          "inputs": [
+            {
+              "name": "deadline",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "MaxFeeNotBelowAmount",
+          "inputs": [
+            {
+              "name": "maxFee",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "amount",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "MaxFeeTooLarge",
+          "inputs": [
+            {
+              "name": "maxFee",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "cap",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "NoPerpRecipient",
+          "inputs": [
+            {
+              "name": "account",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "PerpOwnerIsContract",
+          "inputs": [
+            {
+              "name": "owner",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "PerpRecipientMismatch",
+          "inputs": [
+            {
+              "name": "given",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "expected",
+              "type": "address",
+              "internalType": "address"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "RouterBalanceChanged",
+          "inputs": [
+            {
+              "name": "token",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "balanceBefore",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "balanceAfter",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "UsdcShort",
+          "inputs": [
+            {
+              "name": "asked",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "held",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        },
+        {
+          "type": "error",
+          "name": "ZeroAddress",
+          "inputs": []
+        },
+        {
+          "type": "error",
+          "name": "ZeroAmount",
           "inputs": []
         }
       ]

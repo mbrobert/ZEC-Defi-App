@@ -76,11 +76,13 @@ function run(cmd, cwd = repoRoot, env = {}, timeoutMs = DEFAULT_TIMEOUT_MS) {
 
 /* ── parsers: each reads the runner's own summary line ─────────────────────────────── */
 
-/** node --test's TAP epilogue. Sums every block, so a script running the runner twice counts both. */
+/** node --test's epilogue. Sums every block, so a script running the runner twice counts both. */
 function nodeTest(out) {
-  const n = (k) => [...out.matchAll(new RegExp(`^# ${k} (\\d+)$`, "gm"))].reduce((a, m) => a + Number(m[1]), 0);
+  // Two epilogues: older Node prints TAP (`# pass 12`), Node 24 prints `ℹ pass 12`. Accept both, so a Node
+  // upgrade does not read as five red suites (2026-12-07).
+  const n = (k) => [...out.matchAll(new RegExp(`^(?:#|ℹ) ${k} (\\d+)$`, "gm"))].reduce((a, m) => a + Number(m[1]), 0);
   const pass = n("pass"), fail = n("fail"), skipped = n("skipped");
-  if (!/^# pass \d+$/m.test(out)) return null;
+  if (!/^(?:#|ℹ) pass \d+$/m.test(out)) return null;
   return { pass, fail, skipped, text: skipped ? `**${pass}** (${skipped} skipped)` : `**${pass}**` };
 }
 
