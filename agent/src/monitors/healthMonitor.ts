@@ -32,6 +32,12 @@ const UNMINED_WAIT = /^(dropped|replaced):|is still unmined/;
 
 /** Seconds between last-resort re-arms past the refire cap (Next up 114). A keeper policy number, not a chain fact. */
 export const DEFAULT_LAST_RESORT_RETRY_S = 120;
+/**
+ * RT-20261203-4: how many past-cap last-resort refires one account may have in one episode, in total. With the first
+ * send and `maxRungRefires` counted refires this bounds the episode's keeper sends at `1 + maxRungRefires + this`.
+ * A keeper policy number, not a chain fact.
+ */
+export const DEFAULT_MAX_LAST_RESORT_REFIRES = 5;
 import { cappedRearm, foldEpisode, type CappedHistory } from "./cappedClose.js";
 
 /**
@@ -105,6 +111,13 @@ export interface MonitorConfig {
    * "confirm", buys at most one keeper transaction and one critical alert per window, not one a tick. Default 120.
    */
   lastResortRetryS?: number;
+  /**
+   * RT-20261203-4: the TOTAL number of past-cap last-resort re-arms allowed in one episode. `maxRungRefires` bounds the
+   * counted refires; this bounds the ones past it, so a repeating 1-wei donation (or any long fall) cannot buy keeper
+   * sends for ever. When the bound is reached the keeper stops re-arming that rung and tells a person. Default 5;
+   * 0 = no past-cap re-arm.
+   */
+  maxLastResortRefires?: number;
   /**
    * RT-20261124-11 (Next up 40): a send with no receipt is told to a person each time it outlasts another this many
    * seconds. Default 600 — the perps monitor's, a design choice.
@@ -197,6 +210,11 @@ export class HealthMonitor {
    * retrying" — once per `maxDispatchAttempts` counted attempts. In memory: a restart escalates each once more.
    */
   private readonly lastResortEscalatedAt = new Map<string, number>();
+  /**
+   * RT-20261203-4: the episode in which each account was last told its last-resort refire bound was reached. In memory:
+   * a restart tells once more. Cleared when the episode ends.
+   */
+  private readonly lastResortRefireBoundTold = new Map<string, number | null>();
   /** RT-20261126-11: the tick each resumable record was last picked in — the resume pass's least-recently-tried order. */
   private readonly resumedAtTick = new Map<string, number>();
   /** Next up 145: records whose LAST result was a wait — ranked below every failing record by the resume pass. */
@@ -373,6 +391,29 @@ export class HealthMonitor {
       this.d.log.error("escalation hook threw", { error: errMsg(e) });
     }
     await this.emit({ kind, severity: "critical", account, reasons, detail: { streak } });
+  }
+
+  /**
+   * RT-20261203-4: the last-resort rung's TOTAL past-cap refire bound was reached for this episode, so the keeper will
+   * not spend another send on it until the position recovers (the episode ends). Told once per episode: the record's
+   * refire count is the only state, and it cannot fall while the account stays below the rung.
+   */
+  private async noteLastResortRefireBound(rec: AccountRecord, l: Logger): Promise<void> {
+    const key = rec.account.toLowerCase();
+    if (this.lastResortRefireBoundTold.get(key) === (rec.episode ?? null)) return;
+    this.lastResortRefireBoundTold.set(key, rec.episode ?? null);
+    const cap = this.d.config.maxRungRefires;
+    const extra = this.d.config.maxLastResortRefires ?? DEFAULT_MAX_LAST_RESORT_REFIRES;
+    const total = 1 + cap + extra;
+    const rung = this.lastResortRung.id;
+    l.error("last-resort refire bound reached — the keeper will not spend another send this episode", { rung, account: rec.account, episode: rec.episode, refires: rec.rungRefires?.[rung] ?? cap + extra, sends: total });
+    await this.escalate(
+      rec.account,
+      [
+        `the last-resort refire bound for ${rec.account} is reached: ${total} keeper sends this episode (the first, ${cap} counted refires and ${extra} past the cap), and the position is still below ${rung}. The keeper will not spend another send on it until the position recovers or the episode ends — a person must act (repay, add collateral, or close).`,
+      ],
+      rec.rungRefires?.[rung] ?? cap + extra
+    );
   }
 
   /** RT-20261124-9: tell the owner once about collateral counted as zero, and again only if it doubles (a donated asset's own price moves are not news). */
@@ -1029,7 +1070,10 @@ export class HealthMonitor {
 
     // ---- NO_DEBT: everything re-arms (HF = +∞) -------------------------
     const hf = valuation.kind === "OK" ? valuation.hf : Number.POSITIVE_INFINITY;
-    const { ladder: startState, refires, rearmedIds, cappedHistory } = this.reArmIneffective(rec, hf, ladder, l);
+    const { ladder: startState, refires, rearmedIds, cappedHistory, lastResortRefireBoundReached } = this.reArmIneffective(rec, hf, ladder, l);
+    // RT-20261203-4: past the total bound the keeper stops re-arming the last resort; a person is asked to act, once
+    // per episode (the bound is per account per episode, like the refires it counts).
+    if (lastResortRefireBoundReached) await this.noteLastResortRefireBound(rec, l);
     const step = stepLadder(ladder, startState, hf);
 
     if (!step.fire) {
@@ -1049,6 +1093,7 @@ export class HealthMonitor {
         // the refire bound is per episode (review of 114): carried over, a rung capped once stayed capped in every later
         // episode — the perps monitor already clears it here (PK-9)
         patch.rungRefires = {};
+        this.lastResortRefireBoundTold.delete(rec.account.toLowerCase());
       }
       if (step.rearmed.length) l.info("rungs re-armed", { rungs: step.rearmed.map((r) => r.id), hf });
       if (step.episodeEnded) l.info("episode ended — account healthy again", { episode: rec.episode });
@@ -1269,16 +1314,17 @@ export class HealthMonitor {
     hf: number,
     ladder: readonly LadderRung[],
     l: Logger
-  ): { ladder: LadderState; refires: Record<string, number>; rearmedIds: string[]; cappedHistory: Record<string, CappedHistory> } {
+  ): { ladder: LadderState; refires: Record<string, number>; rearmedIds: string[]; cappedHistory: Record<string, CappedHistory>; lastResortRefireBoundReached: boolean } {
     const refires: Record<string, number> = { ...(rec.rungRefires ?? {}) };
+    let lastResortRefireBoundReached = false;
     // Next up 115: fold every rung's capped records into its summary on every evaluation, before any early return, so
     // a prune can never take one that was not folded yet.
     const cappedHistory = foldEpisode(rec.cappedHistory, rec.episode, this.d.store.listDispatches({ account: rec.account }));
-    if (!Number.isFinite(hf) || rec.ladder.fired.length === 0) return { ladder: rec.ladder, refires, rearmedIds: [], cappedHistory };
+    if (!Number.isFinite(hf) || rec.ladder.fired.length === 0) return { ladder: rec.ladder, refires, rearmedIds: [], cappedHistory, lastResortRefireBoundReached };
     const live = this.d.store
       .listDispatches({ account: rec.account })
       .filter((d) => d.status === "PENDING" || d.status === "SENT");
-    if (live.length) return { ladder: rec.ladder, refires, rearmedIds: [], cappedHistory };
+    if (live.length) return { ladder: rec.ladder, refires, rearmedIds: [], cappedHistory, lastResortRefireBoundReached };
 
     const byRung = new Map<string, DispatchRecord>();
     const thisEpisode = this.d.store.listDispatches({ account: rec.account }).filter((d) => rec.episode === null || d.episode === rec.episode);
@@ -1320,6 +1366,14 @@ export class HealthMonitor {
         // can send the account 1 wei of USDC, and a repay-only unwind of it "confirms", so a re-arm comes at most once
         // per `lastResortRetryS` (review of 114). `maxRungRefires` 0 still switches re-arming off, as for `cappedRearm`.
         if (id !== this.lastResortRung.id || this.d.config.maxRungRefires <= 0) continue;
+        // RT-20261203-4: and by a TOTAL per episode. Time alone still let a self-owned fleet buy one keeper send per
+        // account per window for ever; past this many past-cap re-arms the keeper stops and asks a person instead.
+        // `maxLastResortRefires` 0 allows no past-cap re-arm at all.
+        const extra = this.d.config.maxLastResortRefires ?? DEFAULT_MAX_LAST_RESORT_REFIRES;
+        if (used >= this.d.config.maxRungRefires + extra) {
+          lastResortRefireBoundReached = true;
+          continue;
+        }
         const sinceS = (this.now().getTime() - Date.parse(last.updatedAt)) / 1000;
         const waitS = this.d.config.lastResortRetryS ?? DEFAULT_LAST_RESORT_RETRY_S;
         if (!(sinceS >= waitS)) continue;
@@ -1332,7 +1386,7 @@ export class HealthMonitor {
     if (rearmedIds.length) {
       l.warn("re-arming rungs whose action did not clear them", { rungs: rearmedIds, hf, refires });
     }
-    return { ladder: { fired: [...fired].sort() }, refires, rearmedIds, cappedHistory };
+    return { ladder: { fired: [...fired].sort() }, refires, rearmedIds, cappedHistory, lastResortRefireBoundReached };
   }
 
   /** Post-action bookkeeping. Never throws: a failed write is logged, not fatal. */

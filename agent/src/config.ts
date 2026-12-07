@@ -112,6 +112,12 @@ export interface KeeperConfig {
   coldPerTick: number;
   /** Seconds between last-resort re-arms past the refire cap (Next up 114). */
   lastResortRetryS: number;
+  /**
+   * RT-20261203-4: how many times the last-resort rung may re-arm PAST `maxRungRefires` in one episode, in total. With
+   * the first send and the counted refires this bounds one account's keeper sends per episode at
+   * `1 + maxRungRefires + maxLastResortRefires`; a person is told when the bound is reached. 0 = no past-cap re-arm.
+   */
+  maxLastResortRefires: number;
   /** Host-vs-chain clock difference (seconds) worth a warning. */
   clockDriftMaxS: number;
   /** Where rung notifications and escalations are POSTed. Absent ⇒ log only. */
@@ -235,6 +241,7 @@ export const CONFIG_DEFAULTS = {
   maxRungRefires: 2,
   coldPerTick: 16,
   lastResortRetryS: 120,
+  maxLastResortRefires: 5,
   clockDriftMaxS: 120,
   feedHeartbeatSlack: 2,
   feedMinMaxAgeS: 300,
@@ -410,6 +417,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): KeeperConfig {
     maxRungRefires: num(env, "MAX_RUNG_REFIRES", CONFIG_DEFAULTS.maxRungRefires, { min: 0, max: 100, integer: true }),
     coldPerTick: num(env, "COLD_EVALUATIONS_PER_TICK", CONFIG_DEFAULTS.coldPerTick, { min: 1, max: 10_000, integer: true }),
     lastResortRetryS: num(env, "LAST_RESORT_RETRY_S", CONFIG_DEFAULTS.lastResortRetryS, { min: 1, max: 86_400, integer: true }),
+    maxLastResortRefires: num(env, "MAX_LAST_RESORT_REFIRES", CONFIG_DEFAULTS.maxLastResortRefires, { min: 0, max: 100, integer: true }),
     clockDriftMaxS: num(env, "CLOCK_DRIFT_MAX_S", CONFIG_DEFAULTS.clockDriftMaxS, { min: 1, integer: true }),
     notifyWebhookUrl,
     notifyWebhookToken: readRaw(env, "NOTIFY_WEBHOOK_TOKEN"),
@@ -472,6 +480,7 @@ export function describeConfig(c: KeeperConfig): Record<string, unknown> {
     maxRungRefires: c.maxRungRefires,
     coldPerTick: c.coldPerTick,
     lastResortRetryS: c.lastResortRetryS,
+    maxLastResortRefires: c.maxLastResortRefires,
     clockDriftMaxS: c.clockDriftMaxS,
     // The URL is reduced to its origin by the logger's redaction; the token is
     // never serialised at all, only its presence.
