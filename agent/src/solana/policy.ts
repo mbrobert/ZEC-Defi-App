@@ -84,7 +84,7 @@ export type ProtectPlan =
    */
   | { kind: "repay-only"; rungId: number; repayUsdc: bigint; keeperUsdcIn: 0n; sellZec: 0n; expectedHf: number; note?: string; repayAll?: true }
   | { kind: "sale"; rungId: number; repayUsdc: bigint; keeperUsdcIn: bigint; sellZec: bigint; expectedHf: number; note?: string }
-  | { kind: "refused"; reason: string; permanent: boolean };
+  | { kind: "refused"; reason: string; permanent: boolean; waiting?: boolean };
 
 const ZEC_UNIT = 1e8;
 const USDC_UNIT = 1e6;
@@ -177,8 +177,13 @@ export function planProtect(i: PlanInput): ProtectPlan {
     return { kind: "repay-only", rungId: i.rung.id, repayUsdc, keeperUsdcIn: 0n, sellZec: 0n, expectedHf, repayAll: true, note: `${why}; ${bound} repaid: ${repaid.toFixed(2)} of ${needUsd.toFixed(2)} USDC needed for the disarm level (RT-20261127-5)` };
   };
   const refuseOrSpendIdle = (reason: string): ProtectPlan => spendAllIdle(reason, false) ?? { kind: "refused", reason, permanent: false };
+  // A refusal that only state or time clears — a klend price check, Kamino's withdrawal cap, the sell budget's period —
+  // is marked `waiting`. The dispatcher carries that to the monitor, which neither charges it an attempt nor abandons
+  // the record: the rung is held, and the same record acts once the state clears (RT-20261203-2). `refuseOrSpendIdle`
+  // stays a counted failure: a refusal nothing in this list clears (an Obsolete USDC reserve, a grant that allows no
+  // sale) is still charged, so a genuinely failing rung is abandoned at the attempt budget.
   const waitOrSpendIdle = (reason: string): ProtectPlan =>
-    spendAllIdle(reason, true) ?? { kind: "refused", reason: v.idleUsdc > 0n ? `${reason}; the Account's idle USDC ${idle.toFixed(2)} is kept for the sale — it does not lift HF out of the rung` : reason, permanent: false };
+    spendAllIdle(reason, true) ?? { kind: "refused", reason: v.idleUsdc > 0n ? `${reason}; the Account's idle USDC ${idle.toFixed(2)} is kept for the sale — it does not lift HF out of the rung` : reason, permanent: false, waiting: true };
 
   // ---- no sale while a klend price check is clear (RT-20261126-21, Next up 37): the program refuses a sale unless all
   //      six bits are set. Idle USDC short of the need is repaid in full (above); with none, the rung waits for every

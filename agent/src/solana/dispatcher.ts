@@ -567,7 +567,9 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       const reason = baseRefusal ? `${baseRefusal}; then on Solana: ${why}` : why;
       // Held, not counted, while the burn is unresolved — unless only the owner can clear it.
       if (lostHold && !plan.permanent) return { status: "REFUSED", waiting: true, reason: `${lostHold}; ${reason}` };
-      return { status: "REFUSED", permanent: plan.permanent, reason };
+      // RT-20261203-2: a refusal that only waits for state (klend's checks, Kamino's cap, the sell budget's period)
+      // carries `waiting`; the monitor then neither charges it an attempt nor abandons the rung.
+      return { status: "REFUSED", permanent: plan.permanent, reason, ...(plan.waiting ? { waiting: true } : {}) };
     }
     if (lostHold && (plan.keeperUsdcIn > 0n || plan.sellZec > 0n)) return { status: "REFUSED", waiting: true, reason: `${lostHold}; ${baseRefusal ? `${baseRefusal}; ` : ""}the plan needs the keeper's USDC or a sale (${plan.kind})` };
     log.info("plan", { kind: plan.kind, repayUsdc: plan.repayUsdc.toString(), keeperUsdcIn: plan.keeperUsdcIn.toString(), sellZec: plan.sellZec.toString(), expectedHf: plan.expectedHf.toFixed(4), note: plan.note, afterBaseRefusal: baseRefusal ?? null });
