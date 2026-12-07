@@ -126,9 +126,15 @@ already at risk and the roadmap is re-cut that day, not in December.
 **Backstop:** no new features after this date without removing one. If A5 is
 not building by 2026-10-16, the scope valve (§3) opens early.
 
-### H3 — three months · **Friday 2026-12-11 — HARD FREEZE**
+### H3 — three months · **target end of February 2027** (the 2026-12-11 date is removed by D17)
 
 *Theme: stop building.*
+
+**D17 removed the 2026-12-11 date: it no longer binds, and nothing below should be read as booking it.** The new
+freeze target is the end of February 2027 — a target, not a booked date. It holds once stage 1 item 1's real NEAR
+Intents transfer facts are read (the delay, the deposit-address fields, a refund, and a source naming the signers).
+The wording is in `docs/BETA-SCOPE-2026-11-29.md`'s "What beta means here", redrafted 2026-12-06 for the founder
+to sign.
 
 - [ ] Cross-chain loop in the frozen code (`BETA-SCOPE-2026-11-29.md` row 4); its first real crossing is a few
       dollars on mainnet-beta ↔ Base after the audit (D35)
@@ -140,7 +146,7 @@ not building by 2026-10-16, the scope valve (§3) opens early.
       funds at risk (sizes the audit and any bounty)
 - [ ] Lawyer's read done on the three items in `AUDIT-SHORTLIST` §5
 
-**Backstop:** 2026-12-11 is not negotiable. Anything unfinished ships as v1.1
+**Backstop:** the target is not negotiable *once the facts are in*. Anything unfinished ships as v1.1
 *after* audit. A moving target is the one thing that reliably wastes an audit
 fee — firms price a fixed hash, and re-scoping mid-review costs weeks.
 
