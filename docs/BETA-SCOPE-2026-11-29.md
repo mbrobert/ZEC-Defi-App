@@ -26,7 +26,7 @@ booked with either audit firm until they are. Launch is a later decision, inside
 |---|---|---|---|
 | 1 | **Get ZEC in** | In-app bridge-in, the browser asking NEAR Intents directly; the user signs every move (D16); 30-minute minimum window and 1 % allowance (D27) | Built and switched off behind its own facts line. Two facts passes done (2026-11-22; fifteen dry quotes 2026-11-23, `ZEC-ROUTES-PARTIAL-2026-11-22.md` §6). Still owed: a real transfer (the delay, the deposit-address fields, a refund) and a source naming the signers — stage 1 item 1, Next up 6, still blocked |
 | 2a | **Borrow against ZEC on Solana** | Bridged ZEC on Kamino's ZCASH market, an Anchor program's account owning the loan, the HF slider and ladder, the Solana keeper | Built and proven on localnet. A failed open now resumes rather than replays, and the review states the whole loan's health (Next up 18, 19). The founder's devnet deploy rehearses the deploy only (D35) |
-| 2b | **Borrow against cbZEC on Base** | The existing Morpho Blue USDC/cbZEC market, through `GuardedMorphoBlueVenue` with the Chainlink guard (D18, D20, D21); the keeper values cbZEC and warns when the guard would refuse (D22) | Built, wired into the deploy, the wizard and the close landed (Next up 1 `b0a2993`; 1b `3b2b89c`). Left: the 1 % sizing margin with its money-path change and tests (decided 2026-12-06, below), then the founder's deploy and `setEnabled`. No other venue is compared: D18 stands |
+| 2b | **Borrow against cbZEC on Base** | The existing Morpho Blue USDC/cbZEC market, through `GuardedMorphoBlueVenue` with the Chainlink guard (D18, D20, D21); the keeper values cbZEC and warns when the guard would refuse (D22) | Built, wired into the deploy, the wizard and the close landed (Next up 1 `b0a2993`; 1b `3b2b89c`). Left: the sizing margin — 1.3 % in the tree today (2026-11-28); a reduction to 1 %, answered 2026-12-06 under a stale 0.5 % premise, is pending the founder's confirmation (decision 2, below) — and, if confirmed, its money-path change and tests; then the founder's deploy and `setEnabled`. No other venue is compared: D18 stands |
 | 3 | **Earn on it** | One pool, USDC/cbZEC on Aero, integrated directly (D19, D23); the user picks the range from presets inside the 5,000-tick cap (D24, D37); no automatic re-ranging (D25); the user signs every move into the pool (D36); the registry owner's switch that closes new LP entries (D26) | The venue and the shared pool entry landed (7b-1, 7b-2), off the menu; the entry switch landed 2026-11-29 (`3874d14`, Next up 24). Left: 7b-3 — the web presets with both forecasts, one year and 30 days (D38), the switch-on in the same commit that removes the eight Aerodrome engine pools, and `RISKS.md`'s disclosure of Aero's powers |
 | 4 | **Loop across chains** | USDC borrowed on Kamino crosses by CCTP to the user's own Base account and into the pool in row 3; the reserve stays at 1× the repay rung's need, with the keeper's top-up threshold (D29) | Built on both chains, and the reserve's top-up threshold landed 2026-11-29 (`25458aa`, Next up 25, D29). Nothing has crossed a chain for real: the first crossing is a few dollars on mainnet-beta ↔ Base **after** the audit (D35). One queue item is open: RT-20261127-5 (Medium) says the reserve never answers the repay rung it exists for (Next up 71, in the 2026-12-02 triage) |
 | 5 | **Go long or short** | One ZEC perpetual on Hyperliquid per account, cross margin (D28); leverage to the venue's maximum with a small Oilskin fee (D30); the keeper may close the whole short at the emergency rung (D31); one keeper process, a budget per chain (D32); margin from the Base account or a ZEC loan (D33) | The account and the keeper path are built; the send path gained the signed-send journal (`398e5fe`..`4a9da23`, Next up 92), and the 2026-12-02 triage batch is closing the open red-team rows around it. The wizard, the testnet crossing and the audit pass are not (`PERPS-DESIGN-2026-09-25.md` §12, steps D3, D5–D7). In scope: confirmed 2026-12-06, no v1.1 valve offered |
@@ -57,11 +57,14 @@ booked with either audit firm until they are. Launch is a later decision, inside
 
 1. **All six holder actions stay in scope, row 5 included.** The perps position is launch scope under D15. The
    2026-11-13 valve in `PERPS-DESIGN-2026-09-25.md` §12 is not offered again; nothing moves to v1.1.
-2. **The cbZEC borrow's sizing margin at the floor is 1 %.** This answers MASTER-PLAN §6's 0.5 % / 1 % / (c)
-   question: option (b), two steps of 0.5 % (the feed publishes on a 0.5 % move). It is
-   **decided, pending the money-path change with its tests**; the code today sizes 0.5 % under the floor
-   (`b0a2993`, founder answer (b), 2026-11-27). Until the change lands, 0.5 % is what the frozen hash would
-   contain.
+2. **The cbZEC borrow's sizing margin at the floor: 1.3 % in the tree today, with a reduction to 1 % pending
+   the founder's confirmation.** The founder answered "1 %" on 2026-12-06 — option (b) in MASTER-PLAN §6's
+   0.5 % / 1 % / (c) question, two feed steps of 0.5 % — but under the stated, and stale, premise that today's
+   value was 0.5 %. The tree's current value is **1.3 %** (`web/lib/cbzec.ts`
+   `CBZEC_SIZING_MARGIN_BPS = 130`), the founder's own answer of 2026-11-28 (MASTER-PLAN §6, "Answered
+   2026-11-28 (Next up 89)", built in Next up 89 Stage 3, `b15384d`). The reduction from 1.3 % to 1 % is
+   recorded here as **pending the founder's confirmation** now that the true current value is known. Until he
+   confirms, the code stays at 1.3 % and the frozen-hash claim must say 1.3 %.
 3. **cbZEC borrows use the existing Morpho Blue USDC/cbZEC market** through `GuardedMorphoBlueVenue` (D18
    stands; Oilskin creates no market of its own). No new venue comparison is opened.
 4. **The cross-chain reserve stays k = 1** — the repay rung's need, no larger multiple — **with the keeper's
@@ -74,8 +77,11 @@ booked with either audit firm until they are. Launch is a later decision, inside
 ## Open before this can be signed
 
 1. **Stage 1 item 1's real transfer** (Next up 6, still blocked): the freeze target above is conditional on it.
-2. **The 1 % cbZEC sizing margin**: decided 2026-12-06, but the money-path change and its tests are not built
-   (today's code sizes 0.5 % under the floor). It must land, with tests, before the hash is frozen.
+2. **The cbZEC sizing margin — 1.3 % today, a reduction to 1 % pending confirmation.** The founder answered
+   "1 %" on 2026-12-06 under the stated, and stale, premise that today's value was 0.5 %; the tree's value is
+   `CBZEC_SIZING_MARGIN_BPS = 130` (1.3 %, 2026-11-28, Next up 89 Stage 3). Until he confirms the reduction now
+   that the true current value is known, the code stays at 1.3 % and any frozen hash would contain 1.3 %. If
+   confirmed, the money-path change and its tests must land before the hash is frozen.
 3. **MASTER-PLAN §6** holds the founder's remaining open questions (the perps builder fee and counsel's read
    among them); none changes a row above.
 
