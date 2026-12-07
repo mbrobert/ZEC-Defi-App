@@ -213,8 +213,30 @@ describe("policy — pure planning", () => {
     const nothing = planAction({ ...base, action: "repay", positions: [] });
     assert.equal(nothing.kind, "NOTHING");
     // No positions but idle USDC → unwind-only plan (repay from idle).
-    const idle = planAction({ ...base, action: "repay", positions: [], idleUsdc: 5n });
+    const idle = planAction({ ...base, action: "repay", positions: [], idleUsdc: 5_000_000n });
     assert.equal(idle.kind === "CALLS" && idle.calls.length, 1);
+  });
+
+  it("RT-20261203-4: a repay-only plan on sub-dust idle USDC is NOTHING — no keeper send for a repay that cannot move debt", () => {
+    const base = {
+      account: ACCOUNT_A,
+      router: ROUTER,
+      collateralAsset: CBBTC,
+      positions: [],
+      pools: new Map<Hex, PoolInfo>(),
+      idleUsdc: 1n,
+      usdcNeeded: null,
+      bandToleranceBps: 100,
+      nowS: 1_800_000_000n,
+      txDeadlineS: 120,
+    };
+    // 1 wei: anyone can send it, and the repay-only unwind of it used to "confirm" and buy a keeper transaction.
+    const dust = planAction({ ...base, action: "emergency-unwind" });
+    assert.equal(dust.kind, "NOTHING", "a 1-wei repay-only plan must not be sent");
+    if (dust.kind === "NOTHING") assert.match(dust.reason, /dust/i, "the reason says why no send is spent");
+    // The loan-dust floor itself is still dust; one unit over it is a plan the keeper will make.
+    assert.equal(planAction({ ...base, action: "emergency-unwind", idleUsdc: 100n }).kind, "NOTHING");
+    assert.equal(planAction({ ...base, action: "emergency-unwind", idleUsdc: 101n }).kind, "CALLS");
   });
 
   it("FIX C-10: the close fraction is a fraction of VALUE, largest ids first — never of the enumeration order", () => {

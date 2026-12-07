@@ -699,7 +699,10 @@ export class KeeperSolanaDispatcher implements SolanaDispatcher {
       const detail = `${name ?? JSON.stringify(sim.value.err)}: ${(sim.value.logs ?? []).filter((l) => /Error|failed/.test(l)).slice(-2).join(" | ")}`;
       if (name && PERMANENT_REFUSALS.has(name)) return { status: "REFUSED", permanent: true, reason: detail };
       if (name && SUPERSEDING.has(name)) return { status: "SUPERSEDED", reason: detail };
-      if (name === "RepayBudgetExceeded" || name === "SellBudgetExceeded") return { status: "REFUSED", permanent: false, reason: detail };
+      // RT-20261203-15 (the RT-20261203-2 class): the program's budget counters reset when the grant's period rolls
+      // (`grantRemaining`), so a plan that lost the race to another spender is a WAIT. The monitor then neither charges
+      // it an attempt nor abandons the rung, which acts once the budget is back.
+      if (name === "RepayBudgetExceeded" || name === "SellBudgetExceeded") return { status: "REFUSED", permanent: false, waiting: true, reason: `${detail} — the grant's budget is spent until its period rolls; re-planned then` };
       // Review of RT-20261127-15: the program bounds a DISCOUNTED sale, judged at the Scope price when it runs. A keeper
       // that pays the Scope price it read (no discount configured) meets these two only when that price rose after its
       // read: the world moved, not the keeper. A wait, re-sized at the next read — not an attempt counted toward

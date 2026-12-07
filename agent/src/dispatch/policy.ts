@@ -1,4 +1,5 @@
 import { encodeFunctionData, type Hex } from "viem";
+import { LOAN_DUST_UNITS } from "@zyo/shared";
 import { strategyRouterAbi } from "../abi/oilskin.js";
 import type { Address } from "../types/evm.js";
 import { MAX_UINT256 } from "../types/evm.js";
@@ -618,6 +619,16 @@ export function planAction(input: PlanInput): Plan {
     return {
       kind: "NOTHING",
       reason: "no LP value to close and no idle USDC to repay — only the owner can add collateral or repay",
+    };
+  }
+  // RT-20261203-4: a repay-only plan on dust spends a keeper transaction to repay an amount that cannot move any debt
+  // (the same 100-unit floor `isLoanDust` uses). Anyone can send 1 wei of USDC to an account parked under its last
+  // resort, and the repay-only unwind of it "confirms", so the donation used to buy a keeper send and a critical alert
+  // per retry window. Dust is not a plan: say why and spend nothing.
+  if (selection.ids.length === 0 && input.idleUsdc <= LOAN_DUST_UNITS) {
+    return {
+      kind: "NOTHING",
+      reason: `no LP value to close and only ${input.idleUsdc} idle USDC base units — dust (the ${LOAN_DUST_UNITS}-unit loan-dust floor): a repay of it cannot become a protection, so no keeper transaction is spent on it`,
     };
   }
 

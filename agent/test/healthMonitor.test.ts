@@ -384,6 +384,28 @@ describe("health monitor — the last resort is never abandoned while the accoun
     await r.store.close();
   });
 
+  it("RT-20261203-4: past the cap the total is bounded per account per episode, and a person is told when it is reached", async () => {
+    const r = await rig();
+    r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);
+    cbBtcPosition(r.chain, ACCOUNT_A, debtForHf(1.0)); // every action "confirms" and never moves it
+    // An hour of 30 s polls: without a total bound this used to be one send per 120 s, for ever.
+    for (let i = 0; i < 120; i++) {
+      r.chain.blockNumber += 1n;
+      r.chain.nowS += 30n;
+      await r.tick();
+    }
+    const bound = 1 + CONFIG.maxRungRefires + 5; // the first send, its counted refires, and the bounded past-cap refires
+    assert.equal(emergencies(r), bound, `keeper sends to one account per episode: ${emergencies(r)} (bound ${bound})`);
+    const told = r.escalations.filter((e) => e.reasons.some((x) => /last-resort refire bound/i.test(x)));
+    assert.equal(told.length, 1, "a person is told exactly once when the bound is reached");
+    // The bound is per episode: the account becoming healthy again clears it.
+    r.chain.setPosition(ACCOUNT_A, { collateral: [{ asset: r.chain.reserves.values().next().value!.asset, amount: 1n }], debt: [] });
+    r.chain.blockNumber += 1n;
+    await r.tick();
+    assert.deepEqual(r.store.getAccount(ACCOUNT_A)?.rungRefires ?? {}, {});
+    await r.store.close();
+  });
+
   it("maxRungRefires 0 still switches re-arming off, the last resort included", async () => {
     const r = await rig({ config: { maxRungRefires: 0 } });
     r.chain.emitAccountCreated(OWNER_A, ACCOUNT_A, 1n);

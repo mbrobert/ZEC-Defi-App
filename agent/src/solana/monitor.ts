@@ -57,6 +57,12 @@ export interface SolanaMonitorConfig {
    * (`bridgeStallS`, default 1800 s). Past it, the record is an ordinary one again.
    */
   lostBurnHoldS?: number;
+  /**
+   * RT-20261203-10: a crossing whose Base burn has had no finality past the stall window is told to a person, and
+   * again each time it outlasts another this many seconds. Default 600 — the Base monitor's `waitingEscalateS`, a
+   * design choice.
+   */
+  waitingEscalateS?: number;
 }
 
 /** The Base keeper's `maxRecordStalls` default (`agent/src/config.ts`), used when the Solana config names none. */
@@ -164,6 +170,11 @@ export class SolanaMonitor {
   private readonly resumedAtTick = new Map<string, number>();
   /** Next up 145: records whose LAST result was a wait — ranked below every failing record by the resume pass. */
   private readonly waitedLast = new Set<string>();
+  /**
+   * RT-20261203-10: when each stuck `burn-sent` crossing was last told to a person (ms). In memory: a restart tells
+   * once more. Pruned when the record is no longer resumable.
+   */
+  private readonly burnWaitingToldAt = new Map<string, number>();
   /** RT-20261126-9: accounts and expiries told this process, set before the first await so two readers cannot both tell. */
   private readonly expiryTold = new Set<string>();
   /** Accounts told this process that their grant is not live (cleared when it is live again). */
@@ -425,6 +436,7 @@ export class SolanaMonitor {
     for (const k of this.resumedAtTick.keys()) if (!live.has(k)) this.resumedAtTick.delete(k);
     for (const k of this.waitedLast) if (!live.has(k)) this.waitedLast.delete(k);
     for (const k of this.lastResortEscalatedAt.keys()) if (!live.has(k)) this.lastResortEscalatedAt.delete(k);
+    for (const k of this.burnWaitingToldAt.keys()) if (!live.has(k)) this.burnWaitingToldAt.delete(k);
     if (slice.length < candidates.length) log.info("resume budget reached — the rest wait for the next tick", { pending: candidates.length, resuming: slice.length });
     let n = 0;
     for (const rec of slice) {
@@ -1225,6 +1237,41 @@ export class SolanaMonitor {
     await this.emit({ kind: "dispatch", severity: escalation ? "critical" : result.status === "CONFIRMED" ? "info" : "warn", account: rec.account, owner: this.d.store.getAccount(rec.account)?.owner, rung: rec.rung, action: rec.action, hf: rec.hf, status: patch.status, key: rec.key, txHash: sig, reasons: patch.error ? [patch.error] : undefined });
     // An open crossing is never an owner's grant problem, whatever the status says (review of the crossing fix, L-4).
     if (escalation) await this.escalate(rec.account, [escalation], attempts, result.status === "REFUSED" && !crossing ? "grant-misconfigured" : "escalation");
+    // RT-20261203-10: a crossing still at `burn-sent` after the stall window is a Base burn with no finality. The record
+    // stays SENT and no re-arm (or second burn) happens, so the account's last resort is held — tell a person, on the
+    // Base monitor's cadence, instead of leaving the hold silent.
+    if (result.status === "SENT") await this.noteStuckBurn(rec, (patch.bridge ?? rec.bridge)?.stage, l);
+  }
+
+  /**
+   * RT-20261203-10: a Base burn that has had no finality for the whole stall window (`lostBurnHoldS`, default 1800 s)
+   * holds its Solana rung — the last resort included — because the existing no-second-burn rule keeps the record SENT.
+   * A person must be told: the runbook's §2 cadence ("a person is told each `waitingEscalateS`") used to hold on Base
+   * only. Told when the window is first outlasted and again each `waitingEscalateS` (default 600 s). Nothing is re-sent.
+   */
+  private async noteStuckBurn(rec: Disp, stage: string | undefined, l: Logger): Promise<void> {
+    if (stage !== "burn-sent") return;
+    const on = this.d.store.getDispatch(rec.key) ?? rec;
+    const b = on.bridge ?? rec.bridge;
+    if (!b) return;
+    const since = Date.parse(on.firstSentAt ?? on.sentNonceAt ?? on.createdAt);
+    if (!Number.isFinite(since)) return;
+    const nowMs = this.now().getTime();
+    const stallS = this.d.config.lostBurnHoldS ?? 1800;
+    const ageS = Math.floor((nowMs - since) / 1000);
+    if (ageS < stallS) return;
+    const every = this.d.config.waitingEscalateS ?? 600;
+    const last = this.burnWaitingToldAt.get(rec.key);
+    if (last !== undefined && nowMs - last < every * 1000) return;
+    this.burnWaitingToldAt.set(rec.key, nowMs);
+    l.error("a Base burn has had no finality past the stall window — the Solana rung stays held; a person is told", { burn: b.burnTxHash, stage: b.stage, ageS, stallS });
+    await this.escalate(
+      rec.account,
+      [
+        `crossing ${rec.key}: the Base burn ${b.burnTxHash} (stage ${b.stage}) has had no Base finality for ${ageS} s (stall window ${stallS} s). The Solana rung stays held and no second burn is sent, so the account is unprotected until this clears — check the keeper's Base RPC, and if the burn never lands deliver the crossing by hand from the burn hash (CROSSCHAIN-RUNBOOK §3).`,
+      ],
+      rec.attempts
+    );
   }
 
   /**
