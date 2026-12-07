@@ -734,12 +734,34 @@ export async function readSharedBooks(client: ReadClient, venues: readonly Addre
  * read ("unknown", Next up 52) is still summed in `otherDebtUsdc` (never an under-count), but it may be the Aave pool's
  * own venue — its debt then counted twice. While such a venue owes more than dust, Borrowed / Value / LTV are
  * unreadable, as the health factor already is.
+ *
+ * RT-20261203-13: a dropped row is not zero debt. `otherDebtUsdc` sums `debtUsdc ?? 0`, so an ordinary venue whose
+ * `debt()` row failed contributed 0 and the page said "Borrowed $0 · no debt" over a live loan. Any venue whose debt
+ * row did not answer — and the whole empty list a failed registry read returns — makes the sum unreadable instead.
  */
 export function debtSumUnproven(venues: VenueHealth | null | undefined): string | null {
-  const u = (venues?.venues ?? []).filter((v) => v.kind === "unknown" && !v.debtIsDust && v.debtUsdc !== 0);
-  if (!u.length) return null;
-  const names = u.map((v) => `${v.venue.slice(0, 6)}…${v.venue.slice(-4)}`).join(", ");
-  return `venue ${names} did not say which lender it uses this read, so its debt may be the Aave pool's counted twice — the debt figures are unreadable until it does`;
+  if (!venues) return null;
+  const names = (rows: VenueHealthRead[]) => rows.map((v) => `${v.venue.slice(0, 6)}…${v.venue.slice(-4)}`).join(", ");
+  const u = venues.venues.filter((v) => v.kind === "unknown" && !v.debtIsDust && v.debtUsdc !== 0 && v.debtUsdc !== null);
+  if (u.length) return `venue ${names(u)} did not say which lender it uses this read, so its debt may be the Aave pool's counted twice — the debt figures are unreadable until it does`;
+  const missing = venues.venues.filter((v) => !v.debtIsDust && v.debtUsdc === null);
+  if (missing.length) return `venue ${names(missing)} did not answer what it owes this read, so the debt figures are unreadable until it does`;
+  // A registry read that failed gives an empty venue list with a reason; that proves nothing about what is owed.
+  if (venues.venues.length === 0 && venues.unreadableReason) return venues.unreadableReason;
+  return null;
+}
+
+/**
+ * RT-20261203-13: is the account's USDC debt nothing but rounding? Only when the Aave pool's USDC debt is dust AND
+ * every venue the registry names says its own debt is dust too. A venue whose debt row failed has `debtIsDust` false,
+ * so it fails `every`. The empty list is the one place `every` is vacuously true: a failed registry read returns an
+ * empty list with a reason, and that proves nothing — so only a reasonless empty list (a proven empty registry) is dust.
+ */
+export function debtIsDustOnVenues(aaveDebtIsDust: boolean, venues: VenueHealth | null): boolean {
+  if (!aaveDebtIsDust) return false;
+  if (venues === null) return true;
+  if (venues.venues.length === 0) return venues.unreadableReason === null;
+  return venues.venues.every((v) => v.debtIsDust);
 }
 
 export async function readVenueHealth(client: ReadClient, registry: Address, account: Address, prices?: VenuePrices): Promise<VenueHealth> {
@@ -1416,7 +1438,7 @@ export async function readAccount(
     }
   }
 
-  const debtIsDust = aaveDebtIsDust && (venues === null || venues.venues.every((v) => v.debtIsDust));
+  const debtIsDust = debtIsDustOnVenues(aaveDebtIsDust, venues);
   return { ...base, account, deployed, aave, venues, entryHf, entryHfStatus, collateral, debtUsdc, lpPositionIds, lpPositionIdsDirect, lpPositions, lpUnreadable, lpDetailUnread, lpUnreadableDirect, lpDirectOverflow, accountUsdc, debtIsDust };
 }
 
