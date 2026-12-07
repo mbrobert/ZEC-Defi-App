@@ -831,7 +831,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    54, 2026-11-30): Solana leaves a record with `attempts > 0` (a wait, or a failure before any send) for a keeper;
    perps leaves only one with a nonce or a hash, so a keeper's waiting rung is still refused permanently and abandoned
    when the key returns. Port the same rule. Money path, plan mode. touches: `agent/src/perps`, `agent/test`.
-147. [~ 2026-12-02 builder] **Solana: a rung an observe-only process refused is not re-armed, and an interrupted PENDING record is
+147. [x] f19f728 **Solana: a rung an observe-only process refused is not re-armed, and an interrupted PENDING record is
    abandoned** (review of `3467117`, Medium, older than it): Base re-arms, uncounted, a rung an observe-only process
    refused (Next up 49, `refusedByObserveOnly`); Solana does not, so a rung first crossed in a keyless window stays
    latched once the key returns. And a keeper's PENDING record with no attempts and no signature (the process died
@@ -843,7 +843,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    configuration, in plain words. Perps too (review of Next up 146): a keeper record an observe-only process leaves
    is told only by the generic 600 s wait page; tell it once, at once, "held for a keeper — restart with the key", as
    Solana does (`agent/src/solana/monitor.ts` `leftForKeeperTold`). touches: `agent/src/monitors`, `agent/src/solana`, `agent/test`.
-149. [~ 2026-12-02 builder] **Bind the keeper's re-allow to the list the owner read, on chain** (review of `78b822f`, Low): `setKeeperAsset`
+149. [x] 694789f **Bind the keeper's re-allow to the list the owner read, on chain** (review of `78b822f`, Low): `setKeeperAsset`
    records whatever exit list is current when it MINES; the web refuses while a change is pending and re-reads before
    the prompt, but a change accepted inside the signing window still binds a list the owner never read. Add an
    expected-hash argument that reverts on mismatch (an ABI change; the router has 22 B of EIP-170 margin, so room is
@@ -1305,7 +1305,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    keepers have no counterpart yet. This edits the same monitors as items 34, 38, 39, 41 and 54, so land them
    one after another, never in parallel. Money path, plan mode. touches: `agent/src/solana`, `agent/src/perps`,
    `agent/test`.
-68. [~ 2026-12-02 builder] **One oversized discovery window stops Base and perps discovery for good** (RT-20261127-8, Medium, red team
+68. [x] e2cd4c8 + 00c1660 + c3d5a66 **One oversized discovery window stops Base and perps discovery for good** (RT-20261127-8, Medium, red team
    2026-11-27; proof: local `redteam/RT-20261127-8` @ `64b43aa1`, `agent/test/redteam-discovery-wedge.test.ts`,
    1 pass, 1 fail): `AccountDiscovery.scan` (`agent/src/services/discovery.ts:42`, its `getLogs` at `:54-55`)
    asks for a fixed `chunkBlocks` window (`discoveryChunkBlocks`, default 2,000, `agent/src/config.ts:215`). It
