@@ -907,6 +907,20 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    collateral whose list holds only the old venue is refused although its repay clears that very book; and candidates
    are only the worst venue's collateral shares. Count an owing venue as covered when the venue reader shows it reads the
    same book as a covered one; consider allowed assets held elsewhere. touches: `agent/src/dispatch`, `agent/test`.
+159. [ ] **Use a stronger model on this.** **A keeper burn names a repaid Base loan's LP on a debt-free account** (Next up
+   70's remaining half; docs/AUDIT-2026-12-07.md). `lpOnlyId` is true-only and an engine re-key drops it (item 10's H1),
+   so the chain cannot refuse an UNRECORDED id on a burn that CLOSES (it would lock the last resort after a re-key,
+   which is why the id refusal was withdrawn); the `KeeperBurnWithBaseDebt` gate passes once the Base loan is repaid, and
+   the repaid loan's LP still on the account is indistinguishable from the loop's. Closed in the keeper by `bookOf`; the
+   on-chain gap stays open.
+   **Fix, measured:** a `uint8` book map (0 none / 1 loop / 2 Base) written by `openLeveragedLp` and by `unwind`'s Base
+   path, and a burn refusal `KeeperBurnsBaseLp` for an id whose book is 2. **+186 bytes unstyled**, cut to **+5 margin**
+   by folding the id loop into `_requireNoBaseDebt`, dropping the error's id argument and comparing `> 1` — too tight to
+   ship on a contract that moves collateral. **Needs EIP-170 room first** (the router is 136 bytes under before this):
+   move another leg out (venues, the CCTP helpers) or a proxy/split. Then land this with margin ≥ ~100.
+   **MODEL: use the strongest available (Opus 5.5 `/effort high`) — this is money movement across a trust boundary
+   and the byte budget interacts with correctness; a 5-byte margin proved the cheap path is not safe.**
+   touches: `contracts/src/router`, `contracts/test/audit-regressions`, `agent/src/dispatch`, `agent/test`, `docs/ARCHITECTURE.md`.
 38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a

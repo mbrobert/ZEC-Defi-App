@@ -137,3 +137,14 @@ docs/BACKLOG.md` finds it, and `git log -S` on the regression test's name finds 
   what is not is `docs/BETA-SCOPE-2026-11-29.md` (the 2026-09-13 draft before it).
 - Polish. Copy, naming and UI refinements accumulate into one pass in the week before the freeze
   (`ROADMAP.md` rule 5), not here.
+
+## 10 · Next up 159 — the repaid-loan burn gap (blocked on EIP-170 room; use a stronger model)
+
+The on-chain half of Next up 70, with its measured price and the model note, is `MASTER-PLAN.md` item 159.
+In short: distinguishing a repaid Base loan's LP from the loop's needs a `uint8` book map and a burn refusal
+(0 none / 1 loop / 2 Base), which costs ~+186 bytes that `StrategyRouter` does not have (136-byte margin
+before it; +5 after byte-shaving, which is not shippable). **Blocked on** freeing router room by moving a leg
+out (`contracts/src/router/StrategyRouter.sol` is the whole router; the perps rail already left on
+2026-12-07). **Do it on Opus 5.5 at `/effort high`** — money movement across a trust boundary. The keeper's
+`bookOf` already keeps an unrepaired account out of the plans, so the exposure is a keeper-level one only
+(Keeper `dispatch` refuses a burn when `bookOf` says base; the on-chain gap is the unrecorded case).
