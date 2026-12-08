@@ -149,6 +149,12 @@ items get plan mode, `/effort high` and a fresh-eyes review before they are push
 unblock note on an item counts as the §8 rule 2 go-ahead for it. **Deploy gate:** the founder
 deploys only a commit the red team has reviewed through, with no Open or Reopened Critical/High.
 
+**2026-12-07 orchestrator (non-Opus model).** The step-1 red-team grep found no Open or Reopened
+Critical/High row. Every remaining unblocked item is a money path — 7b-3, 156, 157, 158, 76, 78,
+85, 117 and 97 (159 already says "use a stronger model") — so none was built on this non-Opus
+session. 7b-3, 156, 157 and 158 are marked below; the plans are in the 2026-12-07 session report.
+The rest need an Opus 5.5 `/effort high` session before any code.
+
 0. [x] 2cefccf **RT-20261124-8** (High): the build pins the router's `REGISTRY`, `LP_VENUE`, `SWAP` and
    `LP_VENUE_DIRECT` (`NEXT_PUBLIC_OILSKIN_*`, env not `packages/shared` by the founder's choice
    2026-11-26) and `readDeployment` refuses a router answer that differs. Awaiting the red team's verify.
@@ -328,7 +334,7 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
      is a founder question (§6, 2026-11-27). Moved to 7b-3, where the wizard needs them: the pool's `/v1/forecast`
      cells (borrow cost, collateral, entry HF) and prototype parity for the Aero pool. touches: `packages/shared`,
      `services/yield`, `prototype`.
-   - 7b-3. [ ] web presets with the forecast over one year and over 30 days (D38) and the time in range, the penalty window and claim-may-fail on the review,
+   - 7b-3. [ ] blocked: needs an Opus 5.5 `/effort high` session (model; the plan itself was approved 2026-11-26) — 2026-12-07 orchestrator ran non-Opus, so no code was written. web presets with the forecast over one year and over 30 days (D38) and the time in range, the penalty window and claim-may-fail on the review,
      a "collect deferred rewards" action, copy; `RISKS.md` discloses Aero's powers (Addendum 26 §2); the pool
      is switched on (drop `offMenu`) only after item 9, and in the same commit the eight Aerodrome engine pools,
      the old `aero-cbzec-usdc` entry and the `AERODROME` constant leave, `BASE_TOKENS.AERO` becomes Aero's AERO
@@ -889,20 +895,20 @@ deploys only a commit the red team has reviewed through, with no Open or Reopene
    short too, with the keeper failing loudly to a person to exit? The first keeps protection up but asks the venue to
    protect a position whose market margin model changed; the second is fail-loud but hands protection to the owner.
    touches: `agent/src/perps`, `agent/test` (or `contracts/src/venues`).
-156. [ ] **An open whose wallet call errors after broadcast writes no guard** (final review of Next up 152, Low, older than
+156. [ ] blocked: plan awaiting founder approval (model) — 2026-12-07 orchestrator (non-Opus) wrote the plan; build on Opus 5.5 `/effort high`. **An open whose wallet call errors after broadcast writes no guard** (final review of Next up 152, Low, older than
    it — the open's twin of RT-20261128-61): `runOpen` treats every throw before a hash as "nothing was broadcast", so a
    WalletConnect request that times out while the phone wallet sends leaves no `oilskin.openSent` record and "Try again"
    can sign a second open of the same size. Use `isEvmWalletRefusal`: a non-refusal throw writes a maybe-sent guard (no
    hash) whose only release is the owner's after a reload. Money path, plan mode. touches: `web/lib/execute.ts`,
    `web/lib/inflight.ts`, `web/components/wizard`, `web/test`.
-157. [ ] **An owner's open runs whichever lending contract is current when it mines** (review of the Next up 149 design,
+157. [ ] blocked: plan awaiting founder approval (model) and a founder decision on EIP-170 room — 2026-12-07 orchestrator (non-Opus) wrote the plan; build on Opus 5.5 `/effort high`. **An owner's open runs whichever lending contract is current when it mines** (review of the Next up 149 design,
    Low): 149 binds the keeper's re-allow to the list shown, but `openLeveragedLp` / `openBorrowOnly` still enter
    `_entryVenueFor(asset)` as it stands at mining, and `_allowOnOwnerOpen` records that one-venue list — a venue swap
    accepted inside the open's signing window (or a stuck open mined past the timelock) is entered unseen. The web
    refuses while a change is announced; the router does not. An expected-venue argument needs EIP-170 room (the router
    has about 28 B). Money path, plan mode, founder decision on room. touches: `contracts/src/router`, `web/lib`, the
    ABI files.
-158. [ ] **The keeper's fallback collateral must reach every owing venue, even one over the same book** (Next up 150, Low):
+158. [ ] blocked: plan awaiting founder approval (model) — 2026-12-07 orchestrator (non-Opus); keeper dispatch is a money path, build on Opus 5.5 `/effort high`. **The keeper's fallback collateral must reach every owing venue, even one over the same book** (Next up 150, Low):
    a venue redeployed over the same Aave pool or Morpho market reports the same debt as the old one, so a fallback
    collateral whose list holds only the old venue is refused although its repay clears that very book; and candidates
    are only the worst venue's collateral shares. Count an owing venue as covered when the venue reader shows it reads the
