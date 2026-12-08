@@ -927,6 +927,24 @@ The rest need an Opus 5.5 `/effort high` session before any code.
    **MODEL: use the strongest available (Opus 5.5 `/effort high`) — this is money movement across a trust boundary
    and the byte budget interacts with correctness; a 5-byte margin proved the cheap path is not safe.**
    touches: `contracts/src/router`, `contracts/test/audit-regressions`, `agent/src/dispatch`, `agent/test`, `docs/ARCHITECTURE.md`.
+160. [ ] **A stale loop mark on one LP venue unlocks a healthy Base LP on the other (venue-blind `lpOnlyId`)** (Red team
+   2026-12-07, the consolidated reviewer against `4f54249`; proof REPRODUCED by the orchestrator on a clean
+   `origin/main` checkout of `4fae30b`). `lpOnlyId` (`StrategyRouter.sol:628`) is `mapping(address => mapping(uint256 =>
+   bool))` — the id NUMBER only, no venue — while the two LP venues (engine + direct Slipstream) have INDEPENDENT id
+   counters (`_lpVenueForIds`, W3-LOW-1). `openLpOnly` marks the loop's id; the BURN path `_closeAndSettle(..., true)`
+   RE-MARKS each id it closed and never clears (`:873`); `_allLpOnly` (`:1407`) reads the number alone and `_gateKeeperLp`
+   then SKIPS the Base health gate. So: a loop LP id 1 closed through `closeLpAndBurn`, then a Base leveraged LP that opens
+   as engine id 1 — a healthy position a keeper can only touch below its disarm — is closed by a keeper `unwind` with the
+   gate skipped, at the keeper's own band/quote (bounded ~92 % of fair, RISKS §10). Needs one compromised keeper key +
+   the numeric collision; no funds leave the account (proceeds stay, `KeeperCannotWithdraw`), so it is a grant escape and
+   griefing, not theft — filed **High** because the health gate is the grant's hard bound.
+   **Fix:** make the record venue-aware — key it `(venue, id)`, or clear it on the burn (a closed id can never re-open, so
+   a cleared mark loses nothing) — and prove the reviewer's test
+   `test_staleLoopMarkOnOneVenue_doesNotUnlockAHealthyBasePositionOnTheOther` plus its control. The clearing half is
+   nearly free and fits the 136-byte margin; venue-keying costs more. Do this BEFORE item 159 (it is a bug in shipped
+   code, not a deferred gap).
+   **MODEL: money path, a keeper grant escape — Opus 5.5 `/effort high`, plan first, fresh-eyes review of the diff.**
+   touches: `contracts/src/router/StrategyRouter.sol`, `contracts/test/audit-regressions`, `docs/RISKS.md`.
 38. [x] 2ada3b5 (the last resort keeps its status at the cap and escalates once per maxDispatchAttempts counted attempts; a waiting refusal, or one beside a crossing still driven, is free; a rung the chain found not crossed re-arms after a fall past the tolerance; both proofs imported with a mechanical rig update by the founder's choice; awaiting the red team's verification) **Port PK-1 and PK-3 to the Solana keeper** (RT-20261126-1 Medium, RT-20261126-2 Medium): the last-resort rung is
    ABANDONED after `maxDispatchAttempts` transient refusals (`agent/src/solana/monitor.ts:610-613`), counting the
    dispatcher's own "a Base burn is in flight" wait (`dispatcher.ts:222`, `pair.ts:80`) as an attempt; and a
